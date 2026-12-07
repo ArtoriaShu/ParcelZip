@@ -533,6 +533,42 @@ WINDOWS_EXTRA_TRANSLATIONS: dict[str, tuple[str, str, str, str, str, str, str]] 
         "Chiffré",
         "Cifrado",
     ),
+    "Windows 11 现代右键菜单已启用。": (
+        "Windows 11 modern context menu is enabled.",
+        "Windows 11 現代右鍵選單已啟用。",
+        "Windows 11 モダン右クリックメニューは有効です。",
+        "Windows 11 모던 컨텍스트 메뉴가 활성화되었습니다.",
+        "Modernes Windows 11-Kontextmenü ist aktiviert.",
+        "Le menu contextuel moderne Windows 11 est activé.",
+        "El menú contextual moderno de Windows 11 está activado.",
+    ),
+    "已成功注册 Windows 11 现代右键菜单。": (
+        "Successfully registered Windows 11 modern context menu.",
+        "已成功註冊 Windows 11 現代右鍵選單。",
+        "Windows 11 モダン右クリックメニューを登録しました。",
+        "Windows 11 모던 컨텍스트 메뉴를 등록했습니다.",
+        "Modernes Windows 11-Kontextmenü erfolgreich registriert.",
+        "Menu contextuel moderne Windows 11 enregistré avec succès.",
+        "Menú contextual moderno de Windows 11 registrado correctamente.",
+    ),
+    "已启用经典右键菜单（Win11 中可通过「显示更多选项」或 Shift+右键使用）。": (
+        "Classic context menu enabled (in Win11, use 'Show more options' or Shift+Right-Click).",
+        "已啟用經典右鍵選單（Win11 中可透過「顯示更多選項」或 Shift+右鍵使用）。",
+        "クラシック右クリックメニューを有効化しました（Win11 では「その他のオプションを表示」または Shift+右クリックで表示）。",
+        "클래식 컨텍스트 메뉴가 활성화되었습니다 (Win11에서는 '더 많은 옵션 표시' 또는 Shift+우클릭 사용).",
+        "Klassisches Kontextmenü aktiviert (unter Win11 über „Weitere Optionen anzeigen“ oder Umschalt+Rechtsklick).",
+        "Menu contextuel classique activé (sous Win11, utilisez « Afficher plus d'options » ou Maj+Clic droit).",
+        "Menú contextual clásico activado (en Win11, usa «Mostrar más opciones» o Shift+Clic derecho).",
+    ),
+    "已启用经典右键菜单（Win11 中可通过「显示更多选项」或 Shift+右键使用；开启系统「开发者模式」可升级为 Win11 顶层菜单）。": (
+        "Classic context menu enabled (use 'Show more options' or Shift+Right-Click in Win11; enable Developer Mode to upgrade to the top-level Win11 menu).",
+        "已啟用經典右鍵選單（Win11 中可透過「顯示更多選項」或 Shift+右鍵使用；開啟系統「開發人員模式」可升級為 Win11 頂層選單）。",
+        "クラシック右クリックメニューが有効です（Win11 では Shift+右クリック、開発者モードを有効にすると Win11 トップレベルメニューにアップグレードできます）。",
+        "클래식 컨텍스트 메뉴가 활성화되었습니다 (Win11에서 Shift+우클릭으로 사용, 개발자 모드를 켜면 Win11 최상위 메뉴로 업그레이드됩니다).",
+        "Klassisches Kontextmenü aktiviert (unter Win11 Umschalt+Rechtsklick; Entwicklermodus für Win11-Hauptmenü aktivieren).",
+        "Menu contextuel classique activé (Maj+Clic droit sous Win11 ; activez le mode développeur pour le menu principal Win11).",
+        "Menú contextual clásico activado (Shift+Clic derecho en Win11; activa el Modo de desarrollador para el menú principal de Win11).",
+    ),
 }
 
 SHELL_MENU_KEYS = [

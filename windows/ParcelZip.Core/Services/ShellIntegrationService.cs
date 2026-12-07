@@ -36,6 +36,17 @@ public static class ShellIntegrationService
         return candidates.FirstOrDefault(File.Exists);
     }
 
+    public static string? FindSparseManifestPath()
+    {
+        var baseDir = AppContext.BaseDirectory;
+        var candidates = new[]
+        {
+            Path.Combine(baseDir, "ShellExt", "SparsePackage", "AppxManifest.xml"),
+            Path.Combine(baseDir, "SparsePackage", "AppxManifest.xml"),
+        };
+        return candidates.FirstOrDefault(File.Exists);
+    }
+
     public static string? FindShellExtensionDllPath()
     {
         var baseDir = AppContext.BaseDirectory;
@@ -51,15 +62,23 @@ public static class ShellIntegrationService
     {
         return Task.Run(() =>
         {
-            bool sparseAvailable = FindSparsePackagePath() is not null;
-            bool comRegistered = CheckComRegistration();
+            bool sparseAvailable = FindSparsePackagePath() is not null || FindSparseManifestPath() is not null;
             bool appxInstalled = CheckSparsePackageInstalled();
+            bool classicRegistered = CheckClassicContextMenuRegistered();
 
-            if (appxInstalled || comRegistered)
+            if (appxInstalled)
             {
                 return new ShellExtensionStatus(
                     IsEnabled: true,
-                    StatusMessage: L10n.S("Windows 11 资源管理器右键扩展已启用。"),
+                    StatusMessage: L10n.S("Windows 11 现代右键菜单已启用。"),
+                    SparsePackageAvailable: sparseAvailable);
+            }
+
+            if (classicRegistered)
+            {
+                return new ShellExtensionStatus(
+                    IsEnabled: true,
+                    StatusMessage: L10n.S("已启用经典右键菜单（Win11 中可通过「显示更多选项」或 Shift+右键使用；开启系统「开发者模式」可升级为 Win11 顶层菜单）。"),
                     SparsePackageAvailable: sparseAvailable);
             }
 
@@ -85,28 +104,44 @@ public static class ShellIntegrationService
                     RegisterComServerPerUser(dllPath);
                 }
 
-                // Register Win11 Sparse Package if present
+                var externalLocation = Path.GetDirectoryName(Path.GetFullPath(appExePath))!;
+                bool modernRegistered = false;
+
+                // 1. Try loose manifest registration first (works immediately on Win11 Developer Mode without code-signing cert)
+                //    or signed .msix package when available.
                 var msixPath = FindSparsePackagePath();
+                var manifestPath = FindSparseManifestPath();
+
                 if (msixPath is not null)
                 {
-                    var externalLocation = Path.GetDirectoryName(Path.GetFullPath(appExePath))!;
-                    var (code, output) = RunPowerShell(
+                    var (code, _) = RunPowerShell(
                         $"Add-AppxPackage -Path '{EscapePs(msixPath)}' -ExternalLocation '{EscapePs(externalLocation)}' -ForceApplicationShutdown");
-                    if (code != 0)
-                    {
-                        // Also register classic fallback menu so user still has context menu on Win10 / unsigned machines
-                        RegisterClassicContextMenuPerUser(appExePath);
-                        SHChangeNotify(ShcneAssocChanged, ShcnfIdList, IntPtr.Zero, IntPtr.Zero);
-                        return (true, L10n.S("已成功注册 Windows 资源管理器右键菜单。") + $"\n(Sparse Package: {output.Trim()})");
-                    }
-                }
-                else
-                {
-                    RegisterClassicContextMenuPerUser(appExePath);
+                    modernRegistered = code == 0;
                 }
 
+                if (!modernRegistered && manifestPath is not null)
+                {
+                    // Windows AppX may repair folder ACLs on the first attempt and succeed on the immediate retry.
+                    for (int attempt = 0; attempt < 2 && !modernRegistered; attempt++)
+                    {
+                        var (code, _) = RunPowerShell(
+                            $"Add-AppxPackage -Register '{EscapePs(manifestPath)}' -ExternalLocation '{EscapePs(externalLocation)}'");
+                        modernRegistered = code == 0;
+                    }
+                }
+
+                if (modernRegistered)
+                {
+                    // Remove classic fallback to avoid duplicate entries once Win11 modern menu is active
+                    UnregisterClassicContextMenuPerUser();
+                    SHChangeNotify(ShcneAssocChanged, ShcnfIdList, IntPtr.Zero, IntPtr.Zero);
+                    return (true, L10n.S("已成功注册 Windows 11 现代右键菜单。"));
+                }
+
+                // Fallback: register clean per-user classic context menu (always works with zero admin/cert prompts)
+                RegisterClassicContextMenuPerUser(appExePath);
                 SHChangeNotify(ShcneAssocChanged, ShcnfIdList, IntPtr.Zero, IntPtr.Zero);
-                return (true, L10n.S("已成功注册 Windows 资源管理器右键菜单。"));
+                return (true, L10n.S("已启用经典右键菜单（Win11 中可通过「显示更多选项」或 Shift+右键使用）。"));
             }
             catch (Exception ex)
             {
@@ -291,20 +326,39 @@ public static class ShellIntegrationService
     private static void RegisterClassicContextMenuPerUser(string appExePath)
     {
         var iconSpec = $"\"{appExePath}\",0";
-        foreach (var root in new[] { @"Software\Classes\*\shell\ParcelZip", @"Software\Classes\Directory\shell\ParcelZip" })
-        {
-            using var key = Registry.CurrentUser.CreateSubKey(root);
-            key.SetValue("MUIVerb", "ParcelZip");
-            key.SetValue("Icon", iconSpec);
-            key.SetValue("SubCommands", string.Empty);
 
-            AddClassicSubVerb(key, "01_smart_extract", L10n.S("智能解压到此处"), $"\"{appExePath}\" --command smart_extract \"%1\"");
-            AddClassicSubVerb(key, "02_extract_folder", L10n.S("解压到同名文件夹"), $"\"{appExePath}\" --command extract_to_folder \"%1\"");
-            AddClassicSubVerb(key, "03_open", L10n.S("浏览与预览"), $"\"{appExePath}\" --command open \"%1\"");
-            AddClassicSubVerb(key, "04_compress_zip", L10n.S("压缩为 .zip"), $"\"{appExePath}\" --command compress_zip \"%1\"");
-            AddClassicSubVerb(key, "05_compress_7z", L10n.S("压缩为 .7z"), $"\"{appExePath}\" --command compress_7z \"%1\"");
-            AddClassicSubVerb(key, "06_add_archive", L10n.S("添加到压缩包…"), $"\"{appExePath}\" --command add_to_archive \"%1\"");
+        // Files: extract + preview + compress actions
+        using (var fileKey = Registry.CurrentUser.CreateSubKey(@"Software\Classes\*\shell\ParcelZip"))
+        {
+            fileKey.SetValue("MUIVerb", "ParcelZip");
+            fileKey.SetValue("Icon", iconSpec);
+            fileKey.SetValue("SubCommands", string.Empty);
+
+            AddClassicSubVerb(fileKey, "01_smart_extract", L10n.S("智能解压到此处"), $"\"{appExePath}\" --command smart_extract \"%1\"");
+            AddClassicSubVerb(fileKey, "02_extract_folder", L10n.S("解压到同名文件夹"), $"\"{appExePath}\" --command extract_to_folder \"%1\"");
+            AddClassicSubVerb(fileKey, "03_open", L10n.S("浏览与预览"), $"\"{appExePath}\" --command open \"%1\"");
+            AddClassicSubVerb(fileKey, "04_compress_zip", L10n.S("压缩为 .zip"), $"\"{appExePath}\" --command compress_zip \"%1\"");
+            AddClassicSubVerb(fileKey, "05_compress_7z", L10n.S("压缩为 .7z"), $"\"{appExePath}\" --command compress_7z \"%1\"");
+            AddClassicSubVerb(fileKey, "06_add_archive", L10n.S("添加到压缩包…"), $"\"{appExePath}\" --command add_to_archive \"%1\"");
         }
+
+        // Directories: compress actions only (never show Extract on a plain folder)
+        UnregisterClassicDirectorySubverbs();
+        using (var dirKey = Registry.CurrentUser.CreateSubKey(@"Software\Classes\Directory\shell\ParcelZip"))
+        {
+            dirKey.SetValue("MUIVerb", "ParcelZip");
+            dirKey.SetValue("Icon", iconSpec);
+            dirKey.SetValue("SubCommands", string.Empty);
+
+            AddClassicSubVerb(dirKey, "01_compress_zip", L10n.S("压缩为 .zip"), $"\"{appExePath}\" --command compress_zip \"%1\"");
+            AddClassicSubVerb(dirKey, "02_compress_7z", L10n.S("压缩为 .7z"), $"\"{appExePath}\" --command compress_7z \"%1\"");
+            AddClassicSubVerb(dirKey, "03_add_archive", L10n.S("添加到压缩包…"), $"\"{appExePath}\" --command add_to_archive \"%1\"");
+        }
+    }
+
+    private static void UnregisterClassicDirectorySubverbs()
+    {
+        try { Registry.CurrentUser.DeleteSubKeyTree(@"Software\Classes\Directory\shell\ParcelZip", throwOnMissingSubKey: false); } catch { }
     }
 
     private static void AddClassicSubVerb(RegistryKey parent, string subName, string label, string command)
@@ -321,10 +375,8 @@ public static class ShellIntegrationService
         try { Registry.CurrentUser.DeleteSubKeyTree(@"Software\Classes\Directory\shell\ParcelZip", throwOnMissingSubKey: false); } catch { }
     }
 
-    private static bool CheckComRegistration()
+    private static bool CheckClassicContextMenuRegistered()
     {
-        using var key = Registry.CurrentUser.OpenSubKey($@"Software\Classes\CLSID\{ShellExtClsid}\InprocServer32");
-        if (key?.GetValue(null) is string path && File.Exists(path)) return true;
         using var classic = Registry.CurrentUser.OpenSubKey(@"Software\Classes\*\shell\ParcelZip");
         return classic is not null;
     }

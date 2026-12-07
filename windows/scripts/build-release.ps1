@@ -33,6 +33,12 @@ function Copy-ShellExt($targetDir) {
     if (Test-Path $msix) {
         Copy-Item -Force $msix $dest
     }
+    $sparseSrc = Join-Path $WinRoot "ParcelZip.ShellExt\SparsePackage"
+    if (Test-Path $sparseSrc) {
+        $sparseDest = Join-Path $dest "SparsePackage"
+        if (Test-Path $sparseDest) { Remove-Item -Recurse -Force $sparseDest }
+        Copy-Item -Recurse -Force $sparseSrc $sparseDest
+    }
 }
 
 function Write-Sha256($filePath) {

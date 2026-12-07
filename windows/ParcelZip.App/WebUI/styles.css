@@ -1923,18 +1923,20 @@ body.is-file-dragover::after {
 }
 
 .toast-pill {
-  padding: 8px 16px;
-  border-radius: 99px;
+  padding: 9px 16px;
+  border-radius: 12px;
   background: #1D1D1F;
   color: #FFFFFF;
   font-size: 12.5px;
   font-weight: 500;
+  line-height: 1.45;
   box-shadow: var(--shadow-md);
   opacity: 0;
   transform: translateY(8px);
   transition: opacity 0.18s ease, transform 0.18s ease;
-  max-width: min(560px, 88vw);
+  max-width: min(460px, 84vw);
   text-align: center;
+  word-break: break-word;
 }
 
 [data-theme="dark"] .toast-pill {
