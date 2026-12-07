@@ -1,16 +1,35 @@
 import AppKit
 import SwiftUI
 
-/// Native AppKit NSSplitView wrapper for buttery-smooth 2- or 3-pane resizing
-/// with zero SwiftUI HSplitView divider lockups and instant proportion presets.
-public struct ParcelThreePaneSplitView<Left: View, Center: View, Right: View>: NSViewRepresentable {
+public struct SplitProportionRequest: Equatable, Sendable {
+    public let id = UUID()
+    public let rightFraction: CGFloat
+
+    public init(rightFraction: CGFloat) {
+        self.rightFraction = rightFraction
+    }
+}
+
+/// Pure SwiftUI 2- or 3-pane split container with native resize cursor, zero ghost dividers,
+/// remembered widths across collapse/expand, and exact proportion presets.
+public struct ParcelThreePaneSplitView<Left: View, Center: View, Right: View>: View {
     public let showLeft: Bool
     public let showRight: Bool
-    /// Trigger token + desired right-pane fraction (0.25 ... 0.78) when user clicks a proportion preset.
     public let proportionRequest: SplitProportionRequest?
     public let left: Left
     public let center: Center
     public let right: Right
+
+    @State private var leftWidth: CGFloat = 215
+    @State private var rightFraction: CGFloat = 0.42
+    @State private var dragStartLeftWidth: CGFloat?
+    @State private var dragStartRightWidth: CGFloat?
+    @State private var lastProportionID: UUID?
+
+    private let minLeftWidth: CGFloat = 150
+    private let maxLeftWidth: CGFloat = 360
+    private let minCenterWidth: CGFloat = 240
+    private let minRightWidth: CGFloat = 280
 
     public init(
         showLeft: Bool,
@@ -28,153 +47,138 @@ public struct ParcelThreePaneSplitView<Left: View, Center: View, Right: View>: N
         self.right = right()
     }
 
-    public func makeCoordinator() -> Coordinator {
-        Coordinator()
-    }
+    public var body: some View {
+        GeometryReader { geo in
+            let totalWidth = max(geo.size.width, 1)
+            let layout = computeWidths(totalWidth: totalWidth)
 
-    public func makeNSView(context: Context) -> NSSplitView {
-        let split = NSSplitView()
-        split.isVertical = true
-        split.dividerStyle = .thin
-        split.delegate = context.coordinator
+            HStack(spacing: 0) {
+                if showLeft {
+                    left
+                        .frame(width: layout.left, height: geo.size.height)
+                        .clipped()
 
-        let leftHost = NSHostingView(rootView: left)
-        let centerHost = NSHostingView(rootView: center)
-        let rightHost = NSHostingView(rootView: right)
+                    SplitDividerHandle { translationX in
+                        if dragStartLeftWidth == nil {
+                            dragStartLeftWidth = layout.left
+                        }
+                        let base = dragStartLeftWidth ?? layout.left
+                        let maxAllowedLeft = min(maxLeftWidth, totalWidth - minCenterWidth - (showRight ? minRightWidth + 1 : 0) - 1)
+                        leftWidth = min(max(minLeftWidth, base + translationX), max(minLeftWidth, maxAllowedLeft))
+                    } onEnd: {
+                        dragStartLeftWidth = nil
+                    }
+                }
 
-        leftHost.translatesAutoresizingMaskIntoConstraints = true
-        centerHost.translatesAutoresizingMaskIntoConstraints = true
-        rightHost.translatesAutoresizingMaskIntoConstraints = true
+                center
+                    .frame(width: layout.center, height: geo.size.height)
+                    .clipped()
 
-        context.coordinator.leftHost = leftHost
-        context.coordinator.centerHost = centerHost
-        context.coordinator.rightHost = rightHost
-        context.coordinator.splitView = split
+                if showRight {
+                    SplitDividerHandle { translationX in
+                        if dragStartRightWidth == nil {
+                            dragStartRightWidth = layout.right
+                        }
+                        let base = dragStartRightWidth ?? layout.right
+                        let maxAllowedRight = max(minRightWidth, totalWidth - (showLeft ? layout.left + 1 : 0) - minCenterWidth - 1)
+                        let newRight = min(max(minRightWidth, base - translationX), maxAllowedRight)
+                        rightFraction = newRight / totalWidth
+                    } onEnd: {
+                        dragStartRightWidth = nil
+                    }
 
-        split.addArrangedSubview(leftHost)
-        split.addArrangedSubview(centerHost)
-        split.addArrangedSubview(rightHost)
-
-        split.setHoldingPriority(.defaultLow, forSubviewAt: 0)
-        split.setHoldingPriority(.defaultLow - 1, forSubviewAt: 1)
-        split.setHoldingPriority(.defaultLow, forSubviewAt: 2)
-
-        context.coordinator.applyVisibility(showLeft: showLeft, showRight: showRight, animated: false)
-        DispatchQueue.main.async {
-            context.coordinator.applyInitialLayoutIfNeeded(showLeft: showLeft, showRight: showRight)
-        }
-        return split
-    }
-
-    public func updateNSView(_ nsView: NSSplitView, context: Context) {
-        let coord = context.coordinator
-        coord.leftHost?.rootView = left
-        coord.centerHost?.rootView = center
-        coord.rightHost?.rootView = right
-
-        if coord.lastShowLeft != showLeft || coord.lastShowRight != showRight {
-            coord.applyVisibility(showLeft: showLeft, showRight: showRight, animated: false)
-        }
-
-        if let req = proportionRequest, coord.lastProportionID != req.id {
-            coord.lastProportionID = req.id
-            DispatchQueue.main.async {
-                coord.applyRightPaneFraction(req.rightFraction)
-            }
-        }
-    }
-
-    @MainActor
-    public final class Coordinator: NSObject, NSSplitViewDelegate {
-        weak var splitView: NSSplitView?
-        var leftHost: NSHostingView<Left>?
-        var centerHost: NSHostingView<Center>?
-        var rightHost: NSHostingView<Right>?
-        var lastShowLeft: Bool?
-        var lastShowRight: Bool?
-        var didSetInitialPositions = false
-        var lastProportionID: UUID?
-
-        func applyVisibility(showLeft: Bool, showRight: Bool, animated: Bool) {
-            lastShowLeft = showLeft
-            lastShowRight = showRight
-            guard let split = splitView, let leftHost, let rightHost else { return }
-            leftHost.isHidden = !showLeft
-            rightHost.isHidden = !showRight
-            split.adjustSubviews()
-
-            // When re-opening right preview panel, ensure it has a comfortable visible width
-            if showRight && split.bounds.width > 500 {
-                let targetRight = max(360, min(split.bounds.width * 0.40, split.bounds.width - 360))
-                let dividerIdx = 1
-                let desiredPos = split.bounds.width - targetRight
-                if rightHost.frame.width < 220 {
-                    split.setPosition(desiredPos, ofDividerAt: dividerIdx)
+                    right
+                        .frame(width: layout.right, height: geo.size.height)
+                        .clipped()
                 }
             }
-            if showLeft && split.bounds.width > 500 && leftHost.frame.width < 150 {
-                split.setPosition(215, ofDividerAt: 0)
+            .frame(width: totalWidth, height: geo.size.height, alignment: .leading)
+        }
+        .onChange(of: proportionRequest) { _, req in
+            guard let req, req.id != lastProportionID else { return }
+            lastProportionID = req.id
+            withAnimation(.easeInOut(duration: 0.16)) {
+                rightFraction = min(max(req.rightFraction, 0.22), 0.78)
+            }
+        }
+    }
+
+    private func computeWidths(totalWidth: CGFloat) -> (left: CGFloat, center: CGFloat, right: CGFloat) {
+        let dividerCount = (showLeft ? 1 : 0) + (showRight ? 1 : 0)
+        let usable = max(totalWidth - CGFloat(dividerCount), 1)
+
+        var l: CGFloat = 0
+        var r: CGFloat = 0
+
+        if showLeft {
+            let maxL = min(maxLeftWidth, usable * 0.36)
+            l = min(max(minLeftWidth, leftWidth), max(minLeftWidth, maxL))
+        }
+
+        if showRight {
+            let desiredR = totalWidth * rightFraction
+            let maxR = max(minRightWidth, usable - l - minCenterWidth)
+            r = min(max(minRightWidth, desiredR), maxR)
+        }
+
+        // If window is unusually narrow, gracefully shrink left first so center stays usable
+        if l + r + minCenterWidth > usable {
+            let overflow = (l + r + minCenterWidth) - usable
+            if showLeft && l > minLeftWidth {
+                let take = min(l - minLeftWidth, overflow)
+                l -= take
+            }
+            let remainingOverflow = (l + r + minCenterWidth) - usable
+            if remainingOverflow > 0 && showRight {
+                r = max(200, r - remainingOverflow)
             }
         }
 
-        func applyInitialLayoutIfNeeded(showLeft: Bool, showRight: Bool) {
-            guard !didSetInitialPositions, let split = splitView, split.bounds.width > 400 else { return }
-            didSetInitialPositions = true
-            let total = split.bounds.width
-            if showLeft {
-                split.setPosition(min(220, total * 0.22), ofDividerAt: 0)
-            }
-            if showRight {
-                let rightWidth = max(360, total * 0.42)
-                split.setPosition(max(showLeft ? 420 : 240, total - rightWidth), ofDividerAt: 1)
-            }
-        }
-
-        func applyRightPaneFraction(_ fraction: CGFloat) {
-            guard let split = splitView, let rightHost, !rightHost.isHidden else { return }
-            let total = split.bounds.width
-            guard total > 400 else { return }
-            let leftWidth = (leftHost?.isHidden == false) ? (leftHost?.frame.width ?? 210) : 0
-            let minCenter: CGFloat = 200
-            let maxRight = max(240, total - leftWidth - minCenter - 4)
-            let desiredRight = min(max(240, total * fraction), maxRight)
-            split.setPosition(total - desiredRight, ofDividerAt: 1)
-        }
-
-        // MARK: - NSSplitViewDelegate (Smooth unconstrained dragging!)
-
-        public func splitView(_ splitView: NSSplitView, canCollapseSubview subview: NSView) -> Bool {
-            subview === leftHost || subview === rightHost
-        }
-
-        public func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposedMinimumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
-            if dividerIndex == 0 {
-                return 140
-            }
-            let leftWidth = (leftHost?.isHidden == false) ? (leftHost?.frame.width ?? 0) : 0
-            return leftWidth + 200
-        }
-
-        public func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposedMaximumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
-            let total = splitView.bounds.width
-            if dividerIndex == 0 {
-                return min(380, total * 0.40)
-            }
-            return max(proposedMaximumPosition - 220, 240)
-        }
-
-        public func splitView(_ splitView: NSSplitView, shouldAdjustSizeOfSubview view: NSView) -> Bool {
-            // When resizing the window, keep sidebar stable and scale center + preview proportionally
-            return view !== leftHost
-        }
+        let c = max(1, usable - l - r)
+        return (l, c, r)
     }
 }
 
-public struct SplitProportionRequest: Equatable, Sendable {
-    public let id = UUID()
-    public let rightFraction: CGFloat
+private struct SplitDividerHandle: View {
+    let onDrag: (CGFloat) -> Void
+    let onEnd: () -> Void
 
-    public init(rightFraction: CGFloat) {
-        self.rightFraction = rightFraction
+    @State private var isHovering: Bool = false
+
+    var body: some View {
+        Rectangle()
+            .fill(isHovering ? Color.accentColor.opacity(0.55) : Color(nsColor: .separatorColor))
+            .frame(width: 1)
+            .padding(.horizontal, 0)
+            .overlay(
+                Color.clear
+                    .frame(width: 7)
+                    .contentShape(Rectangle())
+                    .onHover { hovering in
+                        if hovering && !isHovering {
+                            isHovering = true
+                            NSCursor.resizeLeftRight.push()
+                        } else if !hovering && isHovering {
+                            isHovering = false
+                            NSCursor.pop()
+                        }
+                    }
+                    .onDisappear {
+                        if isHovering {
+                            isHovering = false
+                            NSCursor.pop()
+                        }
+                    }
+                    .gesture(
+                        DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                            .onChanged { value in
+                                onDrag(value.translation.width)
+                            }
+                            .onEnded { _ in
+                                onEnd()
+                            }
+                    )
+            )
+            .zIndex(5)
     }
 }

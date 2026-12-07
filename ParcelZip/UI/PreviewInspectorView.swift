@@ -69,15 +69,19 @@ public struct PreviewInspectorView: View {
             Text("快速预览")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .fixedSize()
             if let idx = currentImageIndex {
                 Text("\(idx + 1) / \(viewModel.imageEntriesInCurrentView.count)")
                     .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .lineLimit(1)
+                    .fixedSize()
                     .padding(.horizontal, 6)
                     .padding(.vertical, 1.5)
                     .background(Color.accentColor.opacity(0.14), in: Capsule())
                     .foregroundStyle(Color.accentColor)
             }
-            Spacer()
+            Spacer(minLength: 4)
 
             // Quick proportion switcher + drag divider hint
             Menu {
