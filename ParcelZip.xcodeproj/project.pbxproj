@@ -271,12 +271,44 @@
 			path = System/Library/Frameworks/FinderSync.framework;
 			sourceTree = SDKROOT;
 		};
+		CCFCB37A11D545A54206B6C2 = {
+			isa = PBXFileReference;
+			lastKnownFileType = wrapper.framework;
+			name = AVKit.framework;
+			path = System/Library/Frameworks/AVKit.framework;
+			sourceTree = SDKROOT;
+		};
+		AA14C4CFC2532A538E01C6B5 = {
+			isa = PBXFileReference;
+			lastKnownFileType = wrapper.framework;
+			name = AVFoundation.framework;
+			path = System/Library/Frameworks/AVFoundation.framework;
+			sourceTree = SDKROOT;
+		};
+		658CCB3E4859EA35B8F347B3 = {
+			isa = PBXFileReference;
+			lastKnownFileType = wrapper.framework;
+			name = PDFKit.framework;
+			path = System/Library/Frameworks/PDFKit.framework;
+			sourceTree = SDKROOT;
+		};
+		4D5D5AEA04FCC868FB569824 = {
+			isa = PBXFileReference;
+			lastKnownFileType = wrapper.framework;
+			name = Quartz.framework;
+			path = System/Library/Frameworks/Quartz.framework;
+			sourceTree = SDKROOT;
+		};
 		3C3E84839B99B59B50C6F000 = {
 			isa = PBXGroup;
 			name = Frameworks;
 			children = (
 				CFF66AE6849B879A0800DCD1,
 				730E0DAE433E9D268FCC8400,
+				CCFCB37A11D545A54206B6C2,
+				AA14C4CFC2532A538E01C6B5,
+				658CCB3E4859EA35B8F347B3,
+				4D5D5AEA04FCC868FB569824,
 			);
 			sourceTree = "<group>";
 		};
@@ -452,6 +484,22 @@
 			isa = PBXBuildFile;
 			fileRef = CFF66AE6849B879A0800DCD1;
 		};
+		F0CDFA43C7C8967E28785EAB = {
+			isa = PBXBuildFile;
+			fileRef = CCFCB37A11D545A54206B6C2;
+		};
+		2818040A4148AE625671686C = {
+			isa = PBXBuildFile;
+			fileRef = AA14C4CFC2532A538E01C6B5;
+		};
+		F41620EF32864049D75DB924 = {
+			isa = PBXBuildFile;
+			fileRef = 658CCB3E4859EA35B8F347B3;
+		};
+		98954BAB5705A4A1F9E51A6A = {
+			isa = PBXBuildFile;
+			fileRef = 4D5D5AEA04FCC868FB569824;
+		};
 		E7393DAAB4CDDC05FA1B91F8 = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -487,6 +535,10 @@
 			buildActionMask = 2147483647;
 			files = (
 				1EFDA4CA4DB3A8E9A91DB462,
+				F0CDFA43C7C8967E28785EAB,
+				2818040A4148AE625671686C,
+				F41620EF32864049D75DB924,
+				98954BAB5705A4A1F9E51A6A,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

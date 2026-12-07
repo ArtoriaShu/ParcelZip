@@ -58,6 +58,10 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     @Published public var isLoadingPreview: Bool = false
     @Published public var previewErrorMessage: String?
     @Published public var previewNeedsPassword: Bool = false
+    @Published public var previewSkippedTooLarge: Bool = false
+
+    private static let autoPreviewImageTextLimitBytes: UInt64 = 100 * 1024 * 1024 // 100 MB
+    private static let autoPreviewMediaOtherLimitBytes: UInt64 = 50 * 1024 * 1024 // 50 MB
 
     // MARK: - Task / Progress / Sheets
     @Published public var activeTask: ArchiveTaskProgress?
@@ -215,6 +219,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         previewEntryID = nil
         previewErrorMessage = nil
         previewNeedsPassword = false
+        previewSkippedTooLarge = false
         selectedEntryIDs = []
         selectedDirectoryPath = ""
         searchQuery = ""
@@ -329,6 +334,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         previewEntryID = nil
         previewErrorMessage = nil
         previewNeedsPassword = false
+        previewSkippedTooLarge = false
     }
 
     public func navigateUpDirectory() {
@@ -355,7 +361,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     public func drillIntoNestedArchive(_ entry: ArchiveEntry) async {
         guard let currentArchiveURL = archiveURL else { return }
         do {
-            let extracted = try await ensureCachedFile(for: entry, archiveURL: currentArchiveURL)
+            let extracted = try await ensureCachedFile(for: entry, archiveURL: currentArchiveURL, showProgressIfLarge: true)
             if PolyglotDetector.detect(url: extracted) != nil || SharedConstants.isKnownArchiveURL(extracted) {
                 let nextFrame = NestedArchiveFrame(
                     displayName: entry.name,
@@ -372,6 +378,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                 QuickLookCoordinator.shared.showPreview(url: extracted)
             }
         } catch ArchiveEngineError.cancelled {
+            showToast("已取消提取")
             return
         } catch {
             showToast("无法穿透打开：\(error.localizedDescription)")
@@ -381,7 +388,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     private func openNestedOrQuickLook(_ entry: ArchiveEntry) async {
         guard let currentArchiveURL = archiveURL else { return }
         do {
-            let extracted = try await ensureCachedFile(for: entry, archiveURL: currentArchiveURL)
+            let extracted = try await ensureCachedFile(for: entry, archiveURL: currentArchiveURL, showProgressIfLarge: true)
             if PolyglotDetector.detect(url: extracted) != nil {
                 let nextFrame = NestedArchiveFrame(
                     displayName: entry.name,
@@ -397,6 +404,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                 QuickLookCoordinator.shared.showPreview(url: extracted)
             }
         } catch ArchiveEngineError.cancelled {
+            showToast("已取消提取")
             return
         } catch {
             showToast("预览失败：\(error.localizedDescription)")
@@ -412,7 +420,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         }
     }
 
-    public func refreshPreviewForSelection() {
+    public func refreshPreviewForSelection(forceLargeFile: Bool = false) {
         previewTask?.cancel()
         guard isPreviewVisible,
               let archiveURL,
@@ -422,6 +430,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
             previewEntryID = nil
             previewErrorMessage = nil
             previewNeedsPassword = false
+            previewSkippedTooLarge = false
             return
         }
 
@@ -431,6 +440,21 @@ public final class ArchiveDocumentViewModel: ObservableObject {
             previewEntryID = entry.id
             previewErrorMessage = nil
             previewNeedsPassword = false
+            previewSkippedTooLarge = false
+            return
+        }
+
+        // Smart auto-preview size guard: never silently extract multi-GB files on single click!
+        let limit = (entry.isImageFile || entry.isTextLikeFile || entry.isPDFFile)
+            ? Self.autoPreviewImageTextLimitBytes
+            : Self.autoPreviewMediaOtherLimitBytes
+        if !forceLargeFile && entry.size > limit {
+            isLoadingPreview = false
+            previewFileURL = nil
+            previewEntryID = entry.id
+            previewErrorMessage = nil
+            previewNeedsPassword = false
+            previewSkippedTooLarge = true
             return
         }
 
@@ -440,11 +464,13 @@ public final class ArchiveDocumentViewModel: ObservableObject {
             previewFileURL = nil
             previewEntryID = entry.id
             previewErrorMessage = nil
+            previewSkippedTooLarge = false
             previewNeedsPassword = true
             return
         }
 
         previewNeedsPassword = false
+        previewSkippedTooLarge = false
         previewErrorMessage = nil
         previewEntryID = entry.id
         isLoadingPreview = true
@@ -470,6 +496,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                 self?.isLoadingPreview = false
                 self?.previewErrorMessage = nil
                 self?.previewNeedsPassword = false
+                self?.previewSkippedTooLarge = false
             } catch ArchiveEngineError.passwordRequired, ArchiveEngineError.wrongPassword {
                 guard !Task.isCancelled else { return }
                 self?.sessionPassword = nil
@@ -482,6 +509,25 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                 self?.previewFileURL = nil
                 self?.isLoadingPreview = false
                 self?.previewErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    public func forcePreviewSelected() {
+        guard let archiveURL, let entry = primarySelectedEntry, !entry.isDirectory else { return }
+        Task {
+            do {
+                let url = try await ensureCachedFile(for: entry, archiveURL: archiveURL, showProgressIfLarge: true)
+                self.previewSkippedTooLarge = false
+                self.previewNeedsPassword = false
+                self.previewErrorMessage = nil
+                self.isLoadingPreview = false
+                self.previewEntryID = entry.id
+                self.previewFileURL = url
+            } catch ArchiveEngineError.cancelled {
+                showToast("已取消提取预览")
+            } catch {
+                self.previewErrorMessage = error.localizedDescription
             }
         }
     }
@@ -551,21 +597,69 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         }
     }
 
-    private func ensureCachedFile(for entry: ArchiveEntry, archiveURL: URL) async throws -> URL {
+    private func ensureCachedFile(for entry: ArchiveEntry, archiveURL: URL, showProgressIfLarge: Bool = false) async throws -> URL {
+        let isLarge = showProgressIfLarge && entry.size > 20 * 1024 * 1024
         var pw = sessionPassword
         var isRetry = false
         while true {
             do {
-                let url = try await PreviewCacheManager.shared.cachedFileURL(
-                    for: archiveURL,
-                    entry: entry,
-                    password: pw,
-                    codePage: codePage,
-                    explicitType: explicitArchiveType
-                )
-                if let pw { sessionPassword = pw }
-                return url
+                if isLarge {
+                    // Stream large nested/preview files into temp dir with live progress & cancel support!
+                    let tempDir = FileManager.default.temporaryDirectory
+                        .appendingPathComponent("ParcelZipNestedCache", isDirectory: true)
+                        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+                    try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+
+                    let handle = ArchiveTaskHandle()
+                    activeTaskHandle = handle
+                    activeTask = ArchiveTaskProgress(
+                        title: "正在提取 \(entry.name)（\(ByteCountFormatter.string(fromByteCount: Int64(entry.size), countStyle: .file))）",
+                        fractionCompleted: -1,
+                        currentItem: entry.path
+                    )
+                    defer {
+                        activeTask = nil
+                        activeTaskHandle = nil
+                    }
+                    try await SevenZipEngine.shared.extractEntries(
+                        from: archiveURL,
+                        entries: [entry.path],
+                        destination: tempDir,
+                        password: pw,
+                        codePage: codePage,
+                        explicitType: explicitArchiveType,
+                        skipMacJunk: false,
+                        keepDirectoryStructure: false,
+                        totalExpectedBytes: entry.size,
+                        taskHandle: handle,
+                        onProgress: { progress in
+                            Task { @MainActor [weak self] in
+                                self?.activeTask = progress
+                            }
+                        }
+                    )
+                    if let pw { sessionPassword = pw }
+                    let candidate = tempDir.appendingPathComponent(entry.name)
+                    if FileManager.default.fileExists(atPath: candidate.path) {
+                        return candidate
+                    }
+                    if let first = try? FileManager.default.contentsOfDirectory(at: tempDir, includingPropertiesForKeys: nil).first {
+                        return first
+                    }
+                    throw ArchiveEngineError.notAnArchive(entry.name)
+                } else {
+                    let url = try await PreviewCacheManager.shared.cachedFileURL(
+                        for: archiveURL,
+                        entry: entry,
+                        password: pw,
+                        codePage: codePage,
+                        explicitType: explicitArchiveType
+                    )
+                    if let pw { sessionPassword = pw }
+                    return url
+                }
             } catch ArchiveEngineError.passwordRequired {
+                activeTask = nil
                 guard let entered = await promptForPassword(
                     title: "输入压缩包密码",
                     subtitle: "提取「\(entry.name)」需要密码（仅本次会话有效）。",
@@ -576,6 +670,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                 pw = entered
                 isRetry = true
             } catch ArchiveEngineError.wrongPassword {
+                activeTask = nil
                 guard let entered = await promptForPassword(
                     title: "密码错误",
                     subtitle: "请重新输入密码以提取「\(entry.name)」。",

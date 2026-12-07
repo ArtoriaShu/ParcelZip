@@ -31,14 +31,15 @@ public struct ArchiveFileListView: NSViewRepresentable {
         tableView.rowHeight = 26
         tableView.intercellSpacing = NSSize(width: 8, height: 2)
         tableView.gridStyleMask = []
+        tableView.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
         tableView.setDraggingSourceOperationMask(.copy, forLocal: false)
 
         let columns: [(id: String, title: String, width: CGFloat, minWidth: CGFloat, maxWidth: CGFloat, sortKey: ArchiveSortColumn)] = [
-            ("name", "名称", 320, 160, 900, .name),
-            ("size", "原始大小", 96, 72, 160, .size),
-            ("packed", "压缩后", 96, 72, 160, .packedSize),
-            ("modified", "修改时间", 148, 110, 220, .modifiedDate),
-            ("method", "加密 / 方式", 124, 90, 220, .method)
+            ("name", "名称", 220, 140, 900, .name),
+            ("size", "原始大小", 84, 68, 140, .size),
+            ("packed", "压缩后", 84, 68, 140, .packedSize),
+            ("modified", "修改时间", 132, 108, 180, .modifiedDate),
+            ("method", "方式", 104, 72, 180, .method)
         ]
 
         for col in columns {
@@ -47,6 +48,7 @@ public struct ArchiveFileListView: NSViewRepresentable {
             column.width = col.width
             column.minWidth = col.minWidth
             column.maxWidth = col.maxWidth
+            column.resizingMask = col.id == "name" ? [.autoresizingMask, .userResizingMask] : .userResizingMask
             column.sortDescriptorPrototype = NSSortDescriptor(key: col.sortKey.rawValue, ascending: true)
             if col.id == "size" || col.id == "packed" {
                 column.headerCell.alignment = .right

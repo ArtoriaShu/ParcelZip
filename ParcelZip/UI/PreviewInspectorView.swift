@@ -1,3 +1,4 @@
+import AVFoundation
 import AVKit
 import AppKit
 import PDFKit
@@ -106,6 +107,53 @@ public struct PreviewInspectorView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding()
+            } else if viewModel.previewSkippedTooLarge {
+                VStack(spacing: 12) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(Color.accentColor.opacity(0.12))
+                            .frame(width: 56, height: 56)
+                        Image(systemName: entry.isPotentiallyNestedArchive ? "square.stack.3d.down.right.fill" : "doc.fill")
+                            .font(.system(size: 24))
+                            .foregroundStyle(Color.accentColor)
+                    }
+                    Text(entry.name)
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .lineLimit(2)
+                        .multilineTextAlignment(.center)
+                    Text("文件较大（\(ByteCountFormatter.string(fromByteCount: Int64(entry.size), countStyle: .file))），为避免自动提取耗时或占用临时空间，默认不自动预览。")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                    VStack(spacing: 8) {
+                        if entry.isPotentiallyNestedArchive {
+                            Button {
+                                Task { await viewModel.drillIntoNestedArchive(entry) }
+                            } label: {
+                                Label("穿透打开嵌套 / 伪装包", systemImage: "arrow.right.doc.on.clipboard")
+                                    .frame(maxWidth: 210)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.regular)
+                        }
+                        HStack(spacing: 8) {
+                            Button("提取并预览") {
+                                viewModel.forcePreviewSelected()
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+
+                            Button("提取到…") {
+                                viewModel.extractToChosenFolder(selectedOnly: true)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                    }
+                    .padding(.top, 2)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(20)
             } else if viewModel.previewNeedsPassword {
                 VStack(spacing: 12) {
                     ZStack {
@@ -236,7 +284,7 @@ public struct PreviewInspectorView: View {
                 }
             }
         } else if (entry.isVideoFile || entry.isAudioFile), let player = avPlayer {
-            VideoPlayer(player: player)
+            AVPlayerKitView(player: player)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(8)
         } else if entry.isPDFFile {
@@ -360,6 +408,24 @@ public struct PreviewInspectorView: View {
             }
         } else if entry.isVideoFile || entry.isAudioFile {
             avPlayer = AVPlayer(url: url)
+        }
+    }
+}
+
+private struct AVPlayerKitView: NSViewRepresentable {
+    let player: AVPlayer
+
+    func makeNSView(context: Context) -> AVPlayerView {
+        let view = AVPlayerView()
+        view.controlsStyle = .inline
+        view.showsFullScreenToggleButton = true
+        view.player = player
+        return view
+    }
+
+    func updateNSView(_ nsView: AVPlayerView, context: Context) {
+        if nsView.player !== player {
+            nsView.player = player
         }
     }
 }

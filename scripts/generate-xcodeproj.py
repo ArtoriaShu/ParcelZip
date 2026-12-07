@@ -71,7 +71,7 @@ def generate():
     groups.append(group("Resources", [file(bin_path, "compiled.mach-o.executable"), file(icon_path, "image.icns")]))
     frameworks = {name: add("framework:" + name, "PBXFileReference", lastKnownFileType="wrapper.framework",
                             name=name + ".framework", path=f"System/Library/Frameworks/{name}.framework", sourceTree="SDKROOT")
-                  for name in ("Cocoa", "FinderSync")}
+                  for name in ("Cocoa", "FinderSync", "AVKit", "AVFoundation", "PDFKit", "Quartz")}
     groups.append(group("Frameworks", list(frameworks.values())))
     product_group = group("Products", list(products.values()))
     groups.append(product_group)
@@ -113,7 +113,10 @@ def generate():
         is_app = name == APP
         paths = sources["Shared"] + sources[name]
         source_entries = [build_file(name, path, files[path]) for path in paths]
-        links = [build_file(name, fw, ref) for fw, ref in frameworks.items() if not is_app or fw == "Cocoa"]
+        app_frameworks = {"Cocoa", "AVKit", "AVFoundation", "PDFKit", "Quartz"}
+        ext_frameworks = {"Cocoa", "FinderSync"}
+        links = [build_file(name, fw, ref) for fw, ref in frameworks.items()
+                 if fw in (app_frameworks if is_app else ext_frameworks)]
         phases = [phase(name, "PBXSourcesBuildPhase", "Sources", source_entries),
                   phase(name, "PBXFrameworksBuildPhase", "Frameworks", links)]
         if is_app:
