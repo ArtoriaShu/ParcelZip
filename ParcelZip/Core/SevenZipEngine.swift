@@ -43,14 +43,16 @@ public final class SevenZipEngine: @unchecked Sendable {
     public var binaryURL: URL? {
         let bundle = Bundle.main
         let executableDirectory = bundle.executableURL?.deletingLastPathComponent()
-        let candidates = [
+        var candidates = [
             bundle.url(forResource: "7zz", withExtension: nil, subdirectory: "Bin"),
             bundle.resourceURL?.appendingPathComponent("Bin/7zz"),
             bundle.url(forResource: "7zz", withExtension: nil),
             executableDirectory?.appendingPathComponent("Resources/Bin/7zz"),
-            URL(fileURLWithPath: "Resources/Bin/7zz"),
-            URL(fileURLWithPath: "/Users/shu/Downloads/t3code/ParcelZip/Resources/Bin/7zz")
+            URL(fileURLWithPath: "Resources/Bin/7zz")
         ]
+        #if DEBUG
+        candidates.append(URL(fileURLWithPath: "/Users/shu/Downloads/t3code/ParcelZip/Resources/Bin/7zz"))
+        #endif
         return candidates.compactMap { $0 }.first { FileManager.default.isExecutableFile(atPath: $0.path) }
     }
 
@@ -77,12 +79,11 @@ public final class SevenZipEngine: @unchecked Sendable {
         let detection = explicitType == nil ? PolyglotDetector.detect(url: url) : nil
         let switches = ["l", "-slt"] + Self.codePageArguments(codePage)
         let result = try readArchive(password: password, explicitType: explicitType, detection: detection, handle: handle) {
-            switches + $0 + ["--", url.path]
+            switches + $0 + ["--", url.standardizedFileURL.path]
         }
         try result.checkPassword(password)
         guard result.succeeded else {
-            if result.diagnostics.contains(where: { $0.localizedCaseInsensitiveContains("as archive") ||
-                $0.localizedCaseInsensitiveContains("as [") }) {
+            if result.cannotOpenAsArchive {
                 throw ArchiveEngineError.notAnArchive(url.lastPathComponent)
             }
             throw result.failure
@@ -93,8 +94,8 @@ public final class SevenZipEngine: @unchecked Sendable {
             throw ArchiveEngineError.notAnArchive(url.lastPathComponent)
         }
         var headerEncrypted = listing.properties["Encrypted"] == "+" || listing.properties["Headers Encrypted"] == "+"
-        if !headerEncrypted, type == "7z", password != nil {
-            let probe = try run(switches + result.typeArguments + ["-p", "--", url.path], handle: handle)
+        if !headerEncrypted, DetectedArchiveType.fromSevenZipType(type) == .sevenZip, password != nil {
+            let probe = try run(switches + result.typeArguments + ["-p", "--", url.standardizedFileURL.path], handle: handle)
             headerEncrypted = probe.passwordFailure
         }
         let metadata = ArchiveMetadata(
@@ -139,15 +140,16 @@ public final class SevenZipEngine: @unchecked Sendable {
     ) throws -> ArchiveProcessResult {
         try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
         let detection = explicitType == nil ? PolyglotDetector.detect(url: url) : nil
-        var switches = [command, "-y", "-bsp1", "-o\(destination.path)"] + Self.codePageArguments(codePage)
+        var switches = [command, "-y", "-bsp1", "-o\(destination.standardizedFileURL.path)"] + Self.codePageArguments(codePage)
         if skipMacJunk { switches += Self.macJunkExclusions }
         if logEntries { switches.append("-bb1") }
         if list != nil { switches += ["-spd", "-ssc", "-scsUTF-8"] }
         return try readArchive(password: password, explicitType: explicitType, detection: detection,
                                handle: handle, progress: progress) { flags in
             let arguments = switches + flags
-            if let list { return arguments + [url.path, "@\(list.path)"] }
-            return arguments + ["--", url.path]
+            let path = url.standardizedFileURL.path
+            if let list { return arguments + [path, "@\(list.standardizedFileURL.path)"] }
+            return arguments + ["--", path]
         }
     }
 
@@ -170,7 +172,7 @@ public final class SevenZipEngine: @unchecked Sendable {
             let switches = ["x", "-so", "-y", "-bso2", "-bsp0", "-spd", "-ssc"] + Self.codePageArguments(codePage)
             let result = try self.readArchive(password: password, explicitType: explicitType,
                                               detection: detection, handle: handle, output: output) {
-                switches + $0 + ["--", url.path, entryPath]
+                switches + $0 + ["--", url.standardizedFileURL.path, entryPath]
             }
             try result.checkSuccess(password: password)
             if result.stderr.split(separator: "\n").contains("No files to process") {
@@ -193,7 +195,7 @@ public final class SevenZipEngine: @unchecked Sendable {
             let detection = explicitType == nil ? PolyglotDetector.detect(url: url) : nil
             let result = try self.readArchive(password: password, explicitType: explicitType, detection: detection,
                                               handle: handle, progress: progress) {
-                ["t", "-y", "-bsp1", "-bb1"] + $0 + ["--", url.path]
+                ["t", "-y", "-bsp1", "-bb1"] + $0 + ["--", url.standardizedFileURL.path]
             }
             try result.checkPassword(password)
             let lines = result.stdout.split(separator: "\n")
@@ -282,7 +284,7 @@ public final class SevenZipEngine: @unchecked Sendable {
                     stagedPaths.append("\(folder)/\(name)")
                 }
                 let arguments = ["a", "-y", "-bsp1", "-spd"] + Self.writePasswordArguments(password)
-                let result = try self.run(arguments + ["--", archiveURL.path] + stagedPaths, handle: handle,
+                let result = try self.run(arguments + ["--", archiveURL.standardizedFileURL.path] + stagedPaths, handle: handle,
                                           currentDirectory: staging, progress: progress)
                 try result.checkSuccess(password: password)
             }
@@ -295,7 +297,8 @@ public final class SevenZipEngine: @unchecked Sendable {
             guard let list = try Self.makeListFile(entryPaths) else { return }
             defer { try? FileManager.default.removeItem(at: list) }
             let switches = ["d", "-y", "-spd", "-ssc", "-scsUTF-8"] + Self.writePasswordArguments(password)
-            let result = try self.run(switches + [archiveURL.path, "@\(list.path)"], handle: handle)
+            let result = try self.run(switches + [archiveURL.standardizedFileURL.path, "@\(list.standardizedFileURL.path)"],
+                                      handle: handle)
             try result.checkSuccess(password: password)
         }
     }
@@ -303,7 +306,7 @@ public final class SevenZipEngine: @unchecked Sendable {
     public func renameEntry(in archiveURL: URL, oldPath: String, newPath: String, password: String? = nil) async throws {
         try await ArchiveProcess.perform { handle in
             let switches = ["rn", "-y", "-spd", "-ssc"] + Self.writePasswordArguments(password)
-            let result = try self.run(switches + ["--", archiveURL.path, oldPath, newPath], handle: handle)
+            let result = try self.run(switches + ["--", archiveURL.standardizedFileURL.path, oldPath, newPath], handle: handle)
             try result.checkSuccess(password: password)
         }
     }
@@ -339,9 +342,9 @@ public final class SevenZipEngine: @unchecked Sendable {
     ) throws {
         let parent = sources.first?.deletingLastPathComponent().standardizedFileURL
         let sharedParent = sources.allSatisfy { $0.deletingLastPathComponent().standardizedFileURL == parent } ? parent : nil
-        let paths = sources.map { sharedParent == nil ? $0.path : $0.lastPathComponent }
+        let paths = sources.map { sharedParent == nil ? $0.standardizedFileURL.path : $0.lastPathComponent }
         let arguments = ["a", "-y", "-bsp1", "-spd"] + switches + Self.writePasswordArguments(password)
-        let result = try run(arguments + ["--", output.path] + paths, handle: handle,
+        let result = try run(arguments + ["--", output.standardizedFileURL.path] + paths, handle: handle,
                              currentDirectory: sharedParent, progress: progress)
         try result.checkSuccess(password: password)
     }
@@ -364,12 +367,24 @@ public final class SevenZipEngine: @unchecked Sendable {
         }
 
         let result = try run(with: type)
-        guard !result.succeeded, !result.passwordFailure, type == nil, let detectedType else { return result }
+        guard !result.succeeded, !result.passwordFailure else { return result }
+        let fallbackType: DetectedArchiveType
+        switch type {
+        case nil:
+            guard let detectedType else { return result }
+            fallbackType = detectedType
+        case .rar?:
+            guard result.cannotOpenAsArchive else { return result }
+            fallbackType = .rar5
+        default:
+            return result
+        }
         if let output {
             try output.truncate(atOffset: 0)
             try output.seek(toOffset: 0)
         }
-        return try run(with: detectedType)
+        let fallback = try run(with: fallbackType)
+        return fallback.cannotOpenAsArchive && type == .rar ? result : fallback
     }
 
     func run(
@@ -391,6 +406,14 @@ public final class SevenZipEngine: @unchecked Sendable {
         var properties: [String: String] = [:]
         var fields: [String: String] = [:]
         var entries: [ArchiveEntry] = []
+        var seenCounts: [String: Int] = [:]
+        let lines = output.split(separator: "\n", omittingEmptySubsequences: false)
+        let pathPrefix = "Path = "
+        let slashes = CharacterSet(charactersIn: "/")
+        // Reserve real paths so a generated suffix cannot shadow an entry named e.g. "image#2".
+        let naturalIDs = Set(lines.drop(while: { $0 != "----------" }).compactMap { line in
+            line.hasPrefix(pathPrefix) ? line.dropFirst(pathPrefix.count).trimmingCharacters(in: slashes) : nil
+        })
         let dateParser = DateFormatter()
         dateParser.locale = Locale(identifier: "en_US_POSIX")
         dateParser.calendar = Calendar(identifier: .gregorian)
@@ -410,15 +433,26 @@ public final class SevenZipEngine: @unchecked Sendable {
                 guard suffix.first == ".", let fraction = Double("0" + suffix) else { return date }
                 return date.addingTimeInterval(fraction)
             }
+            let normalized = path.trimmingCharacters(in: slashes)
+            var count = seenCounts[normalized, default: 0] + 1
+            var uniqueID = normalized
+            if count > 1 {
+                uniqueID = "\(normalized)#\(count)"
+                while naturalIDs.contains(uniqueID) {
+                    count += 1
+                    uniqueID = "\(normalized)#\(count)"
+                }
+            }
+            seenCounts[normalized] = count
             entries.append(ArchiveEntry(
-                path: path, isDirectory: isDirectory, size: UInt64(fields["Size"] ?? "") ?? 0,
+                id: uniqueID, path: path, isDirectory: isDirectory, size: UInt64(fields["Size"] ?? "") ?? 0,
                 packedSize: UInt64(fields["Packed Size"] ?? "") ?? 0, modifiedDate: date,
                 isEncrypted: fields["Encrypted"] == "+", crc: fields["CRC"].flatMap { $0.isEmpty ? nil : $0 },
                 method: fields["Method"].flatMap { $0.isEmpty ? nil : $0 }, attributes: attributes
             ))
         }
 
-        for line in output.split(separator: "\n", omittingEmptySubsequences: false) {
+        for line in lines {
             if section != .entries {
                 switch line {
                 case "--": section = .metadata; properties.removeAll(keepingCapacity: true)
@@ -482,13 +516,22 @@ struct ArchiveProcessResult: Sendable {
             let message = lower.hasPrefix("error: ") ? String(lower.dropFirst("error: ".count)) : lower
             let encryptedArchive = ["cannot open encrypted archive", "can not open encrypted archive"]
             if message.hasPrefix("enter password") || message.hasPrefix("wrong password") ||
-                message.hasPrefix("data error in encrypted file") || encryptedArchive.contains(where: message.hasPrefix) {
+                message.hasPrefix("data error in encrypted file") || message.hasPrefix("crc failed in encrypted file") ||
+                encryptedArchive.contains(where: message.hasPrefix) {
                 return true
             }
             // Archive-level errors put the archive path before the reason, unlike per-entry errors.
             guard !message.hasPrefix("crc failed"), !message.hasPrefix("data error"),
                   let separator = message.range(of: " : ", options: .backwards) else { return false }
             return encryptedArchive.contains(where: message[separator.upperBound...].hasPrefix)
+        }
+    }
+
+    var cannotOpenAsArchive: Bool {
+        diagnostics.contains { line in
+            let message = line.lowercased()
+            return (message.contains("cannot open") || message.contains("can not open")) &&
+                (message.contains("as archive") || message.contains("as ["))
         }
     }
 

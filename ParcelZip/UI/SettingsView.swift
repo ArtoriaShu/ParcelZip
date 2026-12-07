@@ -19,7 +19,7 @@ public struct SettingsView: View {
                     Label("常规与解压", systemImage: "gearshape")
                 }
         }
-        .frame(width: 520, height: 390)
+        .frame(width: 540, height: 430)
         .onAppear {
             settings.refreshFinderSyncStatus()
         }
@@ -76,12 +76,17 @@ public struct SettingsView: View {
     private var generalSettingsTab: some View {
         Form {
             Section("解压与浏览体验") {
+                Picker("遇到同名文件或文件夹时", selection: $settings.extractConflictPolicy) {
+                    ForEach(ExtractConflictPolicy.allCases) { policy in
+                        Text(policy.displayName).tag(policy)
+                    }
+                }
                 Toggle("解压时自动跳过 __MACOSX 和 .DS_Store", isOn: $settings.skipMacJunkOnExtract)
                 Toggle("解压完成后自动在访达中定位结果", isOn: $settings.revealInFinderAfterExtract)
                 Toggle("打开压缩包时默认显示右侧快速预览面板", isOn: $settings.showPreviewInspectorByDefault)
             }
 
-            Section("默认打开方式与缓存") {
+            Section("默认打开方式与临时缓存") {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("关联常见压缩格式")
@@ -103,15 +108,16 @@ public struct SettingsView: View {
 
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("预览临时缓存")
+                        Text("预览与嵌套临时缓存")
                             .font(.system(size: 13))
-                        Text("清理用于包内看图与 Quick Look 的按需提取临时文件")
+                        Text("一次性清理包内看图缓存与嵌套压缩包临时解压目录")
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button(cacheClearedFeedback ? "已清理" : "立即清理") {
+                    Button(cacheClearedFeedback ? "已全部清理" : "立即清理") {
                         PreviewCacheManager.shared.clearCache()
+                        NestedWorkspaceManager.shared.releaseAllScratchDirectories()
                         cacheClearedFeedback = true
                     }
                 }

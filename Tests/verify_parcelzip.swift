@@ -104,11 +104,12 @@ struct ParcelZipVerifier {
         try assert(fm.fileExists(atPath: tarGz.path), "bundle.tar.gz should exist")
         print("  tar.gz creation verified ✓")
 
-        // MARK: - Test 3: Smart Extract (single root vs multiple loose files)
-        print("\n===[3/7] Smart Extract (single root vs multi-item) ===")
-        let smartOut1 = try await SmartExtractService.shared.extract(archiveURL: storeZip, mode: .smart)
-        try assert(smartOut1.lastPathComponent == "src", "Single root folder archive should extract directly as 'src', got \(smartOut1.lastPathComponent)")
-        print("  Single-root smart extract -> \(smartOut1.lastPathComponent) ✓")
+        // MARK: - Test 3: Smart Extract (single root with keepBoth/skip/overwrite + multi-item)
+        print("\n===[3/7] Smart Extract (conflict policies & single root vs multi-item) ===")
+        // Note: `src` already exists in workDir, so default `.keepBoth` must safely produce `src (2)` without overwriting!
+        let smartOut1 = try await SmartExtractService.shared.extract(archiveURL: storeZip, mode: .smart, conflictPolicy: .keepBoth)
+        try assert(smartOut1.lastPathComponent == "src (2)", "Single root archive with existing 'src' and keepBoth should extract as 'src (2)', got \(smartOut1.lastPathComponent)")
+        print("  Single-root smart extract (keepBoth collision-safe) -> \(smartOut1.lastPathComponent) ✓")
 
         let looseZip = workDir.appendingPathComponent("loose_pack.zip")
         _ = try await SevenZipEngine.shared.createArchive(
@@ -118,6 +119,29 @@ struct ParcelZipVerifier {
         let smartOut2 = try await SmartExtractService.shared.extract(archiveURL: looseZip, mode: .smart)
         try assert(smartOut2.lastPathComponent == "loose_pack", "Multi-item archive should create named folder 'loose_pack', got \(smartOut2.lastPathComponent)")
         print("  Multi-item smart extract -> \(smartOut2.lastPathComponent) ✓")
+
+        // MARK: - Test 3.5: NestedWorkspaceManager disk check & Recursive Unpack (.7z -> disguised .jpg ZIP -> files)
+        print("\n===[3.5/7] NestedWorkspaceManager & Recursive Unpack (一键穿透解压到底) ===")
+        let spaceCheck = NestedWorkspaceManager.shared.checkDiskSpace(requiredBytes: 1024 * 1024)
+        try assert(spaceCheck.isSufficient && spaceCheck.availableBytes > 0, "Disk space check should succeed for 1 MB")
+        let fakeNestedJpg = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01]) + Data(repeating: 0xCC, count: 1024) + (try Data(contentsOf: looseZip))
+        let innerDisguised = workDir.appendingPathComponent("hidden_layer.jpg")
+        try fakeNestedJpg.write(to: innerDisguised)
+        let outerMatryoshka = workDir.appendingPathComponent("matryoshka.7z")
+        _ = try await SevenZipEngine.shared.createArchive(
+            sources: [innerDisguised],
+            options: CompressionOptions(outputURL: outerMatryoshka, format: .sevenZip, level: .store)
+        )
+        let recDest = workDir.appendingPathComponent("recursive_out", isDirectory: true)
+        try fm.createDirectory(at: recDest, withIntermediateDirectories: true)
+        let recReport = try await NestedWorkspaceManager.shared.recursiveExtract(
+            from: outerMatryoshka,
+            destinationParent: recDest,
+            passwordProvider: { _, _ in nil }
+        )
+        try assert(recReport.layersTraversed.count == 2, "Should traverse 2 nested layers, got \(recReport.layersTraversed)")
+        try assert(recReport.extractedFileCount == 2, "Should extract 2 inner payload files, got \(recReport.extractedFileCount)")
+        print("  Recursive unpack traversed \(recReport.layersTraversed.joined(separator: " -> ")) -> \(recReport.outputURL.lastPathComponent) (\(recReport.extractedFileCount) files) ✓")
 
         // MARK: - Test 4: Synthetic Image-Seed Polyglots (JPG+ZIP & PNG+7z) + Repair Mode 1 & Mode 2
         print("\n===[4/7] Disguised Image-Seed Polyglots & Two-Mode Repair ===")

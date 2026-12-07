@@ -1,50 +1,127 @@
 import AppKit
 import Combine
 
+public struct WindowLaunchPayload: Hashable, Codable, Sendable {
+    public let id: UUID
+    public let openURL: URL?
+    public let createSources: [URL]?
+    public let repairURL: URL?
+
+    public init(id: UUID = UUID(), openURL: URL? = nil, createSources: [URL]? = nil, repairURL: URL? = nil) {
+        self.id = id
+        self.openURL = openURL
+        self.createSources = createSources
+        self.repairURL = repairURL
+    }
+}
+
+public extension Notification.Name {
+    static let parcelZipFocusSearch = Notification.Name("com.parcelzip.focusSearch")
+    static let parcelZipNavigateUp = Notification.Name("com.parcelzip.navigateUp")
+    static let parcelZipOpenInFocusedWindow = Notification.Name("com.parcelzip.openInFocusedWindow")
+    static let parcelZipCreateInFocusedWindow = Notification.Name("com.parcelzip.createInFocusedWindow")
+}
+
+public enum BatchPasswordResponse: Sendable {
+    case password(String, rememberForSession: Bool)
+    case skipArchive
+    case cancelAll
+}
+
 public struct BatchPasswordPromptState: Identifiable {
     public let id = UUID()
     public let archiveURL: URL
     public let isRetry: Bool
+    public let remainingCount: Int
 }
 
 @MainActor
 public final class AppCoordinator: ObservableObject {
     public static let shared = AppCoordinator()
 
-    @Published public var pendingOpenURL: URL?
-    @Published public var pendingCreateArchiveSources: [URL]?
-    @Published public var pendingRepairURL: URL?
     @Published public var activeBackgroundTask: ArchiveTaskProgress?
     @Published public var batchPasswordPromptState: BatchPasswordPromptState?
+    @Published public var batchResults: [BatchItemResult]?
+    @Published public var batchResultsTitle: String?
     @Published public var toastMessage: String?
     @Published public var alertTitle: String?
     @Published public var alertMessage: String?
 
+    public var claimEmptyWindowHandler: ((WindowLaunchPayload) -> Bool)?
+    var openWindowWithPayload: ((WindowLaunchPayload) -> Void)? {
+        didSet {
+            guard openWindowWithPayload != nil else { return }
+            let pending = pendingWindows
+            pendingWindows.removeAll()
+            for payload in pending { routeWindow(payload) }
+        }
+    }
     var showMainWindow: (() -> Void)?
+    private var pendingWindows: [WindowLaunchPayload] = []
     private var recentCommands: [(received: Date, payload: FinderCommandPayload)] = []
-    private var queue: [FinderCommandPayload] = []
+
+    private struct CompletedBatch {
+        let action: FinderCommandAction
+        let mode: ExtractMode
+        var items: [BatchItemResult]
+    }
+
+    private struct QueuedCommand {
+        let payload: FinderCommandPayload
+        var retry: (batch: CompletedBatch, index: Int)?
+    }
+
+    private enum PasswordError: Error { case skipped }
+    private var lastBatch: CompletedBatch?
+    private var queue: [QueuedCommand] = []
     private var worker: Task<Void, Never>?
     private var handle: ArchiveTaskHandle?
     private var progressID: UUID?
-    private var passwordContinuation: CheckedContinuation<String?, Never>?
-    private var rememberPassword = false
+    private var passwordContinuation: CheckedContinuation<BatchPasswordResponse, Never>?
 
-    private func activate() {
-        showMainWindow?()
-        NSApp.activate(ignoringOtherApps: true)
+    private func routeWindow(_ payload: WindowLaunchPayload) {
+        if claimEmptyWindowHandler?(payload) == true {
+            claimEmptyWindowHandler = nil
+        } else if let openWindowWithPayload {
+            openWindowWithPayload(payload)
+        } else {
+            pendingWindows.append(payload)
+        }
+        NSApp?.activate()
+    }
+
+    public func openArchiveInNewWindow(_ url: URL) {
+        routeWindow(WindowLaunchPayload(openURL: url))
+    }
+
+    public func openCreateSheetInNewWindow(_ sources: [URL]) {
+        routeWindow(WindowLaunchPayload(createSources: sources))
+    }
+
+    public func openRepairInWindow(_ url: URL) {
+        routeWindow(WindowLaunchPayload(repairURL: url))
     }
 
     public func handleOpenFiles(_ urls: [URL]) {
-        guard let first = urls.first else { return }
-        activate()
+        guard !urls.isEmpty else { return }
         Task {
-            let allArchives = await Task.detached(priority: .userInitiated) {
-                urls.allSatisfy { url in
-                    guard (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { return false }
-                    return SharedConstants.isKnownArchiveURL(url) || PolyglotDetector.detect(url: url) != nil
+            let (archives, sources) = await Task.detached(priority: .userInitiated) {
+                var archives: [URL] = []
+                var sources: [URL] = []
+                for url in urls {
+                    let resolved = url.resolvingSymlinksInPath()
+                    let regular = try? resolved.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile
+                    if regular == true && (SharedConstants.isKnownArchiveURL(url) ||
+                        SharedConstants.isKnownArchiveURL(resolved) || PolyglotDetector.detect(url: resolved) != nil) {
+                        archives.append(url)
+                    } else {
+                        sources.append(url)
+                    }
                 }
+                return (archives, sources)
             }.value
-            if allArchives { pendingOpenURL = first } else { pendingCreateArchiveSources = urls }
+            for url in archives { openArchiveInNewWindow(url) }
+            if !sources.isEmpty { openCreateSheetInNewWindow(sources) }
         }
     }
 
@@ -54,31 +131,36 @@ public final class AppCoordinator: ObservableObject {
         recentCommands.removeAll { now.timeIntervalSince($0.received) > 60 }
         guard !recentCommands.contains(where: { $0.payload == payload }) else { return }
         recentCommands.append((now, payload))
-        activate()
         switch payload.action {
-        case .open: pendingOpenURL = payload.urls.first
-        case .repairArchive: pendingRepairURL = payload.urls.first
-        case .addToArchive: pendingCreateArchiveSources = payload.urls
+        case .open:
+            for url in payload.urls { openArchiveInNewWindow(url) }
+        case .repairArchive:
+            for url in payload.urls { openRepairInWindow(url) }
+        case .addToArchive:
+            openCreateSheetInNewWindow(payload.urls)
         default:
-            queue.append(payload)
+            showMainWindow?()
+            NSApp?.activate()
+            queue.append(QueuedCommand(payload: payload))
             startNextCommand()
         }
     }
 
     private func startNextCommand() {
-        guard worker == nil, !queue.isEmpty else { return }
-        let payload = queue.removeFirst()
+        guard worker == nil, batchResults == nil, !queue.isEmpty else { return }
+        let command = queue.removeFirst()
         let taskHandle = ArchiveTaskHandle()
         handle = taskHandle
         worker = Task {
             do {
-                try await perform(payload, handle: taskHandle)
+                try await perform(command, handle: taskHandle)
             } catch is CancellationError {
                 toastMessage = "操作已取消。"
             } catch ArchiveEngineError.cancelled {
                 toastMessage = "操作已取消。"
             } catch {
-                showAlert(title: "操作失败", message: error.localizedDescription)
+                alertTitle = "操作失败"
+                alertMessage = error.localizedDescription
             }
             progressID = nil
             activeBackgroundTask = nil
@@ -95,24 +177,32 @@ public final class AppCoordinator: ObservableObject {
     }
 
     public func submitBatchPassword(_ password: String, rememberForSession: Bool) {
+        resolvePassword(.password(password, rememberForSession: rememberForSession))
+    }
+
+    public func skipCurrentBatchArchive() { resolvePassword(.skipArchive) }
+
+    public func cancelBatchPassword() { resolvePassword(.cancelAll) }
+
+    private func resolvePassword(_ response: BatchPasswordResponse) {
         guard let continuation = passwordContinuation else { return }
         passwordContinuation = nil
-        rememberPassword = rememberForSession
         batchPasswordPromptState = nil
-        continuation.resume(returning: password)
+        continuation.resume(returning: response)
     }
 
-    public func cancelBatchPassword() {
-        let continuation = passwordContinuation
-        passwordContinuation = nil
-        batchPasswordPromptState = nil
-        rememberPassword = false
-        continuation?.resume(returning: nil)
+    public func retryBatchItem(_ item: BatchItemResult) {
+        guard !item.succeeded, let lastBatch,
+              let index = lastBatch.items.firstIndex(where: { $0.id == item.id }) else { return }
+        let payload = FinderCommandPayload(action: lastBatch.action, paths: [item.archiveURL.path])
+        queue.insert(QueuedCommand(payload: payload, retry: (lastBatch, index)), at: 0)
+        dismissBatchResults()
     }
 
-    private func showAlert(title: String, message: String) {
-        alertMessage = message
-        alertTitle = title
+    public func dismissBatchResults() {
+        batchResults = nil
+        batchResultsTitle = nil
+        startNextCommand()
     }
 
     private func beginProgress(title: String, url: URL) -> @Sendable (ArchiveTaskProgress) -> Void {
@@ -126,13 +216,18 @@ public final class AppCoordinator: ObservableObject {
         }
     }
 
-    private func withPassword<Result>(for url: URL, sessionPassword: inout String?,
-                                      operation: (String?) async throws -> Result) async throws -> Result {
+    private func withPassword<Result: Sendable>(
+        for url: URL, remainingCount: Int, sessionPassword: inout String?,
+        operation: @MainActor (String?) async throws -> Result
+    ) async throws -> Result {
         var candidate = sessionPassword
+        var rememberCandidate = false
         while true {
             try Task.checkCancellation()
             do {
-                return try await operation(candidate)
+                let result = try await operation(candidate)
+                if rememberCandidate { sessionPassword = candidate }
+                return result
             } catch let error as ArchiveEngineError {
                 let retry: Bool
                 switch error {
@@ -141,37 +236,44 @@ public final class AppCoordinator: ObservableObject {
                 default: throw error
                 }
                 try Task.checkCancellation()
-                sessionPassword = nil
-                rememberPassword = false
                 let response = await withCheckedContinuation { continuation in
                     passwordContinuation = continuation
-                    batchPasswordPromptState = BatchPasswordPromptState(archiveURL: url, isRetry: retry)
+                    batchPasswordPromptState = BatchPasswordPromptState(archiveURL: url, isRetry: retry,
+                                                                        remainingCount: remainingCount)
                 }
-                guard let response else { throw CancellationError() }
-                candidate = response
-                if rememberPassword { sessionPassword = response }
+                switch response {
+                case .password(let password, let remember):
+                    candidate = password
+                    rememberCandidate = remember
+                case .skipArchive: throw PasswordError.skipped
+                case .cancelAll: throw CancellationError()
+                }
             }
         }
     }
 
-    private func perform(_ payload: FinderCommandPayload, handle: ArchiveTaskHandle) async throws {
+    private func perform(_ command: QueuedCommand, handle: ArchiveTaskHandle) async throws {
+        let payload = command.payload
         let urls = payload.urls
         guard let first = urls.first else { return }
         let mode: ExtractMode
         switch payload.action {
-        case .smartExtract: mode = .smart
+        case .smartExtract, .testIntegrity: mode = .smart
         case .extractHere: mode = .here
         case .extractToFolder: mode = .toNamedFolder
         case .extractToCustom:
-            let panel = NSOpenPanel()
-            panel.prompt = "解压到此处"
-            panel.canChooseFiles = false
-            panel.canChooseDirectories = true
-            panel.canCreateDirectories = true
-            panel.directoryURL = first.deletingLastPathComponent()
-            guard await panel.begin() == .OK, let directory = panel.url else { return }
-            mode = .toCustom(directory)
-        case .testIntegrity: mode = .smart // Unused during integrity checks.
+            if let retry = command.retry {
+                mode = retry.batch.mode
+            } else {
+                let panel = NSOpenPanel()
+                panel.prompt = "解压到此处"
+                panel.canChooseFiles = false
+                panel.canChooseDirectories = true
+                panel.canCreateDirectories = true
+                panel.directoryURL = first.deletingLastPathComponent()
+                guard await panel.begin() == .OK, let directory = panel.url else { return }
+                mode = .toCustom(directory)
+            }
         case .compressZip, .compress7z, .compressStoreZip:
             let format: OutputArchiveFormat = payload.action == .compress7z ? .sevenZip : .zip
             let destination = compressionDestination(for: urls, first: first, format: format)
@@ -187,51 +289,59 @@ public final class AppCoordinator: ObservableObject {
         case .open, .repairArchive, .addToArchive: return
         }
 
-        var sessionPassword: String?
-        var outputs: [URL] = []
-        var reports: [String] = []
-        var failures: [String] = []
         let testing = payload.action == .testIntegrity
-        for url in urls {
-            try Task.checkCancellation()
-            let progress = beginProgress(title: testing ? "正在测试完整性" : "正在解压", url: url)
+        var sessionPassword: String?
+        var results: [BatchItemResult] = []
+        for (index, url) in urls.enumerated() {
             do {
-                if testing {
-                    let report = try await withPassword(for: url, sessionPassword: &sessionPassword) { password in
-                        try await SevenZipEngine.shared.testIntegrity(at: url, password: password,
-                                                                    taskHandle: handle, onProgress: progress)
-                    }
-                    if report.passed {
-                        reports.append("\(url.lastPathComponent)：通过（\(report.testedFilesCount) 个文件）")
-                    } else {
+                let result = try await withPassword(for: url, remainingCount: urls.count - index,
+                                                    sessionPassword: &sessionPassword) { password in
+                    let progress = self.beginProgress(title: testing ? "正在测试完整性" : "正在解压", url: url)
+                    if testing {
+                        let report = try await SevenZipEngine.shared.testIntegrity(
+                            at: url, password: password, taskHandle: handle, onProgress: progress)
                         let detail = report.errors.isEmpty ? report.rawSummary : report.errors.joined(separator: "\n")
-                        failures.append("\(url.lastPathComponent)：未通过\n\(detail)")
+                        return BatchItemResult(archiveURL: url, succeeded: report.passed,
+                                               summary: report.passed ? "通过（\(report.testedFilesCount) 个文件）" : "未通过",
+                                               errorMessage: report.passed ? nil : detail)
                     }
-                } else {
-                    let output = try await withPassword(for: url, sessionPassword: &sessionPassword) { password in
-                        try await SmartExtractService.shared.extract(
-                            archiveURL: url, mode: mode, password: password, skipMacJunk: AppSettings.shared.skipMacJunkOnExtract,
-                            taskHandle: handle, onProgress: progress)
-                    }
-                    outputs.append(output)
+                    let settings = AppSettings.shared
+                    let output = try await SmartExtractService.shared.extract(
+                        archiveURL: url, mode: mode, destinationOverrideParent: nil, password: password, codePage: .auto,
+                        skipMacJunk: settings.skipMacJunkOnExtract, conflictPolicy: settings.extractConflictPolicy,
+                        taskHandle: handle, onProgress: progress)
+                    return BatchItemResult(archiveURL: url, succeeded: true, outputURL: output, summary: "已解压")
                 }
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch ArchiveEngineError.cancelled {
-                throw CancellationError()
+                results.append(result)
+            } catch PasswordError.skipped {
+                results.append(BatchItemResult(archiveURL: url, succeeded: false, skipped: true, summary: "已跳过"))
+            } catch is CancellationError, ArchiveEngineError.cancelled {
+                results += urls[index...].map {
+                    BatchItemResult(archiveURL: $0, succeeded: false, skipped: true, summary: "批处理已取消")
+                }
+                break
             } catch {
-                failures.append("\(url.lastPathComponent)：\(error.localizedDescription)")
+                results.append(BatchItemResult(archiveURL: url, succeeded: false, summary: testing ? "测试失败" : "解压失败",
+                                               errorMessage: error.localizedDescription))
             }
         }
+        let outputs = results.compactMap(\.outputURL)
         if !outputs.isEmpty, AppSettings.shared.revealInFinderAfterExtract {
             NSWorkspace.shared.activateFileViewerSelecting(outputs)
         }
-        if testing {
-            showAlert(title: "完整性测试结果", message: (reports + failures).joined(separator: "\n"))
-        } else if !failures.isEmpty {
-            showAlert(title: "解压结果", message: "已完成 \(outputs.count) 个，失败 \(failures.count) 个。\n" + failures.joined(separator: "\n"))
-        } else {
-            toastMessage = "已解压 \(outputs.count) 个压缩包。"
+
+        var batch = CompletedBatch(action: payload.action, mode: mode, items: results)
+        if let retry = command.retry, let retried = results.first {
+            batch = retry.batch
+            batch.items[retry.index] = retried
+        }
+        let title = testing ? "完整性测试结果" : "解压结果"
+        if batch.items.count > 1 || batch.items.contains(where: { !$0.succeeded }) {
+            lastBatch = batch
+            batchResultsTitle = title
+            batchResults = batch.items
+        } else if let item = batch.items.first {
+            toastMessage = "「\(item.archiveURL.lastPathComponent)」\(item.summary)。"
         }
     }
 

@@ -16,7 +16,7 @@ public struct ArchiveFileListView: NSViewRepresentable {
     public func makeNSView(context: Context) -> NSScrollView {
         let scrollView = NSScrollView()
         scrollView.hasVerticalScroller = true
-        scrollView.hasHorizontalScroller = false
+        scrollView.hasHorizontalScroller = true
         scrollView.autohidesScrollers = true
         scrollView.borderType = .noBorder
         scrollView.drawsBackground = false
@@ -69,6 +69,9 @@ public struct ArchiveFileListView: NSViewRepresentable {
         tableView.onDeleteKey = { [weak coordinator = context.coordinator] in
             coordinator?.handleDeleteKey()
         }
+        tableView.onNavigateUp = { [weak coordinator = context.coordinator] in
+            coordinator?.handleNavigateUp()
+        }
 
         let contextMenu = NSMenu()
         contextMenu.delegate = context.coordinator
@@ -84,13 +87,11 @@ public struct ArchiveFileListView: NSViewRepresentable {
         coordinator.viewModel = viewModel
 
         let newEntries = viewModel.displayedEntries
-        let entriesChanged = coordinator.entries != newEntries
-        if entriesChanged {
+        if coordinator.entries != newEntries {
             coordinator.entries = newEntries
             coordinator.tableView?.reloadData()
         }
 
-        // Synchronize selection from ViewModel (e.g. Preview Next/Prev buttons) without feedback loops
         if let tableView = coordinator.tableView, !coordinator.isUpdatingSelectionFromTable {
             let desiredRows = IndexSet(newEntries.enumerated().compactMap { idx, entry in
                 viewModel.selectedEntryIDs.contains(entry.id) ? idx : nil
@@ -148,10 +149,11 @@ public struct ArchiveFileListView: NSViewRepresentable {
             viewModel.sortAscending = first.ascending
         }
 
-        /// Native drag-out single-file / folder extraction via NSFilePromiseProvider!
+        /// Native drag-out single-file / folder extraction via NSFilePromiseProvider with immutable DragPromiseSnapshot!
         public func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> (any NSPasteboardWriting)? {
             guard row >= 0 && row < entries.count else { return nil }
             let entry = entries[row]
+            guard let snapshot = viewModel.makeDragSnapshot(for: entry) else { return nil }
             let fileType: String
             if entry.isDirectory {
                 fileType = UTType.folder.identifier
@@ -161,15 +163,15 @@ public struct ArchiveFileListView: NSViewRepresentable {
                 fileType = UTType.data.identifier
             }
             let provider = NSFilePromiseProvider(fileType: fileType, delegate: self)
-            provider.userInfo = entry
+            provider.userInfo = snapshot
             return provider
         }
 
         // MARK: - NSFilePromiseProviderDelegate
 
         public nonisolated func filePromiseProvider(_ filePromiseProvider: NSFilePromiseProvider, fileNameForType fileType: String) -> String {
-            if let entry = filePromiseProvider.userInfo as? ArchiveEntry {
-                return entry.name
+            if let snapshot = filePromiseProvider.userInfo as? DragPromiseSnapshot {
+                return snapshot.entry.name
             }
             return "ExtractedItem"
         }
@@ -183,15 +185,17 @@ public struct ArchiveFileListView: NSViewRepresentable {
             writePromiseTo url: URL,
             completionHandler: @escaping @Sendable ((any Error)?) -> Void
         ) {
-            guard let entry = filePromiseProvider.userInfo as? ArchiveEntry else {
+            guard let snapshot = filePromiseProvider.userInfo as? DragPromiseSnapshot else {
                 completionHandler(nil)
                 return
             }
             Task { @MainActor in
                 do {
-                    try await self.viewModel.extractPromisedEntry(entry, to: url)
-                    self.viewModel.showToast("已拖出提取：\(entry.name)")
+                    try await self.viewModel.fulfillDragPromise(snapshot: snapshot, to: url)
+                    self.viewModel.showToast("已拖出提取：\(snapshot.entry.name)")
                     completionHandler(nil)
+                } catch ArchiveEngineError.cancelled {
+                    completionHandler(ArchiveEngineError.cancelled)
                 } catch {
                     self.viewModel.showToast("拖出提取失败：\(error.localizedDescription)")
                     completionHandler(error)
@@ -213,11 +217,11 @@ public struct ArchiveFileListView: NSViewRepresentable {
                 return cell
 
             case "size":
-                let text = entry.isDirectory ? "—" : ByteCountFormatter.string(fromByteCount: Int64(entry.size), countStyle: .file)
+                let text = entry.isDirectory ? "—" : formatByteCount(entry.size)
                 return makeTextCell(tableView: tableView, id: "SizeCell", text: text, alignment: .right, secondary: entry.isDirectory, monospacedDigits: true)
 
             case "packed":
-                let text = entry.isDirectory ? "—" : ByteCountFormatter.string(fromByteCount: Int64(entry.packedSize), countStyle: .file)
+                let text = entry.isDirectory ? "—" : formatByteCount(entry.packedSize)
                 return makeTextCell(tableView: tableView, id: "PackedCell", text: text, alignment: .right, secondary: true, monospacedDigits: true)
 
             case "modified":
@@ -313,6 +317,10 @@ public struct ArchiveFileListView: NSViewRepresentable {
             }
         }
 
+        public func handleNavigateUp() {
+            viewModel.navigateUpDirectoryOrLayer()
+        }
+
         // MARK: - Context Menu
 
         public func menuNeedsUpdate(_ menu: NSMenu) {
@@ -332,7 +340,7 @@ public struct ArchiveFileListView: NSViewRepresentable {
                 } else {
                     menu.addItem(withTitle: "快速查看 (空格)", action: #selector(contextQuickLook), keyEquivalent: "").target = self
                     if item.isPotentiallyNestedArchive {
-                        menu.addItem(withTitle: "穿透打开嵌套压缩包", action: #selector(contextDrillNested), keyEquivalent: "").target = self
+                        menu.addItem(withTitle: "穿透打开嵌套 / 伪装压缩包", action: #selector(contextDrillNested), keyEquivalent: "").target = self
                     }
                 }
                 menu.addItem(.separator())
@@ -385,6 +393,7 @@ private final class ParcelTableView: NSTableView {
     var onSpacebar: (() -> Void)?
     var onReturnKey: (() -> Void)?
     var onDeleteKey: (() -> Void)?
+    var onNavigateUp: (() -> Void)?
 
     override func keyDown(with event: NSEvent) {
         switch event.keyCode {
@@ -392,6 +401,12 @@ private final class ParcelTableView: NSTableView {
             onSpacebar?()
         case 36, 76: // Return / Enter
             onReturnKey?()
+        case 126: // Up arrow
+            if event.modifierFlags.contains(.command) {
+                onNavigateUp?()
+            } else {
+                super.keyDown(with: event)
+            }
         case 51, 117: // Delete / Forward Delete
             if event.modifierFlags.contains(.command) {
                 onDeleteKey?()

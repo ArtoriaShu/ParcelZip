@@ -11,6 +11,9 @@ public final class AppSettings: ObservableObject {
     @Published public var skipMacJunkOnExtract: Bool {
         didSet { UserDefaults.standard.set(skipMacJunkOnExtract, forKey: "skipMacJunkOnExtract") }
     }
+    @Published public var extractConflictPolicy: ExtractConflictPolicy {
+        didSet { UserDefaults.standard.set(extractConflictPolicy.rawValue, forKey: "extractConflictPolicy") }
+    }
     @Published public var revealInFinderAfterExtract: Bool {
         didSet { UserDefaults.standard.set(revealInFinderAfterExtract, forKey: "revealInFinderAfterExtract") }
     }
@@ -30,6 +33,8 @@ public final class AppSettings: ObservableObject {
         defaults.register(defaults: ["skipMacJunkOnExtract": true, "revealInFinderAfterExtract": true,
                                     "showPreviewInspectorByDefault": true])
         skipMacJunkOnExtract = defaults.bool(forKey: "skipMacJunkOnExtract")
+        extractConflictPolicy = defaults.string(forKey: "extractConflictPolicy")
+            .flatMap(ExtractConflictPolicy.init(rawValue:)) ?? .keepBoth
         revealInFinderAfterExtract = defaults.bool(forKey: "revealInFinderAfterExtract")
         showPreviewInspectorByDefault = defaults.bool(forKey: "showPreviewInspectorByDefault")
     }

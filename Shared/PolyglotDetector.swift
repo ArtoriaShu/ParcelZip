@@ -4,6 +4,7 @@ public enum DetectedArchiveType: String, Codable, Sendable, CaseIterable {
     case zip
     case sevenZip = "7z"
     case rar
+    case rar5
     case tar
     case gzip
     case bzip2
@@ -17,6 +18,7 @@ public enum DetectedArchiveType: String, Codable, Sendable, CaseIterable {
         case .zip: return "zip"
         case .sevenZip: return "7z"
         case .rar: return "rar"
+        case .rar5: return "rar5"
         case .tar: return "tar"
         case .gzip: return "gzip"
         case .bzip2: return "bzip2"
@@ -31,12 +33,29 @@ public enum DetectedArchiveType: String, Codable, Sendable, CaseIterable {
         case .zip: return "ZIP"
         case .sevenZip: return "7z"
         case .rar: return "RAR"
+        case .rar5: return "RAR5"
         case .tar: return "TAR"
         case .gzip: return "GZIP"
         case .bzip2: return "BZIP2"
         case .xz: return "XZ"
         case .iso: return "ISO"
         case .dmg: return "DMG"
+        }
+    }
+
+    public static func fromSevenZipType(_ raw: String) -> DetectedArchiveType? {
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "zip": return .zip
+        case "7z": return .sevenZip
+        case "rar": return .rar
+        case "rar5": return .rar5
+        case "tar": return .tar
+        case "gzip", "gz": return .gzip
+        case "bzip2", "bz2": return .bzip2
+        case "xz": return .xz
+        case "iso": return .iso
+        case "dmg": return .dmg
+        default: return nil
         }
     }
 }
@@ -112,12 +131,13 @@ public enum PolyglotDetector {
     /// Tail EOCD analysis resolves arbitrarily large MP4/video prefixes in < 0.5 ms without linear scanning;
     /// falls back to forward scanning up to `maxForwardScanBytes` for non-ZIP (7z/RAR) polyglots.
     public static func detect(url: URL, maxForwardScanBytes: Int = 32 * 1024 * 1024) -> PolyglotDetectionResult? {
+        let resolvedURL = url.resolvingSymlinksInPath()
         var isDir: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), !isDir.boolValue else {
+        guard FileManager.default.fileExists(atPath: resolvedURL.path, isDirectory: &isDir), !isDir.boolValue else {
             return nil
         }
 
-        guard let fh = try? FileHandle(forReadingFrom: url) else {
+        guard let fh = try? FileHandle(forReadingFrom: resolvedURL) else {
             return nil
         }
         defer { try? fh.close() }
@@ -201,7 +221,10 @@ public enum PolyglotDetector {
         if startsWith(bytes, sevenZipSig) {
             return .sevenZip
         }
-        if startsWith(bytes, rar5Sig) || startsWith(bytes, rar4Sig) {
+        if startsWith(bytes, rar5Sig) {
+            return .rar5
+        }
+        if startsWith(bytes, rar4Sig) {
             return .rar
         }
         if bytes.count >= 2 && bytes[0] == 0x1F && bytes[1] == 0x8B {
@@ -356,8 +379,11 @@ public enum PolyglotDetector {
                                     if bytes[idx] == 0x50 && bytes[idx + 1] == 0x4B &&
                                        bytes[idx + 2] == 0x06 && bytes[idx + 3] == 0x06 {
                                         let recSize = readUInt64LE(bytes, idx + 4)
-                                        if tailStart + UInt64(idx) + 12 + recSize == locAbs {
-                                            z64EocdActualPos = tailStart + UInt64(idx)
+                                        let candidateAbs = tailStart + UInt64(idx)
+                                        let (withHeader, ov1) = candidateAbs.addingReportingOverflow(12)
+                                        let (expectedLoc, ov2) = withHeader.addingReportingOverflow(recSize)
+                                        if !ov1 && !ov2 && expectedLoc == locAbs {
+                                            z64EocdActualPos = candidateAbs
                                             finalCdSize = readUInt64LE(bytes, idx + 40)
                                             finalCdOffset = readUInt64LE(bytes, idx + 48)
                                             break
@@ -533,7 +559,9 @@ public enum PolyglotDetector {
                 // RAR4 / RAR5: 52 61 72 21 1A 07 (00 | 01 00)
                 else if byte == 0x52 && bytes[i + 1] == 0x61 && bytes[i + 2] == 0x72 &&
                         bytes[i + 3] == 0x21 && bytes[i + 4] == 0x1A && bytes[i + 5] == 0x07 {
-                    if bytes[i + 6] == 0x00 || (bytes[i + 6] == 0x01 && bytes[i + 7] == 0x00) {
+                    if bytes[i + 6] == 0x01 && bytes[i + 7] == 0x00 {
+                        return (.rar5, offset + UInt64(i))
+                    } else if bytes[i + 6] == 0x00 {
                         return (.rar, offset + UInt64(i))
                     }
                 }

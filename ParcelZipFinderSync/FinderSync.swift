@@ -41,21 +41,25 @@ final class FinderSync: FIFinderSync {
         guard !urls.isEmpty else { return nil }
         let prefs = SharedFinderPreferences.load()
         let allPaths = urls.map(\.path)
-        var archives: [String] = []
+        var archiveURLs: [URL] = []
         var disguised = false
         var probes = 0
         for url in urls {
-            if SharedConstants.isKnownArchiveURL(url), (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) != true {
-                archives.append(url.path)
-            } else if prefs.detectDisguisedArchivesInMenu, probes < 5, !url.hasDirectoryPath {
+            let resolved = url.resolvingSymlinksInPath()
+            let known = SharedConstants.isKnownArchiveURL(url) || SharedConstants.isKnownArchiveURL(resolved)
+            guard known || (prefs.detectDisguisedArchivesInMenu && probes < 5 && !url.hasDirectoryPath),
+                  (try? resolved.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
+            if known {
+                archiveURLs.append(resolved)
+            } else {
                 probes += 1
-                if (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
-                   PolyglotDetector.quickDetect(url: url)?.isDisguised == true {
-                    archives.append(url.path)
+                if PolyglotDetector.quickDetect(url: resolved)?.isDisguised == true {
+                    archiveURLs.append(resolved)
                     disguised = true
                 }
             }
         }
+        let archives = Self.primaryVolumes(in: archiveURLs).map(\.path)
         let archive: [(String, FinderCommandAction)] = disguised ? [
             ("智能解压（隐藏压缩包）", .smartExtract), ("浏览隐藏内容", .open),
             ("剥离伪装头并修复…", .repairArchive), ("测试隐藏包完整性", .testIntegrity)
@@ -70,7 +74,7 @@ final class FinderSync: FIFinderSync {
         ]
         var groups: [[Action]] = []
         if !archives.isEmpty { groups.append(archive.map { Action(title: $0.0, kind: $0.1, paths: archives) }) }
-        if disguised || archives.count < urls.count {
+        if disguised || archiveURLs.count < urls.count {
             groups.append(compression.map { Action(title: $0.0, kind: $0.1, paths: allPaths) })
         }
         let frequent: [FinderCommandAction]
@@ -104,6 +108,48 @@ final class FinderSync: FIFinderSync {
         item.tag = nextTag
         menuActions[menuActions.count - 1][nextTag] = action
         menu.addItem(item)
+    }
+
+    /// Preserve Finder's selection order, with one command path for each volume set.
+    static func primaryVolumes(in urls: [URL]) -> [URL] {
+        let selected = Set(urls)
+        var seen: Set<URL> = []
+        return urls.compactMap { url in
+            let candidates = primaryCandidates(for: url)
+            let primary = candidates.first(where: selected.contains)
+                ?? candidates.first { (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true }
+                ?? candidates.first ?? url
+            return seen.insert(primary).inserted ? primary : nil
+        }
+    }
+
+    private static func primaryCandidates(for url: URL) -> [URL] {
+        let ext = url.pathExtension
+        let lower = ext.lowercased()
+        let base = url.deletingPathExtension()
+        func decimal(_ digits: Substring) -> Bool {
+            !digits.isEmpty && digits.utf8.allSatisfy { (48...57).contains($0) }
+        }
+        if ext.count == 3, decimal(ext[...]) {
+            return [base.appendingPathExtension("001")]
+        }
+        if ext.count == 3, decimal(ext.dropFirst()), lower.first == "z" || lower.first == "r" {
+            let primary = lower.first == "z" ? "zip" : "rar"
+            let variants = ext == lower ? [primary, primary.uppercased()] : [primary.uppercased(), primary]
+            return variants.map { base.appendingPathExtension($0) }
+        }
+        let part = base.pathExtension
+        if lower == "rar", part.lowercased().hasPrefix("part"), decimal(part.dropFirst(4)) {
+            let digits = part.dropFirst(4)
+            if digits.drop(while: { $0 == "0" }) == "1" { return [url] }
+            // RAR may number its volumes part1/part10 or part01/part10.
+            let stem = base.deletingPathExtension()
+            return (1...digits.count).reversed().map { width in
+                let first = part.prefix(4) + String(repeating: "0", count: width - 1) + "1"
+                return stem.appendingPathExtension(String(first)).appendingPathExtension(ext)
+            }
+        }
+        return [url]
     }
 
     @objc private func sendCommand(_ sender: NSMenuItem) {

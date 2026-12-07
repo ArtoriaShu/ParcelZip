@@ -3,6 +3,8 @@ import SwiftUI
 
 public struct RepairArchiveSheet: View {
     public let sourceURL: URL
+    public let displayName: String
+    public let defaultOutputDirectory: URL
     public let detection: PolyglotDetectionResult?
     public let initialPassword: String?
     public let onClose: () -> Void
@@ -17,23 +19,34 @@ public struct RepairArchiveSheet: View {
     @State private var report: RepairReport?
     @State private var errorMessage: String?
 
+    // Post-repair integrity verification
+    @State private var isVerifyingRepaired: Bool = false
+    @State private var verifiedIntegrityReport: IntegrityTestReport?
+    @State private var verifyErrorMessage: String?
+    @State private var copiedReport: Bool = false
+
     public init(
         sourceURL: URL,
+        displayName: String? = nil,
+        defaultOutputDirectory: URL? = nil,
         detection: PolyglotDetectionResult?,
         initialPassword: String? = nil,
         onClose: @escaping () -> Void,
         onOpenRepaired: @escaping (URL) -> Void
     ) {
         self.sourceURL = sourceURL
+        let resolvedName = displayName ?? sourceURL.lastPathComponent
+        self.displayName = resolvedName
+        let outParent = defaultOutputDirectory ?? sourceURL.deletingLastPathComponent()
+        self.defaultOutputDirectory = outParent
         self.detection = detection
         self.initialPassword = initialPassword
         self.onClose = onClose
         self.onOpenRepaired = onOpenRepaired
 
-        let stem = SmartExtractService.shared.cleanArchiveStem(for: sourceURL)
+        let stem = SmartExtractService.shared.cleanArchiveStem(for: URL(fileURLWithPath: resolvedName))
         let ext = detection?.archiveType.sevenZipTypeFlag ?? "zip"
-        let defaultRepaired = sourceURL.deletingLastPathComponent()
-            .appendingPathComponent("\(stem)_已修复.\(ext)")
+        let defaultRepaired = outParent.appendingPathComponent("\(stem)_已修复.\(ext)")
         _outputURL = State(initialValue: defaultRepaired)
         _password = State(initialValue: initialPassword ?? "")
     }
@@ -48,7 +61,7 @@ public struct RepairArchiveSheet: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("压缩包修复与伪装剥离")
                         .font(.system(size: 16, weight: .bold))
-                    Text(sourceURL.lastPathComponent)
+                    Text(displayName)
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -80,7 +93,7 @@ public struct RepairArchiveSheet: View {
                                         Text("伪装外壳：\(container)")
                                     }
                                     if det.trailingGarbageBytes > 0 {
-                                        Text("尾部冗余：\(ByteCountFormatter.string(fromByteCount: Int64(det.trailingGarbageBytes), countStyle: .file))")
+                                        Text("尾部冗余：\(formatByteCount(det.trailingGarbageBytes))")
                                     }
                                 }
                                 .font(.system(size: 11.5).monospacedDigit())
@@ -161,19 +174,17 @@ public struct RepairArchiveSheet: View {
                             .foregroundStyle(.tertiary)
                     }
 
-                    // Optional password for Mode 2 (Salvage)
-                    if selectedMode == .salvageDamagedArchive {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("解压密码（如压缩包已加密）")
-                                .font(.system(size: 12))
-                                .foregroundStyle(.secondary)
-                            SecureField("无密码请留空", text: $password)
-                                .textFieldStyle(.roundedBorder)
-                        }
+                    // Optional password (for salvage or post-repair CRC verification)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("解压密码（如压缩包已加密，用于抢救或修复后 CRC 校验）")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                        SecureField("无密码请留空", text: $password)
+                            .textFieldStyle(.roundedBorder)
                     }
 
                     // Live progress
-                    if isRunning, let prog = progress {
+                    if isRunning || isVerifyingRepaired, let prog = progress {
                         VStack(alignment: .leading, spacing: 6) {
                             HStack {
                                 Text(prog.currentItem.isEmpty ? prog.title : prog.currentItem)
@@ -221,16 +232,23 @@ public struct RepairArchiveSheet: View {
                     Button("在访达中显示") {
                         NSWorkspace.shared.activateFileViewerSelecting([rep.outputURL])
                     }
+                    Button(copiedReport ? "已复制报告" : "复制报告") {
+                        copyReportToPasteboard(rep)
+                    }
                     if rep.mode == .stripDisguiseAndFixStructure {
-                        Button("打开修复后的压缩包") {
+                        Button("校验完整性") {
+                            verifyRepairedArchive(rep.outputURL)
+                        }
+                        .disabled(isVerifyingRepaired)
+                        Button("打开修复包") {
                             onOpenRepaired(rep.outputURL)
                         }
                         .buttonStyle(.borderedProminent)
                     }
                 }
                 Spacer()
-                Button(isRunning ? "停止" : "关闭") {
-                    if isRunning {
+                Button((isRunning || isVerifyingRepaired) ? "停止" : "关闭") {
+                    if isRunning || isVerifyingRepaired {
                         taskHandle?.cancel()
                     } else {
                         onClose()
@@ -250,7 +268,7 @@ public struct RepairArchiveSheet: View {
             .padding(.horizontal, 20)
             .padding(.vertical, 12)
         }
-        .frame(width: 540, height: 560)
+        .frame(width: 580, height: 600)
     }
 
     private func repairReportView(_ rep: RepairReport) -> some View {
@@ -259,25 +277,28 @@ public struct RepairArchiveSheet: View {
                 Image(systemName: rep.succeeded ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
                     .font(.system(size: 20))
                     .foregroundStyle(rep.succeeded ? .green : .orange)
-                Text(rep.succeeded ? "修复完成" : "部分完成 / 存在损坏")
-                    .font(.system(size: 14, weight: .bold))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(rep.mode == .stripDisguiseAndFixStructure
+                         ? (rep.succeeded ? "结构剥离与修复完成（可正常打开目录）" : "结构修复未完成")
+                         : (rep.succeeded ? "已尽力抢救出完好文件" : "未能抢救出完好文件"))
+                        .font(.system(size: 13.5, weight: .bold))
+                    Text(rep.summary)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                }
             }
-
-            Text(rep.summary)
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
 
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 4) {
                 if rep.strippedPrefixBytes > 0 {
                     GridRow {
                         Text("已剥离前置伪装").foregroundStyle(.secondary)
-                        Text(ByteCountFormatter.string(fromByteCount: Int64(rep.strippedPrefixBytes), countStyle: .file)).monospacedDigit()
+                        Text(formatByteCount(rep.strippedPrefixBytes)).monospacedDigit()
                     }
                 }
                 if rep.strippedTrailingBytes > 0 {
                     GridRow {
                         Text("已剥离尾部冗余").foregroundStyle(.secondary)
-                        Text(ByteCountFormatter.string(fromByteCount: Int64(rep.strippedTrailingBytes), countStyle: .file)).monospacedDigit()
+                        Text(formatByteCount(rep.strippedTrailingBytes)).monospacedDigit()
                     }
                 }
                 if rep.adjustedOffsets {
@@ -298,6 +319,24 @@ public struct RepairArchiveSheet: View {
                 }
             }
             .font(.system(size: 11.5))
+
+            if let ver = verifiedIntegrityReport {
+                HStack(spacing: 8) {
+                    Image(systemName: ver.passed ? "checkmark.shield.fill" : "xmark.shield.fill")
+                        .foregroundStyle(ver.passed ? .green : .red)
+                    Text(ver.passed
+                         ? "全量 CRC 完整性校验通过：共 \(ver.testedFilesCount) 个文件（\(formatByteCount(ver.totalUncompressedBytes))），耗时 \(String(format: "%.2f", ver.durationSeconds)) 秒"
+                         : "完整性校验发现 \(ver.errors.count) 处错误：\(ver.errors.first ?? "")")
+                        .font(.system(size: 11.5, weight: .medium))
+                }
+                .padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background((ver.passed ? Color.green : Color.red).opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
+            } else if let vErr = verifyErrorMessage {
+                Text("校验提示：\(vErr)")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.orange)
+            }
 
             if !rep.damagedEntries.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
@@ -331,14 +370,13 @@ public struct RepairArchiveSheet: View {
     }
 
     private func updateDefaultOutputForMode(_ mode: RepairMode) {
-        let stem = SmartExtractService.shared.cleanArchiveStem(for: sourceURL)
-        let parent = sourceURL.deletingLastPathComponent()
+        let stem = SmartExtractService.shared.cleanArchiveStem(for: URL(fileURLWithPath: displayName))
         switch mode {
         case .stripDisguiseAndFixStructure:
             let ext = detection?.archiveType.sevenZipTypeFlag ?? "zip"
-            outputURL = parent.appendingPathComponent("\(stem)_已修复.\(ext)")
+            outputURL = defaultOutputDirectory.appendingPathComponent("\(stem)_已修复.\(ext)")
         case .salvageDamagedArchive:
-            outputURL = parent.appendingPathComponent("\(stem)_抢救恢复", isDirectory: true)
+            outputURL = defaultOutputDirectory.appendingPathComponent("\(stem)_抢救恢复", isDirectory: true)
         }
     }
 
@@ -366,6 +404,9 @@ public struct RepairArchiveSheet: View {
     private func startRepair() {
         errorMessage = nil
         report = nil
+        verifiedIntegrityReport = nil
+        verifyErrorMessage = nil
+        copiedReport = false
         isRunning = true
         let handle = ArchiveTaskHandle()
         taskHandle = handle
@@ -411,5 +452,65 @@ public struct RepairArchiveSheet: View {
                 errorMessage = error.localizedDescription
             }
         }
+    }
+
+    private func verifyRepairedArchive(_ url: URL) {
+        verifyErrorMessage = nil
+        verifiedIntegrityReport = nil
+        isVerifyingRepaired = true
+        let handle = ArchiveTaskHandle()
+        taskHandle = handle
+        progress = ArchiveTaskProgress(title: "正在校验修复包完整性…", fractionCompleted: -1)
+
+        Task {
+            do {
+                let rep = try await SevenZipEngine.shared.testIntegrity(
+                    at: url,
+                    password: password.isEmpty ? nil : password,
+                    taskHandle: handle,
+                    onProgress: { prog in
+                        Task { @MainActor in self.progress = prog }
+                    }
+                )
+                isVerifyingRepaired = false
+                taskHandle = nil
+                progress = nil
+                verifiedIntegrityReport = rep
+            } catch ArchiveEngineError.cancelled {
+                isVerifyingRepaired = false
+                taskHandle = nil
+                progress = nil
+                verifyErrorMessage = "已取消校验"
+            } catch {
+                isVerifyingRepaired = false
+                taskHandle = nil
+                progress = nil
+                verifyErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func copyReportToPasteboard(_ rep: RepairReport) {
+        var lines = [
+            "ParcelZip 修复报告",
+            "源文件：\(displayName)",
+            "输出路径：\(rep.outputURL.path)",
+            "模式：\(rep.mode.title)",
+            "摘要：\(rep.summary)"
+        ]
+        if rep.strippedPrefixBytes > 0 { lines.append("已剥离前缀：\(rep.strippedPrefixBytes) 字节") }
+        if rep.strippedTrailingBytes > 0 { lines.append("已剥离尾部：\(rep.strippedTrailingBytes) 字节") }
+        if let ver = verifiedIntegrityReport {
+            lines.append("完整性校验：\(ver.passed ? "通过" : "失败")（\(ver.testedFilesCount) 个文件）")
+        }
+        if !rep.damagedEntries.isEmpty {
+            lines.append("损坏条目（\(rep.damagedEntries.count)）：")
+            for item in rep.damagedEntries {
+                lines.append("  - \(item.path): \(item.reason)")
+            }
+        }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(lines.joined(separator: "\n"), forType: .string)
+        copiedReport = true
     }
 }

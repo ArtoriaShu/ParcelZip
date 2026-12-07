@@ -14,9 +14,10 @@ public final class ArchiveRepairService: @unchecked Sendable {
                 throw ArchiveEngineError.repairFailed("请选择不同于原压缩包的保存位置。")
             }
             let fileManager = FileManager.default
-            let destinationParent = destinationURL.deletingLastPathComponent()
+            let destination = destinationURL.standardizedFileURL
+            let destinationParent = destination.deletingLastPathComponent()
             try fileManager.createDirectory(at: destinationParent, withIntermediateDirectories: true)
-            let workspace = destinationParent.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            let workspace = destinationParent.appendingPathComponent(".ParcelZip-repair-\(UUID().uuidString)", isDirectory: true)
             try fileManager.createDirectory(at: workspace, withIntermediateDirectories: false,
                                             attributes: [.posixPermissions: 0o700])
             defer { try? fileManager.removeItem(at: workspace) }
@@ -30,7 +31,7 @@ public final class ArchiveRepairService: @unchecked Sendable {
             defer { try? source.close() }
             let size = try source.seekToEnd()
             let prefix = detection?.payloadOffset ?? 0
-            let repaired = workspace.appendingPathComponent(isZIP ? "repaired.zip" : destinationURL.lastPathComponent)
+            let repaired = workspace.appendingPathComponent(isZIP ? "repaired.zip" : destination.lastPathComponent)
             var tail = detection?.trailingGarbageBytes ?? 0
             var adjustedOffsets = false
             var reconstructed = false
@@ -62,7 +63,7 @@ public final class ArchiveRepairService: @unchecked Sendable {
             }
 
             try handle.checkCancellation()
-            guard rename(repaired.path, destinationURL.path) == 0 else {
+            guard rename(repaired.path, destination.path) == 0 else {
                 throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
             }
             onProgress?(ArchiveTaskProgress(title: "正在修复压缩包", fractionCompleted: 1))
@@ -144,6 +145,7 @@ public final class ArchiveRepairService: @unchecked Sendable {
         from input: FileHandle, start: UInt64, count: UInt64, to destination: URL, handle: ArchiveTaskHandle,
         onProgress: (@Sendable (ArchiveTaskProgress) -> Void)?
     ) throws {
+        try checkOutputSpace(requiredBytes: count, for: destination)
         try Data().write(to: destination, options: .withoutOverwriting)
         let output = try FileHandle(forWritingTo: destination)
         defer { try? output.close() }
@@ -164,7 +166,7 @@ public final class ArchiveRepairService: @unchecked Sendable {
     }
 
     private static func verify(_ url: URL, isZIP: Bool, handle: ArchiveTaskHandle) throws {
-        let result = try SevenZipEngine.shared.run(["l", "-slt", "-p", "--", url.path], handle: handle)
+        let result = try SevenZipEngine.shared.run(["l", "-slt", "-p", "--", url.standardizedFileURL.path], handle: handle)
         if !isZIP, result.passwordFailure { return }
         guard result.succeeded else { throw ArchiveEngineError.repairFailed(result.failureMessage) }
         if isZIP {
@@ -183,6 +185,10 @@ public final class ArchiveRepairService: @unchecked Sendable {
         from source: URL, to destination: URL, handle: ArchiveTaskHandle,
         onProgress: (@Sendable (ArchiveTaskProgress) -> Void)?
     ) throws {
+        let inputAttributes = try FileManager.default.attributesOfItem(atPath: source.resolvingSymlinksInPath().path)
+        if let size = inputAttributes[.size] as? NSNumber {
+            try checkOutputSpace(requiredBytes: size.uint64Value, for: destination)
+        }
         onProgress?(ArchiveTaskProgress(title: "正在重建 ZIP 中央目录", fractionCompleted: -1))
         let answer = destination.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
         try Data("y\nq\n".utf8).write(to: answer, options: .withoutOverwriting)
@@ -190,10 +196,17 @@ public final class ArchiveRepairService: @unchecked Sendable {
         let input = try FileHandle(forReadingFrom: answer)
         defer { try? input.close() }
         let result = try ArchiveProcess.run(URL(fileURLWithPath: "/usr/bin/zip"),
-                                            arguments: ["-FF", source.path, "--out", destination.path],
+                                            arguments: ["-FF", source.standardizedFileURL.path, "--out", destination.standardizedFileURL.path],
                                             handle: handle, input: input)
         guard result.succeeded, FileManager.default.fileExists(atPath: destination.path) else {
             throw ArchiveEngineError.repairFailed(result.failureMessage)
+        }
+    }
+
+    private static func checkOutputSpace(requiredBytes: UInt64, for destination: URL) throws {
+        let space = NestedWorkspaceManager.shared.checkDiskSpace(requiredBytes: requiredBytes, at: destination.deletingLastPathComponent())
+        guard space.isSufficient else {
+            throw ArchiveEngineError.insufficientDiskSpace(required: space.requiredBytes, available: space.availableBytes)
         }
     }
 

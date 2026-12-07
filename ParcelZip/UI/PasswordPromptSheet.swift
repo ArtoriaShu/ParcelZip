@@ -6,6 +6,7 @@ public struct PasswordPromptSheet: View {
     public let isRetry: Bool
     public let showSessionReuseOption: Bool
     public let onSubmit: (String, Bool) -> Void
+    public let onSkip: (() -> Void)?
     public let onCancel: () -> Void
 
     @State private var password: String = ""
@@ -19,6 +20,7 @@ public struct PasswordPromptSheet: View {
         isRetry: Bool = false,
         showSessionReuseOption: Bool = false,
         onSubmit: @escaping (String, Bool) -> Void,
+        onSkip: (() -> Void)? = nil,
         onCancel: @escaping () -> Void
     ) {
         self.title = title
@@ -26,6 +28,7 @@ public struct PasswordPromptSheet: View {
         self.isRetry = isRetry
         self.showSessionReuseOption = showSessionReuseOption
         self.onSubmit = onSubmit
+        self.onSkip = onSkip
         self.onCancel = onCancel
     }
 
@@ -99,8 +102,14 @@ public struct PasswordPromptSheet: View {
             }
 
             HStack {
+                if let onSkip {
+                    Button("跳过此包") {
+                        onSkip()
+                    }
+                    .buttonStyle(.bordered)
+                }
                 Spacer()
-                Button("取消", role: .cancel) {
+                Button(onSkip != nil ? "取消全部" : "取消", role: .cancel) {
                     onCancel()
                 }
                 .keyboardShortcut(.cancelAction)
@@ -114,7 +123,7 @@ public struct PasswordPromptSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 400)
+        .frame(width: 420)
         .onAppear {
             isFocused = true
         }

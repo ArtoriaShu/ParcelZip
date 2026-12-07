@@ -1,25 +1,37 @@
 #!/bin/bash
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-directory="$root/Resources/Bin"
-mkdir -p "$directory"
-binary="$directory/7zz"
+destination="$root/Resources/Bin/7zz"
+url="https://www.7-zip.org/a/7z2602-mac.tar.xz"
+archive_sha256="1cf6760579502f87e591ff5c73a005ec50b3e4d6f507e8b038382d563c3175b9"
+binary_sha256="9c56cf3379a0d8544e9244958b96fdc7c17f9ce70f5a160eb2b41f5f3df96d8c"
 
-if [[ ! -f "$binary" ]]; then
-    work="$(mktemp -d "$directory/.fetch-7zz.XXXXXX")"
-    trap 'rm -rf "$work"' EXIT
-    curl --fail --location --retry 3 --proto '=https' \
-        'https://www.7-zip.org/a/7z2600-mac.tar.xz' -o "$work/package.tar.xz"
-    tar -tf "$work/package.tar.xz" > "$work/members"
-    member="$(awk '$0 == "7zz" || $0 == "./7zz" {print; exit}' "$work/members")"
-    [[ -n "$member" ]] || { echo "7zz is missing from the downloaded archive." >&2; exit 1; }
-    tar -xOf "$work/package.tar.xz" "$member" > "$work/7zz"
-    expected="a00f6d085a82a95f6dfc69ea150e05234a12b6d5d134325dddb964cae6817488"
-    actual="$(shasum -a 256 "$work/7zz" | awk '{print $1}')"
-    [[ "$actual" == "$expected" ]] || { echo "7zz 26.00 checksum mismatch." >&2; exit 1; }
-    /usr/bin/lipo -verify_arch arm64 "$work/7zz"
-    chmod 755 "$work/7zz"
-    mv "$work/7zz" "$binary"
+verify_binary() {
+    [[ -x "$1" ]] && [[ "$(shasum -a 256 "$1" | awk '{print $1}')" == "$binary_sha256" ]] && lipo -archs "$1" 2>/dev/null | grep -qw arm64
+}
+
+if verify_binary "$destination"; then
+    exit 0
 fi
-/usr/bin/lipo -verify_arch arm64 "$binary"
-chmod +x "$binary"
+
+mkdir -p "$(dirname "$destination")"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+
+echo "Fetching official 7-Zip 26.02 macOS binary..."
+curl -fL "$url" -o "$tmp/7z2602-mac.tar.xz"
+actual_archive_sha="$(shasum -a 256 "$tmp/7z2602-mac.tar.xz" | awk '{print $1}')"
+if [[ "$actual_archive_sha" != "$archive_sha256" ]]; then
+    echo "SHA-256 mismatch for 7z2602-mac.tar.xz: expected $archive_sha256, got $actual_archive_sha" >&2
+    exit 1
+fi
+
+tar -xf "$tmp/7z2602-mac.tar.xz" -C "$tmp" 7zz
+chmod +x "$tmp/7zz"
+if ! verify_binary "$tmp/7zz"; then
+    echo "Extracted 7zz binary failed SHA-256 or arm64 verification" >&2
+    exit 1
+fi
+
+mv "$tmp/7zz" "$destination"
+echo "Verified $destination (7-Zip 26.02 arm64)"

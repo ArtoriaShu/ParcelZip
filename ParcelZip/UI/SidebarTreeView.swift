@@ -9,8 +9,8 @@ public struct SidebarTreeView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            if viewModel.nestedStack.count > 1 {
-                nestedBreadcrumbHeader
+            if viewModel.isInsideNestedArchive {
+                nestedQuickBackHeader
                 Divider()
             }
 
@@ -40,48 +40,29 @@ public struct SidebarTreeView: View {
         .background(.ultraThinMaterial)
     }
 
-    private var nestedBreadcrumbHeader: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 5) {
-                Image(systemName: "square.stack.3d.down.right.fill")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.orange)
-                Text("嵌套压缩包层级")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.secondary)
+    private var nestedQuickBackHeader: some View {
+        HStack(spacing: 6) {
+            Button {
+                viewModel.navigateToNestedFrame(at: viewModel.nestedStack.count - 2)
+            } label: {
+                Label("返回第 \(viewModel.nestedStack.count - 1) 层", systemImage: "chevron.left")
+                    .font(.system(size: 11.5, weight: .semibold))
             }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) {
-                    ForEach(Array(viewModel.nestedStack.enumerated()), id: \.element.id) { idx, frame in
-                        if idx > 0 {
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 9, weight: .semibold))
-                                .foregroundStyle(.tertiary)
-                        }
-                        Button {
-                            viewModel.navigateToNestedFrame(at: idx)
-                        } label: {
-                            Text(frame.displayName)
-                                .font(.system(size: 11, weight: idx == viewModel.nestedStack.count - 1 ? .semibold : .regular))
-                                .lineLimit(1)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(
-                                    idx == viewModel.nestedStack.count - 1
-                                        ? Color.accentColor.opacity(0.16)
-                                        : Color.primary.opacity(0.06),
-                                    in: Capsule()
-                                )
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(idx == viewModel.nestedStack.count - 1)
-                    }
-                }
-            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+
+            Spacer()
+
+            Text("第 \(viewModel.nestedStack.count) 层")
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(.orange)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Color.orange.opacity(0.14), in: Capsule())
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(Color.orange.opacity(0.06))
+        .background(Color.orange.opacity(0.05))
     }
 
     private var archiveSummaryFooter: some View {
@@ -102,14 +83,18 @@ public struct SidebarTreeView: View {
                             .background(Color.secondary.opacity(0.15), in: Capsule())
                             .foregroundStyle(.secondary)
                     }
-                    if meta.isEditable {
+                    if viewModel.isInsideNestedArchive {
+                        Text("嵌套只读")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(.orange)
+                    } else if meta.isEditable {
                         Text("可编辑")
                             .font(.system(size: 10, weight: .medium))
                             .foregroundStyle(.green)
                     }
                     Spacer()
                 }
-                Text("包体积：\(ByteCountFormatter.string(fromByteCount: Int64(meta.physicalSize), countStyle: .file))")
+                Text("包体积：\(formatByteCount(meta.physicalSize))")
                     .font(.system(size: 11).monospacedDigit())
                     .foregroundStyle(.secondary)
             }

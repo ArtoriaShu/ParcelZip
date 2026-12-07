@@ -6,7 +6,7 @@
 
 - **原生 Swift + SwiftUI + AppKit**：跟随系统深浅色模式、毛玻璃侧边栏目录树、高性能 `NSTableView` 文件列表与原生拖拽提取（`NSFilePromiseProvider`）。
 - **免改后缀自动识别视频种 / 图种**：无论是 `.zip`，还是未改后缀的 `.mp4 / .jpg / .png / .gif / .webp / .bin`，毫秒级定位前置伪装偏移与隐藏压缩包（支持 ZIP / ZIP64 / 7z / RAR），无需重命名即可直接浏览、看图、解压或一键剥离伪装头修复。
-- **内置官方 7-Zip 26.00 (`7zz` arm64)**：全格式支持 `ZIP / ZIP64 / 7z / RAR / RAR5 / TAR / GZ / BZ2 / XZ / ISO / DMG` 与分卷压缩。
+- **内置官方 7-Zip 26.02 (`7zz` arm64)**：全格式支持 `ZIP / ZIP64 / 7z / RAR / RAR5 / TAR / GZ / BZ2 / XZ / ISO / DMG` 与分卷压缩。
 - **包内极速预览与看图**：
   - 选中文件按 **空格** 触发系统原生 **Quick Look**；
   - 右侧可开关内置预览面板，按方向键 `↑ / ↓` 直接在 5 GB+ 大包内秒速翻图（显示分辨率与原图尺寸）、浏览代码文本、播放视频与查看 PDF。

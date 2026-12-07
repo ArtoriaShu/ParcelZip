@@ -3,14 +3,23 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 public struct MainWindowView: View {
-    @StateObject private var viewModel: ArchiveDocumentViewModel
+    public let launchPayload: WindowLaunchPayload
+
+    @StateObject private var viewModel = ArchiveDocumentViewModel()
     @ObservedObject private var coordinator = AppCoordinator.shared
     @ObservedObject private var settings = AppSettings.shared
 
     @State private var isDropTargeted: Bool = false
+    @State private var didApplyLaunchPayload: Bool = false
+    @State private var hostedWindow: NSWindow?
+    @FocusState private var isSearchFocused: Bool
+
+    public init(launchPayload: WindowLaunchPayload = WindowLaunchPayload()) {
+        self.launchPayload = launchPayload
+    }
 
     public init(initialURL: URL? = nil) {
-        _viewModel = StateObject(wrappedValue: ArchiveDocumentViewModel(initialURL: initialURL))
+        self.launchPayload = WindowLaunchPayload(openURL: initialURL)
     }
 
     public var body: some View {
@@ -31,10 +40,12 @@ public struct MainWindowView: View {
                 dropOverlayHighlight
             }
 
-            if let progress = viewModel.activeTask ?? coordinator.activeBackgroundTask {
+            if let progress = viewModel.activeTask ?? (isActiveWindowForCoordinator ? coordinator.activeBackgroundTask : nil) {
                 TaskProgressOverlay(progress: progress) {
                     if viewModel.activeTask != nil {
-                        viewModel.cancelActiveTask()
+                        if viewModel.activeTaskCancellable {
+                            viewModel.cancelActiveTask()
+                        }
                     } else {
                         coordinator.cancelActiveBackgroundTask()
                     }
@@ -43,7 +54,7 @@ public struct MainWindowView: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
-            if let toast = viewModel.toastBanner ?? coordinator.toastMessage {
+            if let toast = viewModel.toastBanner ?? (isActiveWindowForCoordinator ? coordinator.toastMessage : nil) {
                 Text(toast)
                     .font(.system(size: 12.5, weight: .medium))
                     .padding(.horizontal, 14)
@@ -55,13 +66,14 @@ public struct MainWindowView: View {
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
         }
+        .background(WindowHostObserver(window: $hostedWindow))
         .animation(.easeInOut(duration: 0.18), value: viewModel.activeTask != nil)
         .animation(.easeInOut(duration: 0.18), value: viewModel.toastBanner)
         .navigationTitle(windowTitle)
         .toolbar {
             mainToolbar
         }
-        // Password prompt for active window
+        // Password prompt for this window
         .sheet(item: $viewModel.passwordRequest) { req in
             PasswordPromptSheet(
                 title: req.title,
@@ -76,20 +88,44 @@ public struct MainWindowView: View {
                 }
             )
         }
-        // Password prompt for Finder-triggered batch tasks
-        .sheet(item: $coordinator.batchPasswordPromptState) { state in
+        // Password prompt for Finder-triggered batch tasks (only presented by key/primary window)
+        .sheet(item: Binding(
+            get: { isActiveWindowForCoordinator ? coordinator.batchPasswordPromptState : nil },
+            set: { if $0 == nil { coordinator.cancelBatchPassword() } }
+        )) { state in
             PasswordPromptSheet(
                 title: state.isRetry ? "密码错误，请重试" : "输入加密压缩包密码",
-                subtitle: "正在处理「\(state.archiveURL.lastPathComponent)」",
+                subtitle: "正在处理「\(state.archiveURL.lastPathComponent)」" + (state.remainingCount > 1 ? "（本批还剩 \(state.remainingCount) 个）" : ""),
                 isRetry: state.isRetry,
                 showSessionReuseOption: true,
                 onSubmit: { pw, reuse in
                     coordinator.submitBatchPassword(pw, rememberForSession: reuse)
                 },
+                onSkip: state.remainingCount > 1 ? {
+                    coordinator.skipCurrentBatchArchive()
+                } : nil,
                 onCancel: {
                     coordinator.cancelBatchPassword()
                 }
             )
+        }
+        // Finder Batch Results Sheet
+        .sheet(isPresented: Binding(
+            get: { isActiveWindowForCoordinator && coordinator.batchResults != nil },
+            set: { if !$0 { coordinator.dismissBatchResults() } }
+        )) {
+            if let results = coordinator.batchResults {
+                BatchResultsSheet(
+                    title: coordinator.batchResultsTitle ?? "批量操作结果",
+                    results: results,
+                    onRetry: { item in
+                        coordinator.retryBatchItem(item)
+                    },
+                    onClose: {
+                        coordinator.dismissBatchResults()
+                    }
+                )
+            }
         }
         // Create Archive Sheet
         .sheet(isPresented: $viewModel.showCreateSheet) {
@@ -105,24 +141,22 @@ public struct MainWindowView: View {
                 }
             )
         }
-        // Repair Archive Sheet
-        .sheet(isPresented: $viewModel.showRepairSheet) {
-            if let url = viewModel.archiveURL ?? coordinator.pendingRepairURL {
-                RepairArchiveSheet(
-                    sourceURL: url,
-                    detection: viewModel.metadata?.polyglotDetection ?? PolyglotDetector.detect(url: url),
-                    initialPassword: viewModel.sessionPassword,
-                    onClose: {
-                        viewModel.showRepairSheet = false
-                        coordinator.pendingRepairURL = nil
-                    },
-                    onOpenRepaired: { repairedURL in
-                        viewModel.showRepairSheet = false
-                        coordinator.pendingRepairURL = nil
-                        Task { await viewModel.openArchive(url: repairedURL) }
-                    }
-                )
-            }
+        // Immutable-target Repair Sheet
+        .sheet(item: $viewModel.repairTargetRequest) { req in
+            RepairArchiveSheet(
+                sourceURL: req.sourceURL,
+                displayName: req.displayName,
+                defaultOutputDirectory: req.defaultOutputDirectory,
+                detection: req.detection,
+                initialPassword: req.initialPassword,
+                onClose: {
+                    viewModel.repairTargetRequest = nil
+                },
+                onOpenRepaired: { repairedURL in
+                    viewModel.repairTargetRequest = nil
+                    Task { await viewModel.openArchive(url: repairedURL) }
+                }
+            )
         }
         // Rename Entry Sheet
         .sheet(item: $viewModel.renamePrompt) { prompt in
@@ -145,7 +179,7 @@ public struct MainWindowView: View {
         .alert(
             coordinator.alertTitle ?? "提示",
             isPresented: Binding(
-                get: { coordinator.alertMessage != nil },
+                get: { isActiveWindowForCoordinator && coordinator.alertMessage != nil },
                 set: { if !$0 { coordinator.alertMessage = nil; coordinator.alertTitle = nil } }
             )
         ) {
@@ -153,63 +187,114 @@ public struct MainWindowView: View {
         } message: {
             Text(coordinator.alertMessage ?? "")
         }
-        // Observe coordinator open/create/repair requests from FinderSync / Dock / Open With
-        .onChange(of: coordinator.pendingOpenURL) { _, url in
-            if let url {
-                coordinator.pendingOpenURL = nil
-                Task { await viewModel.openArchive(url: url) }
+        // Focused-window keyboard command listeners
+        .onReceive(NotificationCenter.default.publisher(for: .parcelZipFocusSearch)) { _ in
+            if isKeyWindow { isSearchFocused = true }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .parcelZipNavigateUp)) { _ in
+            if isKeyWindow && viewModel.isArchiveOpen {
+                viewModel.navigateUpDirectoryOrLayer()
             }
         }
-        .onChange(of: coordinator.pendingCreateArchiveSources) { _, sources in
-            if let sources, !sources.isEmpty {
-                coordinator.pendingCreateArchiveSources = nil
-                viewModel.openCreateArchiveSheet(with: sources)
-            }
+        .onReceive(NotificationCenter.default.publisher(for: .parcelZipOpenInFocusedWindow)) { _ in
+            if isKeyWindow { viewModel.openArchiveViaPanel() }
         }
-        .onChange(of: coordinator.pendingRepairURL) { _, url in
-            if let url {
-                Task {
-                    if viewModel.archiveURL != url {
-                        await viewModel.openArchive(url: url)
-                    }
-                    viewModel.showRepairSheet = true
-                }
-            }
+        .onReceive(NotificationCenter.default.publisher(for: .parcelZipCreateInFocusedWindow)) { _ in
+            if isKeyWindow { viewModel.openCreateArchiveSheet() }
         }
         .onAppear {
-            if let url = coordinator.pendingOpenURL {
-                coordinator.pendingOpenURL = nil
-                Task { await viewModel.openArchive(url: url) }
-            } else if let sources = coordinator.pendingCreateArchiveSources, !sources.isEmpty {
-                coordinator.pendingCreateArchiveSources = nil
-                viewModel.openCreateArchiveSheet(with: sources)
-            } else if let repairURL = coordinator.pendingRepairURL {
-                Task {
-                    await viewModel.openArchive(url: repairURL)
-                    viewModel.showRepairSheet = true
-                }
+            if !didApplyLaunchPayload {
+                didApplyLaunchPayload = true
+                applyLaunchPayload(launchPayload)
             }
+            registerEmptyWindowClaimIfNeeded()
+        }
+        .onChange(of: viewModel.isArchiveOpen) { _, _ in
+            registerEmptyWindowClaimIfNeeded()
+        }
+        .onDisappear {
+            viewModel.cleanupAllOwnedScratchDirectories()
         }
     }
 
-    private var windowTitle: String {
-        if let url = viewModel.archiveURL {
-            return url.lastPathComponent
+    private var isKeyWindow: Bool {
+        if let hostedWindow {
+            return hostedWindow.isKeyWindow || NSApp.keyWindow == nil
         }
-        return "ParcelZip"
+        return true
+    }
+
+    private var isActiveWindowForCoordinator: Bool {
+        if let hostedWindow {
+            if let key = NSApp.keyWindow {
+                return hostedWindow === key
+            }
+            return NSApp.windows.first(where: { $0.isVisible }) === hostedWindow
+        }
+        return true
+    }
+
+    private var windowTitle: String {
+        if viewModel.isInsideNestedArchive {
+            return "\(viewModel.currentDisplayName)（第 \(viewModel.nestedStack.count) 层）"
+        }
+        return viewModel.isArchiveOpen ? viewModel.currentDisplayName : "ParcelZip"
+    }
+
+    private func applyLaunchPayload(_ payload: WindowLaunchPayload) {
+        if let openURL = payload.openURL {
+            Task { await viewModel.openArchive(url: openURL) }
+        } else if let repairURL = payload.repairURL {
+            // Directly open repair sheet on immutable requested URL without risking targeting another archive!
+            viewModel.openRepairSheetForExternalURL(repairURL)
+            Task { await viewModel.openArchive(url: repairURL) }
+        } else if let createSources = payload.createSources, !createSources.isEmpty {
+            viewModel.openCreateArchiveSheet(with: createSources)
+        }
+    }
+
+    private func registerEmptyWindowClaimIfNeeded() {
+        if !viewModel.isArchiveOpen && !viewModel.isLoadingArchive && viewModel.repairTargetRequest == nil && !viewModel.showCreateSheet {
+            coordinator.claimEmptyWindowHandler = { [weak viewModel] payload in
+                guard let viewModel, !viewModel.isArchiveOpen, !viewModel.isLoadingArchive else { return false }
+                if let openURL = payload.openURL {
+                    Task { await viewModel.openArchive(url: openURL) }
+                    return true
+                } else if let repairURL = payload.repairURL {
+                    viewModel.openRepairSheetForExternalURL(repairURL)
+                    Task { await viewModel.openArchive(url: repairURL) }
+                    return true
+                } else if let sources = payload.createSources, !sources.isEmpty {
+                    viewModel.openCreateArchiveSheet(with: sources)
+                    return true
+                }
+                return false
+            }
+        }
     }
 
     // MARK: - 3-Pane Workspace
 
     private var archiveWorkspace: some View {
         VStack(spacing: 0) {
+            if let err = viewModel.workspaceErrorMessage {
+                inlineErrorBanner(err)
+                Divider()
+            }
+
             HSplitView {
                 SidebarTreeView(viewModel: viewModel)
-                    .frame(minWidth: 195, idealWidth: 230, maxWidth: 320)
+                    .frame(minWidth: 195, idealWidth: 225, maxWidth: 320)
 
                 VStack(spacing: 0) {
-                    pathAndFilterBar
+                    unifiedBreadcrumbAndFilterBar
                     Divider()
+
+                    if let nestedCandidate = viewModel.singleNestedCandidate {
+                        singleNestedBanner(for: nestedCandidate)
+                        Divider()
+                    }
+
                     ArchiveFileListView(viewModel: viewModel)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -217,7 +302,7 @@ public struct MainWindowView: View {
 
                 if viewModel.isPreviewVisible {
                     PreviewInspectorView(viewModel: viewModel)
-                        .frame(minWidth: 270, idealWidth: 330, maxWidth: 520)
+                        .frame(minWidth: 280, idealWidth: 340, maxWidth: 520)
                 }
             }
             Divider()
@@ -225,31 +310,111 @@ public struct MainWindowView: View {
         }
     }
 
-    private var pathAndFilterBar: some View {
+    private func inlineErrorBanner(_ message: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+            Text(message)
+                .font(.system(size: 12))
+                .lineLimit(2)
+            Spacer()
+            Button {
+                viewModel.workspaceErrorMessage = nil
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .semibold))
+            }
+            .buttonStyle(.borderless)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(Color.orange.opacity(0.11))
+    }
+
+    /// Unified Top Breadcrumb Bar: Nesting Layer Capsules + Folder Segments + Layer Export/Repair Menu + Search
+    private var unifiedBreadcrumbAndFilterBar: some View {
         HStack(spacing: 8) {
             Button {
-                viewModel.navigateUpDirectory()
+                viewModel.navigateUpDirectoryOrLayer()
             } label: {
                 Image(systemName: "arrow.up")
             }
             .buttonStyle(.borderless)
-            .disabled(viewModel.selectedDirectoryPath.isEmpty)
-            .help("返回上一级目录")
+            .disabled(viewModel.selectedDirectoryPath.isEmpty && !viewModel.isInsideNestedArchive)
+            .help("返回上一级目录或上一层压缩包 (⌘↑)")
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 4) {
-                    Button {
-                        viewModel.navigateToDirectory("")
-                    } label: {
-                        HStack(spacing: 3) {
-                            Image(systemName: "archivebox")
-                                .font(.system(size: 11))
-                            Text(viewModel.archiveURL?.lastPathComponent ?? "根目录")
-                                .font(.system(size: 12, weight: viewModel.selectedDirectoryPath.isEmpty ? .semibold : .regular))
+                    // Archive Layer Capsules
+                    ForEach(Array(viewModel.nestedStack.enumerated()), id: \.element.id) { idx, frame in
+                        let isCurrentLayer = idx == viewModel.nestedStack.count - 1
+                        if idx > 0 {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(.orange)
+                        }
+                        if isCurrentLayer {
+                            Menu {
+                                Button("返回此层根目录") {
+                                    viewModel.navigateToDirectory("")
+                                }
+                                if viewModel.isInsideNestedArchive {
+                                    Divider()
+                                    Button("将此层导出到原目录…") {
+                                        viewModel.exportCurrentNestedLayer()
+                                    }
+                                    Button("剥离伪装头并另存到原目录…") {
+                                        viewModel.openRepairSheetForCurrentArchive()
+                                    }
+                                    Button("返回上一层（并释放临时缓存）") {
+                                        viewModel.navigateToNestedFrame(at: idx - 1)
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: frame.isDisguised ? "film.stack" : "archivebox.fill")
+                                        .font(.system(size: 10.5))
+                                    Text(frame.displayName)
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .lineLimit(1)
+                                    if viewModel.nestedStack.count > 1 {
+                                        Text("第\(idx + 1)层")
+                                            .font(.system(size: 9.5, weight: .bold))
+                                            .padding(.horizontal, 4)
+                                            .padding(.vertical, 1)
+                                            .background(Color.orange.opacity(0.22), in: Capsule())
+                                    }
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(
+                                    (frame.isDisguised ? Color.orange : Color.accentColor).opacity(0.14),
+                                    in: Capsule()
+                                )
+                            }
+                            .menuStyle(.borderlessButton)
+                            .fixedSize()
+                        } else {
+                            Button {
+                                viewModel.navigateToNestedFrame(at: idx)
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "archivebox")
+                                        .font(.system(size: 10))
+                                    Text(frame.displayName)
+                                        .font(.system(size: 11.5))
+                                        .lineLimit(1)
+                                }
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(Color.primary.opacity(0.06), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .help("点击返回第 \(idx + 1) 层：\(frame.displayName)")
                         }
                     }
-                    .buttonStyle(.plain)
 
+                    // Directory Segments inside current layer
                     let segments = viewModel.selectedDirectoryPath.split(separator: "/").map(String.init)
                     ForEach(Array(segments.enumerated()), id: \.offset) { idx, seg in
                         Image(systemName: "chevron.right")
@@ -265,16 +430,17 @@ public struct MainWindowView: View {
                 }
             }
 
-            Spacer()
+            Spacer(minLength: 8)
 
             HStack(spacing: 5) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
-                TextField("筛选文件名…", text: $viewModel.searchQuery)
+                TextField("筛选文件名… (⌘F)", text: $viewModel.searchQuery)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12))
                     .frame(width: 150)
+                    .focused($isSearchFocused)
                 if !viewModel.searchQuery.isEmpty {
                     Button {
                         viewModel.searchQuery = ""
@@ -295,6 +461,37 @@ public struct MainWindowView: View {
         .background(Color(nsColor: .controlBackgroundColor).opacity(0.55))
     }
 
+    private func singleNestedBanner(for candidate: ArchiveEntry) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "square.stack.3d.down.right.fill")
+                .font(.system(size: 14))
+                .foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("检测到单层嵌套 / 潜在伪装压缩包：\(candidate.name)（\(formatByteCount(candidate.size))）")
+                    .font(.system(size: 12, weight: .semibold))
+                    .lineLimit(1)
+                Text("可直接穿透预览下一层，或一键剥开全部嵌套直接解压到原目录")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button("穿透浏览下一层") {
+                Task { await viewModel.drillIntoNestedArchive(candidate) }
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+
+            Button("一键穿透解压到底") {
+                viewModel.recursiveExtractCurrentArchive()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Color.orange.opacity(0.08))
+    }
+
     private var statusBar: some View {
         HStack(spacing: 12) {
             if let badge = viewModel.metadata?.polyglotDetection?.statusBadgeText {
@@ -304,7 +501,7 @@ public struct MainWindowView: View {
                     Text(badge)
                         .font(.system(size: 11, weight: .medium))
                     Button("剥离修复") {
-                        viewModel.showRepairSheet = true
+                        viewModel.openRepairSheetForCurrentArchive()
                     }
                     .buttonStyle(.link)
                     .font(.system(size: 11, weight: .semibold))
@@ -315,20 +512,29 @@ public struct MainWindowView: View {
                 .background(Color.orange.opacity(0.12), in: Capsule())
             }
 
-            Text("共 \(viewModel.totalFileCount) 个文件 · \(ByteCountFormatter.string(fromByteCount: Int64(viewModel.totalUncompressedSize), countStyle: .file))")
-                .font(.system(size: 11.5).monospacedDigit())
-                .foregroundStyle(.secondary)
+            if viewModel.isLoadingArchive {
+                HStack(spacing: 5) {
+                    ProgressView().controlSize(.mini)
+                    Text("正在解析目录…")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Text("共 \(viewModel.totalFileCount) 个文件 · \(formatByteCount(viewModel.totalUncompressedSize))")
+                    .font(.system(size: 11.5).monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
 
             if !viewModel.selectedEntries.isEmpty {
                 Divider().frame(height: 12)
-                Text("已选 \(viewModel.selectedEntries.count) 项（\(ByteCountFormatter.string(fromByteCount: Int64(viewModel.selectedTotalSize), countStyle: .file))）")
+                Text("已选 \(viewModel.selectedEntries.count) 项（\(formatByteCount(viewModel.selectedTotalSize))）")
                     .font(.system(size: 11.5).monospacedDigit())
                     .foregroundStyle(.primary)
             }
 
             Spacer()
 
-            Text("提示：拖拽任意文件到访达可直接提取 · 空格快速查看")
+            Text("拖出任意文件到访达直接提取 · 空格快速查看 · ⌘↑ 返回上级")
                 .font(.system(size: 11))
                 .foregroundStyle(.tertiary)
         }
@@ -422,8 +628,8 @@ public struct MainWindowView: View {
 
             HStack(spacing: 24) {
                 featureChip(icon: "film.stack", title: "免改后缀识别", detail: "直接拖入 .mp4 / .jpg 伪装包")
-                featureChip(icon: "eye", title: "包内极速看图", detail: "5 GB+ 大包流式单文件秒开")
-                featureChip(icon: "wrench.and.screwdriver", title: "一键剥离修复", detail: "剥离伪装头或抢救残缺包")
+                featureChip(icon: "eye", title: "包内极速看图", detail: "5 GB+ 大包流式秒切 + 胶片条")
+                featureChip(icon: "square.stack.3d.down.right", title: "套娃一键穿透", detail: "多层嵌套直解到底自动清缓存")
             }
             .padding(.top, 4)
 
@@ -491,9 +697,13 @@ public struct MainWindowView: View {
         if viewModel.isArchiveOpen {
             ToolbarItemGroup(placement: .primaryAction) {
                 Menu {
-                    Button("智能解压到此处") { viewModel.smartExtractCurrentArchive() }
-                    Button("解压到当前文件夹") { viewModel.extractHereCurrentArchive() }
+                    Button(viewModel.smartExtractMenuTitle) { viewModel.smartExtractCurrentArchive() }
+                    Button("解压到原目录") { viewModel.extractHereCurrentArchive() }
                     Button("解压到同名文件夹") { viewModel.extractToNamedFolderCurrentArchive() }
+                    if viewModel.singleNestedCandidate != nil {
+                        Divider()
+                        Button("一键穿透解压到底（跳过中间套娃）") { viewModel.recursiveExtractCurrentArchive() }
+                    }
                     Divider()
                     Button("解压到指定目录…") { viewModel.extractToChosenFolder(selectedOnly: false) }
                     if !viewModel.selectedEntries.isEmpty {
@@ -504,7 +714,7 @@ public struct MainWindowView: View {
                 } primaryAction: {
                     viewModel.smartExtractCurrentArchive()
                 }
-                .help("智能解压（点击下拉选择其他模式）")
+                .help("智能解压（下拉查看精确目标路径与更多模式）")
 
                 Button {
                     viewModel.testCurrentArchiveIntegrity()
@@ -514,7 +724,7 @@ public struct MainWindowView: View {
                 .help("测试压缩包完整性")
 
                 Button {
-                    viewModel.showRepairSheet = true
+                    viewModel.openRepairSheetForCurrentArchive()
                 } label: {
                     Label("修复", systemImage: "wrench.and.screwdriver")
                 }
@@ -528,7 +738,7 @@ public struct MainWindowView: View {
                     Label("添加", systemImage: "doc.badge.plus")
                 }
                 .disabled(!viewModel.isEditableArchive)
-                .help(viewModel.isEditableArchive ? "添加文件到当前压缩包" : "此格式或伪装包为只读，修复后可编辑")
+                .help(viewModel.isEditableArchive ? "添加文件到当前压缩包" : "此格式、嵌套层或伪装包为只读")
 
                 Button {
                     viewModel.deleteSelectedEntries()
@@ -608,7 +818,31 @@ public struct MainWindowView: View {
     }
 }
 
-// MARK: - Helper Sub-Sheets
+// MARK: - Window Host Observer & Helper Sub-Sheets
+
+private struct WindowHostObserver: NSViewRepresentable {
+    @Binding var window: NSWindow?
+
+    func makeNSView(context: Context) -> NSView {
+        let view = ObserverNSView()
+        view.onWindowChange = { win in
+            DispatchQueue.main.async {
+                self.window = win
+            }
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    private final class ObserverNSView: NSView {
+        var onWindowChange: ((NSWindow?) -> Void)?
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            onWindowChange?(window)
+        }
+    }
+}
 
 private struct IdentifiableIntegrityReport: Identifiable {
     let id = UUID()
@@ -642,7 +876,7 @@ private struct IntegrityReportSheet: View {
                 }
                 GridRow {
                     Text("校验数据总量").foregroundStyle(.secondary)
-                    Text(ByteCountFormatter.string(fromByteCount: Int64(report.totalUncompressedBytes), countStyle: .file)).monospacedDigit()
+                    Text(formatByteCount(report.totalUncompressedBytes)).monospacedDigit()
                 }
                 GridRow {
                     Text("耗时").foregroundStyle(.secondary)
@@ -695,7 +929,7 @@ private struct RenameEntrySheet: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("重命名条目")
                 .font(.system(size: 15, weight: .semibold))
-            Text("原路径：\(state.entry.id)")
+            Text("原路径：\(state.entry.normalizedPath)")
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
                 .lineLimit(2)

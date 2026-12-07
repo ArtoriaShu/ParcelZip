@@ -4,9 +4,13 @@ import Foundation
 
 private final class PreviewFileItem: NSObject, QLPreviewItem, @unchecked Sendable {
     let url: URL
-    init(url: URL) { self.url = url }
+    let displayTitle: String
+    init(url: URL, title: String) {
+        self.url = url
+        self.displayTitle = title
+    }
     var previewItemURL: URL? { url }
-    var previewItemTitle: String? { url.lastPathComponent }
+    var previewItemTitle: String? { displayTitle }
 }
 
 @MainActor
@@ -19,18 +23,18 @@ public final class QuickLookCoordinator: NSObject, QLPreviewPanelDataSource, QLP
         QLPreviewPanel.sharedPreviewPanelExists() && (QLPreviewPanel.shared()?.isVisible ?? false)
     }
 
-    public func showPreview(url: URL) {
-        showPreview(urls: [url])
+    public func showPreview(url: URL, title: String? = nil) {
+        showPreview(items: [(url: url, title: title ?? url.lastPathComponent)], initialIndex: 0)
     }
 
-    public func showPreview(urls: [URL]) {
-        guard !urls.isEmpty else { return }
-        previewItems = urls.map { PreviewFileItem(url: $0) }
+    public func showPreview(items: [(url: URL, title: String)], initialIndex: Int = 0) {
+        guard !items.isEmpty else { return }
+        previewItems = items.map { PreviewFileItem(url: $0.url, title: $0.title) }
         guard let panel = QLPreviewPanel.shared() else { return }
         panel.dataSource = self
         panel.delegate = self
         panel.reloadData()
-        panel.currentPreviewItemIndex = 0
+        panel.currentPreviewItemIndex = min(max(initialIndex, 0), previewItems.count - 1)
         if !panel.isVisible {
             panel.makeKeyAndOrderFront(nil)
         } else {
@@ -44,11 +48,11 @@ public final class QuickLookCoordinator: NSObject, QLPreviewPanelDataSource, QLP
         }
     }
 
-    public func togglePreview(for url: URL) {
+    public func togglePreview(for url: URL, title: String? = nil) {
         if isVisible {
             close()
         } else {
-            showPreview(url: url)
+            showPreview(url: url, title: title)
         }
     }
 

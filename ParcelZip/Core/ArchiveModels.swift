@@ -3,7 +3,8 @@ import Foundation
 // MARK: - Archive Entry & Tree Models
 
 public struct ArchiveEntry: Identifiable, Hashable, Sendable {
-    public let id: String               // Normalized internal archive path (e.g. "mitsu008/amitsu.jpg")
+    public let id: String               // Unique row identity (equals normalizedPath unless duplicate exists)
+    public let normalizedPath: String   // Normalized internal archive path (e.g. "mitsu008/amitsu.jpg")
     public let path: String             // Exact path reported by 7zz (used when passing target paths back to 7zz)
     public let name: String             // File or folder basename
     public let parentPath: String       // Parent directory path inside archive ("" for root)
@@ -17,6 +18,7 @@ public struct ArchiveEntry: Identifiable, Hashable, Sendable {
     public let attributes: String?
 
     public init(
+        id: String? = nil,
         path: String,
         isDirectory: Bool,
         size: UInt64,
@@ -28,7 +30,8 @@ public struct ArchiveEntry: Identifiable, Hashable, Sendable {
         attributes: String? = nil
     ) {
         let trimmed = path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        self.id = trimmed
+        self.normalizedPath = trimmed
+        self.id = id ?? trimmed
         self.path = path
         self.isDirectory = isDirectory
         self.size = size
@@ -137,13 +140,14 @@ public final class ArchiveDirectoryNode: Identifiable, Hashable, @unchecked Send
 
         for entry in entries {
             if entry.isDirectory {
-                if !entry.id.isEmpty {
-                    _ = ensureDirectory(entry.id)
+                if !entry.normalizedPath.isEmpty {
+                    _ = ensureDirectory(entry.normalizedPath)
                 }
             } else {
                 let parent = entry.parentPath.isEmpty ? root : ensureDirectory(entry.parentPath)
                 parent.directFileCount += 1
-                parent.totalSize += entry.size
+                let (sum, ov) = parent.totalSize.addingReportingOverflow(entry.size)
+                parent.totalSize = ov ? UInt64.max : sum
             }
         }
 
@@ -154,7 +158,8 @@ public final class ArchiveDirectoryNode: Identifiable, Hashable, @unchecked Send
             for child in node.children {
                 let (cf, cs) = sortAndAggregate(child)
                 files += cf
-                size += cs
+                let (sum, ov) = size.addingReportingOverflow(cs)
+                size = ov ? UInt64.max : sum
             }
             node.totalFileCount = files
             node.totalSize = size
@@ -332,11 +337,83 @@ public struct CompressionOptions: Sendable {
     }
 }
 
+public enum ExtractConflictPolicy: String, Codable, CaseIterable, Identifiable, Sendable {
+    case keepBoth = "keep_both"
+    case skip = "skip"
+    case overwrite = "overwrite"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .keepBoth: return "保留两者（自动重命名）"
+        case .skip: return "跳过已存在文件"
+        case .overwrite: return "替换已存在文件"
+        }
+    }
+}
+
 public enum ExtractMode: Sendable {
     case smart              // Single root folder -> extract here; multiple top-level items -> create folder
     case here               // Extract directly into destination folder
     case toNamedFolder      // Always create subfolder named after archive stem
     case toCustom(URL)      // Extract into explicit user-chosen folder
+}
+
+public struct DiskSpaceInfo: Sendable {
+    public let requiredBytes: UInt64
+    public let availableBytes: UInt64
+    public let targetVolumePath: String
+
+    public var isSufficient: Bool {
+        // Require 100 MB safety buffer on top of requiredBytes
+        let (needed, ov) = requiredBytes.addingReportingOverflow(100 * 1024 * 1024)
+        return !ov && availableBytes >= needed
+    }
+
+    public init(requiredBytes: UInt64, availableBytes: UInt64, targetVolumePath: String) {
+        self.requiredBytes = requiredBytes
+        self.availableBytes = availableBytes
+        self.targetVolumePath = targetVolumePath
+    }
+}
+
+public struct RecursiveExtractReport: Sendable {
+    public let layersTraversed: [String]
+    public let outputURL: URL
+    public let extractedFileCount: Int
+
+    public init(layersTraversed: [String], outputURL: URL, extractedFileCount: Int) {
+        self.layersTraversed = layersTraversed
+        self.outputURL = outputURL
+        self.extractedFileCount = extractedFileCount
+    }
+}
+
+public struct BatchItemResult: Identifiable, Sendable {
+    public let id = UUID()
+    public let archiveURL: URL
+    public let succeeded: Bool
+    public let skipped: Bool
+    public let outputURL: URL?
+    public let summary: String
+    public let errorMessage: String?
+
+    public init(
+        archiveURL: URL,
+        succeeded: Bool,
+        skipped: Bool = false,
+        outputURL: URL? = nil,
+        summary: String,
+        errorMessage: String? = nil
+    ) {
+        self.archiveURL = archiveURL
+        self.succeeded = succeeded
+        self.skipped = skipped
+        self.outputURL = outputURL
+        self.summary = summary
+        self.errorMessage = errorMessage
+    }
 }
 
 // MARK: - Progress, Integrity Test & Repair Models
@@ -472,6 +549,7 @@ public enum ArchiveEngineError: LocalizedError, Sendable {
     case unsupportedOperation(String)
     case commandFailed(exitCode: Int32, stderr: String)
     case repairFailed(String)
+    case insufficientDiskSpace(required: UInt64, available: UInt64)
 
     public var errorDescription: String? {
         switch self {
@@ -492,6 +570,10 @@ public enum ArchiveEngineError: LocalizedError, Sendable {
             return trimmed.isEmpty ? "压缩引擎返回错误（退出码 \(code)）。" : trimmed
         case .repairFailed(let reason):
             return "修复失败：\(reason)"
+        case .insufficientDiskSpace(let required, let available):
+            let req = ByteCountFormatter.string(fromByteCount: Int64(min(required, UInt64(Int64.max))), countStyle: .file)
+            let avail = ByteCountFormatter.string(fromByteCount: Int64(min(available, UInt64(Int64.max))), countStyle: .file)
+            return "磁盘可用空间不足：需要约 \(req)，当前仅剩余 \(avail)。"
         }
     }
 }
@@ -499,16 +581,46 @@ public enum ArchiveEngineError: LocalizedError, Sendable {
 // MARK: - Nested Archive Stack Frame
 
 public struct NestedArchiveFrame: Identifiable, Sendable {
-    public let id = UUID()
+    public let id: UUID
     public let displayName: String
     public let archiveURL: URL
     public let sourceEntryPath: String? // nil for root archive
-    public let password: String?
+    public var password: String?
+    public var savedDirectoryPath: String
+    public var savedSelectedIDs: Set<String>
+    public let ownedScratchDirectory: URL?
+    public let isDisguised: Bool
+    public let isZip64: Bool
+    public let formatLabel: String
 
-    public init(displayName: String, archiveURL: URL, sourceEntryPath: String? = nil, password: String? = nil) {
+    public init(
+        id: UUID = UUID(),
+        displayName: String,
+        archiveURL: URL,
+        sourceEntryPath: String? = nil,
+        password: String? = nil,
+        savedDirectoryPath: String = "",
+        savedSelectedIDs: Set<String> = [],
+        ownedScratchDirectory: URL? = nil,
+        isDisguised: Bool = false,
+        isZip64: Bool = false,
+        formatLabel: String = ""
+    ) {
+        self.id = id
         self.displayName = displayName
         self.archiveURL = archiveURL
         self.sourceEntryPath = sourceEntryPath
         self.password = password
+        self.savedDirectoryPath = savedDirectoryPath
+        self.savedSelectedIDs = savedSelectedIDs
+        self.ownedScratchDirectory = ownedScratchDirectory
+        self.isDisguised = isDisguised
+        self.isZip64 = isZip64
+        self.formatLabel = formatLabel
     }
+}
+
+/// Safe ByteCount formatting that never traps on UInt64 > Int64.max.
+public func formatByteCount(_ bytes: UInt64) -> String {
+    ByteCountFormatter.string(fromByteCount: Int64(min(bytes, UInt64(Int64.max))), countStyle: .file)
 }

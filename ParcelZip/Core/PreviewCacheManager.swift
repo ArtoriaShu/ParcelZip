@@ -20,6 +20,10 @@ public final class PreviewCacheManager: @unchecked Sendable {
         guard !entry.isDirectory else {
             throw ArchiveEngineError.unsupportedOperation("无法预览压缩包中的目录。")
         }
+        if entry.size > sizeLimit {
+            try lock.withLock { try evictOldFiles() }
+            throw Self.previewTooLarge
+        }
         let attributes = try FileManager.default.attributesOfItem(atPath: archiveURL.resolvingSymlinksInPath().path)
         let modified = (attributes[.modificationDate] as? Date)?.timeIntervalSinceReferenceDate.bitPattern
         let bytes = (attributes[.size] as? NSNumber)?.uint64Value
@@ -35,10 +39,14 @@ public final class PreviewCacheManager: @unchecked Sendable {
         let filename = ext.isEmpty || ext.utf8.count > 190 ? key : "\(key).\(ext)"
         let destination = directory.appendingPathComponent(filename)
 
-        let request: Task<URL, Error>? = lock.withLock {
-            if FileManager.default.fileExists(atPath: destination.path) {
-                Self.touch(destination)
-                return nil
+        let request: Task<URL, Error>? = try lock.withLock {
+            if let size = try Self.fileSize(at: destination) {
+                if size <= sizeLimit {
+                    Self.touch(destination)
+                    try evictOldFiles(keeping: destination)
+                    return nil
+                }
+                try FileManager.default.removeItem(at: destination)
             }
             if let active = pending[key] { return active }
 
@@ -56,10 +64,13 @@ public final class PreviewCacheManager: @unchecked Sendable {
                     from: archiveURL, entryPath: entry.path, destinationFile: temporaryFile, password: password,
                     codePage: codePage, explicitType: explicitType
                 )
+                guard let size = try Self.fileSize(at: temporaryFile), size <= sizeLimit else {
+                    throw Self.previewTooLarge
+                }
                 try lock.withLock {
                     guard self.generation == generation else { throw ArchiveEngineError.cancelled }
+                    try evictOldFiles(reserving: size)
                     try publish(temporaryFile, to: destination)
-                    evictOldFiles(keeping: destination)
                 }
                 return destination
             }
@@ -95,22 +106,46 @@ public final class PreviewCacheManager: @unchecked Sendable {
         try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
     }
 
-    private func evictOldFiles(keeping current: URL) {
+    private func evictOldFiles(keeping current: URL? = nil, reserving incomingBytes: UInt64 = 0) throws {
         let fileManager = FileManager.default
-        let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]
-        guard let contents = try? fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys)) else {
-            return
+        guard fileManager.fileExists(atPath: directory.path) else { return }
+        guard try fileManager.attributesOfItem(atPath: directory.path)[.type] as? FileAttributeType == .typeDirectory else {
+            throw CocoaError(.fileWriteInvalidFileName)
         }
-        let files = contents.compactMap { url -> (url: URL, size: UInt64, date: Date)? in
-            guard let values = try? url.resourceValues(forKeys: keys), values.isRegularFile == true else { return nil }
-            return (url, UInt64(values.fileSize ?? 0), values.contentModificationDate ?? .distantPast)
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]
+        let contents = try fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys))
+        let files = try contents.compactMap { url -> (url: URL, size: UInt64, date: Date)? in
+            let values = try url.resourceValues(forKeys: keys)
+            guard values.isRegularFile == true, let size = values.fileSize.flatMap(UInt64.init(exactly:)) else { return nil }
+            return (url, size, values.contentModificationDate ?? .distantPast)
         }
         var total = files.reduce(UInt64(0)) { $0 + $1.size }
-        guard total > sizeLimit else { return }
-        for file in files.sorted(by: { $0.date < $1.date }) where file.url.lastPathComponent != current.lastPathComponent {
-            if (try? fileManager.removeItem(at: file.url)) != nil { total -= file.size }
-            if total <= sizeLimit { break }
+        let budget = sizeLimit - incomingBytes
+        guard total > budget else { return }
+        let oldestFirst = files.sorted {
+            if ($0.size > sizeLimit) != ($1.size > sizeLimit) { return $0.size > sizeLimit }
+            return $0.date < $1.date
         }
+        for file in oldestFirst where file.url.lastPathComponent != current?.lastPathComponent {
+            try fileManager.removeItem(at: file.url)
+            total -= file.size
+            if total <= budget { break }
+        }
+    }
+
+    private static func fileSize(at url: URL) throws -> UInt64? {
+        let attributes: [FileAttributeKey: Any]
+        do {
+            attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            return nil
+        }
+        guard attributes[.type] as? FileAttributeType == .typeRegular else { throw CocoaError(.fileReadInvalidFileName) }
+        return (attributes[.size] as? NSNumber)?.uint64Value
+    }
+
+    private static var previewTooLarge: ArchiveEngineError {
+        .unsupportedOperation("此文件超过 512 MB 的预览大小上限。")
     }
 
     private static func hex(_ bytes: some Sequence<UInt8>) -> String {

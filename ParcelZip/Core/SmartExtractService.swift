@@ -1,71 +1,111 @@
+import Darwin
 import Foundation
 
 public final class SmartExtractService: @unchecked Sendable {
     public static let shared = SmartExtractService()
 
     public func extract(
-        archiveURL: URL, mode: ExtractMode, password: String? = nil, codePage: CodePageOption = .auto,
-        skipMacJunk: Bool = true, taskHandle: ArchiveTaskHandle? = nil,
+        archiveURL: URL,
+        mode: ExtractMode,
+        destinationOverrideParent: URL? = nil,
+        password: String? = nil,
+        codePage: CodePageOption = .auto,
+        skipMacJunk: Bool = true,
+        conflictPolicy: ExtractConflictPolicy = .keepBoth,
+        taskHandle: ArchiveTaskHandle? = nil,
         onProgress: (@Sendable (ArchiveTaskProgress) -> Void)? = nil
     ) async throws -> URL {
-        let engine = SevenZipEngine.shared
-        let parent = archiveURL.deletingLastPathComponent()
-        let destination: URL?
-        var extractedRoot: URL?
-        var expectedBytes: UInt64 = 0
-
-        switch mode {
-        case .smart:
-            let listing = try await engine.listing(at: archiveURL, password: password, codePage: codePage, taskHandle: taskHandle)
-            var roots: [Substring: Bool] = [:]
-            for entry in listing.entries {
-                let components = entry.path.split(separator: "/").filter { $0 != "." }
-                if skipMacJunk && components.contains(where: { $0 == "__MACOSX" || $0 == ".DS_Store" }) {
-                    continue
-                }
-                guard let root = components.first else { continue }
-                let (size, overflow) = expectedBytes.addingReportingOverflow(entry.size)
-                expectedBytes = overflow ? UInt64.max : size
-                let isDirectory = entry.isDirectory || components.count > 1 || roots[root] == true
-                roots[root] = isDirectory
-            }
-            if roots.count == 1, let (name, isDirectory) = roots.first, name != ".." {
-                destination = parent
-                if isDirectory { extractedRoot = parent.appendingPathComponent(String(name), isDirectory: true) }
-            } else {
-                destination = nil
-            }
-        case .here:
-            destination = parent
-        case .toNamedFolder:
-            destination = nil
-        case .toCustom(let directory):
-            destination = directory
-        }
-
-        let workingDirectory: URL
-        var staging: URL?
-        defer { if let staging { try? FileManager.default.removeItem(at: staging) } }
-        if let destination {
-            workingDirectory = destination
-        } else {
-            try taskHandle?.checkCancellation()
-            if Task.isCancelled { throw ArchiveEngineError.cancelled }
-            workingDirectory = parent.appendingPathComponent(".ParcelZip-\(UUID().uuidString)", isDirectory: true)
-            try FileManager.default.createDirectory(at: workingDirectory, withIntermediateDirectories: false)
-            staging = workingDirectory
-        }
-
-        try await engine.extractEntries(
-            from: archiveURL, entries: nil, destination: workingDirectory, password: password, codePage: codePage,
-            skipMacJunk: skipMacJunk, totalExpectedBytes: expectedBytes, taskHandle: taskHandle, onProgress: onProgress
+        let listing = try await SevenZipEngine.shared.listing(
+            at: archiveURL, password: password, codePage: codePage, taskHandle: taskHandle
         )
-        if let destination { return extractedRoot ?? destination }
-        try taskHandle?.checkCancellation()
-        if Task.isCancelled { throw ArchiveEngineError.cancelled }
-        let folder = try moveToUniqueDirectory(workingDirectory, in: parent, stem: cleanArchiveStem(for: archiveURL))
-        staging = nil
-        return folder
+        let result = try await extractPayload(
+            archiveURL: archiveURL, entries: listing.entries, mode: mode, destinationOverrideParent: destinationOverrideParent,
+            password: password, codePage: codePage, skipMacJunk: skipMacJunk, conflictPolicy: conflictPolicy,
+            taskHandle: taskHandle, onProgress: onProgress
+        )
+        return result.outputURL
+    }
+
+    func extractPayload(
+        archiveURL: URL, entries: [ArchiveEntry], mode: ExtractMode, destinationOverrideParent: URL?,
+        password: String?, codePage: CodePageOption, skipMacJunk: Bool, conflictPolicy: ExtractConflictPolicy,
+        taskHandle: ArchiveTaskHandle?, onProgress: (@Sendable (ArchiveTaskProgress) -> Void)?,
+        preparedFile: (url: URL, entry: ArchiveEntry)? = nil
+    ) async throws -> (outputURL: URL, extractedFileCount: Int) {
+        try Self.checkCancellation(taskHandle)
+        try Self.validateEntryPaths(entries)
+        let included = Self.includedEntries(entries, skipMacJunk: skipMacJunk)
+        let parent = destinationOverrideParent ?? archiveURL.deletingLastPathComponent()
+        let plan = extractionPlan(for: archiveURL, entries: included, mode: mode, parent: parent)
+
+        let expectedBytes = included.reduce(UInt64(0)) { total, entry in
+            guard !entry.isDirectory else { return total }
+            let (size, overflow) = total.addingReportingOverflow(entry.size)
+            return overflow ? UInt64.max : size
+        }
+        let fileManager = FileManager.default
+        let targetParent = plan.parent.standardizedFileURL
+        try fileManager.createDirectory(at: targetParent, withIntermediateDirectories: true)
+        if expectedBytes > 0 {
+            let space = NestedWorkspaceManager.shared.checkDiskSpace(requiredBytes: expectedBytes, at: targetParent)
+            guard space.isSufficient else {
+                throw ArchiveEngineError.insufficientDiskSpace(required: space.requiredBytes, available: space.availableBytes)
+            }
+        }
+
+        let staging = targetParent.appendingPathComponent(".ParcelZip-stage-\(UUID().uuidString)", isDirectory: true)
+        try fileManager.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        var removeStaging = true
+        defer { if removeStaging { try? fileManager.removeItem(at: staging) } }
+
+        let payload = staging.appendingPathComponent("payload", isDirectory: true)
+        try fileManager.createDirectory(at: payload, withIntermediateDirectories: false)
+        if let preparedFile {
+            let destination = payload.appendingPathComponent(Self.components(of: preparedFile.entry).joined(separator: "/"))
+            try fileManager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try fileManager.moveItem(at: preparedFile.url, to: destination)
+        } else {
+            try await SevenZipEngine.shared.extractEntries(
+                from: archiveURL, entries: nil, destination: payload, password: password, codePage: codePage,
+                skipMacJunk: skipMacJunk, totalExpectedBytes: expectedBytes, taskHandle: taskHandle, onProgress: onProgress
+            )
+        }
+        try Self.checkCancellation(taskHandle)
+
+        let items: [PublicationItem]
+        if let folder = plan.folder {
+            items = [PublicationItem(source: payload, name: folder, isDirectory: true)]
+        } else {
+            items = try fileManager.contentsOfDirectory(at: payload, includingPropertiesForKeys: [.isDirectoryKey])
+                .sorted { $0.lastPathComponent < $1.lastPathComponent }
+                .map { url in
+                    let isDirectory = try url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true
+                    return PublicationItem(source: url, name: url.lastPathComponent, isDirectory: isDirectory)
+                }
+        }
+        let counts = try Self.validateStagedItems(items, taskHandle: taskHandle)
+        try Self.checkCancellation(taskHandle)
+        let published = try Self.publish(items, in: targetParent, policy: conflictPolicy, removeStaging: &removeStaging)
+        let outputURL = plan.revealSingleItem && published.count == 1 ? published[0].destination : targetParent
+        let extractedFileCount = published.reduce(0) { $0 + ($1.skipped ? 0 : counts[$1.source, default: 0]) }
+        return (outputURL, extractedFileCount)
+    }
+
+    public func previewDestinationName(
+        for archiveURL: URL,
+        entries: [ArchiveEntry],
+        mode: ExtractMode,
+        destinationParent: URL,
+        skipMacJunk: Bool = true
+    ) -> String {
+        let included = Self.includedEntries(entries, skipMacJunk: skipMacJunk)
+        let plan = extractionPlan(for: archiveURL, entries: included, mode: mode, parent: destinationParent)
+        if let folder = plan.folder { return "新建文件夹「\(folder)」" }
+        if let folder = plan.rootDirectory { return "当前目录（\(folder)/）" }
+        if plan.parent.standardizedFileURL != destinationParent.standardizedFileURL {
+            return "「\(plan.parent.lastPathComponent)」"
+        }
+        return "当前目录"
     }
 
     public func cleanArchiveStem(for url: URL) -> String {
@@ -79,18 +119,200 @@ public final class SmartExtractService: @unchecked Sendable {
         return stem.isEmpty || stem == "." || stem == ".." ? "Archive" : stem
     }
 
-    private func moveToUniqueDirectory(_ staging: URL, in parent: URL, stem: String) throws -> URL {
-        let fileManager = FileManager.default
-        var index = 1
-        while true {
-            let name = index == 1 ? stem : "\(stem) (\(index))"
-            let directory = parent.appendingPathComponent(name, isDirectory: true)
-            do {
-                try fileManager.moveItem(at: staging, to: directory)
-                return directory
-            } catch let error as CocoaError where error.code == .fileWriteFileExists {
-                index += 1
+    static func components(of entry: ArchiveEntry) -> [Substring] {
+        entry.path.split(separator: "/").filter { $0 != "." }
+    }
+
+    static func includedEntries(_ entries: [ArchiveEntry], skipMacJunk: Bool) -> [ArchiveEntry] {
+        guard skipMacJunk else { return entries }
+        return entries.filter { entry in
+            !components(of: entry).contains { $0 == "__MACOSX" || $0 == ".DS_Store" }
+        }
+    }
+
+    static func validateEntryPaths(_ entries: [ArchiveEntry]) throws {
+        for entry in entries {
+            let path = entry.path.replacingOccurrences(of: "\\", with: "/")
+            guard !path.hasPrefix("/"), !path.split(separator: "/").contains(".."),
+                  entry.isDirectory || !components(of: entry).isEmpty else {
+                throw unsafePath(entry.path)
             }
         }
+    }
+
+    private struct ExtractionPlan {
+        let parent: URL
+        var folder: String?
+        var rootDirectory: String?
+        var revealSingleItem = false
+    }
+
+    private func extractionPlan(
+        for archiveURL: URL, entries: [ArchiveEntry], mode: ExtractMode, parent: URL
+    ) -> ExtractionPlan {
+        switch mode {
+        case .smart:
+            var roots: [Substring: Bool] = [:]
+            for entry in entries {
+                let components = Self.components(of: entry)
+                guard let root = components.first else { continue }
+                roots[root] = entry.isDirectory || components.count > 1 || roots[root] == true
+            }
+            if roots.count == 1, let (name, isDirectory) = roots.first, name != ".." {
+                return ExtractionPlan(parent: parent, rootDirectory: isDirectory ? String(name) : nil, revealSingleItem: true)
+            }
+            return ExtractionPlan(parent: parent, folder: cleanArchiveStem(for: archiveURL), revealSingleItem: true)
+        case .here:
+            return ExtractionPlan(parent: parent)
+        case .toNamedFolder:
+            return ExtractionPlan(parent: parent, folder: cleanArchiveStem(for: archiveURL), revealSingleItem: true)
+        case .toCustom(let directory):
+            return ExtractionPlan(parent: directory)
+        }
+    }
+
+    private struct PublicationItem {
+        let source: URL
+        let name: String
+        let isDirectory: Bool
+    }
+
+    private struct Publication {
+        let source: URL
+        let destination: URL
+        var exchanged = false
+        var skipped = false
+    }
+
+    private static func validateStagedItems(
+        _ items: [PublicationItem], taskHandle: ArchiveTaskHandle?
+    ) throws -> [URL: Int] {
+        let fileManager = FileManager.default
+        var counts: [URL: Int] = [:]
+        var hardLinks: [ino_t: (expected: UInt16, found: Int)] = [:]
+        for item in items {
+            let scope = item.source
+            var directories: [URL] = []
+            func inspect(_ url: URL) throws {
+                try checkCancellation(taskHandle)
+                var info = stat()
+                guard lstat(url.path, &info) == 0 else { throw posixError(errno) }
+                switch info.st_mode & S_IFMT {
+                case S_IFDIR:
+                    directories.append(url)
+                case S_IFREG:
+                    counts[item.source, default: 0] += 1
+                    if info.st_nlink > 1 {
+                        hardLinks[info.st_ino, default: (info.st_nlink, 0)].found += 1
+                    }
+                case S_IFLNK:
+                    try validateSymbolicLink(url, scope: scope, isDirectory: item.isDirectory)
+                default:
+                    throw unsafePath(url.lastPathComponent)
+                }
+            }
+
+            try inspect(scope)
+            while let directory = directories.popLast() {
+                for url in try fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) {
+                    try inspect(url)
+                }
+            }
+        }
+        guard hardLinks.values.allSatisfy({ $0.expected == $0.found }) else {
+            throw unsafePath("硬链接")
+        }
+        return counts
+    }
+
+    private static func validateSymbolicLink(_ url: URL, scope: URL, isDirectory: Bool) throws {
+        let target = try FileManager.default.destinationOfSymbolicLink(atPath: url.path)
+        guard isDirectory, !target.hasPrefix("/"), url.path != scope.path else { throw unsafePath(url.lastPathComponent) }
+
+        // A separately published root may be renamed or skipped. Its links must keep working within that root.
+        var depth = url.pathComponents.count - scope.pathComponents.count - 1
+        for component in target.split(separator: "/") where component != "." {
+            depth += component == ".." ? -1 : 1
+            guard depth >= 0 else { throw unsafePath(url.lastPathComponent) }
+        }
+
+        let parent = url.deletingLastPathComponent().path
+        guard let resolvedScope = realpath(scope.path, nil) else { throw unsafePath(url.lastPathComponent) }
+        defer { free(resolvedScope) }
+        guard let resolvedTarget = realpath("\(parent)/\(target)", nil) else { throw unsafePath(url.lastPathComponent) }
+        defer { free(resolvedTarget) }
+        let scopePath = String(cString: resolvedScope)
+        let targetPath = String(cString: resolvedTarget)
+        guard targetPath == scopePath || targetPath.hasPrefix(scopePath + "/") else {
+            throw unsafePath(url.lastPathComponent)
+        }
+    }
+
+    private static func publish(
+        _ items: [PublicationItem], in parent: URL, policy: ExtractConflictPolicy, removeStaging: inout Bool
+    ) throws -> [Publication] {
+        var published: [Publication] = []
+        do {
+            for item in items {
+                published.append(try publish(item, in: parent, policy: policy))
+            }
+        } catch {
+            for item in published.reversed() where !item.skipped {
+                let flags = item.exchanged ? UInt32(RENAME_SWAP) : UInt32(RENAME_EXCL)
+                if renameatx_np(AT_FDCWD, item.destination.path, AT_FDCWD, item.source.path, flags) != 0 {
+                    removeStaging = false
+                }
+            }
+            if !removeStaging {
+                throw ArchiveEngineError.unsupportedOperation("发布失败，已保留暂存目录以便恢复。\n\(error.localizedDescription)")
+            }
+            throw error
+        }
+        return published
+    }
+
+    private static func publish(
+        _ item: PublicationItem, in parent: URL, policy: ExtractConflictPolicy
+    ) throws -> Publication {
+        let extensionPart = item.isDirectory ? "" : (item.name as NSString).pathExtension
+        let stem = extensionPart.isEmpty ? item.name : (item.name as NSString).deletingPathExtension
+        var name = item.name
+        var index = 2
+        while true {
+            let destination = parent.appendingPathComponent(name, isDirectory: item.isDirectory)
+            let sourcePath = item.source.path
+            let destinationPath = destination.path
+            if renameatx_np(AT_FDCWD, sourcePath, AT_FDCWD, destinationPath, UInt32(RENAME_EXCL)) == 0 {
+                return Publication(source: item.source, destination: destination)
+            }
+            let conflict = errno
+            guard conflict == EEXIST || conflict == ENOTEMPTY else { throw posixError(conflict) }
+            switch policy {
+            case .keepBoth:
+                name = "\(stem) (\(index))" + (extensionPart.isEmpty ? "" : ".\(extensionPart)")
+                index += 1
+            case .skip:
+                return Publication(source: item.source, destination: destination, skipped: true)
+            case .overwrite:
+                if renameatx_np(AT_FDCWD, sourcePath, AT_FDCWD, destinationPath, UInt32(RENAME_SWAP)) == 0 {
+                    return Publication(source: item.source, destination: destination, exchanged: true)
+                }
+                let swapError = errno
+                guard swapError == ENOENT else { throw posixError(swapError) }
+            }
+        }
+    }
+
+    static func checkCancellation(_ handle: ArchiveTaskHandle?) throws {
+        if Task.isCancelled { throw ArchiveEngineError.cancelled }
+        try handle?.checkCancellation()
+    }
+
+    private static func unsafePath(_ path: String) -> ArchiveEngineError {
+        .unsupportedOperation("压缩包包含不安全的路径或链接「\(path)」。")
+    }
+
+    private static func posixError(_ code: Int32) -> POSIXError {
+        POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
     }
 }

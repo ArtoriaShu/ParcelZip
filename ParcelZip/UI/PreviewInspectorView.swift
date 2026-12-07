@@ -1,6 +1,7 @@
 import AVFoundation
 import AVKit
 import AppKit
+import ImageIO
 import PDFKit
 import SwiftUI
 
@@ -8,11 +9,13 @@ public struct PreviewInspectorView: View {
     @ObservedObject public var viewModel: ArchiveDocumentViewModel
 
     @State private var loadedImage: NSImage?
+    @State private var fullResLoaded: Bool = false
     @State private var imagePixelSize: CGSize?
     @State private var loadedText: String?
     @State private var loadedTextTruncated: Bool = false
     @State private var avPlayer: AVPlayer?
     @State private var zoomActualSize: Bool = false
+    @State private var decodeTask: Task<Void, Never>?
 
     public init(viewModel: ArchiveDocumentViewModel) {
         self.viewModel = viewModel
@@ -23,6 +26,10 @@ public struct PreviewInspectorView: View {
             headerBar
             Divider()
             contentArea
+            if showImageFilmstrip {
+                Divider()
+                imageFilmstripBar
+            }
             if let entry = viewModel.primarySelectedEntry {
                 Divider()
                 metadataFooter(for: entry)
@@ -32,10 +39,26 @@ public struct PreviewInspectorView: View {
         .onChange(of: viewModel.previewFileURL) { _, newURL in
             loadPreviewContent(from: newURL, entry: viewModel.primarySelectedEntry)
         }
+        .onChange(of: zoomActualSize) { _, isActual in
+            if isActual && !fullResLoaded, let url = viewModel.previewFileURL, viewModel.primarySelectedEntry?.isImageFile == true {
+                loadFullResolutionImage(from: url)
+            }
+        }
         .onDisappear {
+            decodeTask?.cancel()
             avPlayer?.pause()
             avPlayer = nil
         }
+    }
+
+    private var showImageFilmstrip: Bool {
+        let images = viewModel.imageEntriesInCurrentView
+        return images.count >= 2 && (viewModel.primarySelectedEntry?.isImageFile == true)
+    }
+
+    private var currentImageIndex: Int? {
+        guard let current = viewModel.primarySelectedEntry, current.isImageFile else { return nil }
+        return viewModel.imageEntriesInCurrentView.firstIndex(where: { $0.id == current.id })
     }
 
     private var headerBar: some View {
@@ -43,6 +66,14 @@ public struct PreviewInspectorView: View {
             Text("快速预览")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.secondary)
+            if let idx = currentImageIndex {
+                Text("\(idx + 1) / \(viewModel.imageEntriesInCurrentView.count)")
+                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1.5)
+                    .background(Color.accentColor.opacity(0.14), in: Capsule())
+                    .foregroundStyle(Color.accentColor)
+            }
             Spacer()
             HStack(spacing: 2) {
                 Button {
@@ -52,7 +83,7 @@ public struct PreviewInspectorView: View {
                         .frame(width: 22, height: 22)
                 }
                 .buttonStyle(.borderless)
-                .help("上一个文件 (↑)")
+                .help("上一项 / 上一张图 (↑)")
 
                 Button {
                     viewModel.selectNextPreviewItem()
@@ -61,7 +92,7 @@ public struct PreviewInspectorView: View {
                         .frame(width: 22, height: 22)
                 }
                 .buttonStyle(.borderless)
-                .help("下一个文件 (↓)")
+                .help("下一项 / 下一张图 (↓)")
             }
             if let entry = viewModel.primarySelectedEntry, entry.isImageFile, loadedImage != nil {
                 Button {
@@ -100,7 +131,7 @@ public struct PreviewInspectorView: View {
                         .lineLimit(2)
                         .multilineTextAlignment(.center)
                     Button("进入此文件夹") {
-                        viewModel.navigateToDirectory(entry.id)
+                        viewModel.navigateToDirectory(entry.normalizedPath)
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
@@ -108,52 +139,7 @@ public struct PreviewInspectorView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding()
             } else if viewModel.previewSkippedTooLarge {
-                VStack(spacing: 12) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .fill(Color.accentColor.opacity(0.12))
-                            .frame(width: 56, height: 56)
-                        Image(systemName: entry.isPotentiallyNestedArchive ? "square.stack.3d.down.right.fill" : "doc.fill")
-                            .font(.system(size: 24))
-                            .foregroundStyle(Color.accentColor)
-                    }
-                    Text(entry.name)
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .lineLimit(2)
-                        .multilineTextAlignment(.center)
-                    Text("文件较大（\(ByteCountFormatter.string(fromByteCount: Int64(entry.size), countStyle: .file))），为避免自动提取耗时或占用临时空间，默认不自动预览。")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                    VStack(spacing: 8) {
-                        if entry.isPotentiallyNestedArchive {
-                            Button {
-                                Task { await viewModel.drillIntoNestedArchive(entry) }
-                            } label: {
-                                Label("穿透打开嵌套 / 伪装包", systemImage: "arrow.right.doc.on.clipboard")
-                                    .frame(maxWidth: 210)
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.regular)
-                        }
-                        HStack(spacing: 8) {
-                            Button("提取并预览") {
-                                viewModel.forcePreviewSelected()
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-
-                            Button("提取到…") {
-                                viewModel.extractToChosenFolder(selectedOnly: true)
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                        }
-                    }
-                    .padding(.top, 2)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(20)
+                largeFileGuardCard(for: entry)
             } else if viewModel.previewNeedsPassword {
                 VStack(spacing: 12) {
                     ZStack {
@@ -229,6 +215,122 @@ public struct PreviewInspectorView: View {
         }
     }
 
+    private func largeFileGuardCard(for entry: ArchiveEntry) -> some View {
+        let space = NestedWorkspaceManager.shared.checkDiskSpace(requiredBytes: entry.size)
+        return VStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Color.accentColor.opacity(0.12))
+                    .frame(width: 56, height: 56)
+                Image(systemName: entry.isPotentiallyNestedArchive ? "square.stack.3d.down.right.fill" : "doc.fill")
+                    .font(.system(size: 24))
+                    .foregroundStyle(Color.accentColor)
+            }
+            Text(entry.name)
+                .font(.system(size: 13.5, weight: .semibold))
+                .lineLimit(2)
+                .multilineTextAlignment(.center)
+            Text("文件体积为 \(formatByteCount(entry.size))，为避免占用临时空间与等待，默认不自动提取预览。")
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+
+            HStack(spacing: 6) {
+                Image(systemName: space.isSufficient ? "internaldrive" : "exclamationmark.triangle.fill")
+                    .foregroundStyle(space.isSufficient ? Color.secondary : Color.red)
+                Text("临时盘可用：\(formatByteCount(space.availableBytes))")
+                    .font(.system(size: 11).monospacedDigit())
+                    .foregroundStyle(space.isSufficient ? Color.secondary : Color.red)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(Color.primary.opacity(0.05), in: Capsule())
+
+            VStack(spacing: 8) {
+                if entry.isPotentiallyNestedArchive {
+                    Button {
+                        Task { await viewModel.drillIntoNestedArchive(entry) }
+                    } label: {
+                        Label("穿透浏览下一层", systemImage: "square.stack.3d.down.right")
+                            .frame(maxWidth: 210)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!space.isSufficient)
+
+                    Button {
+                        viewModel.recursiveExtractCurrentArchive()
+                    } label: {
+                        Label("一键穿透解压到底", systemImage: "arrow.down.to.line.compact")
+                            .frame(maxWidth: 210)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(!space.isSufficient)
+                }
+                HStack(spacing: 8) {
+                    Button("提取并预览") {
+                        viewModel.forcePreviewSelected()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(!space.isSufficient)
+
+                    Button("提取到…") {
+                        viewModel.extractToChosenFolder(selectedOnly: true)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+            .padding(.top, 2)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(20)
+    }
+
+    private var imageFilmstripBar: some View {
+        let images = viewModel.imageEntriesInCurrentView
+        let selectedID = viewModel.primarySelectedEntry?.id
+        return ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 6) {
+                    ForEach(Array(images.enumerated()), id: \.element.id) { idx, item in
+                        let isSelected = item.id == selectedID
+                        Button {
+                            viewModel.updateSelection([item.id])
+                        } label: {
+                            VStack(spacing: 2) {
+                                Image(systemName: isSelected ? "photo.fill" : "photo")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(isSelected ? Color.white : Color.secondary)
+                                Text("\(idx + 1)")
+                                    .font(.system(size: 9.5, weight: .medium).monospacedDigit())
+                                    .foregroundStyle(isSelected ? Color.white.opacity(0.92) : Color.secondary)
+                            }
+                            .frame(width: 36, height: 34)
+                            .background(
+                                isSelected ? Color.accentColor : Color.primary.opacity(0.06),
+                                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .id(item.id)
+                        .help(item.name)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+            }
+            .background(Color(nsColor: .controlBackgroundColor).opacity(0.5))
+            .onChange(of: selectedID) { _, newID in
+                if let newID {
+                    withAnimation(.easeInOut(duration: 0.15)) {
+                        proxy.scrollTo(newID, anchor: .center)
+                    }
+                }
+            }
+        }
+    }
+
     @ViewBuilder
     private func previewContentBody(for entry: ArchiveEntry, cachedURL: URL) -> some View {
         if entry.isImageFile, let img = loadedImage {
@@ -252,7 +354,7 @@ public struct PreviewInspectorView: View {
                 }
 
                 if let px = imagePixelSize {
-                    Text("\(Int(px.width)) × \(Int(px.height)) px")
+                    Text("\(Int(px.width)) × \(Int(px.height)) px\(zoomActualSize ? " · 1:1" : "")")
                         .font(.system(size: 10.5, weight: .medium).monospacedDigit())
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
@@ -301,7 +403,7 @@ public struct PreviewInspectorView: View {
                     .multilineTextAlignment(.center)
                 HStack(spacing: 8) {
                     Button("快速查看 (空格)") {
-                        QuickLookCoordinator.shared.showPreview(url: cachedURL)
+                        QuickLookCoordinator.shared.showPreview(url: cachedURL, title: entry.name)
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
@@ -337,12 +439,12 @@ public struct PreviewInspectorView: View {
                 if !entry.isDirectory {
                     GridRow {
                         Text("原始大小").foregroundStyle(.secondary)
-                        Text(ByteCountFormatter.string(fromByteCount: Int64(entry.size), countStyle: .file)).monospacedDigit()
+                        Text(formatByteCount(entry.size)).monospacedDigit()
                     }
                     GridRow {
                         Text("压缩后").foregroundStyle(.secondary)
                         HStack(spacing: 4) {
-                            Text(ByteCountFormatter.string(fromByteCount: Int64(entry.packedSize), countStyle: .file)).monospacedDigit()
+                            Text(formatByteCount(entry.packedSize)).monospacedDigit()
                             if let ratio = entry.compressionRatio {
                                 Text("(\(Int((ratio * 100).rounded()))%)")
                                     .foregroundStyle(.tertiary)
@@ -371,10 +473,14 @@ public struct PreviewInspectorView: View {
         .background(.ultraThinMaterial)
     }
 
+    // MARK: - Off-Main-Thread ImageIO Downsampled Decoding
+
     private func loadPreviewContent(from url: URL?, entry: ArchiveEntry?) {
+        decodeTask?.cancel()
         avPlayer?.pause()
         avPlayer = nil
         loadedImage = nil
+        fullResLoaded = false
         imagePixelSize = nil
         loadedText = nil
         loadedTextTruncated = false
@@ -383,32 +489,89 @@ public struct PreviewInspectorView: View {
         guard let url, let entry else { return }
 
         if entry.isImageFile {
-            if let img = NSImage(contentsOf: url) {
-                loadedImage = img
-                if let rep = img.representations.first, rep.pixelsWide > 0 && rep.pixelsHigh > 0 {
-                    imagePixelSize = CGSize(width: rep.pixelsWide, height: rep.pixelsHigh)
-                } else {
-                    imagePixelSize = img.size
+            decodeTask = Task.detached(priority: .userInitiated) {
+                let decoded = Self.decodeDisplayThumbnail(at: url, maxPixelSize: 1800)
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    if let decoded {
+                        self.loadedImage = NSImage(cgImage: decoded.cgImage, size: NSSize(width: decoded.cgImage.width, height: decoded.cgImage.height))
+                        self.imagePixelSize = decoded.originalPixelSize
+                        self.fullResLoaded = decoded.isFullRes
+                    } else if let fallback = NSImage(contentsOf: url) {
+                        self.loadedImage = fallback
+                        self.imagePixelSize = fallback.size
+                        self.fullResLoaded = true
+                    }
                 }
             }
         } else if entry.isTextLikeFile {
-            if let fh = try? FileHandle(forReadingFrom: url) {
-                defer { try? fh.close() }
-                let maxBytes = 512 * 1024
-                if let data = try? fh.read(upToCount: maxBytes + 1) {
-                    loadedTextTruncated = data.count > maxBytes
-                    let slice = data.prefix(maxBytes)
-                    if let utf8 = String(data: slice, encoding: .utf8) {
-                        loadedText = utf8
-                    } else {
-                        let gbkEnc = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)))
-                        loadedText = String(data: slice, encoding: gbkEnc) ?? String(decoding: slice, as: UTF8.self)
-                    }
+            decodeTask = Task.detached(priority: .userInitiated) {
+                let result = Self.readTextPreview(at: url, maxBytes: 512 * 1024)
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    self.loadedText = result.text
+                    self.loadedTextTruncated = result.truncated
                 }
             }
         } else if entry.isVideoFile || entry.isAudioFile {
             avPlayer = AVPlayer(url: url)
         }
+    }
+
+    private func loadFullResolutionImage(from url: URL) {
+        decodeTask?.cancel()
+        decodeTask = Task.detached(priority: .userInitiated) {
+            let full = NSImage(contentsOf: url)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                if let full {
+                    self.loadedImage = full
+                    self.fullResLoaded = true
+                }
+            }
+        }
+    }
+
+    private nonisolated static func decodeDisplayThumbnail(at url: URL, maxPixelSize: Int) -> (cgImage: CGImage, originalPixelSize: CGSize, isFullRes: Bool)? {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        var origW: CGFloat = 0
+        var origH: CGFloat = 0
+        if let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any] {
+            let w = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue ?? 0
+            let h = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue ?? 0
+            let orient = (props[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
+            if (5...8).contains(orient) {
+                origW = h
+                origH = w
+            } else {
+                origW = w
+                origH = h
+            }
+        }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, options as CFDictionary) else { return nil }
+        let finalSize = (origW > 0 && origH > 0) ? CGSize(width: origW, height: origH) : CGSize(width: cg.width, height: cg.height)
+        let isFull = Int(max(finalSize.width, finalSize.height)) <= maxPixelSize
+        return (cg, finalSize, isFull)
+    }
+
+    private nonisolated static func readTextPreview(at url: URL, maxBytes: Int) -> (text: String?, truncated: Bool) {
+        guard let fh = try? FileHandle(forReadingFrom: url) else { return (nil, false) }
+        defer { try? fh.close() }
+        guard let data = try? fh.read(upToCount: maxBytes + 1) else { return (nil, false) }
+        let truncated = data.count > maxBytes
+        let slice = data.prefix(maxBytes)
+        if let utf8 = String(data: slice, encoding: .utf8) {
+            return (utf8, truncated)
+        }
+        let gbkEnc = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)))
+        let decoded = String(data: slice, encoding: gbkEnc) ?? String(decoding: slice, as: UTF8.self)
+        return (decoded, truncated)
     }
 }
 
