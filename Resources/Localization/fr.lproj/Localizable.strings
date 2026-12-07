@@ -72,6 +72,8 @@
 "内层压缩包「%@」受密码保护。" = "L’archive interne « %@ » est protégée par un mot de passe.";
 "分卷压缩" = "Scinder en volumes";
 "分辨率" = "Dimensions";
+"切换为 Markdown 渲染视图" = "Passer en aperçu Markdown rendu";
+"切换为 Markdown 源码视图" = "Passer au code source Markdown";
 "切换文件名编码以消除乱码" = "Changer l’encodage des noms de fichiers";
 "列表更宽" = "Liste plus large";
 "创建新压缩包" = "Créer une archive";
@@ -304,6 +306,7 @@
 "正在创建压缩包" = "Création de l’archive";
 "正在删除 %d 个项目" = "Suppression de %d éléments";
 "正在剥离伪装数据" = "Suppression des données déguisées";
+"正在加载媒体预览…" = "Chargement de l’aperçu multimédia…";
 "正在压缩" = "Compression";
 "正在启用 Finder 扩展…" = "Activation de l’extension Finder…";
 "正在处理「%@」" = "Traitement de « %@ »";
@@ -327,6 +330,8 @@
 "正在解压 %@" = "Extraction de %@";
 "正在解析压缩包结构…" = "Analyse de la structure de l’archive…";
 "正在解析目录…" = "Lecture du contenu…";
+"正在解码图片…" = "Décodage de l’image…";
+"正在解码相机 RAW 预览…" = "Décodage de l’aperçu RAW…";
 "正在重命名为 %@" = "Renommage en %@";
 "正在重建 ZIP 中央目录" = "Reconstruction du répertoire central ZIP";
 "正在验证压缩包" = "Vérification de l’archive";
@@ -355,8 +360,10 @@
 "源文件：%@" = "Fichier source : %@";
 "点击右上角添加需要压缩的文件或文件夹" = "Cliquez ci-dessus pour ajouter les fichiers ou dossiers à compresser";
 "点击返回第 %d 层：%@" = "Cliquer pour revenir au niveau %d : %@";
+"用默认应用打开" = "Ouvrir avec l’app par défaut";
 "界面语言" = "Langue de l’interface";
 "直接拖入 .mp4 / .jpg 伪装包" = "Glissez directement vos archives déguisées .mp4 / .jpg";
+"相机" = "Appareil photo";
 "硬链接" = "lien physique";
 "确定" = "OK";
 "确定从压缩包中删除选中的 %d 个项目？" = "Supprimer les %d éléments sélectionnés de l’archive ?";
@@ -373,6 +380,7 @@
 "筛选文件名… (⌘F)" = "Filtrer les noms… (⌘F)";
 "简体中文 (GBK)" = "Chinois simplifié (GBK)";
 "系统 Quick Look (空格)" = "Coup d’œil système (Espace)";
+"系统内置播放器暂不支持此媒体格式或编码，可使用默认应用打开或空格快速查看。" = "Le lecteur intégré ne prend pas en charge ce format ou codec. Ouvrez le fichier avec l’app par défaut ou appuyez sur Espace pour Coup d’œil.";
 "紧凑预览（26% 宽）" = "Aperçu compact (26 %)";
 "繁体中文 (Big5)" = "Chinois traditionnel (Big5)";
 "结构修复未完成" = "Réparation de la structure incomplète";

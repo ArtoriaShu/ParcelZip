@@ -72,6 +72,8 @@
 "内层压缩包「%@」受密码保护。" = "Inner archive “%@” is password-protected.";
 "分卷压缩" = "Split into Volumes";
 "分辨率" = "Dimensions";
+"切换为 Markdown 渲染视图" = "Switch to Rendered Markdown";
+"切换为 Markdown 源码视图" = "Switch to Markdown Source";
 "切换文件名编码以消除乱码" = "Switch filename text encoding to fix garbled names";
 "列表更宽" = "Wider file list";
 "创建新压缩包" = "Create New Archive";
@@ -304,6 +306,7 @@
 "正在创建压缩包" = "Creating Archive";
 "正在删除 %d 个项目" = "Deleting %d items";
 "正在剥离伪装数据" = "Stripping Disguise Header";
+"正在加载媒体预览…" = "Loading media preview…";
 "正在压缩" = "Compressing";
 "正在启用 Finder 扩展…" = "Enabling Finder extension…";
 "正在处理「%@」" = "Processing “%@”";
@@ -327,6 +330,8 @@
 "正在解压 %@" = "Extracting %@";
 "正在解析压缩包结构…" = "Reading archive structure…";
 "正在解析目录…" = "Reading contents…";
+"正在解码图片…" = "Decoding image…";
+"正在解码相机 RAW 预览…" = "Decoding camera RAW preview…";
 "正在重命名为 %@" = "Renaming to %@";
 "正在重建 ZIP 中央目录" = "Rebuilding ZIP Central Directory";
 "正在验证压缩包" = "Verifying Archive";
@@ -355,8 +360,10 @@
 "源文件：%@" = "Source: %@";
 "点击右上角添加需要压缩的文件或文件夹" = "Click the button above to add files or folders to compress";
 "点击返回第 %d 层：%@" = "Click to return to Layer %d: %@";
+"用默认应用打开" = "Open with Default App";
 "界面语言" = "Interface Language";
 "直接拖入 .mp4 / .jpg 伪装包" = "Drop .mp4 / .jpg disguised archives directly";
+"相机" = "Camera";
 "硬链接" = "hard link";
 "确定" = "OK";
 "确定从压缩包中删除选中的 %d 个项目？" = "Delete %d selected items from the archive?";
@@ -373,6 +380,7 @@
 "筛选文件名… (⌘F)" = "Filter filenames… (⌘F)";
 "简体中文 (GBK)" = "Simplified Chinese (GBK)";
 "系统 Quick Look (空格)" = "System Quick Look (Space)";
+"系统内置播放器暂不支持此媒体格式或编码，可使用默认应用打开或空格快速查看。" = "The built-in player does not support this media format or codec. Open it with the default app or press Space for Quick Look.";
 "紧凑预览（26% 宽）" = "Compact Preview (26% Width)";
 "繁体中文 (Big5)" = "Traditional Chinese (Big5)";
 "结构修复未完成" = "Structure repair incomplete";

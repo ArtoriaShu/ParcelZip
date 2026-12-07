@@ -72,6 +72,8 @@
 "内层压缩包「%@」受密码保护。" = "El archivo interno «%@» está protegido con contraseña.";
 "分卷压缩" = "Dividir en volúmenes";
 "分辨率" = "Dimensiones";
+"切换为 Markdown 渲染视图" = "Cambiar a vista renderizada de Markdown";
+"切换为 Markdown 源码视图" = "Cambiar al código fuente de Markdown";
 "切换文件名编码以消除乱码" = "Cambiar la codificación de nombres de archivo";
 "列表更宽" = "Lista más ancha";
 "创建新压缩包" = "Crear nuevo archivo";
@@ -304,6 +306,7 @@
 "正在创建压缩包" = "Creando archivo";
 "正在删除 %d 个项目" = "Eliminando %d elementos";
 "正在剥离伪装数据" = "Eliminando datos camuflados";
+"正在加载媒体预览…" = "Cargando vista previa multimedia…";
 "正在压缩" = "Comprimiendo";
 "正在启用 Finder 扩展…" = "Activando extensión de Finder…";
 "正在处理「%@」" = "Procesando «%@»";
@@ -327,6 +330,8 @@
 "正在解压 %@" = "Extrayendo %@";
 "正在解析压缩包结构…" = "Analizando estructura del archivo…";
 "正在解析目录…" = "Leyendo contenido…";
+"正在解码图片…" = "Decodificando imagen…";
+"正在解码相机 RAW 预览…" = "Decodificando vista previa RAW…";
 "正在重命名为 %@" = "Renombrando a %@";
 "正在重建 ZIP 中央目录" = "Reconstruyendo directorio central ZIP";
 "正在验证压缩包" = "Verificando archivo";
@@ -355,8 +360,10 @@
 "源文件：%@" = "Archivo de origen: %@";
 "点击右上角添加需要压缩的文件或文件夹" = "Haz clic arriba para añadir archivos o carpetas para comprimir";
 "点击返回第 %d 层：%@" = "Haz clic para volver al nivel %d: %@";
+"用默认应用打开" = "Abrir con app predeterminada";
 "界面语言" = "Idioma de la interfaz";
 "直接拖入 .mp4 / .jpg 伪装包" = "Arrastra directamente archivos camuflados .mp4 / .jpg";
+"相机" = "Cámara";
 "硬链接" = "enlace duro";
 "确定" = "Aceptar";
 "确定从压缩包中删除选中的 %d 个项目？" = "¿Eliminar los %d elementos seleccionados del archivo?";
@@ -373,6 +380,7 @@
 "筛选文件名… (⌘F)" = "Filtrar nombres… (⌘F)";
 "简体中文 (GBK)" = "Chino simplificado (GBK)";
 "系统 Quick Look (空格)" = "Vista rápida del sistema (Espacio)";
+"系统内置播放器暂不支持此媒体格式或编码，可使用默认应用打开或空格快速查看。" = "El reproductor integrado no admite este formato o códec multimedia. Ábrelo con la app predeterminada o pulsa Espacio para Vista rápida.";
 "紧凑预览（26% 宽）" = "Vista previa compacta (26 %)";
 "繁体中文 (Big5)" = "Chino tradicional (Big5)";
 "结构修复未完成" = "Reparación de estructura incompleta";

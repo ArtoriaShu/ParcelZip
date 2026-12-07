@@ -55,28 +55,74 @@ public struct ArchiveEntry: Identifiable, Hashable, Sendable {
         (name as NSString).pathExtension.lowercased()
     }
 
+    /// Native camera RAW formats decoded via macOS ImageIO (embedded preview + full RAW decode).
+    public var isCameraRAWFile: Bool {
+        [
+            "dng", "cr2", "cr3", "crw", "nef", "nrw", "arw", "srf", "sr2",
+            "raf", "orf", "rw2", "pef", "srw", "3fr", "fff", "iiq", "rwl",
+            "x3f", "erf", "mrw", "dcr", "kdc", "gpr", "raw"
+        ].contains(fileExtension)
+    }
+
+    /// Vector SVG images (rendered via embedded Quick Look rather than raster CGImageSource).
+    public var isSVGFile: Bool {
+        fileExtension == "svg"
+    }
+
+    /// Raster image formats that may contain multiple animation frames (GIF, WebP, APNG).
+    public var isAnimatedImageCandidate: Bool {
+        ["gif", "webp", "apng", "png"].contains(fileExtension)
+    }
+
     public var isImageFile: Bool {
-        ["jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "bmp", "tiff", "tif", "avif", "svg", "ico"].contains(fileExtension)
+        [
+            "jpg", "jpeg", "png", "gif", "webp", "apng", "heic", "heif",
+            "bmp", "tiff", "tif", "avif", "ico", "jp2", "jxl", "tga", "exr"
+        ].contains(fileExtension) || isCameraRAWFile
     }
 
     public var isVideoFile: Bool {
-        ["mp4", "mov", "m4v", "webm", "mkv", "avi", "mpg", "mpeg"].contains(fileExtension)
+        ["mp4", "mov", "m4v", "3gp", "webm", "mkv", "avi", "mpg", "mpeg", "flv", "wmv", "ts", "mts", "m2ts"].contains(fileExtension)
     }
 
     public var isAudioFile: Bool {
-        ["mp3", "m4a", "wav", "aac", "flac", "ogg"].contains(fileExtension)
+        ["mp3", "m4a", "wav", "aac", "flac", "aiff", "aif", "caf", "alac", "ogg", "opus", "wma"].contains(fileExtension)
+    }
+
+    public var isMarkdownFile: Bool {
+        ["md", "markdown", "mdown", "mkd"].contains(fileExtension)
     }
 
     public var isTextLikeFile: Bool {
-        [
-            "txt", "md", "markdown", "json", "xml", "yaml", "yml", "toml", "ini", "cfg", "conf",
+        if isMarkdownFile { return true }
+        let knownTextExtensions: Set<String> = [
+            "txt", "json", "xml", "yaml", "yml", "toml", "ini", "cfg", "conf",
             "swift", "c", "h", "cpp", "hpp", "m", "mm", "py", "js", "ts", "tsx", "jsx", "html", "htm",
-            "css", "scss", "sh", "zsh", "bash", "rb", "go", "rs", "java", "kt", "sql", "csv", "log", "plist", "nfo", "srt", "ass", "vtt"
-        ].contains(fileExtension)
+            "css", "scss", "less", "sh", "zsh", "bash", "fish", "rb", "go", "rs", "java", "kt", "kts",
+            "sql", "csv", "tsv", "log", "plist", "nfo", "srt", "ass", "vtt", "env", "properties",
+            "gradle", "lua", "php", "pl", "r", "dart", "vue", "svelte", "tex", "rst", "diff", "patch"
+        ]
+        if knownTextExtensions.contains(fileExtension) {
+            return true
+        }
+        if fileExtension.isEmpty {
+            let lowerName = name.lowercased()
+            return [
+                "readme", "license", "licence", "makefile", "dockerfile",
+                "changelog", "authors", "contributing", "podfile", "gemfile", "brewfile"
+            ].contains(lowerName)
+        }
+        return false
     }
 
     public var isPDFFile: Bool {
         fileExtension == "pdf"
+    }
+
+    /// Standard archive files (not disguised media) that should offer nested drill-in instead of Quick Look.
+    public var isKnownArchiveFile: Bool {
+        !isDirectory && (SharedConstants.knownArchiveExtensions.contains(fileExtension) ||
+                         SharedConstants.isSplitArchiveFilename(name))
     }
 
     public var isPotentiallyNestedArchive: Bool {

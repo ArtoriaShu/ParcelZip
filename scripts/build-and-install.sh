@@ -17,7 +17,7 @@ xcodebuild -project ParcelZip.xcodeproj -scheme ParcelZip -configuration Release
 product="$root/build/DerivedData/Build/Products/Release/ParcelZip.app"
 extension="Contents/PlugIns/ParcelZipFinderSync.appex"
 binary="$product/Contents/Resources/Bin/7zz"
-chmod +x "$binary"
+chmod u+w,a+rx "$binary"
 /usr/bin/codesign --force --sign "$identity" --timestamp=none "$binary"
 /usr/bin/codesign --force --sign "$identity" --timestamp=none \
     --entitlements ParcelZipFinderSync/ParcelZipFinderSync.entitlements "$product/$extension"

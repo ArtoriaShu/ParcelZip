@@ -80,8 +80,20 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     @Published public var previewNeedsPassword: Bool = false
     @Published public var previewSkippedTooLarge: Bool = false
 
+    private static let autoPreviewRAWLimitBytes: UInt64 = 200 * 1024 * 1024       // 200 MB (high-MP camera RAW)
     private static let autoPreviewImageTextLimitBytes: UInt64 = 100 * 1024 * 1024 // 100 MB
     private static let autoPreviewMediaOtherLimitBytes: UInt64 = 50 * 1024 * 1024 // 50 MB
+    private static let prefetchImageMaxBytes: UInt64 = 120 * 1024 * 1024          // 120 MB
+
+    private static func autoPreviewLimitBytes(for entry: ArchiveEntry) -> UInt64 {
+        if entry.isCameraRAWFile {
+            return autoPreviewRAWLimitBytes
+        }
+        if entry.isImageFile || entry.isTextLikeFile || entry.isPDFFile {
+            return autoPreviewImageTextLimitBytes
+        }
+        return autoPreviewMediaOtherLimitBytes
+    }
 
     // MARK: - Task / Progress / Sheets
     @Published public var activeTask: ArchiveTaskProgress?
@@ -867,9 +879,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
             return
         }
 
-        let limit = (entry.isImageFile || entry.isTextLikeFile || entry.isPDFFile)
-            ? Self.autoPreviewImageTextLimitBytes
-            : Self.autoPreviewMediaOtherLimitBytes
+        let limit = Self.autoPreviewLimitBytes(for: entry)
         if !forceLargeFile && entry.size > limit {
             isLoadingPreview = false
             previewFileURL = nil
@@ -950,7 +960,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         var neighbors: [ArchiveEntry] = []
         if idx + 1 < images.count { neighbors.append(images[idx + 1]) }
         if idx - 1 >= 0 { neighbors.append(images[idx - 1]) }
-        let eligible = neighbors.filter { $0.size <= Self.autoPreviewImageTextLimitBytes }
+        let eligible = neighbors.filter { $0.size <= Self.prefetchImageMaxBytes }
         guard !eligible.isEmpty else { return }
 
         prefetchTask?.cancel()
@@ -1070,9 +1080,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
               !entry.isDirectory else { return }
 
         // Respect large-file guard on Spacebar too!
-        let limit = (entry.isImageFile || entry.isTextLikeFile || entry.isPDFFile)
-            ? Self.autoPreviewImageTextLimitBytes
-            : Self.autoPreviewMediaOtherLimitBytes
+        let limit = Self.autoPreviewLimitBytes(for: entry)
         if entry.size > limit {
             showToast(L10n.f("「%@」体积达 %@，请在右侧预览卡片中确认提取或穿透打开", entry.name, formatByteCount(entry.size)))
             if !isPreviewVisible {

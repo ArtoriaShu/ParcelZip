@@ -72,6 +72,8 @@
 "内层压缩包「%@」受密码保护。" = "Das innere Archiv „%@“ ist passwortgeschützt.";
 "分卷压缩" = "In Teilarchive aufteilen";
 "分辨率" = "Abmessungen";
+"切换为 Markdown 渲染视图" = "Zur gerenderten Markdown-Ansicht wechseln";
+"切换为 Markdown 源码视图" = "Zur Markdown-Quelltextansicht wechseln";
 "切换文件名编码以消除乱码" = "Textcodierung für Dateinamen wechseln";
 "列表更宽" = "Breitere Liste";
 "创建新压缩包" = "Neues Archiv erstellen";
@@ -304,6 +306,7 @@
 "正在创建压缩包" = "Archiv wird erstellt";
 "正在删除 %d 个项目" = "%d Objekte werden gelöscht";
 "正在剥离伪装数据" = "Tarndaten werden entfernt";
+"正在加载媒体预览…" = "Medienvorschau wird geladen…";
 "正在压缩" = "Komprimieren";
 "正在启用 Finder 扩展…" = "Finder-Erweiterung wird aktiviert…";
 "正在处理「%@」" = "„%@“ wird verarbeitet";
@@ -327,6 +330,8 @@
 "正在解压 %@" = "%@ wird entpackt";
 "正在解析压缩包结构…" = "Archivstruktur wird gelesen…";
 "正在解析目录…" = "Inhalt wird gelesen…";
+"正在解码图片…" = "Bild wird dekodiert…";
+"正在解码相机 RAW 预览…" = "Kamera-RAW-Vorschau wird dekodiert…";
 "正在重命名为 %@" = "Umbenennen in %@";
 "正在重建 ZIP 中央目录" = "ZIP-Zentralverzeichnis wird neu erstellt";
 "正在验证压缩包" = "Archiv wird geprüft";
@@ -355,8 +360,10 @@
 "源文件：%@" = "Quelldatei: %@";
 "点击右上角添加需要压缩的文件或文件夹" = "Klicke oben rechts, um Dateien oder Ordner hinzuzufügen";
 "点击返回第 %d 层：%@" = "Klicken, um zu Ebene %d zurückzukehren: %@";
+"用默认应用打开" = "Mit Standard-App öffnen";
 "界面语言" = "Sprache der Oberfläche";
 "直接拖入 .mp4 / .jpg 伪装包" = ".mp4- / .jpg-Tarndateien direkt hineinziehen";
+"相机" = "Kamera";
 "硬链接" = "Hardlink";
 "确定" = "OK";
 "确定从压缩包中删除选中的 %d 个项目？" = "%d ausgewählte Objekte aus dem Archiv löschen?";
@@ -373,6 +380,7 @@
 "筛选文件名… (⌘F)" = "Dateinamen filtern… (⌘F)";
 "简体中文 (GBK)" = "Chinesisch vereinfacht (GBK)";
 "系统 Quick Look (空格)" = "System-Übersicht (Leertaste)";
+"系统内置播放器暂不支持此媒体格式或编码，可使用默认应用打开或空格快速查看。" = "Der integrierte Player unterstützt dieses Medienformat oder diesen Codec nicht. Mit der Standard-App öffnen oder Leertaste für Übersicht drücken.";
 "紧凑预览（26% 宽）" = "Kompakte Vorschau (26 % Breite)";
 "繁体中文 (Big5)" = "Chinesisch traditionell (Big5)";
 "结构修复未完成" = "Strukturreparatur nicht abgeschlossen";
