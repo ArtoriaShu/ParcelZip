@@ -2,10 +2,12 @@ import SwiftUI
 
 public struct TaskProgressOverlay: View {
     public let progress: ArchiveTaskProgress
+    public let showCancel: Bool
     public let onCancel: () -> Void
 
-    public init(progress: ArchiveTaskProgress, onCancel: @escaping () -> Void) {
+    public init(progress: ArchiveTaskProgress, showCancel: Bool = true, onCancel: @escaping () -> Void) {
         self.progress = progress
+        self.showCancel = showCancel
         self.onCancel = onCancel
     }
 
@@ -24,12 +26,14 @@ public struct TaskProgressOverlay: View {
                         .font(.system(size: 12, weight: .medium).monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
-                Button(role: .cancel, action: onCancel) {
-                    Text("取消")
-                        .font(.system(size: 12, weight: .medium))
+                if showCancel {
+                    Button(role: .cancel, action: onCancel) {
+                        Text("取消")
+                            .font(.system(size: 12, weight: .medium))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
             }
 
             if progress.fractionCompleted >= 0 {

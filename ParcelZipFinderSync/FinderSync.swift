@@ -50,11 +50,11 @@ final class FinderSync: FIFinderSync {
             guard known || (prefs.detectDisguisedArchivesInMenu && probes < 5 && !url.hasDirectoryPath),
                   (try? resolved.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
             if known {
-                archiveURLs.append(resolved)
+                archiveURLs.append(url)
             } else {
                 probes += 1
                 if PolyglotDetector.quickDetect(url: resolved)?.isDisguised == true {
-                    archiveURLs.append(resolved)
+                    archiveURLs.append(url)
                     disguised = true
                 }
             }

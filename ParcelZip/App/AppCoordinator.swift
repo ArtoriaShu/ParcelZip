@@ -78,6 +78,17 @@ public final class AppCoordinator: ObservableObject {
     private var handle: ArchiveTaskHandle?
     private var progressID: UUID?
     private var passwordContinuation: CheckedContinuation<BatchPasswordResponse, Never>?
+    private var toastDismissTask: Task<Void, Never>?
+
+    private func showToast(_ message: String) {
+        toastDismissTask?.cancel()
+        toastMessage = message
+        toastDismissTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 3_400_000_000)
+            guard !Task.isCancelled else { return }
+            self?.toastMessage = nil
+        }
+    }
 
     private func routeWindow(_ payload: WindowLaunchPayload) {
         if claimEmptyWindowHandler?(payload) == true {
@@ -155,9 +166,9 @@ public final class AppCoordinator: ObservableObject {
             do {
                 try await perform(command, handle: taskHandle)
             } catch is CancellationError {
-                toastMessage = "操作已取消。"
+                showToast("操作已取消。")
             } catch ArchiveEngineError.cancelled {
-                toastMessage = "操作已取消。"
+                showToast("操作已取消。")
             } catch {
                 alertTitle = "操作失败"
                 alertMessage = error.localizedDescription
@@ -284,7 +295,7 @@ public final class AppCoordinator: ObservableObject {
                 sources: urls, options: options, taskHandle: handle,
                 onProgress: beginProgress(title: "正在创建压缩包", url: destination))
             NSWorkspace.shared.activateFileViewerSelecting([output])
-            toastMessage = "已创建「\(output.lastPathComponent)」。"
+            showToast("已创建「\(output.lastPathComponent)」。")
             return
         case .open, .repairArchive, .addToArchive: return
         }
@@ -341,7 +352,7 @@ public final class AppCoordinator: ObservableObject {
             batchResultsTitle = title
             batchResults = batch.items
         } else if let item = batch.items.first {
-            toastMessage = "「\(item.archiveURL.lastPathComponent)」\(item.summary)。"
+            showToast("「\(item.archiveURL.lastPathComponent)」\(item.summary)。")
         }
     }
 

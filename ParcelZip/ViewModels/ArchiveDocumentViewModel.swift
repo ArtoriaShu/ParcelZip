@@ -101,6 +101,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     private var activeTaskHandle: ArchiveTaskHandle?
     private var previewTask: Task<Void, Never>?
     private var prefetchTask: Task<Void, Never>?
+    private var previewScratchDirectory: URL?
     private var passwordContinuation: CheckedContinuation<String?, Never>?
     private var toastDismissTask: Task<Void, Never>?
 
@@ -747,7 +748,15 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         previewTask?.cancel()
         prefetchTask?.cancel()
         activeTaskHandle?.cancel()
+        releasePreviewScratchDirectory()
         releaseAllScratchFromStack()
+    }
+
+    private func releasePreviewScratchDirectory() {
+        if let dir = previewScratchDirectory {
+            previewScratchDirectory = nil
+            NestedWorkspaceManager.shared.releaseScratchDirectory(dir)
+        }
     }
 
     private func releaseAllScratchFromStack() {
@@ -835,6 +844,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     public func refreshPreviewForSelection(forceLargeFile: Bool = false) {
         previewTask?.cancel()
         prefetchTask?.cancel()
+        releasePreviewScratchDirectory()
         guard isPreviewVisible,
               let archiveURL,
               let entry = primarySelectedEntry else {
@@ -969,9 +979,20 @@ public final class ArchiveDocumentViewModel: ObservableObject {
             return
         }
         Task {
+            releasePreviewScratchDirectory()
+            var allocatedScratch: URL?
+            var succeeded = false
+            defer {
+                if !succeeded, let allocatedScratch {
+                    NestedWorkspaceManager.shared.releaseScratchDirectory(allocatedScratch)
+                }
+            }
             do {
                 let scratchDir = try NestedWorkspaceManager.shared.allocateScratchDirectory(requiredBytes: entry.size)
+                allocatedScratch = scratchDir
                 let url = try await extractEntryIntoScratch(entry: entry, archiveURL: archiveURL, scratchDir: scratchDir)
+                self.previewScratchDirectory = scratchDir
+                succeeded = true
                 self.previewSkippedTooLarge = false
                 self.previewNeedsPassword = false
                 self.previewErrorMessage = nil

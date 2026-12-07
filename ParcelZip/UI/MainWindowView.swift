@@ -43,11 +43,10 @@ public struct MainWindowView: View {
             }
 
             if let progress = viewModel.activeTask ?? (isActiveWindowForCoordinator ? coordinator.activeBackgroundTask : nil) {
-                TaskProgressOverlay(progress: progress) {
+                let canCancel = viewModel.activeTask != nil ? viewModel.activeTaskCancellable : true
+                TaskProgressOverlay(progress: progress, showCancel: canCancel) {
                     if viewModel.activeTask != nil {
-                        if viewModel.activeTaskCancellable {
-                            viewModel.cancelActiveTask()
-                        }
+                        viewModel.cancelActiveTask()
                     } else {
                         coordinator.cancelActiveBackgroundTask()
                     }
@@ -375,6 +374,15 @@ public struct MainWindowView: View {
                             Menu {
                                 Button("返回此层根目录") {
                                     viewModel.navigateToDirectory("")
+                                }
+                                if !viewModel.isInsideNestedArchive, let rootURL = viewModel.archiveURL {
+                                    Divider()
+                                    Button("在访达中显示原文件") {
+                                        NSWorkspace.shared.activateFileViewerSelecting([rootURL])
+                                    }
+                                    Button("剥离伪装头 / 修复此压缩包…") {
+                                        viewModel.openRepairSheetForCurrentArchive()
+                                    }
                                 }
                                 if viewModel.isInsideNestedArchive {
                                     Divider()
