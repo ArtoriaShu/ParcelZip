@@ -1,0 +1,702 @@
+import Foundation
+
+public final class ArchiveTaskHandle: @unchecked Sendable {
+    private let lock = NSLock()
+    private var process: Process?
+    private var cancelled = false
+
+    public init() {}
+
+    public var isCancelled: Bool {
+        lock.withLock { cancelled }
+    }
+
+    public func attach(process: Process) {
+        lock.withLock {
+            self.process = process
+            if cancelled, process.isRunning { process.terminate() }
+        }
+    }
+
+    public func cancel() {
+        lock.withLock {
+            guard !cancelled else { return }
+            cancelled = true
+            if let process, process.isRunning { process.terminate() }
+        }
+    }
+
+    fileprivate func detach(process: Process) {
+        lock.withLock {
+            if self.process === process { self.process = nil }
+        }
+    }
+
+    func checkCancellation() throws {
+        if isCancelled { throw ArchiveEngineError.cancelled }
+    }
+}
+
+public final class SevenZipEngine: @unchecked Sendable {
+    public static let shared = SevenZipEngine()
+
+    public var binaryURL: URL? {
+        let bundle = Bundle.main
+        let executableDirectory = bundle.executableURL?.deletingLastPathComponent()
+        var candidates = [
+            bundle.url(forResource: "7zz", withExtension: nil, subdirectory: "Bin"),
+            bundle.resourceURL?.appendingPathComponent("Bin/7zz"),
+            bundle.url(forResource: "7zz", withExtension: nil),
+            executableDirectory?.appendingPathComponent("Resources/Bin/7zz"),
+            URL(fileURLWithPath: "Resources/Bin/7zz"),
+            URL(fileURLWithPath: "macos/Resources/Bin/7zz")
+        ]
+        #if DEBUG
+        let sourceRoot7zz = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Resources/Bin/7zz")
+        candidates.append(sourceRoot7zz)
+        #endif
+        return candidates.compactMap { $0 }.first { FileManager.default.isExecutableFile(atPath: $0.path) }
+    }
+
+    public func listArchive(
+        at url: URL, password: String? = nil, codePage: CodePageOption = .auto,
+        explicitType: DetectedArchiveType? = nil
+    ) async throws -> (metadata: ArchiveMetadata, entries: [ArchiveEntry]) {
+        try await listing(at: url, password: password, codePage: codePage, explicitType: explicitType)
+    }
+
+    func listing(
+        at url: URL, password: String?, codePage: CodePageOption,
+        explicitType: DetectedArchiveType? = nil, taskHandle: ArchiveTaskHandle? = nil
+    ) async throws -> (metadata: ArchiveMetadata, entries: [ArchiveEntry]) {
+        try await ArchiveProcess.perform(handle: taskHandle) { handle in
+            try self.listArchive(at: url, password: password, codePage: codePage, explicitType: explicitType, handle: handle)
+        }
+    }
+
+    private func listArchive(
+        at url: URL, password: String?, codePage: CodePageOption,
+        explicitType: DetectedArchiveType?, handle: ArchiveTaskHandle
+    ) throws -> (metadata: ArchiveMetadata, entries: [ArchiveEntry]) {
+        let detection = explicitType == nil ? PolyglotDetector.detect(url: url) : nil
+        let switches = ["l", "-slt"] + Self.codePageArguments(codePage)
+        let result = try readArchive(password: password, explicitType: explicitType, detection: detection, handle: handle) {
+            switches + $0 + ["--", url.standardizedFileURL.path]
+        }
+        try result.checkPassword(password)
+        guard result.succeeded else {
+            if result.cannotOpenAsArchive {
+                throw ArchiveEngineError.notAnArchive(url.lastPathComponent)
+            }
+            throw result.failure
+        }
+
+        let listing = Self.parseListing(result.stdout)
+        guard let type = listing.properties["Type"] else {
+            throw ArchiveEngineError.notAnArchive(url.lastPathComponent)
+        }
+        var headerEncrypted = listing.properties["Encrypted"] == "+" || listing.properties["Headers Encrypted"] == "+"
+        if !headerEncrypted, DetectedArchiveType.fromSevenZipType(type) == .sevenZip, password != nil {
+            let probe = try run(switches + result.typeArguments + ["-p", "--", url.standardizedFileURL.path], handle: handle)
+            headerEncrypted = probe.passwordFailure
+        }
+        let metadata = ArchiveMetadata(
+            url: url,
+            archiveType: type,
+            physicalSize: UInt64(listing.properties["Physical Size"] ?? "") ?? 0,
+            payloadOffset: UInt64(listing.properties["Offset"] ?? "") ?? detection?.payloadOffset ?? 0,
+            isZip64: listing.properties["64-bit"] == "+" ||
+                listing.properties["Characteristics"]?.localizedCaseInsensitiveContains("Zip64") == true ||
+                detection?.isZip64 == true,
+            isSolid: listing.properties["Solid"] == "+",
+            isHeaderEncrypted: headerEncrypted,
+            polyglotDetection: detection
+        )
+        return (metadata, listing.entries)
+    }
+
+    public func extractEntries(
+        from url: URL, entries: [String]?, destination: URL, password: String? = nil,
+        codePage: CodePageOption = .auto, explicitType: DetectedArchiveType? = nil,
+        skipMacJunk: Bool = true, keepDirectoryStructure: Bool = true, totalExpectedBytes: UInt64 = 0,
+        taskHandle: ArchiveTaskHandle? = nil, onProgress: (@Sendable (ArchiveTaskProgress) -> Void)? = nil
+    ) async throws {
+        try await ArchiveProcess.perform(handle: taskHandle) { handle in
+            let list = try Self.makeListFile(entries ?? [])
+            defer { if let list { try? FileManager.default.removeItem(at: list) } }
+            let progress = ArchiveProgressReporter(title: L10n.s("正在解压"), totalBytes: totalExpectedBytes, callback: onProgress)
+            let result = try self.extraction(
+                from: url, destination: destination, password: password, codePage: codePage,
+                explicitType: explicitType, command: keepDirectoryStructure ? "x" : "e",
+                skipMacJunk: skipMacJunk, list: list, handle: handle, progress: progress
+            )
+            try result.checkSuccess(password: password)
+            progress.finish()
+        }
+    }
+
+    func extraction(
+        from url: URL, destination: URL, password: String?, codePage: CodePageOption,
+        explicitType: DetectedArchiveType? = nil, command: String = "x", skipMacJunk: Bool = false,
+        list: URL? = nil, logEntries: Bool = false, handle: ArchiveTaskHandle, progress: ArchiveProgressReporter
+    ) throws -> ArchiveProcessResult {
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        let detection = explicitType == nil ? PolyglotDetector.detect(url: url) : nil
+        var switches = [command, "-y", "-bsp1", "-o\(destination.standardizedFileURL.path)"] + Self.codePageArguments(codePage)
+        if skipMacJunk { switches += Self.macJunkExclusions }
+        if logEntries { switches.append("-bb1") }
+        if list != nil { switches += ["-spd", "-ssc", "-scsUTF-8"] }
+        return try readArchive(password: password, explicitType: explicitType, detection: detection,
+                               handle: handle, progress: progress) { flags in
+            let arguments = switches + flags
+            let path = url.standardizedFileURL.path
+            if let list { return arguments + [path, "@\(list.standardizedFileURL.path)"] }
+            return arguments + ["--", path]
+        }
+    }
+
+    public func extractSingleFileToTemp(
+        from url: URL, entryPath: String, destinationFile: URL, password: String? = nil,
+        codePage: CodePageOption = .auto, explicitType: DetectedArchiveType? = nil
+    ) async throws -> URL {
+        try await ArchiveProcess.perform { handle in
+            guard url.resolvingSymlinksInPath().standardizedFileURL !=
+                    destinationFile.resolvingSymlinksInPath().standardizedFileURL else {
+                throw ArchiveEngineError.unsupportedOperation(L10n.s("请选择不同于原压缩包的临时文件位置。"))
+            }
+            try Data().write(to: destinationFile, options: .atomic)
+            var extracted = false
+            defer { if !extracted { try? FileManager.default.removeItem(at: destinationFile) } }
+
+            let output = try FileHandle(forWritingTo: destinationFile)
+            defer { try? output.close() }
+            let detection = explicitType == nil ? PolyglotDetector.detect(url: url) : nil
+            let switches = ["x", "-so", "-y", "-bso2", "-bsp0", "-spd", "-ssc"] + Self.codePageArguments(codePage)
+            let result = try self.readArchive(password: password, explicitType: explicitType,
+                                              detection: detection, handle: handle, output: output) {
+                switches + $0 + ["--", url.standardizedFileURL.path, entryPath]
+            }
+            try result.checkSuccess(password: password)
+            if result.stderr.split(separator: "\n").contains("No files to process") {
+                throw ArchiveEngineError.unsupportedOperation(L10n.f("压缩包中找不到文件「%@」。", entryPath))
+            }
+            try output.close()
+            extracted = true
+            return destinationFile
+        }
+    }
+
+    public func testIntegrity(
+        at url: URL, password: String? = nil, explicitType: DetectedArchiveType? = nil,
+        totalExpectedBytes: UInt64 = 0, taskHandle: ArchiveTaskHandle? = nil,
+        onProgress: (@Sendable (ArchiveTaskProgress) -> Void)? = nil
+    ) async throws -> IntegrityTestReport {
+        try await ArchiveProcess.perform(handle: taskHandle) { handle in
+            let start = ProcessInfo.processInfo.systemUptime
+            let progress = ArchiveProgressReporter(title: L10n.s("正在验证压缩包"), totalBytes: totalExpectedBytes, callback: onProgress)
+            let detection = explicitType == nil ? PolyglotDetector.detect(url: url) : nil
+            let result = try self.readArchive(password: password, explicitType: explicitType, detection: detection,
+                                              handle: handle, progress: progress) {
+                ["t", "-y", "-bsp1", "-bb1"] + $0 + ["--", url.standardizedFileURL.path]
+            }
+            try result.checkPassword(password)
+            let lines = result.stdout.split(separator: "\n")
+            let declaredSize = Self.summaryNumber("Size:", in: lines)
+            let files = Self.summaryNumber("Files:", in: lines).flatMap(Int.init(exactly:))
+                ?? lines.count { $0.hasPrefix("T ") && !$0.hasSuffix("/") }
+            if result.succeeded { progress.finish() }
+            return IntegrityTestReport(
+                archiveURL: url, passed: result.succeeded, testedFilesCount: files,
+                totalUncompressedBytes: declaredSize ?? totalExpectedBytes,
+                durationSeconds: ProcessInfo.processInfo.systemUptime - start,
+                errors: result.succeeded || !result.diagnostics.isEmpty ? result.diagnostics : [result.failureMessage],
+                rawSummary: result.combinedOutput
+            )
+        }
+    }
+
+    public func createArchive(
+        sources: [URL], options: CompressionOptions, taskHandle: ArchiveTaskHandle? = nil,
+        onProgress: (@Sendable (ArchiveTaskProgress) -> Void)? = nil
+    ) async throws -> URL {
+        try await ArchiveProcess.perform(handle: taskHandle) { handle in
+            guard !sources.isEmpty else {
+                throw ArchiveEngineError.unsupportedOperation(L10n.s("请选择要压缩的文件。"))
+            }
+            let output = options.outputURL
+            let progress = ArchiveProgressReporter(title: L10n.s("正在压缩"), callback: onProgress)
+            if options.format == .tarGz || options.format == .tarBz2 || options.format == .tarXz {
+                let temporary = try ArchiveProcess.makeTemporaryDirectory()
+                defer { try? FileManager.default.removeItem(at: temporary) }
+                let tar = temporary.appendingPathComponent(output.deletingPathExtension().lastPathComponent)
+                let first = ArchiveProgressReporter(title: progress.title, range: 0...0.5, callback: onProgress)
+                try self.addSources(sources, to: tar, switches: ["-ttar", "-mx=0"] +
+                                    (options.excludeMacJunk ? Self.macJunkExclusions : []),
+                                    password: nil, handle: handle, progress: first)
+                first.finish()
+
+                let type = options.format == .tarGz ? "gzip" : (options.format == .tarBz2 ? "bzip2" : "xz")
+                let outerLevel = max(1, options.level.rawValue)
+                let second = ArchiveProgressReporter(title: progress.title, range: 0.5...1, callback: onProgress)
+                try self.addSources([tar], to: output, switches: ["-t\(type)", "-mx=\(outerLevel)"],
+                                    password: nil, handle: handle, progress: second)
+                second.finish()
+                return output
+            }
+
+            let password = options.password.flatMap { $0.isEmpty ? nil : $0 }
+            var switches = ["-t\(options.format.rawValue)", "-mx=\(options.level.rawValue)"]
+            if password != nil {
+                if options.format == .zip, options.useAES256 { switches.append("-mem=AES256") }
+                if options.format == .sevenZip, options.encryptFileNames { switches.append("-mhe=on") }
+            }
+            let split = options.splitVolumeSizeMB.flatMap { $0 > 0 && options.format.supportsSplitVolumes ? $0 : nil }
+            if let split { switches.append("-v\(split)m") }
+            if options.excludeMacJunk { switches += Self.macJunkExclusions }
+            try self.addSources(sources, to: output, switches: switches, password: password, handle: handle, progress: progress)
+            progress.finish()
+            return split == nil ? output : output.appendingPathExtension("001")
+        }
+    }
+
+    public func addFiles(
+        to archiveURL: URL, files: [URL], targetSubdirectory: String = "", password: String? = nil,
+        taskHandle: ArchiveTaskHandle? = nil, onProgress: (@Sendable (ArchiveTaskProgress) -> Void)? = nil
+    ) async throws {
+        guard !files.isEmpty else { return }
+        try await ArchiveProcess.perform(handle: taskHandle) { handle in
+            let progress = ArchiveProgressReporter(title: L10n.s("正在添加文件"), callback: onProgress)
+            if targetSubdirectory.isEmpty {
+                try self.addSources(files, to: archiveURL, switches: [], password: password, handle: handle, progress: progress)
+            } else {
+                let components = targetSubdirectory.split(separator: "/")
+                guard !targetSubdirectory.hasPrefix("/"), !components.isEmpty,
+                      components.allSatisfy({ $0 != "." && $0 != ".." }) else {
+                    throw ArchiveEngineError.unsupportedOperation(L10n.f("无效的压缩包目录「%@」。", targetSubdirectory))
+                }
+                let staging = try ArchiveProcess.makeTemporaryDirectory()
+                defer { try? FileManager.default.removeItem(at: staging) }
+                let folder = components.joined(separator: "/")
+                let target = staging.appendingPathComponent(folder, isDirectory: true)
+                try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+                var stagedPaths: [String] = []
+                for file in files {
+                    try handle.checkCancellation()
+                    let name = file.lastPathComponent
+                    try FileManager.default.createSymbolicLink(at: target.appendingPathComponent(name), withDestinationURL: file)
+                    stagedPaths.append("\(folder)/\(name)")
+                }
+                let arguments = ["a", "-y", "-bsp1", "-spd"] + Self.writePasswordArguments(password)
+                let result = try self.run(arguments + ["--", archiveURL.standardizedFileURL.path] + stagedPaths, handle: handle,
+                                          currentDirectory: staging, progress: progress)
+                try result.checkSuccess(password: password)
+            }
+            progress.finish()
+        }
+    }
+
+    public func deleteEntries(from archiveURL: URL, entryPaths: [String], password: String? = nil) async throws {
+        try await ArchiveProcess.perform { handle in
+            guard let list = try Self.makeListFile(entryPaths) else { return }
+            defer { try? FileManager.default.removeItem(at: list) }
+            let switches = ["d", "-y", "-spd", "-ssc", "-scsUTF-8"] + Self.writePasswordArguments(password)
+            let result = try self.run(switches + [archiveURL.standardizedFileURL.path, "@\(list.standardizedFileURL.path)"],
+                                      handle: handle)
+            try result.checkSuccess(password: password)
+        }
+    }
+
+    public func renameEntry(in archiveURL: URL, oldPath: String, newPath: String, password: String? = nil) async throws {
+        try await ArchiveProcess.perform { handle in
+            let switches = ["rn", "-y", "-spd", "-ssc"] + Self.writePasswordArguments(password)
+            let result = try self.run(switches + ["--", archiveURL.standardizedFileURL.path, oldPath, newPath], handle: handle)
+            try result.checkSuccess(password: password)
+        }
+    }
+
+    // MARK: - Command construction
+
+    private static let macJunkExclusions = ["-xr!__MACOSX", "-xr!.DS_Store", "-xr!*/__MACOSX", "-xr!*/.DS_Store"]
+
+    private static func codePageArguments(_ codePage: CodePageOption) -> [String] {
+        codePage.sevenZipFlag.map { [$0] } ?? []
+    }
+
+    private static func writePasswordArguments(_ password: String?) -> [String] {
+        guard let password, !password.isEmpty else { return [] }
+        return ["-p\(password)"]
+    }
+
+    private static func makeListFile(_ paths: [String]) throws -> URL? {
+        guard !paths.isEmpty else { return nil }
+        guard paths.allSatisfy({ !$0.isEmpty && !$0.contains("\r") && !$0.contains("\n") }) else {
+            throw ArchiveEngineError.unsupportedOperation(L10n.s("文件列表不能包含空路径或换行符。"))
+        }
+        // 7zz strips surrounding whitespace and then removes one pair of double quotes.
+        let content = paths.map { "\"\($0)\"\n" }.joined()
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).txt")
+        try Data(content.utf8).write(to: url, options: .withoutOverwriting)
+        return url
+    }
+
+    private func addSources(
+        _ sources: [URL], to output: URL, switches: [String], password: String?,
+        handle: ArchiveTaskHandle, progress: ArchiveProgressReporter
+    ) throws {
+        let parent = sources.first?.deletingLastPathComponent().standardizedFileURL
+        let sharedParent = sources.allSatisfy { $0.deletingLastPathComponent().standardizedFileURL == parent } ? parent : nil
+        let paths = sources.map { sharedParent == nil ? $0.standardizedFileURL.path : $0.lastPathComponent }
+        let arguments = ["a", "-y", "-bsp1", "-spd"] + switches + Self.writePasswordArguments(password)
+        let result = try run(arguments + ["--", output.standardizedFileURL.path] + paths, handle: handle,
+                             currentDirectory: sharedParent, progress: progress)
+        try result.checkSuccess(password: password)
+    }
+
+    private func readArchive(
+        password: String?, explicitType: DetectedArchiveType?, detection: PolyglotDetectionResult?,
+        handle: ArchiveTaskHandle, progress: ArchiveProgressReporter? = nil, output: FileHandle? = nil,
+        arguments: ([String]) -> [String]
+    ) throws -> ArchiveProcessResult {
+        let detectedType = detection?.archiveType
+        let forceDetectedType = detection.map { $0.payloadOffset > 0 || $0.isDisguised } ?? false
+        let type = explicitType ?? (forceDetectedType ? detectedType : nil)
+        let passwordArgument = "-p\(password ?? "")"
+
+        func run(with type: DetectedArchiveType?) throws -> ArchiveProcessResult {
+            let flags = type.map { ["-t\($0.sevenZipTypeFlag)"] } ?? []
+            var result = try self.run(arguments(flags + [passwordArgument]), handle: handle, output: output, progress: progress)
+            result.typeArguments = flags
+            return result
+        }
+
+        let result = try run(with: type)
+        guard !result.succeeded, !result.passwordFailure else { return result }
+        let fallbackType: DetectedArchiveType
+        switch type {
+        case nil:
+            guard let detectedType else { return result }
+            fallbackType = detectedType
+        case .rar?:
+            guard result.cannotOpenAsArchive else { return result }
+            fallbackType = .rar5
+        default:
+            return result
+        }
+        if let output {
+            try output.truncate(atOffset: 0)
+            try output.seek(toOffset: 0)
+        }
+        let fallback = try run(with: fallbackType)
+        return fallback.cannotOpenAsArchive && type == .rar ? result : fallback
+    }
+
+    func run(
+        _ arguments: [String], handle: ArchiveTaskHandle, currentDirectory: URL? = nil,
+        output: FileHandle? = nil, progress: ArchiveProgressReporter? = nil
+    ) throws -> ArchiveProcessResult {
+        guard let binaryURL else { throw ArchiveEngineError.binaryNotFound("Resources/Bin/7zz") }
+        var arguments = arguments
+        arguments.insert("-sccUTF-8", at: 1)
+        return try ArchiveProcess.run(binaryURL, arguments: arguments, handle: handle,
+                                      currentDirectory: currentDirectory, output: output, progress: progress)
+    }
+
+    // MARK: - Technical listing
+
+    private static func parseListing(_ output: String) -> (properties: [String: String], entries: [ArchiveEntry]) {
+        enum Section { case preamble, metadata, entries }
+        var section = Section.preamble
+        var properties: [String: String] = [:]
+        var fields: [String: String] = [:]
+        var entries: [ArchiveEntry] = []
+        var seenCounts: [String: Int] = [:]
+        let lines = output.split(separator: "\n", omittingEmptySubsequences: false)
+        let pathPrefix = "Path = "
+        let slashes = CharacterSet(charactersIn: "/")
+        // Reserve real paths so a generated suffix cannot shadow an entry named e.g. "image#2".
+        let naturalIDs = Set(lines.drop(while: { $0 != "----------" }).compactMap { line in
+            line.hasPrefix(pathPrefix) ? line.dropFirst(pathPrefix.count).trimmingCharacters(in: slashes) : nil
+        })
+        let dateParser = DateFormatter()
+        dateParser.locale = Locale(identifier: "en_US_POSIX")
+        dateParser.calendar = Calendar(identifier: .gregorian)
+        dateParser.dateFormat = "yyyy-MM-dd HH:mm:ss"
+
+        func finishEntry() {
+            defer { fields.removeAll(keepingCapacity: true) }
+            guard let path = fields["Path"] else { return }
+            let attributes = fields["Attributes"] ?? fields["Mode"]
+            let isDirectory = fields["Folder"].map { $0 == "+" } ?? (
+                attributes?.split(separator: " ").first?.first == "D" || attributes?.hasPrefix("d") == true ||
+                    path.hasSuffix("/")
+            )
+            let date = fields["Modified"].flatMap { value -> Date? in
+                guard let date = dateParser.date(from: String(value.prefix(19))) else { return nil }
+                let suffix = value.dropFirst(19)
+                guard suffix.first == ".", let fraction = Double("0" + suffix) else { return date }
+                return date.addingTimeInterval(fraction)
+            }
+            let normalized = path.trimmingCharacters(in: slashes)
+            var count = seenCounts[normalized, default: 0] + 1
+            var uniqueID = normalized
+            if count > 1 {
+                uniqueID = "\(normalized)#\(count)"
+                while naturalIDs.contains(uniqueID) {
+                    count += 1
+                    uniqueID = "\(normalized)#\(count)"
+                }
+            }
+            seenCounts[normalized] = count
+            entries.append(ArchiveEntry(
+                id: uniqueID, path: path, isDirectory: isDirectory, size: UInt64(fields["Size"] ?? "") ?? 0,
+                packedSize: UInt64(fields["Packed Size"] ?? "") ?? 0, modifiedDate: date,
+                isEncrypted: fields["Encrypted"] == "+", crc: fields["CRC"].flatMap { $0.isEmpty ? nil : $0 },
+                method: fields["Method"].flatMap { $0.isEmpty ? nil : $0 }, attributes: attributes
+            ))
+        }
+
+        for line in lines {
+            if section != .entries {
+                switch line {
+                case "--": section = .metadata; properties.removeAll(keepingCapacity: true)
+                case "----------": section = .entries
+                default:
+                    if section == .metadata, let delimiter = line.range(of: " = ") {
+                        properties[String(line[..<delimiter.lowerBound])] = String(line[delimiter.upperBound...])
+                    }
+                }
+            } else if line.isEmpty {
+                finishEntry()
+            } else if let delimiter = line.range(of: " = ") {
+                fields[String(line[..<delimiter.lowerBound])] = String(line[delimiter.upperBound...])
+            }
+        }
+        finishEntry()
+        return (properties, entries)
+    }
+
+    private static func summaryNumber(_ prefix: String, in lines: [Substring]) -> UInt64? {
+        guard let line = lines.last(where: { $0.hasPrefix(prefix) }) else { return nil }
+        return UInt64(line.dropFirst(prefix.count).trimmingCharacters(in: .whitespaces))
+    }
+}
+
+// MARK: - Subprocess and progress shared by extraction and repair
+
+struct ArchiveProcessResult: Sendable {
+    let exitCode: Int32
+    let stdout: String
+    let stderr: String
+    var typeArguments: [String] = []
+
+    var succeeded: Bool { exitCode == 0 }
+    var combinedOutput: String { [stdout, stderr].filter { !$0.isEmpty }.joined(separator: "\n") }
+    var failure: ArchiveEngineError { .commandFailed(exitCode: exitCode, stderr: failureMessage) }
+
+    var failureMessage: String {
+        let lines = diagnostics
+        if !lines.isEmpty { return lines.joined(separator: "\n") }
+        return stderr.isEmpty ? stdout : stderr
+    }
+
+    var diagnostics: [String] {
+        var seen: Set<String> = []
+        return combinedOutput.split(separator: "\n").compactMap { line in
+            let value = String(line.drop(while: \.isWhitespace))
+            let lower = value.lowercased()
+            let markers = ["error:", "warning:", "cannot open", "can not open", "unexpected end",
+                           "headers error", "crc failed", "data error", "enter password", "wrong password",
+                           "break signaled"]
+            guard markers.contains(where: { lower.hasPrefix($0) }), seen.insert(value).inserted else { return nil }
+            return value
+        }
+    }
+
+    var passwordFailure: Bool {
+        guard !succeeded else { return false }
+        return diagnostics.contains { line in
+            let lower = line.lowercased()
+            let message = lower.hasPrefix("error: ") ? String(lower.dropFirst("error: ".count)) : lower
+            let encryptedArchive = ["cannot open encrypted archive", "can not open encrypted archive"]
+            if message.hasPrefix("enter password") || message.hasPrefix("wrong password") ||
+                message.hasPrefix("data error in encrypted file") || message.hasPrefix("crc failed in encrypted file") ||
+                encryptedArchive.contains(where: message.hasPrefix) {
+                return true
+            }
+            // Archive-level errors put the archive path before the reason, unlike per-entry errors.
+            guard !message.hasPrefix("crc failed"), !message.hasPrefix("data error"),
+                  let separator = message.range(of: " : ", options: .backwards) else { return false }
+            return encryptedArchive.contains(where: message[separator.upperBound...].hasPrefix)
+        }
+    }
+
+    var cannotOpenAsArchive: Bool {
+        diagnostics.contains { line in
+            let message = line.lowercased()
+            return (message.contains("cannot open") || message.contains("can not open")) &&
+                (message.contains("as archive") || message.contains("as ["))
+        }
+    }
+
+    func checkPassword(_ password: String?) throws {
+        if passwordFailure { throw password == nil ? ArchiveEngineError.passwordRequired : ArchiveEngineError.wrongPassword }
+    }
+
+    func checkSuccess(password: String?) throws {
+        try checkPassword(password)
+        if !succeeded { throw failure }
+    }
+}
+
+enum ArchiveProcess {
+    static func perform<Value: Sendable>(
+        handle: ArchiveTaskHandle? = nil, _ work: @escaping @Sendable (ArchiveTaskHandle) throws -> Value
+    ) async throws -> Value {
+        let handle = handle ?? ArchiveTaskHandle()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    continuation.resume(with: Result {
+                        try handle.checkCancellation()
+                        return try work(handle)
+                    })
+                }
+            }
+        } onCancel: {
+            handle.cancel()
+        }
+    }
+
+    static func makeTemporaryDirectory() throws -> URL {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        return directory
+    }
+
+    static func run(
+        _ executable: URL, arguments: [String], handle: ArchiveTaskHandle,
+        currentDirectory: URL? = nil, input: FileHandle = .nullDevice, output: FileHandle? = nil,
+        progress: ArchiveProgressReporter? = nil
+    ) throws -> ArchiveProcessResult {
+        try handle.checkCancellation()
+        let process = Process()
+        let stdout = Pipe()
+        let stderr = Pipe()
+        process.executableURL = executable
+        process.arguments = arguments
+        process.currentDirectoryURL = currentDirectory
+        process.standardInput = input
+        process.standardOutput = output.map { $0 as Any } ?? stdout
+        process.standardError = stderr
+        try process.run()
+        handle.attach(process: process)
+        defer { handle.detach(process: process) }
+        try? stdout.fileHandleForWriting.close()
+        try? stderr.fileHandleForWriting.close()
+
+        let errorReader = PipeReader(isProgressStream: false)
+        let group = DispatchGroup()
+        DispatchQueue.global(qos: .userInitiated).async(group: group) {
+            errorReader.read(from: stderr.fileHandleForReading)
+        }
+        let outputReader = PipeReader(isProgressStream: progress != nil)
+        if output == nil { outputReader.read(from: stdout.fileHandleForReading, progress: progress) }
+        process.waitUntilExit()
+        group.wait()
+        try handle.checkCancellation()
+        return ArchiveProcessResult(exitCode: process.terminationStatus, stdout: outputReader.output, stderr: errorReader.output)
+    }
+
+    private final class PipeReader: @unchecked Sendable {
+        private let isProgressStream: Bool
+        private var captured = Data()
+
+        init(isProgressStream: Bool) {
+            self.isProgressStream = isProgressStream
+        }
+
+        var output: String {
+            String(decoding: captured, as: UTF8.self).replacingOccurrences(of: "\r\n", with: "\n")
+        }
+
+        // Each reader is confined to a single worker until that worker finishes.
+        func read(from file: FileHandle, progress: ArchiveProgressReporter? = nil) {
+            defer { try? file.close() }
+            var pending = Data()
+            while true {
+                let data = file.availableData
+                if data.isEmpty { break }
+                if !isProgressStream {
+                    captured.append(data)
+                    continue
+                }
+                for byte in data {
+                    switch byte {
+                    case 8, 10, 13:
+                        if !pending.isEmpty {
+                            let line = String(decoding: pending, as: UTF8.self)
+                            if progress?.consume(line) != true && !line.trimmingCharacters(in: .whitespaces).isEmpty {
+                                captured.append(pending)
+                                captured.append(10)
+                            }
+                            pending.removeAll(keepingCapacity: true)
+                        }
+                    default: pending.append(byte)
+                    }
+                }
+            }
+            captured.append(pending)
+        }
+    }
+}
+
+struct ArchiveProgressReporter: Sendable {
+    let title: String
+    let totalBytes: UInt64
+    let range: ClosedRange<Double>
+    let callback: (@Sendable (ArchiveTaskProgress) -> Void)?
+    private let start = ProcessInfo.processInfo.systemUptime
+
+    init(title: String, totalBytes: UInt64 = 0, range: ClosedRange<Double> = 0...1,
+         callback: (@Sendable (ArchiveTaskProgress) -> Void)?) {
+        self.title = title
+        self.totalBytes = totalBytes
+        self.range = range
+        self.callback = callback
+    }
+
+    func consume(_ line: String) -> Bool {
+        let trimmed = line.drop(while: { $0 == " " || $0 == "\t" })
+        guard let percent = trimmed.firstIndex(of: "%"),
+              let number = Int(trimmed[..<percent]), (0...100).contains(number) else { return false }
+        var item = trimmed[trimmed.index(after: percent)...].drop(while: \.isWhitespace)
+        if item.first?.isNumber == true {
+            item = item.drop(while: \.isNumber).drop(while: \.isWhitespace)
+        }
+        if item.count >= 2, ["-", "+", "T", "U", "="].contains(item.first), item.dropFirst().first == " " {
+            item = item.dropFirst(2)
+        }
+        emit(fraction: Double(number) / 100, currentItem: String(item))
+        return true
+    }
+
+    func emit(fraction: Double, currentItem: String = "") {
+        guard let callback else { return }
+        let elapsed = ProcessInfo.processInfo.systemUptime - start
+        let speed = totalBytes > 0 && fraction > 0 && elapsed > 0 ? Double(totalBytes) * fraction / elapsed : nil
+        let remaining = speed.map { Double(totalBytes) * (1 - fraction) / $0 }
+        callback(ArchiveTaskProgress(
+            title: title, fractionCompleted: range.lowerBound + fraction * (range.upperBound - range.lowerBound),
+            currentItem: currentItem, bytesPerSecond: speed, estimatedRemainingSeconds: remaining
+        ))
+    }
+
+    func finish() {
+        emit(fraction: 1)
+    }
+}

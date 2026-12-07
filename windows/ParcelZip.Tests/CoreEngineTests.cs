@@ -373,4 +373,94 @@ public sealed class CoreEngineTests : IDisposable
         var testRep = await SevenZipEngine.Shared.TestIntegrityAsync(repairedZip, password: "aes-password-123");
         Assert.True(testRep.Passed);
     }
+
+    [Fact]
+    public async Task CreateArchive_TarBz2_SucceedsAndValidates()
+    {
+        var f = Path.Combine(_workDir, "sample.txt");
+        File.WriteAllText(f, "Tar.bz2 cross-platform parity test");
+        var outArchive = Path.Combine(_workDir, "bundle.tar.bz2");
+        var created = await SevenZipEngine.Shared.CreateArchiveAsync([f], new CompressionOptions
+        {
+            OutputPath = outArchive,
+            Format = OutputArchiveFormat.TarBz2,
+            Level = CompressionLevel.Fast
+        });
+        Assert.True(File.Exists(created));
+        var rep = await SevenZipEngine.Shared.TestIntegrityAsync(created);
+        Assert.True(rep.Passed);
+    }
+
+    [Fact]
+    public void PreviewImageTranscoder_DecodesTgaPpmAndHexDump()
+    {
+        // 2x2 uncompressed 24-bit top-origin TGA
+        var tgaPath = Path.Combine(_workDir, "tiny.tga");
+        var tga = new byte[18 + 2 * 2 * 3];
+        tga[2] = 2;  // uncompressed RGB
+        tga[12] = 2; // width = 2
+        tga[14] = 2; // height = 2
+        tga[16] = 24;
+        tga[17] = 0x20; // top-origin
+        tga[18] = 255; tga[19] = 0; tga[20] = 0;
+        File.WriteAllBytes(tgaPath, tga);
+
+        var tgaRes = PreviewImageTranscoder.PrepareForWebPreview(tgaPath, "tga");
+        Assert.True(tgaRes.Supported);
+        Assert.True(tgaRes.IsTranscoded);
+        Assert.Equal(2, tgaRes.Width);
+        Assert.Equal(2, tgaRes.Height);
+        Assert.True(File.Exists(tgaRes.DisplayFilePath));
+
+        // 2x1 ASCII PPM (P3)
+        var ppmPath = Path.Combine(_workDir, "tiny.ppm");
+        File.WriteAllText(ppmPath, "P3\n2 1\n255\n255 0 0  0 255 0\n");
+        var ppmRes = PreviewImageTranscoder.PrepareForWebPreview(ppmPath, "ppm");
+        Assert.True(ppmRes.Supported);
+        Assert.Equal(2, ppmRes.Width);
+        Assert.Equal(1, ppmRes.Height);
+
+        // Hex dump & signature detection
+        var (hex, sig) = PreviewImageTranscoder.BuildHexPreview(new byte[] { 0x4D, 0x5A, 0x90, 0x00, 0x41, 0x42 }, 6);
+        Assert.Contains("Windows PE", sig);
+        Assert.Contains("4D 5A 90 00", hex);
+        Assert.Contains("AB", hex);
+    }
+
+    [Fact]
+    public void OfficeDocumentPreviewer_RendersDocxXlsxPptxAndRtf()
+    {
+        // Minimal DOCX
+        var docxPath = Path.Combine(_workDir, "test.docx");
+        using (var zip = System.IO.Compression.ZipFile.Open(docxPath, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            var e = zip.CreateEntry("word/document.xml");
+            using var sw = new StreamWriter(e.Open());
+            sw.Write("""<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Hello ParcelZip DOCX</w:t></w:r></w:p></w:body></w:document>""");
+        }
+        var docxRes = OfficeDocumentPreviewer.RenderDocument(docxPath, "docx");
+        Assert.True(docxRes.Supported);
+        Assert.Contains("Hello ParcelZip DOCX", docxRes.RenderedHtml);
+
+        // Minimal XLSX
+        var xlsxPath = Path.Combine(_workDir, "test.xlsx");
+        using (var zip = System.IO.Compression.ZipFile.Open(xlsxPath, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            var e = zip.CreateEntry("xl/worksheets/sheet1.xml");
+            using var sw = new StreamWriter(e.Open());
+            sw.Write("""<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Header1</t></is></c><c r="B1"><v>42</v></c></row></sheetData></worksheet>""");
+        }
+        var xlsxRes = OfficeDocumentPreviewer.RenderDocument(xlsxPath, "xlsx");
+        Assert.True(xlsxRes.Supported);
+        Assert.Contains("Header1", xlsxRes.RenderedHtml);
+        Assert.Contains("42", xlsxRes.RenderedHtml);
+
+        // Minimal RTF
+        var rtfPath = Path.Combine(_workDir, "note.rtf");
+        File.WriteAllText(rtfPath, @"{\rtf1\ansi{\fonttbl\f0 Arial;}Hello \b ParcelZip\b0\par Second Line}");
+        var rtfRes = OfficeDocumentPreviewer.RenderDocument(rtfPath, "rtf");
+        Assert.True(rtfRes.Supported);
+        Assert.Contains("Hello ParcelZip", rtfRes.PlainText);
+        Assert.Contains("Second Line", rtfRes.PlainText);
+    }
 }

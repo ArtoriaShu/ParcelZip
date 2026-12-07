@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="Resources/AppIcon.svg" width="112" height="112" alt="ParcelZip App Icon" />
+  <img src="shared/assets/AppIcon.svg" width="112" height="112" alt="ParcelZip App Icon" />
 </p>
 
 <h1 align="center">ParcelZip</h1>
@@ -62,13 +62,17 @@ ParcelZip is crafted natively for Apple Silicon to handle both everyday compress
 </p>
 
 ### Instant In-Archive Preview, Filmstrip & Spacebar Lightbox (macOS & Windows)
-- **Built-in right preview inspector & file properties footer**: Stream-extracts individual entries on demand (opening a single photo inside a 5 GB+ encrypted archive in ~10 ms) with auto-fit image viewing, double-click `1:1` / Fit zoom toggle, bottom **thumbnail filmstrip**, **file properties footer** (resolution, original/packed size, compression ratio, method, CRC32), rich **Markdown & Lyrics/Subtitle preview** (`.lrc`, `.srt`, `.vtt`, `.ass`, `.ssa`, `.sbv`, `.sub` with raw source toggle & smart UTF-8/UTF-16/GB18030/Shift-JIS decoding), video/audio playback, and PDF viewing.
-- **Full-window Spacebar Lightbox**: Press `Space` on any entry on both macOS and Windows to launch the full-window lightbox with `←` / `→` instant image flipping, zoom/pan, bottom filmstrip, and `Esc` / `Space` to close (macOS also keeps native Quick Look one click away).
+- **Built-in right preview inspector & file properties footer**: Stream-extracts individual entries on demand (opening a single photo inside a 5 GB+ encrypted archive in ~10 ms) with auto-fit image viewing, double-click `1:1` / Fit zoom toggle, bottom **thumbnail filmstrip**, **file properties footer** (resolution, EXIF camera model, original/packed size, compression ratio, method, CRC32), and large-file safety guard.
+- **Comprehensive cross-platform format preview**:
+  - **Images & Camera RAW**: `JPG/JFIF`, `PNG/APNG`, `GIF`, `WebP`, `HEIC/HEIF`, `AVIF`, `BMP`, `TIFF`, `ICO/CUR/ICNS`, `SVG/SVGZ`, `PSD/PSB`, `TGA`, `DDS`, `EXR`, `PPM/PGM/PBM`, and Camera RAW (`DNG`, `CR2/CR3`, `NEF`, `ARW`, `RAF`, `ORF`, `RW2`, `PEF`, `SRW`, etc.) on **both** macOS (ImageIO) and Windows (WIC + built-in RAW/PSD/TGA/PPM/ICNS decoders).
+  - **Documents, Spreadsheets, Slides & Rich Text**: `PDF`, `DOCX/XLSX/PPTX`, `ODT/ODS/ODP`, `RTF`, `CSV/TSV` (interactive sticky-header table + raw source toggle), sandboxed `HTML/HTM`, `Markdown`, and **Lyrics/Subtitles** (`.lrc`, `.srt`, `.vtt`, `.ass`, `.ssa`, `.sbv`, `.sub`, `.smi`, `.ttml`).
+  - **Fonts, Code, Media & Binary**: Live font specimen (`.ttf`, `.otf`, `.woff`, `.woff2`, `.ttc`), 100+ source/config/script extensions (with binary `.plist` auto-decoding & smart UTF-8/UTF-16/GB18030/Shift-JIS detection), audio/video playback, and built-in **Hex Inspector** (magic signature + hex/ASCII dump) for unknown binary files.
+- **Full-window Spacebar Lightbox**: Press `Space` on any entry on both macOS and Windows to launch the full-window lightbox with `←` / `→` instant image flipping, zoom/pan, bottom filmstrip, Render/Source toggle, and `Esc` / `Space` to close (macOS also keeps native Quick Look one click away).
 - **Windows 10/11 Native Port (`windows/`)**: Includes a crisp macOS-inspired Light & Graphite Dark desktop app (.NET 10 + WebView2, installer & portable ZIP), native C++20 Win11 Explorer context menu (`IExplorerCommand`), and a zero-dependency pure-C# ZIP/ZIP64 Central Directory reconstructor. See [windows/README.md](windows/README.md) for Windows build details.
 
 ### Full Format Support, Smart Extract & Encoding Switcher
-- **Official 7-Zip 26.02 (`7zz` arm64) engine**: Browse and extract `ZIP`, `ZIP64`, `7z`, `RAR`, `RAR5`, `TAR`, `GZ`, `BZ2`, `XZ`, `ISO`, `DMG`, and multi-volume split archives.
-- **Create & edit archives**: Create `.zip`, `.7z`, `.tar`, `.tar.gz`, and `.tar.xz` archives with configurable compression levels (including **Store / zero-compression `-mx=0`** for photo packs & media), AES-256 encryption, 7z filename encryption (`-mhe=on`), split volumes, and automatic exclusion of `.DS_Store` and `__MACOSX`. Add, rename, or delete entries in place inside standard `.zip`, `.7z`, and `.tar` archives.
+- **Official 7-Zip 26.02 engine**: Browse and extract 60+ archive & disk image formats—`ZIP`, `ZIPX`, `ZIP64`, `7z`, `RAR`, `RAR5`, `TAR`, `GZ`, `BZ2`, `XZ`, `ZST`, `LZ4`, `LZMA`, `BR`, `CAB`, `ARJ`, `LZH/LHA`, `CPIO`, `RPM`, `DEB`, `XAR`, `PKG`, `ISO`, `IMG`, `UDF`, `DMG`, `WIM/SWM/ESD`, `MSI`, `CHM`, `NSIS`, `VHD/VHDX`, `VMDK`, `VDI`, `QCOW2`, `CBZ/CBR/CB7/CBT`, `APK/IPA/JAR/EPUB`, and multi-volume split archives.
+- **Create & edit archives**: Create `.zip`, `.7z`, `.tar`, `.tar.gz`, `.tar.bz2`, and `.tar.xz` archives with configurable compression levels (including **Store / zero-compression `-mx=0`** for photo packs & media), AES-256 encryption, 7z filename encryption (`-mhe=on`), split volumes, and automatic exclusion of `.DS_Store` and `__MACOSX`. Add, rename, or delete entries in place inside standard `.zip`, `.7z`, and `.tar` archives.
 - **Smart Extract & conflict policies**: Automatically extracts single-root archives cleanly into the current folder and multi-item archives into a newly created named folder, staging privately with path-traversal validation before applying your chosen collision policy (**Keep Both**, **Skip**, or **Overwrite**).
 - **One-click code page switcher**: Switch between `Auto`, `UTF-8`, `GBK`, `Shift-JIS`, `Big5`, and `EUC-KR` from the toolbar to fix cross-platform garbled filenames instantly.
 
@@ -104,13 +108,13 @@ ParcelZip is crafted natively for Apple Silicon to handle both everyday compress
 ```bash
 git clone https://github.com/ArtoriaShu/ParcelZip.git
 cd ParcelZip
-./scripts/build-and-install.sh
+./macos/scripts/build-and-install.sh
 ```
 
-What `scripts/build-and-install.sh` does automatically:
+What `macos/scripts/build-and-install.sh` does automatically:
 1. Verifies the bundled official `7zz` 26.02 arm64 binary against its pinned SHA-256 checksum (downloading it if absent).
-2. Generates `Resources/AppIcon.icns` from the vector definition if missing.
-3. Generates `ParcelZip.xcodeproj` and builds Release arm64 targets (`ParcelZip.app` + `ParcelZipFinderSync.appex`).
+2. Generates `macos/Resources/AppIcon.icns` from `shared/tools/generate-icon.py` if missing.
+3. Generates `macos/ParcelZip.xcodeproj` and builds Release arm64 targets (`ParcelZip.app` + `ParcelZipFinderSync.appex`).
 4. Signs the app and extension, installs `/Applications/ParcelZip.app`, cleans temporary build products from LaunchServices so Spotlight shows only one copy, and activates the Finder Sync extension via `pluginkit`.
 
 ### First-Time Setup
@@ -144,17 +148,23 @@ Open **ParcelZip → Settings (`⌘,`)**:
 
 ```text
 ParcelZip/
-├── Shared/                  # Shared between main app & FinderSync (polyglot detector, IPC, localization)
-├── ParcelZip/
-│   ├── App/                 # App entry, multi-window AppCoordinator, AppDelegate, AppSettings
-│   ├── Core/                # 7zz engine, SmartExtract, ArchiveRepair, NestedWorkspaceManager, PreviewCache
-│   ├── ViewModels/          # ArchiveDocumentViewModel
-│   └── UI/                  # SwiftUI + AppKit views (NSTableView, QuickLook, SplitView, Preview, Sheets)
-├── ParcelZipFinderSync/     # Sandboxed Finder Sync context menu extension
-├── Resources/               # AppIcon.svg, AppIcon.icns, bundled 7zz binary, 8 .lproj localization bundles
-├── docs/images/             # Bilingual SVG visual guides for READMEs
-├── Tests/                   # End-to-end Swift verification suite
-└── scripts/                 # 7zz fetcher, icon generator, lproj generator, xcodeproj & build scripts
+├── macos/                       # Native macOS app (SwiftUI + AppKit)
+│   ├── ParcelZip/               # Main app (App/, Core/, ViewModels/, UI/)
+│   ├── ParcelZipFinderSync/     # Sandboxed Finder Sync context menu extension
+│   ├── Shared/                  # Shared between main app & FinderSync
+│   ├── Resources/               # AppIcon.icns, bundled 7zz binary, 8 .lproj bundles
+│   ├── Tests/                   # End-to-end Swift verification suite
+│   └── scripts/                 # 7zz fetcher, xcodeproj generator, build & DMG scripts
+├── windows/                     # Native Windows 10/11 app (.NET 10 + WebView2 + C++20)
+│   ├── ParcelZip.Core/          # Core 7z engine, polyglot/repair, preview transcoders
+│   ├── ParcelZip.App/           # Desktop host + WebView2 workspace UI
+│   ├── ParcelZip.ShellExt/      # Native C++20 Win11 IExplorerCommand shell extension
+│   ├── ParcelZip.Tests/         # xUnit automated test suite
+│   └── scripts/                 # Asset generator, Inno Setup & release scripts
+├── shared/                      # Cross-platform single sources of truth
+│   ├── assets/AppIcon.svg       # Master vector icon
+│   └── tools/                   # Shared icon renderer & 8-language catalog generator
+└── docs/images/                 # Bilingual SVG visual guides for READMEs
 ```
 
 ---

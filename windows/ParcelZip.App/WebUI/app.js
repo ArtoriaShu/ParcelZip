@@ -205,6 +205,7 @@
     menuExtractRecursive: document.getElementById('menu-extract-recursive'),
     menuExtractSelected: document.getElementById('menu-extract-selected'),
     btnAddFiles: document.getElementById('btn-add-files'),
+    btnDeleteEntries: document.getElementById('btn-delete-entries'),
     btnTest: document.getElementById('btn-test'),
     btnRepair: document.getElementById('btn-repair'),
     searchInput: document.getElementById('search-input'),
@@ -234,6 +235,8 @@
     previewPane: document.getElementById('preview-pane'),
     previewTitle: document.getElementById('preview-title'),
     previewSubtitle: document.getElementById('preview-subtitle'),
+    btnPreviewPrev: document.getElementById('btn-preview-prev'),
+    btnPreviewNext: document.getElementById('btn-preview-next'),
     previewZoomControls: document.getElementById('preview-zoom-controls'),
     btnZoomOut: document.getElementById('btn-zoom-out'),
     btnZoomReset: document.getElementById('btn-zoom-reset'),
@@ -272,12 +275,15 @@
     lbZoomOut: document.getElementById('lb-zoom-out'),
     lbZoomReset: document.getElementById('lb-zoom-reset'),
     lbZoomIn: document.getElementById('lb-zoom-in'),
+    lbModeToggle: document.getElementById('lb-mode-toggle'),
     lbExternal: document.getElementById('lb-external'),
     lbExtract: document.getElementById('lb-extract'),
     lbClose: document.getElementById('lb-close'),
     lbPrev: document.getElementById('lb-prev'),
     lbNext: document.getElementById('lb-next'),
     lightboxStage: document.getElementById('lightbox-stage'),
+    lightboxFilmstripBar: document.getElementById('lightbox-filmstrip-bar'),
+    lightboxFilmstripTrack: document.getElementById('lightbox-filmstrip-track'),
 
     modalBackdrop: document.getElementById('modal-backdrop'),
     modalContainer: document.getElementById('modal-container')
@@ -498,9 +504,14 @@
     if (appState.primarySelectedId && !validIds.has(appState.primarySelectedId)) {
       appState.primarySelectedId = null;
       clearPreview();
+      if (appState.lightboxOpen) closeLightbox();
     }
 
     renderFilmstrip();
+    if (appState.lightboxOpen) {
+      renderLightboxFilmstrip();
+      updateLightboxHeader();
+    }
     updateSelectionUI();
   }
 
@@ -568,6 +579,9 @@
     dom.btnAddFiles.title = st.isEditable
       ? t('添加文件到当前压缩包')
       : t('此格式、嵌套层或伪装包为只读');
+    if (dom.btnDeleteEntries) {
+      dom.btnDeleteEntries.disabled = !st.isEditable || appState.selectedIds.size === 0;
+    }
 
     if (dom.codepageSelect.value !== (st.codePage || 'auto')) {
       dom.codepageSelect.value = st.codePage || 'auto';
@@ -815,8 +829,20 @@
         thumb.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: 'smooth' });
       }
     });
+    if (dom.lightboxFilmstripTrack) {
+      dom.lightboxFilmstripTrack.querySelectorAll('.film-thumb').forEach((thumb) => {
+        const active = thumb.dataset.id === appState.primarySelectedId;
+        thumb.classList.toggle('active', active);
+        if (active) {
+          thumb.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: 'smooth' });
+        }
+      });
+    }
 
     dom.menuExtractSelected.disabled = appState.selectedIds.size === 0;
+    if (dom.btnDeleteEntries) {
+      dom.btnDeleteEntries.disabled = !appState.archive.isEditable || appState.selectedIds.size === 0;
+    }
     renderStatusBar();
   }
 
@@ -1280,7 +1306,7 @@
   // =========================================================================
   // 11. Preview Loading, Metadata Footer & Stage Rendering
   // =========================================================================
-  function renderPreviewMetadataFooter(entry, resolution = null) {
+  function renderPreviewMetadataFooter(entry, resolution = null, cameraModel = null) {
     const footer = dom.previewMetadataFooter;
     if (!footer) return;
     if (!entry) {
@@ -1296,6 +1322,12 @@
       rows.push({
         label: t('分辨率'),
         valueHtml: escapeHtml(t('%d × %d 像素', wStr, hStr))
+      });
+    }
+    if (cameraModel) {
+      rows.push({
+        label: t('相机'),
+        valueHtml: escapeHtml(cameraModel)
       });
     }
 
@@ -1382,7 +1414,7 @@
     `;
   }
 
-  async function loadEntryPreview(entryId) {
+  async function loadEntryPreview(entryId, force = false) {
     const entry = (appState.archive.entries || []).find((e) => e.id === entryId);
     if (!entry) {
       clearPreview();
@@ -1436,9 +1468,14 @@
     if (inlineZoomCtrl) { inlineZoomCtrl.destroy(); inlineZoomCtrl = null; }
     releaseMediaElements(dom.previewStage);
     dom.previewStage.innerHTML = `<div class="preview-loading"><div class="spinner"></div><span>${escapeHtml(t('正在按需流式提取预览…'))}</span></div>`;
+    if (appState.lightboxOpen) {
+      if (lightboxZoomCtrl) { lightboxZoomCtrl.destroy(); lightboxZoomCtrl = null; }
+      releaseMediaElements(dom.lightboxStage);
+      dom.lightboxStage.innerHTML = `<div class="preview-loading" style="color:#fff"><div class="spinner"></div><span>${escapeHtml(t('正在按需流式提取预览…'))}</span></div>`;
+    }
 
     try {
-      const data = await invokeHost('loadPreview', { entryId });
+      const data = await invokeHost('loadPreview', { entryId, force });
       if (reqSeq !== appState.previewReqSeq) return; // stale
       appState.previewData = data;
       renderPreviewContent(data, dom.previewStage, false);
@@ -1455,7 +1492,7 @@
       dom.btnPreviewExternal.classList.remove('hidden');
       dom.btnPreviewExtract.classList.remove('hidden');
 
-      dom.previewStage.innerHTML = `
+      const errCardHtml = `
         <div class="preview-card">
           <div class="preview-card-icon" style="color:var(--warning);background:var(--warning-bg)">
             <svg width="26" height="26" viewBox="0 0 20 20" fill="none"><rect x="4" y="9" width="12" height="8" rx="2" stroke="currentColor" stroke-width="1.5"/><path d="M6.5 9V6.5a3.5 3.5 0 0 1 7 0V9" stroke="currentColor" stroke-width="1.5"/></svg>
@@ -1463,16 +1500,155 @@
           <h3 class="preview-card-title">${escapeHtml(entry.name)}</h3>
           <p class="preview-card-desc">${escapeHtml(err.message || t('无法预览此文件'))}</p>
           <div class="preview-card-actions">
-            <button id="preview-retry-btn" class="btn btn-primary btn-sm" type="button">${escapeHtml(t('重试'))}</button>
-            <button id="preview-ext-btn" class="btn btn-secondary btn-sm" type="button">${escapeHtml(t('提取到…'))}</button>
+            <button data-act="retry" class="btn btn-primary btn-sm" type="button">${escapeHtml(t('重试'))}</button>
+            <button data-act="ext" class="btn btn-secondary btn-sm" type="button">${escapeHtml(t('提取到…'))}</button>
           </div>
         </div>
       `;
-      dom.previewStage.querySelector('#preview-retry-btn')?.addEventListener('click', () => loadEntryPreview(entryId));
-      dom.previewStage.querySelector('#preview-ext-btn')?.addEventListener('click', () => {
-        invokeHost('extractEntries', { entryIds: [entryId] }).catch(handleHostError);
-      });
+      const bindErrCard = (stage) => {
+        stage.innerHTML = errCardHtml;
+        stage.querySelector('[data-act="retry"]')?.addEventListener('click', () => loadEntryPreview(entryId, force));
+        stage.querySelector('[data-act="ext"]')?.addEventListener('click', () => {
+          invokeHost('extractEntries', { entryIds: [entryId] }).catch(handleHostError);
+        });
+      };
+      bindErrCard(dom.previewStage);
+      if (appState.lightboxOpen) {
+        dom.lightboxZoomControls.classList.add('hidden');
+        dom.lbModeToggle?.classList.add('hidden');
+        bindErrCard(dom.lightboxStage);
+      }
     }
+  }
+
+  function parseTabularRows(text, isTsv, maxRows = 300, maxCols = 40) {
+    const delim = isTsv ? '\t' : ',';
+    const rows = [];
+    let row = [];
+    let field = '';
+    let inQuotes = false;
+    let totalRows = 0;
+    let truncated = false;
+
+    const pushField = () => {
+      if (row.length < maxCols) row.push(field);
+      field = '';
+    };
+    const pushRow = () => {
+      pushField();
+      if (row.some((c) => c.length > 0) || row.length > 1) {
+        totalRows++;
+        if (rows.length <= maxRows) rows.push(row);
+        else truncated = true;
+      }
+      row = [];
+    };
+
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (inQuotes) {
+        if (ch === '"') {
+          if (i + 1 < text.length && text[i + 1] === '"') {
+            field += '"';
+            i++;
+          } else {
+            inQuotes = false;
+          }
+        } else {
+          field += ch;
+        }
+      } else {
+        if (ch === '"' && field.length === 0) inQuotes = true;
+        else if (ch === delim) pushField();
+        else if (ch === '\r') {
+          if (i + 1 < text.length && text[i + 1] === '\n') i++;
+          pushRow();
+        } else if (ch === '\n') pushRow();
+        else field += ch;
+      }
+    }
+    if (field.length > 0 || row.length > 0) pushRow();
+    return {
+      headers: rows[0] || [],
+      body: rows.slice(1),
+      totalRowCount: Math.max(0, totalRows - 1),
+      truncated
+    };
+  }
+
+  function renderTabularHtml(text, fileName) {
+    const isTsv = getFileExtension(fileName) === 'tsv';
+    const parsed = parseTabularRows(text || '', isTsv);
+    const cols = Math.max(parsed.headers.length, ...parsed.body.map((r) => r.length), 0);
+    const headerCells = Array.from({ length: cols }, (_, c) => `<th>${escapeHtml(parsed.headers[c] || '—')}</th>`).join('');
+    const bodyRows = parsed.body.map((r, idx) => {
+      const cells = Array.from({ length: cols }, (_, c) => `<td>${escapeHtml(r[c] ?? '')}</td>`).join('');
+      return `<tr><td class="sheet-row-num">${idx + 1}</td>${cells}</tr>`;
+    }).join('');
+    return `
+      <div class="office-viewer">
+        <div class="office-banner">
+          <div><span class="office-badge">${isTsv ? 'TSV' : 'CSV'}</span> ${escapeHtml(t('%d 列 · %d 行', cols, parsed.totalRowCount))}${parsed.truncated ? ` · ${escapeHtml(t('（仅展示前 300 行）'))}` : ''}</div>
+        </div>
+        <div class="sheet-panel">
+          <div class="office-table-wrap">
+            <table class="office-table spreadsheet-table">
+              <thead><tr><th class="sheet-row-num">#</th>${headerCells}</tr></thead>
+              <tbody>${bodyRows}</tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function buildSandboxedHtmlSrcdoc(rawHtml) {
+    const csp = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:; font-src data:;">';
+    const cleaned = String(rawHtml || '')
+      .replace(/<script\b[\s\S]*?<\/script>/gi, '')
+      .replace(/<meta\b[^>]*http-equiv\s*=\s*["']?refresh["']?[^>]*>/gi, '');
+    return `<!DOCTYPE html><html><head><meta charset="utf-8">${csp}<style>body{font-family:system-ui,-apple-system,sans-serif;padding:16px;line-height:1.6;}</style></head><body>${cleaned}</body></html>`;
+  }
+
+  let fontPreviewCounter = 0;
+  function renderFontStage(targetStage, data) {
+    const family = `ParcelZipPreviewFont_${++fontPreviewCounter}`;
+    const sampleDefault = 'The quick brown fox jumps over the lazy dog. 0123456789\n敏捷的棕色狐狸跳过懒狗 · 素纸墨线包裹';
+    const fontUrl = String(data.url || '');
+    if (fontUrl.startsWith('https://parcelzip.preview/') && typeof FontFace === 'function') {
+      try {
+        const ff = new FontFace(family, `url("${fontUrl.replace(/["\\]/g, '')}")`);
+        ff.load().then((loaded) => { document.fonts.add(loaded); }).catch(() => {});
+      } catch { }
+    }
+    targetStage.innerHTML = `
+      <div class="font-viewer">
+        <div>
+          <div class="preview-card-title" style="margin-bottom:4px">${escapeHtml(data.name || '')}</div>
+          <div class="form-hint">${escapeHtml([data.kindLabel, data.sizeText].filter(Boolean).join(' · '))}</div>
+        </div>
+        <input class="form-input font-sample-input" type="text" value="${escapeHtml(sampleDefault.replace(/\n/g, ' · '))}" placeholder="${escapeHtml(t('输入自定义预览文字…'))}" />
+        <div class="font-specimens">
+          ${[14, 20, 28, 40].map((px) => `
+            <div class="font-specimen-card">
+              <div class="font-specimen-size">${px} px</div>
+              <div class="font-specimen-text" style="font-family:'${family}',sans-serif;font-size:${px}px">${escapeHtml(sampleDefault).replace(/\n/g, '<br/>')}</div>
+            </div>
+          `).join('')}
+          <div class="font-specimen-card">
+            <div class="font-specimen-size">${escapeHtml(t('字符集'))}</div>
+            <div class="font-specimen-text" style="font-family:'${family}',sans-serif;font-size:17px">ABCDEFGHIJKLMNOPQRSTUVWXYZ<br/>abcdefghijklmnopqrstuvwxyz<br/>0123456789 !@#$%^&amp;*()_+-=[]{}|;:'&quot;,.&lt;&gt;?/</div>
+          </div>
+        </div>
+      </div>
+    `;
+    const input = targetStage.querySelector('.font-sample-input');
+    input?.addEventListener('input', () => {
+      const val = input.value || sampleDefault;
+      targetStage.querySelectorAll('.font-specimens .font-specimen-card:not(:last-child) .font-specimen-text').forEach((el) => {
+        el.textContent = val;
+      });
+    });
   }
 
   function renderPreviewContent(data, targetStage, isLightbox) {
@@ -1486,28 +1662,79 @@
     const kind = data.kind || 'binary';
     const metaParts = [];
     if (data.width && data.height) metaParts.push(`${data.width} × ${data.height}`);
+    if (data.formatSummary) metaParts.push(data.formatSummary);
     if (data.sizeText) metaParts.push(data.sizeText);
     if (data.kindLabel) metaParts.push(data.kindLabel);
     if (data.encoding) metaParts.push(data.encoding);
+
+    const hasToggle = kind === 'markdown' || kind === 'subtitle' || kind === 'tabular' || kind === 'html' || (kind === 'office' && !!data.hasRawSource) || (kind === 'binary' && !!data.hexText);
+    const toggleLabel = kind === 'binary'
+      ? (appState.previewRawMode ? t('返回快速预览') : t('十六进制查看'))
+      : (appState.previewRawMode ? t('切换为渲染视图') : t('切换为源码视图'));
 
     if (!isLightbox) {
       dom.previewTitle.textContent = data.name || '';
       dom.previewSubtitle.textContent = metaParts.join(' · ');
 
       dom.previewZoomControls.classList.toggle('hidden', kind !== 'image');
-      const hasToggle = kind === 'markdown' || kind === 'subtitle';
       dom.btnPreviewModeToggle.classList.toggle('hidden', !hasToggle);
       if (hasToggle) {
-        dom.btnPreviewModeToggle.textContent = appState.previewRawMode ? '渲染' : '源码';
+        dom.btnPreviewModeToggle.textContent = kind === 'binary'
+          ? (appState.previewRawMode ? '卡片' : 'HEX')
+          : (appState.previewRawMode ? '渲染' : '源码');
+        dom.btnPreviewModeToggle.title = toggleLabel;
       }
-      const isTextBased = kind === 'text' || kind === 'markdown' || kind === 'subtitle';
+      const isTextBased = kind === 'text' || kind === 'markdown' || kind === 'subtitle' || kind === 'tabular' || kind === 'html' || kind === 'office' || (kind === 'binary' && !!data.hexText);
       dom.btnPreviewCopy.classList.toggle('hidden', !isTextBased);
-      dom.btnPreviewLightbox.classList.toggle('hidden', kind === 'archive' || kind === 'binary');
+      dom.btnPreviewLightbox.classList.toggle('hidden', kind === 'archive' || kind === 'tooLarge');
       dom.btnPreviewExternal.classList.remove('hidden');
       dom.btnPreviewExtract.classList.remove('hidden');
+
+      const currentEntry = (appState.archive.entries || []).find((e) => e.id === data.entryId);
+      if (currentEntry && appState.primarySelectedId === data.entryId) {
+        const res = (data.width && data.height) ? { width: data.width, height: data.height } : appState.previewImageSize;
+        renderPreviewMetadataFooter(currentEntry, res, data.cameraModel || null);
+      }
     } else {
       dom.lightboxMeta.textContent = metaParts.join(' · ');
       dom.lightboxZoomControls.classList.toggle('hidden', kind !== 'image');
+      if (dom.lbModeToggle) {
+        dom.lbModeToggle.classList.toggle('hidden', !hasToggle);
+        if (hasToggle) {
+          dom.lbModeToggle.textContent = kind === 'binary'
+            ? (appState.previewRawMode ? '卡片' : 'HEX')
+            : (appState.previewRawMode ? '渲染' : '源码');
+        }
+      }
+    }
+
+    if (kind === 'tooLarge') {
+      targetStage.innerHTML = `
+        <div class="preview-card">
+          <div class="preview-card-icon" style="color:var(--accent);background:var(--accent-tint)">
+            <svg width="26" height="26" viewBox="0 0 20 20" fill="none"><path d="M5.75 2.75h5.75L15.5 6.75V16A1.25 1.25 0 0 1 14.25 17.25H5.75A1.25 1.25 0 0 1 4.5 16V4A1.25 1.25 0 0 1 5.75 2.75Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
+          </div>
+          <h3 class="preview-card-title">${escapeHtml(data.name || '')}</h3>
+          <p class="preview-card-desc">${escapeHtml(t('文件体积为 %@，为避免占用临时空间与等待，默认不自动提取预览。', data.sizeText || ''))}</p>
+          <p class="preview-card-desc" style="color:${data.diskSufficient === false ? 'var(--danger)' : 'var(--text-secondary)'}">${escapeHtml(t('临时盘可用：%@', data.availableText || ''))}</p>
+          <div class="preview-card-actions" style="flex-wrap:wrap;justify-content:center">
+            ${data.canDrillIn ? `<button class="btn btn-primary btn-sm" data-act="drill" type="button" ${data.diskSufficient === false ? 'disabled' : ''}>${escapeHtml(t('穿透浏览下一层'))}</button>` : ''}
+            <button class="btn ${data.canDrillIn ? 'btn-secondary' : 'btn-primary'} btn-sm" data-act="force" type="button" ${data.diskSufficient === false ? 'disabled' : ''}>${escapeHtml(t('提取并预览'))}</button>
+            <button class="btn btn-secondary btn-sm" data-act="extract" type="button">${escapeHtml(t('提取到…'))}</button>
+          </div>
+        </div>
+      `;
+      targetStage.querySelector('[data-act="drill"]')?.addEventListener('click', () => {
+        if (isLightbox) closeLightbox();
+        invokeHost('drillIntoEntry', { entryId: data.entryId }).catch(handleHostError);
+      });
+      targetStage.querySelector('[data-act="force"]')?.addEventListener('click', () => {
+        loadEntryPreview(data.entryId, true);
+      });
+      targetStage.querySelector('[data-act="extract"]')?.addEventListener('click', () => {
+        invokeHost('extractEntries', { entryIds: [data.entryId] }).catch(handleHostError);
+      });
+      return;
     }
 
     if (kind === 'image' && data.url) {
@@ -1518,15 +1745,18 @@
       img.alt = data.name || '';
       img.src = data.url;
       img.addEventListener('load', () => {
-        if (!data.width && img.naturalWidth) {
-          const dimText = `${img.naturalWidth} × ${img.naturalHeight}`;
-          const updated = [dimText, data.sizeText, data.kindLabel].filter(Boolean).join(' · ');
+        if (appState.previewData?.entryId !== data.entryId || !img.isConnected) return;
+        const w = data.width || img.naturalWidth;
+        const h = data.height || img.naturalHeight;
+        if (w && h) {
+          const dimText = `${w} × ${h}`;
+          const updated = [data.isRaw ? 'RAW' : null, dimText, data.sizeText, data.kindLabel].filter(Boolean).join(' · ');
           if (!isLightbox) {
             dom.previewSubtitle.textContent = updated;
-            appState.previewImageSize = { width: img.naturalWidth, height: img.naturalHeight };
+            appState.previewImageSize = { width: w, height: h };
             const currentEntry = (appState.archive.entries || []).find((e) => e.id === data.entryId);
             if (currentEntry && appState.primarySelectedId === data.entryId) {
-              renderPreviewMetadataFooter(currentEntry, appState.previewImageSize);
+              renderPreviewMetadataFooter(currentEntry, appState.previewImageSize, data.cameraModel || null);
             }
           } else {
             dom.lightboxMeta.textContent = updated;
@@ -1534,6 +1764,7 @@
         }
       });
       img.addEventListener('error', () => {
+        if (appState.previewData?.entryId !== data.entryId || !img.isConnected) return;
         if (!isLightbox) dom.previewZoomControls.classList.add('hidden');
         else dom.lightboxZoomControls.classList.add('hidden');
         targetStage.innerHTML = `
@@ -1568,6 +1799,30 @@
 
     if (kind === 'video' && data.url) {
       targetStage.innerHTML = `<video class="preview-video" controls playsinline preload="metadata" src="${escapeHtml(data.url)}"></video>`;
+      const vid = targetStage.querySelector('video');
+      vid?.addEventListener('error', () => {
+        targetStage.innerHTML = `
+          <div class="preview-card">
+            <h3 class="preview-card-title">${escapeHtml(data.name || '')}</h3>
+            <p class="preview-card-desc">${escapeHtml(t('系统内置播放器暂不支持此媒体格式或编码，可使用默认应用打开或空格快速查看。'))}</p>
+            <div class="preview-card-actions">
+              ${data.canDrillIn ? `<button class="btn btn-primary btn-sm" data-act="drill" type="button">${escapeHtml(t('穿透打开嵌套包'))}</button>` : ''}
+              <button class="btn ${data.canDrillIn ? 'btn-secondary' : 'btn-primary'} btn-sm" data-act="external" type="button">${escapeHtml(t('使用外部应用打开'))}</button>
+              <button class="btn btn-secondary btn-sm" data-act="extract" type="button">${escapeHtml(t('提取到…'))}</button>
+            </div>
+          </div>
+        `;
+        targetStage.querySelector('[data-act="drill"]')?.addEventListener('click', () => {
+          if (isLightbox) closeLightbox();
+          invokeHost('drillIntoEntry', { entryId: data.entryId }).catch(handleHostError);
+        });
+        targetStage.querySelector('[data-act="external"]')?.addEventListener('click', () => {
+          invokeHost('openExternal', { entryId: data.entryId }).catch(handleHostError);
+        });
+        targetStage.querySelector('[data-act="extract"]')?.addEventListener('click', () => {
+          invokeHost('extractEntries', { entryIds: [data.entryId] }).catch(handleHostError);
+        });
+      });
       return;
     }
 
@@ -1586,12 +1841,83 @@
           <audio controls preload="metadata" src="${escapeHtml(data.url)}"></audio>
         </div>
       `;
+      const aud = targetStage.querySelector('audio');
+      aud?.addEventListener('error', () => {
+        targetStage.innerHTML = `
+          <div class="preview-card">
+            <h3 class="preview-card-title">${escapeHtml(data.name || '')}</h3>
+            <p class="preview-card-desc">${escapeHtml(t('系统内置播放器暂不支持此媒体格式或编码，可使用默认应用打开或空格快速查看。'))}</p>
+            <div class="preview-card-actions">
+              <button class="btn btn-primary btn-sm" data-act="external" type="button">${escapeHtml(t('使用外部应用打开'))}</button>
+              <button class="btn btn-secondary btn-sm" data-act="extract" type="button">${escapeHtml(t('提取到…'))}</button>
+            </div>
+          </div>
+        `;
+        targetStage.querySelector('[data-act="external"]')?.addEventListener('click', () => {
+          invokeHost('openExternal', { entryId: data.entryId }).catch(handleHostError);
+        });
+        targetStage.querySelector('[data-act="extract"]')?.addEventListener('click', () => {
+          invokeHost('extractEntries', { entryIds: [data.entryId] }).catch(handleHostError);
+        });
+      });
       return;
     }
 
     if (kind === 'pdf' && data.url) {
       const pdfUrl = data.url.includes('#') ? data.url : `${data.url}#toolbar=1`;
       targetStage.innerHTML = `<iframe class="preview-pdf" src="${escapeHtml(pdfUrl)}" title="${escapeHtml(data.name || 'PDF')}"></iframe>`;
+      return;
+    }
+
+    if (kind === 'font' && data.url) {
+      renderFontStage(targetStage, data);
+      return;
+    }
+
+    if (kind === 'office') {
+      if (appState.previewRawMode && data.hasRawSource && data.text) {
+        targetStage.innerHTML = renderCodeTableHtml(data.text);
+        return;
+      }
+      targetStage.innerHTML = `
+        <div class="office-viewer">
+          <div class="office-banner">
+            <div><span class="office-badge">${escapeHtml(data.formatSummary || data.kindLabel || 'DOC')}</span></div>
+            <div>${escapeHtml(data.sizeText || '')}</div>
+          </div>
+          <div class="office-scroll">${data.html || ''}</div>
+        </div>
+      `;
+      // Interactive multi-sheet switching for XLSX / ODS
+      targetStage.querySelectorAll('.sheet-tab').forEach((tab) => {
+        tab.addEventListener('click', () => {
+          const idx = tab.dataset.sheetIdx;
+          targetStage.querySelectorAll('.sheet-tab').forEach((b) => b.classList.toggle('active', b.dataset.sheetIdx === idx));
+          targetStage.querySelectorAll('.sheet-panel').forEach((p) => p.classList.toggle('hidden', p.dataset.sheetPanel !== idx));
+        });
+      });
+      return;
+    }
+
+    if (kind === 'tabular') {
+      targetStage.innerHTML = appState.previewRawMode
+        ? renderCodeTableHtml(data.text || '')
+        : renderTabularHtml(data.text || '', data.name || '');
+      return;
+    }
+
+    if (kind === 'html') {
+      if (appState.previewRawMode) {
+        targetStage.innerHTML = renderCodeTableHtml(data.text || '');
+      } else {
+        const frame = document.createElement('iframe');
+        frame.className = 'preview-html-frame';
+        frame.setAttribute('sandbox', '');
+        frame.title = data.name || 'HTML';
+        frame.srcdoc = buildSandboxedHtmlSrcdoc(data.text || '');
+        targetStage.innerHTML = '';
+        targetStage.appendChild(frame);
+      }
       return;
     }
 
@@ -1614,7 +1940,7 @@
       return;
     }
 
-    if (kind === 'archive' || data.canDrillIn) {
+    if (kind === 'archive') {
       targetStage.innerHTML = `
         <div class="preview-card">
           <div class="preview-card-icon" style="color:var(--warning);background:var(--warning-bg)">
@@ -1639,20 +1965,44 @@
       return;
     }
 
-    // Binary / Unsupported
+    // Binary / Unsupported (with toggleable Hex Inspector)
+    if (appState.previewRawMode && data.hexText) {
+      targetStage.innerHTML = `
+        <div class="hex-viewer">
+          <div class="office-banner">
+            <div><span class="office-badge">HEX</span> ${escapeHtml(data.signatureLabel || 'Binary')}</div>
+            <div>${escapeHtml(formatBytes(data.inspectedBytes || 0))} / ${escapeHtml(data.sizeText || '')}</div>
+          </div>
+          <pre class="hex-pre">${escapeHtml(data.hexText)}</pre>
+        </div>
+      `;
+      return;
+    }
+
     targetStage.innerHTML = `
       <div class="preview-card">
         <div class="preview-card-icon">
           <svg width="26" height="26" viewBox="0 0 20 20" fill="none"><path d="M5.75 2.75h5.75L15.5 6.75V16A1.25 1.25 0 0 1 14.25 17.25H5.75A1.25 1.25 0 0 1 4.5 16V4A1.25 1.25 0 0 1 5.75 2.75Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
         </div>
         <h3 class="preview-card-title">${escapeHtml(data.name || '')}</h3>
-        <p class="preview-card-desc">${escapeHtml([data.kindLabel, data.sizeText].filter(Boolean).join(' · '))}</p>
-        <div class="preview-card-actions">
-          <button class="btn btn-primary btn-sm" data-act="external" type="button">${escapeHtml(t('使用外部应用打开'))}</button>
+        <p class="preview-card-desc">${escapeHtml([data.signatureLabel, data.kindLabel, data.sizeText].filter(Boolean).join(' · '))}</p>
+        <div class="preview-card-actions" style="flex-wrap:wrap;justify-content:center">
+          ${data.canDrillIn ? `<button class="btn btn-primary btn-sm" data-act="drill" type="button">${escapeHtml(t('穿透打开嵌套包'))}</button>` : ''}
+          ${data.hexText ? `<button class="btn btn-secondary btn-sm" data-act="hex" type="button">${escapeHtml(t('十六进制查看'))}</button>` : ''}
+          <button class="btn ${data.canDrillIn ? 'btn-secondary' : 'btn-primary'} btn-sm" data-act="external" type="button">${escapeHtml(t('使用外部应用打开'))}</button>
           <button class="btn btn-secondary btn-sm" data-act="extract" type="button">${escapeHtml(t('提取到…'))}</button>
         </div>
       </div>
     `;
+    targetStage.querySelector('[data-act="drill"]')?.addEventListener('click', () => {
+      if (isLightbox) closeLightbox();
+      invokeHost('drillIntoEntry', { entryId: data.entryId }).catch(handleHostError);
+    });
+    targetStage.querySelector('[data-act="hex"]')?.addEventListener('click', () => {
+      appState.previewRawMode = true;
+      renderPreviewContent(data, dom.previewStage, false);
+      if (appState.lightboxOpen) renderLightboxContent(data);
+    });
     targetStage.querySelector('[data-act="external"]')?.addEventListener('click', () => {
       invokeHost('openExternal', { entryId: data.entryId }).catch(handleHostError);
     });
@@ -1731,14 +2081,16 @@
         for (const item of items) {
           if (!item || !item.entryId || !item.url) continue;
           appState.thumbCache.set(item.entryId, item.url);
-          const thumbBtn = dom.filmstripTrack.querySelector(`.film-thumb[data-id="${CSS.escape(item.entryId)}"]`);
-          if (thumbBtn) {
-            thumbBtn.innerHTML = '';
-            const im = document.createElement('img');
-            im.src = item.url;
-            im.alt = thumbBtn.title || '';
-            thumbBtn.appendChild(im);
-          }
+          [dom.filmstripTrack, dom.lightboxFilmstripTrack].forEach((trk) => {
+            const thumbBtn = trk?.querySelector(`.film-thumb[data-id="${CSS.escape(item.entryId)}"]`);
+            if (thumbBtn) {
+              thumbBtn.innerHTML = '';
+              const im = document.createElement('img');
+              im.src = item.url;
+              im.alt = thumbBtn.title || '';
+              thumbBtn.appendChild(im);
+            }
+          });
         }
       } catch {
         return;
@@ -1764,6 +2116,46 @@
     return entries;
   }
 
+  function renderLightboxFilmstrip() {
+    if (!dom.lightboxFilmstripBar || !dom.lightboxFilmstripTrack) return;
+    const entries = appState.archive.entries || [];
+    const images = entries.filter((e) => !e.isDirectory && e.fileType === 'image');
+    if (images.length < 2) {
+      dom.lightboxFilmstripBar.classList.add('hidden');
+      dom.lightboxFilmstripTrack.innerHTML = '';
+      return;
+    }
+    dom.lightboxFilmstripBar.classList.remove('hidden');
+    dom.lightboxFilmstripTrack.innerHTML = '';
+    const frag = document.createDocumentFragment();
+    images.forEach((imgEntry) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'film-thumb' + (imgEntry.id === appState.primarySelectedId ? ' active' : '');
+      btn.dataset.id = imgEntry.id;
+      btn.title = imgEntry.name;
+      const cachedUrl = appState.thumbCache.get(imgEntry.id);
+      if (cachedUrl) {
+        const im = document.createElement('img');
+        im.src = cachedUrl;
+        im.alt = imgEntry.name;
+        btn.appendChild(im);
+      } else {
+        const ph = document.createElement('span');
+        ph.className = 'film-thumb-placeholder';
+        ph.textContent = (getFileExtension(imgEntry.name) || 'IMG').toUpperCase().slice(0, 4);
+        btn.appendChild(ph);
+      }
+      btn.addEventListener('click', () => {
+        const idx = entries.findIndex((x) => x.id === imgEntry.id);
+        selectSingleEntry(imgEntry.id, idx, true);
+        scrollEntryRowIntoView(imgEntry.id);
+      });
+      frag.appendChild(btn);
+    });
+    dom.lightboxFilmstripTrack.appendChild(frag);
+  }
+
   function openLightbox() {
     if (!appState.archive.isOpen || !appState.primarySelectedId) return;
     const entry = (appState.archive.entries || []).find((e) => e.id === appState.primarySelectedId);
@@ -1772,6 +2164,8 @@
     appState.lightboxOpen = true;
     dom.lightbox.classList.remove('hidden');
     updateLightboxHeader();
+    renderLightboxFilmstrip();
+    dom.lightboxFilmstripTrack?.querySelector('.film-thumb.active')?.scrollIntoView({ inline: 'center', block: 'nearest' });
 
     if (appState.previewData && appState.previewData.entryId === entry.id) {
       renderLightboxContent(appState.previewData);
@@ -1796,6 +2190,20 @@
     dom.lbNext.classList.toggle('hidden', list.length <= 1);
   }
 
+  function stepPreviewEntry(delta) {
+    const entries = appState.archive.entries || [];
+    if (!entries.length) return;
+    let idx = entries.findIndex((x) => x.id === appState.primarySelectedId);
+    if (idx < 0) {
+      idx = delta > 0 ? 0 : entries.length - 1;
+    } else {
+      idx = Math.max(0, Math.min(entries.length - 1, idx + delta));
+    }
+    const target = entries[idx];
+    selectSingleEntry(target.id, idx, true);
+    scrollEntryRowIntoView(target.id);
+  }
+
   function stepLightbox(delta) {
     const list = getLightboxCandidateEntries();
     if (list.length <= 1) return;
@@ -1805,7 +2213,7 @@
     const fullIdx = (appState.archive.entries || []).findIndex((e) => e.id === nextEntry.id);
     selectSingleEntry(nextEntry.id, fullIdx, true);
     scrollEntryRowIntoView(nextEntry.id);
-    updateLightboxHeader();
+    if (appState.lightboxOpen) updateLightboxHeader();
   }
 
   function closeLightbox() {
@@ -2095,6 +2503,7 @@
               <option value="7z">7-Zip (.7z)</option>
               <option value="tar">TAR (.tar)</option>
               <option value="tar.gz">TAR.GZ (.tar.gz)</option>
+              <option value="tar.bz2">TAR.BZ2 (.tar.bz2)</option>
               <option value="tar.xz">TAR.XZ (.tar.xz)</option>
             </select>
           </div>
@@ -3133,6 +3542,11 @@
     });
     dom.btnNew.addEventListener('click', () => openCreateModal());
     dom.btnAddFiles.addEventListener('click', () => invokeHost('addFilesToArchive').catch(handleHostError));
+    dom.btnDeleteEntries?.addEventListener('click', () => {
+      if (appState.archive.isEditable && appState.selectedIds.size > 0) {
+        openDeleteConfirmModal(Array.from(appState.selectedIds));
+      }
+    });
     dom.btnTest.addEventListener('click', () => invokeHost('testIntegrity').catch(handleHostError));
     dom.btnRepair.addEventListener('click', () => openRepairModal());
     dom.btnQuickRecursive.addEventListener('click', () => invokeHost('extractArchive', { mode: 'recursive' }).catch(handleHostError));
@@ -3196,6 +3610,8 @@
     });
 
     // Preview Header Actions
+    dom.btnPreviewPrev?.addEventListener('click', () => stepPreviewEntry(-1));
+    dom.btnPreviewNext?.addEventListener('click', () => stepPreviewEntry(1));
     dom.btnZoomIn.addEventListener('click', () => inlineZoomCtrl && inlineZoomCtrl.stepZoom(1.25));
     dom.btnZoomOut.addEventListener('click', () => inlineZoomCtrl && inlineZoomCtrl.stepZoom(1 / 1.25));
     dom.btnZoomReset.addEventListener('click', () => inlineZoomCtrl && inlineZoomCtrl.toggleFitOneToOne());
@@ -3206,9 +3622,13 @@
       renderPreviewContent(appState.previewData, dom.previewStage, false);
     });
     dom.btnPreviewCopy.addEventListener('click', () => {
-      if (!appState.previewData || typeof appState.previewData.text !== 'string') return;
-      invokeHost('copyText', { text: appState.previewData.text })
-        .then(() => showToast('已复制文本'))
+      if (!appState.previewData) return;
+      const copyStr = typeof appState.previewData.text === 'string'
+        ? appState.previewData.text
+        : (typeof appState.previewData.hexText === 'string' ? appState.previewData.hexText : '');
+      if (!copyStr) return;
+      invokeHost('copyText', { text: copyStr })
+        .then(() => showToast(t('已复制文本')))
         .catch(handleHostError);
     });
     dom.btnPreviewLightbox.addEventListener('click', () => openLightbox());
@@ -3229,6 +3649,12 @@
     dom.lbZoomIn.addEventListener('click', () => lightboxZoomCtrl && lightboxZoomCtrl.stepZoom(1.25));
     dom.lbZoomOut.addEventListener('click', () => lightboxZoomCtrl && lightboxZoomCtrl.stepZoom(1 / 1.25));
     dom.lbZoomReset.addEventListener('click', () => lightboxZoomCtrl && lightboxZoomCtrl.toggleFitOneToOne());
+    dom.lbModeToggle?.addEventListener('click', () => {
+      if (!appState.previewData) return;
+      appState.previewRawMode = !appState.previewRawMode;
+      renderLightboxContent(appState.previewData);
+      renderPreviewContent(appState.previewData, dom.previewStage, false);
+    });
     dom.lbExternal.addEventListener('click', () => {
       if (appState.primarySelectedId) invokeHost('openExternal', { entryId: appState.primarySelectedId }).catch(handleHostError);
     });

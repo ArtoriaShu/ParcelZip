@@ -27,17 +27,27 @@ public static partial class SharedConstants
 
     public static readonly HashSet<string> KnownArchiveExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        "zip", "zipx", "cbz", "jar", "war", "ear", "apk", "ipa", "epub", "xpi",
-        "7z", "cb7",
-        "rar", "cbr",
+        // Core & compound archives
+        "zip", "zipx", "7z", "rar",
         "tar", "tgz", "tbz", "tbz2", "txz", "tlz", "taz", "tzst",
-        "gz", "gzip", "bz2", "bzip2", "xz", "lzma", "zst", "lz4",
-        "iso", "dmg", "cab", "arj", "lzh", "lha", "cpio", "rpm", "deb", "xar", "pkg", "wim", "esd"
+        "gz", "gzip", "bz", "bz2", "bzip2", "xz", "lz", "lzma", "lzma86", "zst", "lz4", "br", "z",
+        // Comic book & app/package containers
+        "cbz", "cb7", "cbr", "cbt",
+        "jar", "war", "ear", "apk", "aab", "ipa", "epub", "xpi", "crx",
+        "appx", "msix", "vsix", "nupkg", "whl", "ova", "xip",
+        // Legacy, OS, installer & disk image formats (Bandizip & 7-Zip)
+        "iso", "img", "udf", "dmg", "cab", "arj", "lzh", "lha", "pma",
+        "cpio", "ar", "rpm", "deb", "udeb", "xar", "pkg",
+        "wim", "swm", "esd", "ppkg", "msi", "msp", "msm", "chm", "nsis",
+        "vhd", "vhdx", "vmdk", "vdi", "qcow", "qcow2",
+        "squashfs", "cramfs", "hfs", "hfsx", "apfs", "ntfs", "fat", "ext", "ext2", "ext3", "ext4"
     };
 
     public static readonly string[] DefaultAssociatedExtensions =
     {
-        ".zip", ".7z", ".rar", ".tar", ".gz", ".bz2", ".xz", ".tgz", ".tbz2", ".txz", ".cbz", ".cbr", ".cb7", ".iso"
+        ".zip", ".zipx", ".7z", ".rar", ".tar", ".gz", ".bz2", ".xz", ".zst",
+        ".tgz", ".tbz2", ".txz", ".tzst", ".cbz", ".cbr", ".cb7", ".cbt",
+        ".iso", ".cab", ".lzh", ".arj", ".wim"
     };
 
     [GeneratedRegex(@"\.part\d+\.rar$", RegexOptions.IgnoreCase)]

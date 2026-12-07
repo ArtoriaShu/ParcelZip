@@ -100,13 +100,17 @@ public sealed class ArchiveEntry : IEquatable<ArchiveEntry>
     {
         "dng", "cr2", "cr3", "crw", "nef", "nrw", "arw", "srf", "sr2",
         "raf", "orf", "rw2", "pef", "srw", "3fr", "fff", "iiq", "rwl",
-        "x3f", "erf", "mrw", "dcr", "kdc", "gpr", "raw"
+        "x3f", "erf", "mrw", "dcr", "kdc", "gpr", "raw", "mos", "mef"
     };
 
     private static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        "jpg", "jpeg", "png", "gif", "webp", "apng", "heic", "heif",
-        "bmp", "tiff", "tif", "avif", "ico", "jp2", "jxl", "tga", "exr"
+        "jpg", "jpeg", "jfif", "jpe", "pjpeg", "pjp",
+        "png", "gif", "webp", "apng", "heic", "heif",
+        "bmp", "dib", "tiff", "tif", "avif", "ico", "cur", "icns",
+        "jp2", "j2k", "jpf", "jxl", "tga", "exr", "hdr", "dds",
+        "psd", "psb", "wdp", "hdp", "jxr",
+        "ppm", "pgm", "pbm", "pnm", "xbm", "pcx", "sgi", "pct", "pict", "qoi"
     };
 
     private static readonly HashSet<string> AnimatedExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -116,17 +120,21 @@ public sealed class ArchiveEntry : IEquatable<ArchiveEntry>
 
     private static readonly HashSet<string> VideoExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        "mp4", "mov", "m4v", "3gp", "webm", "mkv", "avi", "mpg", "mpeg", "flv", "wmv", "ts", "mts", "m2ts"
+        "mp4", "mov", "m4v", "3gp", "3g2", "webm", "mkv", "avi",
+        "mpg", "mpeg", "m2v", "flv", "f4v", "wmv", "asf",
+        "ts", "mts", "m2ts", "ogv", "vob", "rm", "rmvb"
     };
 
     private static readonly HashSet<string> AudioExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        "mp3", "m4a", "wav", "aac", "flac", "aiff", "aif", "caf", "alac", "ogg", "opus", "wma"
+        "mp3", "m4a", "wav", "aac", "flac", "aiff", "aif", "aifc",
+        "caf", "alac", "ogg", "oga", "opus", "wma", "weba", "mka",
+        "amr", "ape", "wv", "mpc", "ac3", "dts", "mid", "midi"
     };
 
     private static readonly HashSet<string> MarkdownExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        "md", "markdown", "mdown", "mkd"
+        "md", "markdown", "mdown", "mkd", "mdx"
     };
 
     private static readonly HashSet<string> SubtitleExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -134,20 +142,53 @@ public sealed class ArchiveEntry : IEquatable<ArchiveEntry>
         "lrc", "srt", "ass", "ssa", "vtt", "sub", "sbv", "smi", "sami", "ttml", "dfxp", "trc", "yrc"
     };
 
+    private static readonly HashSet<string> HtmlExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "html", "htm", "xhtml"
+    };
+
+    private static readonly HashSet<string> TabularExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "csv", "tsv"
+    };
+
+    private static readonly HashSet<string> FontExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "ttf", "otf", "woff", "woff2", "ttc"
+    };
+
+    private static readonly HashSet<string> OfficeDocumentExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "docx", "xlsx", "pptx", "odt", "ods", "odp"
+    };
+
     private static readonly HashSet<string> TextExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        "txt", "json", "xml", "yaml", "yml", "toml", "ini", "cfg", "conf",
-        "cs", "xaml", "csproj", "sln", "props", "targets", "ps1", "bat", "cmd",
-        "swift", "c", "h", "cpp", "hpp", "m", "mm", "py", "js", "ts", "tsx", "jsx", "html", "htm",
-        "css", "scss", "less", "sh", "zsh", "bash", "fish", "rb", "go", "rs", "java", "kt", "kts",
-        "sql", "csv", "tsv", "log", "plist", "nfo", "diz", "cue", "m3u", "m3u8", "pls", "opml",
-        "env", "properties", "gradle", "lua", "php", "pl", "r", "dart", "vue", "svelte", "tex", "rst", "diff", "patch"
+        "txt", "text", "json", "jsonc", "json5", "jsonl", "ndjson",
+        "xml", "xsd", "xsl", "xslt", "dtd", "rss", "atom", "kml", "gpx",
+        "yaml", "yml", "toml", "ini", "cfg", "conf", "cnf", "env", "properties",
+        "cs", "csx", "xaml", "csproj", "sln", "props", "targets", "ps1", "psm1", "bat", "cmd", "reg", "inf",
+        "swift", "c", "h", "cpp", "cxx", "cc", "hpp", "hxx", "hh", "m", "mm",
+        "py", "pyi", "js", "mjs", "cjs", "ts", "mts", "cts", "tsx", "jsx",
+        "css", "scss", "sass", "less", "sh", "zsh", "bash", "fish", "rb", "go", "rs",
+        "java", "kt", "kts", "scala", "groovy", "gradle", "lua", "php", "pl", "pm", "r", "dart",
+        "vue", "svelte", "astro", "zig", "nim", "ex", "exs", "erl", "hs", "ml", "clj", "jl",
+        "fs", "fsx", "vb", "vbs", "asm", "s", "sql", "graphql", "gql", "proto", "prisma", "sol",
+        "tf", "hcl", "nix", "cmake", "mk", "mak", "glsl", "hlsl", "wgsl", "metal", "vert", "frag",
+        "log", "out", "err", "trace", "plist", "strings", "xcconfig", "pbxproj", "entitlements",
+        "nfo", "diz", "asc", "ans", "me", "1st", "cue", "m3u", "m3u8", "pls", "xspf", "opml",
+        "vcf", "ics", "vcard", "sfv", "md5", "sha1", "sha256", "sha512",
+        "tex", "latex", "bib", "rst", "adoc", "asciidoc", "org", "diff", "patch",
+        "iss", "nsi", "nsh", "spec", "desktop", "service", "manifest",
+        "gitignore", "gitattributes", "gitmodules", "editorconfig", "dockerignore", "npmrc"
     };
 
     private static readonly HashSet<string> KnownExtensionlessTextNames = new(StringComparer.OrdinalIgnoreCase)
     {
-        "readme", "license", "licence", "makefile", "dockerfile",
-        "changelog", "authors", "contributing", "podfile", "gemfile", "brewfile"
+        "readme", "license", "licence", "copying", "notice", "makefile", "gnumakefile",
+        "dockerfile", "containerfile", "vagrantfile", "procfile", "rakefile", "justfile",
+        "changelog", "changes", "history", "news", "todo", "authors", "contributors",
+        "contributing", "podfile", "gemfile", "brewfile", "fastfile", "cartfile", "hosts"
     };
 
     private static readonly HashSet<string> DisguisedCandidateExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -201,20 +242,25 @@ public sealed class ArchiveEntry : IEquatable<ArchiveEntry>
 
     public string FileExtension => System.IO.Path.GetExtension(Name).TrimStart('.').ToLowerInvariant();
     public bool IsCameraRawFile => CameraRawExtensions.Contains(FileExtension);
-    public bool IsSvgFile => FileExtension == "svg";
+    public bool IsSvgFile => FileExtension is "svg" or "svgz";
     public bool IsAnimatedImageCandidate => AnimatedExtensions.Contains(FileExtension);
     public bool IsImageFile => ImageExtensions.Contains(FileExtension) || IsCameraRawFile;
     public bool IsVideoFile => VideoExtensions.Contains(FileExtension);
     public bool IsAudioFile => AudioExtensions.Contains(FileExtension);
     public bool IsMarkdownFile => MarkdownExtensions.Contains(FileExtension);
     public bool IsSubtitleFile => SubtitleExtensions.Contains(FileExtension);
+    public bool IsHtmlFile => HtmlExtensions.Contains(FileExtension);
+    public bool IsTabularFile => TabularExtensions.Contains(FileExtension);
+    public bool IsRtfFile => FileExtension == "rtf";
+    public bool IsFontFile => FontExtensions.Contains(FileExtension);
+    public bool IsOfficeDocumentFile => OfficeDocumentExtensions.Contains(FileExtension);
     public bool IsPdfFile => FileExtension == "pdf";
 
     public bool IsTextLikeFile
     {
         get
         {
-            if (IsMarkdownFile || IsSubtitleFile) return true;
+            if (IsMarkdownFile || IsSubtitleFile || IsHtmlFile || IsTabularFile) return true;
             if (TextExtensions.Contains(FileExtension)) return true;
             if (string.IsNullOrEmpty(FileExtension)) return KnownExtensionlessTextNames.Contains(Name);
             return false;
@@ -437,6 +483,7 @@ public enum OutputArchiveFormat
     SevenZip,
     Tar,
     TarGz,
+    TarBz2,
     TarXz
 }
 
@@ -450,6 +497,7 @@ public static class OutputArchiveFormatExtensions
         OutputArchiveFormat.SevenZip => "7z",
         OutputArchiveFormat.Tar => "tar",
         OutputArchiveFormat.TarGz => "tar.gz",
+        OutputArchiveFormat.TarBz2 => "tar.bz2",
         OutputArchiveFormat.TarXz => "tar.xz",
         _ => "zip"
     };
@@ -460,6 +508,7 @@ public static class OutputArchiveFormatExtensions
         OutputArchiveFormat.SevenZip => "7-Zip (.7z)",
         OutputArchiveFormat.Tar => "TAR (.tar)",
         OutputArchiveFormat.TarGz => "TAR.GZ (.tar.gz)",
+        OutputArchiveFormat.TarBz2 => "TAR.BZ2 (.tar.bz2)",
         OutputArchiveFormat.TarXz => "TAR.XZ (.tar.xz)",
         _ => "ZIP"
     };

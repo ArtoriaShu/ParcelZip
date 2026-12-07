@@ -556,7 +556,7 @@ SHELL_MENU_KEYS = [
 
 
 def load_macos_translations() -> dict[str, tuple[str, str, str, str, str, str, str]]:
-    spec = importlib.util.spec_from_file_location("generate_lproj", ROOT / "scripts" / "generate-lproj.py")
+    spec = importlib.util.spec_from_file_location("generate_lproj", ROOT / "shared" / "tools" / "generate-lproj.py")
     assert spec and spec.loader
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -664,7 +664,7 @@ def generate_icons() -> None:
     APP_ASSETS.mkdir(parents=True, exist_ok=True)
     SPARSE_ASSETS.mkdir(parents=True, exist_ok=True)
 
-    icon_script = ROOT / "scripts" / "generate-icon.py"
+    icon_script = ROOT / "shared" / "tools" / "generate-icon.py"
     spec = importlib.util.spec_from_file_location("generate_icon", icon_script)
     assert spec and spec.loader
     mod = importlib.util.module_from_spec(spec)

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="Resources/AppIcon.svg" width="112" height="112" alt="ParcelZip 图标" />
+  <img src="shared/assets/AppIcon.svg" width="112" height="112" alt="ParcelZip 图标" />
 </p>
 
 <h1 align="center">ParcelZip</h1>
@@ -61,14 +61,18 @@ ParcelZip 专为 Apple Silicon 原生打造，既追求日常解压打包的清�
   <img src="docs/images/polyglot-repair-zh.svg" width="100%" alt="视频种与图种伪装压缩包免改后缀探测与流式剥离修复原理" />
 </p>
 
-### 包内极速看图、胶片条、空格灯箱与字幕预览（macOS & Windows 双端一致）
-- **右侧预览面板 + 文件属性面板 + 底部胶片条**：按需流式提取单个文件（5 GB+ 加密大包提取单张图片约 10 ms），支持图片自适应窗口与双击 `1:1` 缩放、底部缩略图胶片条（Filmstrip）、底部文件属性面板（分辨率、原始大小、压缩后体积与压缩率、压缩方式、CRC32）、**Markdown 与歌词/字幕渲染预览**（支持 `.lrc` / `.srt` / `.vtt` / `.ass` / `.ssa` / `.sbv` 等格式及源码切换、UTF-8/UTF-16/GB18030/Shift-JIS 自动识别）、视频/音频播放与 PDF 浏览。
-- **全窗空格键灯箱（Spacebar Lightbox）**：macOS 与 Windows 双端均支持按 **空格键** 进入全窗沉浸灯箱，使用 `←` / `→` 丝滑翻图、双击/滚轮缩放、底部胶片条点选、`Esc` / `Space` 关闭（macOS 同时保留一键呼出系统 Quick Look）。
+### 包内全格式极速预览、胶片条与空格灯箱（macOS & Windows 双端一致）
+- **右侧预览面板 + 文件属性面板 + 底部胶片条 + 大文件保护**：按需流式提取单个文件（5 GB+ 加密大包提取单张图片约 10 ms），支持图片自适应与双击 `1:1` 缩放、底部缩略图胶片条（Filmstrip）、底部文件属性面板（分辨率、EXIF 相机型号、原始大小、压缩后体积与压缩率、方式、CRC32）以及大文件磁盘空间预检保护。
+- **双端覆盖全部主流与专业预览格式**：
+  - **图片与相机 RAW**：`JPG/JFIF`、`PNG/APNG`、`GIF`、`WebP`、`HEIC/HEIF`、`AVIF`、`BMP`、`TIFF`、`ICO/CUR/ICNS`、`SVG/SVGZ`、`PSD/PSB`、`TGA`、`DDS`、`EXR`、`PPM/PGM/PBM` 及各类相机 RAW（`DNG/CR2/CR3/NEF/ARW/RAF/ORF/RW2/PEF/SRW` 等），macOS 原生 ImageIO 与 Windows WIC + 内置 RAW/PSD/TGA/PPM/ICNS 解码器双端全支持。
+  - **文档、表格、演示与富文本**：`PDF`、`DOCX/XLSX/PPTX`（含多工作表切换）、`ODT/ODS/ODP`、`RTF`、`CSV/TSV`（交互式固定表头表格 + 源码切换）、安全沙盒 `HTML/HTM`、`Markdown` 及 **歌词/字幕**（`.lrc/.srt/.vtt/.ass/.ssa/.sbv/.sub/.smi/.ttml`）。
+  - **字体、代码、音视频与二进制**：字体实时样张预览（`.ttf/.otf/.woff/.woff2/.ttc`）、100+ 代码与配置后缀（含二进制 `.plist` 自动解码及 UTF-8/UTF-16/GB18030/Shift-JIS 智能识别）、音视频播放、未知二进制文件内置 **十六进制检视器（Hex Inspector）** 与魔数格式识别。
+- **全窗空格键灯箱（Spacebar Lightbox）**：macOS 与 Windows 双端均支持按 **空格键** 进入全窗沉浸灯箱，支持 `←` / `→` 丝滑翻图、双击/滚轮缩放、底部胶片条、渲染/源码切换、`Esc` / `Space` 关闭（macOS 同时保留一键呼出系统 Quick Look）。
 - **原生 Windows 10/11 版（`windows/`）**：基于 .NET 10 + WebView2 打造纯白浅色 / 石墨深色双主题三栏工作台，提供 Inno Setup 多语言安装包与绿色便携版、纯原生 C++20 Win11 资源管理器右键扩展，以及零外部依赖的纯 C# ZIP/ZIP64 中央目录重建引擎。详见 [windows/README.md](windows/README.md)。
 
 ### 全格式支持、智能解压与乱码一键切换
-- **内置官方 7-Zip 26.02 (`7zz` arm64) 引擎**：支持浏览与解压 `ZIP`、`ZIP64`、`7z`、`RAR`、`RAR5`、`TAR`、`GZ`、`BZ2`、`XZ`、`ISO`、`DMG` 及各类分卷压缩包。
-- **打包与包内原地编辑**：支持创建 `.zip`、`.7z`、`.tar`、`.tar.gz`、`.tar.xz`，提供多档压缩级别（含适合图包/视频极速打包的**无损仅存储模式 `-mx=0`**）、AES-256 加密、7z 文件名加密（`-mhe=on`）、自定义分卷大小，默认自动排除 `.DS_Store` 和 `__MACOSX`；并支持在标准 `.zip` / `.7z` / `.tar` 中直接添加、重命名或删除条目。
+- **内置官方 7-Zip 26.02 引擎**：支持浏览与解压 60+ 压缩与镜像格式——`ZIP`、`ZIPX`、`ZIP64`、`7z`、`RAR`、`RAR5`、`TAR`、`GZ`、`BZ2`、`XZ`、`ZST`、`LZ4`、`LZMA`、`BR`、`CAB`、`ARJ`、`LZH/LHA`、`CPIO`、`RPM`、`DEB`、`XAR`、`PKG`、`ISO`、`IMG`、`UDF`、`DMG`、`WIM/SWM/ESD`、`MSI`、`CHM`、`NSIS`、`VHD/VHDX`、`VMDK`、`VDI`、`QCOW2`、`CBZ/CBR/CB7/CBT`、`APK/IPA/JAR/EPUB` 及各类分卷压缩包。
+- **打包与包内原地编辑**：支持创建 `.zip`、`.7z`、`.tar`、`.tar.gz`、`.tar.bz2`、`.tar.xz`，提供多档压缩级别（含适合图包/视频极速打包的**无损仅存储模式 `-mx=0`**）、AES-256 加密、7z 文件名加密（`-mhe=on`）、自定义分卷大小，默认自动排除 `.DS_Store` 和 `__MACOSX`；并支持在标准 `.zip` / `.7z` / `.tar` 中直接添加、重命名或删除条目。
 - **智能解压（Smart Extract）与冲突策略**：自动判断顶层结构（单一根目录直接解到当前目录；多散落条目自动新建同名文件夹），先解压到私有暂存区做路径安全校验，再按偏好原子发布（支持 **保留两者 / 跳过 / 替换**）。
 - **文件名编码一键切换**：工具栏随时切换 `自动 / UTF-8 / GBK / Shift-JIS / Big5 / EUC-KR`，即时刷新消除跨平台压缩包中文/日文/韩文乱码。
 
@@ -104,13 +108,13 @@ ParcelZip 专为 Apple Silicon 原生打造，既追求日常解压打包的清�
 ```bash
 git clone https://github.com/ArtoriaShu/ParcelZip.git
 cd ParcelZip
-./scripts/build-and-install.sh
+./macos/scripts/build-and-install.sh
 ```
 
-执行 `./scripts/build-and-install.sh` 后脚本会自动完成：
+执行 `./macos/scripts/build-and-install.sh` 后脚本会自动完成：
 1. 校验内置官方 `7zz` 26.02 arm64 二进制的 SHA-256 哈希（若缺失则自动从官方下载验证）。
-2. 若缺少图标则从矢量定义自动生成 10 套 Retina 分辨率的 `Resources/AppIcon.icns`。
-3. 生成 `ParcelZip.xcodeproj` 并编译 Release arm64 主程序与访达扩展。
+2. 若缺少图标则通过 `shared/tools/generate-icon.py` 自动生成 10 套 Retina 分辨率的 `macos/Resources/AppIcon.icns`。
+3. 生成 `macos/ParcelZip.xcodeproj` 并编译 Release arm64 主程序与访达扩展。
 4. 完成代码签名、原子安装至 `/Applications/ParcelZip.app`、清理构建目录的 LaunchServices 注册（确保聚焦搜索仅显示一份），并调用 `pluginkit` 自动启用访达右键扩展。
 
 ### 首次使用建议
@@ -144,17 +148,23 @@ cd ParcelZip
 
 ```text
 ParcelZip/
-├── Shared/                  # 主程序与 FinderSync 共享模块（伪装探测、IPC 通信、多语言引擎）
-├── ParcelZip/
-│   ├── App/                 # 应用入口、多窗口 AppCoordinator、AppDelegate、AppSettings
-│   ├── Core/                # 7zz 引擎、SmartExtract、ArchiveRepair、NestedWorkspaceManager、PreviewCache
-│   ├── ViewModels/          # ArchiveDocumentViewModel
-│   └── UI/                  # 原生 SwiftUI + AppKit 视图（NSTableView、QuickLook、分栏、预览、弹窗）
-├── ParcelZipFinderSync/     # 沙盒访达右键同步扩展
-├── Resources/               # AppIcon.svg、AppIcon.icns、内置 7zz 引擎、8 套 .lproj 本地化词库
-├── docs/images/             # 中英文 README 矢量配图
-├── Tests/                   # 端到端 Swift 自动化验收脚本
-└── scripts/                 # 引擎校验下载、图标生成、多语言生成、工程生成与一键编译安装脚本
+├── macos/                       # 原生 macOS 客户端（SwiftUI + AppKit）
+│   ├── ParcelZip/               # 主程序（App/、Core/、ViewModels/、UI/）
+│   ├── ParcelZipFinderSync/     # 沙盒访达右键同步扩展
+│   ├── Shared/                  # 主程序与 FinderSync 共享模块
+│   ├── Resources/               # AppIcon.icns、内置 7zz 引擎、8 套 .lproj 词库
+│   ├── Tests/                   # 端到端 Swift 自动化验收脚本
+│   └── scripts/                 # 引擎下载、工程生成、编译安装与 DMG 打包脚本
+├── windows/                     # 原生 Windows 10/11 客户端（.NET 10 + WebView2 + C++20）
+│   ├── ParcelZip.Core/          # 核心引擎、伪装识别修复、多格式预览解码器
+│   ├── ParcelZip.App/           # 桌面宿主与 WebView2 三栏工作台
+│   ├── ParcelZip.ShellExt/      # 原生 C++20 Win11 右键扩展（IExplorerCommand）
+│   ├── ParcelZip.Tests/         # xUnit 自动化测试套件
+│   └── scripts/                 # 资源生成、Inno Setup 安装包与发布脚本
+├── shared/                      # 双端共享单一真源
+│   ├── assets/AppIcon.svg       # 矢量主图标
+│   └── tools/                   # 双端图标渲染与 8 国多语言词库生成器
+└── docs/images/                 # 中英文 README 矢量配图
 ```
 
 ---

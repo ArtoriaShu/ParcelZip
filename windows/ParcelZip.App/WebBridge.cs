@@ -430,7 +430,7 @@ public sealed class WebBridge : IDisposable
             }
 
             case "loadPreview":
-                return await LoadPreviewDtoAsync(GetString(p, "entryId"));
+                return await LoadPreviewDtoAsync(GetString(p, "entryId"), GetBool(p, "force"));
 
             case "preloadThumbnails":
                 return await PreloadThumbnailsAsync(GetStringArray(p, "entryIds"));
@@ -599,7 +599,16 @@ public sealed class WebBridge : IDisposable
         }
     }
 
-    private async Task<object?> LoadPreviewDtoAsync(string? entryId)
+    private static ulong AutoPreviewLimitBytes(ArchiveEntry entry)
+    {
+        if (entry.IsCameraRawFile) return 200UL * 1024 * 1024;
+        if (entry.IsImageFile || entry.IsSvgFile || entry.IsTextLikeFile || entry.IsPdfFile ||
+            entry.IsRtfFile || entry.IsFontFile || entry.IsOfficeDocumentFile)
+            return 100UL * 1024 * 1024;
+        return 50UL * 1024 * 1024;
+    }
+
+    private async Task<object?> LoadPreviewDtoAsync(string? entryId, bool force = false)
     {
         var entry = FindVisibleEntry(entryId);
         if (entry is null || _vm.CurrentFrame is null) return null;
@@ -613,6 +622,23 @@ public sealed class WebBridge : IDisposable
             return new { kind = "archive", entryId = entry.Id, name = entry.Name, sizeText = entry.FormattedSize, kindLabel = entry.KindLabel, canDrillIn = true };
         }
 
+        // Large file guard (100% parity with macOS)
+        if (!force && entry.Size > AutoPreviewLimitBytes(entry))
+        {
+            var space = NestedWorkspaceManager.Shared.CheckDiskSpace(entry.Size);
+            return new
+            {
+                kind = "tooLarge",
+                entryId = entry.Id,
+                name = entry.Name,
+                sizeText = entry.FormattedSize,
+                kindLabel = entry.KindLabel,
+                availableText = ByteCountFormatter.Format(space.AvailableBytes),
+                diskSufficient = space.IsSufficient,
+                canDrillIn = entry.IsPotentiallyNestedArchive
+            };
+        }
+
         var archivePath = _vm.CurrentFrame.ArchivePath;
         var cp = _vm.CodePage;
 
@@ -621,22 +647,93 @@ public sealed class WebBridge : IDisposable
             var cached = await _vm.ExecuteWithPasswordRetryAsync(entry.Name, pwd =>
                 PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null));
             var usedPwd = _vm.CurrentFrame?.Password;
-            var fileName = Path.GetFileName(cached);
+            var prepared = await Task.Run(() => PreviewImageTranscoder.PrepareForWebPreview(cached, entry.FileExtension));
+            var fileName = Path.GetFileName(prepared.DisplayFilePath);
             var url = $"https://parcelzip.preview/{Uri.EscapeDataString(fileName)}";
             // Preload adjacent images in background
             foreach (var adj in _vm.GetAdjacentImageEntries(entry, 2))
             {
-                _ = Task.Run(async () => { try { await PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, adj, usedPwd, cp, null); } catch { } });
+                if (adj.Size > AutoPreviewLimitBytes(adj)) continue;
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        var adjCached = await PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, adj, usedPwd, cp, null);
+                        _ = PreviewImageTranscoder.PrepareForWebPreview(adjCached, adj.FileExtension);
+                    }
+                    catch { }
+                });
             }
-            return new { kind = "image", entryId = entry.Id, name = entry.Name, url, sizeText = entry.FormattedSize, kindLabel = entry.KindLabel };
+            return new
+            {
+                kind = "image",
+                entryId = entry.Id,
+                name = entry.Name,
+                url,
+                width = prepared.Width,
+                height = prepared.Height,
+                cameraModel = prepared.CameraModel,
+                isRaw = entry.IsCameraRawFile,
+                sizeText = entry.FormattedSize,
+                kindLabel = entry.KindLabel
+            };
         }
 
-        if (entry.IsVideoFile)
+        if (entry.IsFontFile)
         {
             var cached = await _vm.ExecuteWithPasswordRetryAsync(entry.Name, pwd =>
                 PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null));
             var url = $"https://parcelzip.preview/{Uri.EscapeDataString(Path.GetFileName(cached))}";
-            return new { kind = "video", entryId = entry.Id, name = entry.Name, url, sizeText = entry.FormattedSize, kindLabel = entry.KindLabel };
+            return new { kind = "font", entryId = entry.Id, name = entry.Name, url, sizeText = entry.FormattedSize, kindLabel = entry.KindLabel };
+        }
+
+        if (entry.IsOfficeDocumentFile || entry.IsRtfFile)
+        {
+            var cached = await _vm.ExecuteWithPasswordRetryAsync(entry.Name, pwd =>
+                PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null));
+            var doc = await Task.Run(() => OfficeDocumentPreviewer.RenderDocument(cached, entry.FileExtension));
+            if (doc.Supported)
+            {
+                string? rawSource = null;
+                if (entry.IsRtfFile)
+                {
+                    try
+                    {
+                        var rawBytes = await PreviewCacheManager.Shared.ReadCachedBytesAsync(archivePath, entry, _vm.CurrentFrame?.Password, cp, null, 256 * 1024);
+                        rawSource = DecodeTextSmart(rawBytes, entry.Size > 256 * 1024, cp).Text;
+                    }
+                    catch { }
+                }
+                return new
+                {
+                    kind = "office",
+                    entryId = entry.Id,
+                    name = entry.Name,
+                    html = doc.RenderedHtml,
+                    text = rawSource ?? doc.PlainText,
+                    hasRawSource = entry.IsRtfFile && !string.IsNullOrEmpty(rawSource),
+                    formatSummary = doc.FormatSummary,
+                    sizeText = entry.FormattedSize,
+                    kindLabel = entry.KindLabel
+                };
+            }
+        }
+
+        // Disambiguate .ts / .mts: TypeScript text source vs binary MPEG-TS video stream
+        bool treatAsTextTs = false;
+        if (entry.FileExtension is "ts" or "mts")
+        {
+            var probe = await _vm.ExecuteWithPasswordRetryAsync(entry.Name, pwd =>
+                PreviewCacheManager.Shared.ReadCachedBytesAsync(archivePath, entry, pwd, cp, null, 4096));
+            treatAsTextTs = !IsLikelyBinaryData(probe);
+        }
+
+        if (entry.IsVideoFile && !treatAsTextTs)
+        {
+            var cached = await _vm.ExecuteWithPasswordRetryAsync(entry.Name, pwd =>
+                PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null));
+            var url = $"https://parcelzip.preview/{Uri.EscapeDataString(Path.GetFileName(cached))}";
+            return new { kind = "video", entryId = entry.Id, name = entry.Name, url, sizeText = entry.FormattedSize, kindLabel = entry.KindLabel, canDrillIn = entry.IsPotentiallyNestedArchive };
         }
 
         if (entry.IsAudioFile)
@@ -663,18 +760,56 @@ public sealed class WebBridge : IDisposable
             bool truncated = entry.Size > (ulong)maxBytes;
             if (IsLikelyBinaryData(bytes))
             {
-                return new { kind = "binary", entryId = entry.Id, name = entry.Name, sizeText = entry.FormattedSize, kindLabel = entry.KindLabel, canDrillIn = false };
+                var (hexText, sig) = PreviewImageTranscoder.BuildHexPreview(bytes, entry.Size);
+                return new
+                {
+                    kind = "binary",
+                    entryId = entry.Id,
+                    name = entry.Name,
+                    hexText,
+                    signatureLabel = sig,
+                    inspectedBytes = Math.Min(bytes.Length, 8192),
+                    sizeText = entry.FormattedSize,
+                    kindLabel = entry.KindLabel,
+                    canDrillIn = entry.IsPotentiallyNestedArchive
+                };
             }
             var (text, encoding) = DecodeTextSmart(bytes, truncated, cp);
             if (truncated)
             {
                 text += $"\n\n--- [{L10n.S("已截断，仅预览前 512 KB")}] ---";
             }
-            var kind = entry.IsMarkdownFile ? "markdown" : entry.IsSubtitleFile ? "subtitle" : "text";
+            var kind = entry.IsMarkdownFile ? "markdown"
+                : entry.IsSubtitleFile ? "subtitle"
+                : entry.IsTabularFile ? "tabular"
+                : entry.IsHtmlFile ? "html"
+                : "text";
             return new { kind, entryId = entry.Id, name = entry.Name, text, encoding, sizeText = entry.FormattedSize, kindLabel = entry.KindLabel };
         }
 
-        return new { kind = "binary", entryId = entry.Id, name = entry.Name, sizeText = entry.FormattedSize, kindLabel = entry.KindLabel, canDrillIn = entry.IsPotentiallyNestedArchive };
+        // Unknown binary file -> read first 8 KB for instant Hex Inspector + magic signature
+        try
+        {
+            var headBytes = await _vm.ExecuteWithPasswordRetryAsync(entry.Name, pwd =>
+                PreviewCacheManager.Shared.ReadCachedBytesAsync(archivePath, entry, pwd, cp, null, 8192));
+            var (hexText, sig) = PreviewImageTranscoder.BuildHexPreview(headBytes, entry.Size);
+            return new
+            {
+                kind = "binary",
+                entryId = entry.Id,
+                name = entry.Name,
+                hexText,
+                signatureLabel = sig,
+                inspectedBytes = headBytes.Length,
+                sizeText = entry.FormattedSize,
+                kindLabel = entry.KindLabel,
+                canDrillIn = entry.IsPotentiallyNestedArchive
+            };
+        }
+        catch
+        {
+            return new { kind = "binary", entryId = entry.Id, name = entry.Name, sizeText = entry.FormattedSize, kindLabel = entry.KindLabel, canDrillIn = entry.IsPotentiallyNestedArchive };
+        }
     }
 
     private async Task<object> PreloadThumbnailsAsync(List<string> entryIds)
@@ -691,11 +826,16 @@ public sealed class WebBridge : IDisposable
                 break;
             var entry = FindVisibleEntry(id);
             if (entry is null || (!entry.IsImageFile && !entry.IsSvgFile)) continue;
+            if (entry.Size > 50UL * 1024 * 1024) continue;
             if (entry.IsEncrypted && string.IsNullOrEmpty(pwd)) continue;
             try
             {
                 var cached = await PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null);
-                items.Add(new { entryId = entry.Id, url = $"https://parcelzip.preview/{Uri.EscapeDataString(Path.GetFileName(cached))}" });
+                var prepared = await Task.Run(() => PreviewImageTranscoder.PrepareForWebPreview(cached, entry.FileExtension));
+                if (prepared.Supported)
+                {
+                    items.Add(new { entryId = entry.Id, url = $"https://parcelzip.preview/{Uri.EscapeDataString(Path.GetFileName(prepared.DisplayFilePath))}" });
+                }
             }
             catch { }
         }
@@ -712,6 +852,7 @@ public sealed class WebBridge : IDisposable
             "7z" => OutputArchiveFormat.SevenZip,
             "tar" => OutputArchiveFormat.Tar,
             "tar.gz" => OutputArchiveFormat.TarGz,
+            "tar.bz2" => OutputArchiveFormat.TarBz2,
             "tar.xz" => OutputArchiveFormat.TarXz,
             _ => OutputArchiveFormat.Zip
         };
@@ -929,8 +1070,12 @@ public sealed class WebBridge : IDisposable
         if (e.IsVideoFile) return "video";
         if (e.IsAudioFile) return "audio";
         if (e.IsPdfFile) return "pdf";
+        if (e.IsFontFile) return "font";
+        if (e.IsOfficeDocumentFile || e.IsRtfFile) return "office";
         if (e.IsMarkdownFile) return "markdown";
         if (e.IsSubtitleFile) return "subtitle";
+        if (e.IsTabularFile) return "tabular";
+        if (e.IsHtmlFile) return "html";
         if (e.IsTextLikeFile) return "text";
         if (e.IsKnownArchiveFile) return "archive";
         return "other";

@@ -1,0 +1,1096 @@
+using System.Buffers.Binary;
+using System.IO.Compression;
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace ParcelZip.Core.Services;
+
+public sealed record ImagePreviewResult(
+    string DisplayFilePath,
+    int? Width,
+    int? Height,
+    string? CameraModel,
+    bool IsTranscoded,
+    bool Supported);
+
+/// <summary>
+/// Cross-format Windows image transcoder &amp; metadata reader.
+/// Handles Chromium-native formats (fast EXIF/dimension read), SVGZ decompression,
+/// Windows Imaging Component (WIC) decoding (TIFF, HEIC/HEIF, JXR/WDP, DDS, RAW codecs),
+/// plus pure-C# fallbacks for Camera RAW embedded JPEGs, PSD thumbnails, TGA, PPM/PGM/PBM, and ICNS.
+/// Zero external NuGet dependencies.
+/// </summary>
+public static class PreviewImageTranscoder
+{
+    private static readonly HashSet<string> BrowserNativeImageExts = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "jpg", "jpeg", "jfif", "jpe", "pjpeg", "pjp",
+        "png", "gif", "webp", "apng", "bmp", "dib", "ico", "avif", "svg"
+    };
+
+    private static readonly HashSet<string> CameraRawExts = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "dng", "cr2", "cr3", "crw", "nef", "nrw", "arw", "srf", "sr2",
+        "raf", "orf", "rw2", "pef", "srw", "3fr", "fff", "iiq", "rwl",
+        "x3f", "erf", "mrw", "dcr", "kdc", "gpr", "raw", "mos", "mef"
+    };
+
+    public static ImagePreviewResult PrepareForWebPreview(string cachedFilePath, string originalExtension)
+    {
+        var ext = originalExtension.TrimStart('.').ToLowerInvariant();
+        var (exifCamera, exifW, exifH) = TryReadQuickMetadata(cachedFilePath, ext);
+
+        // 1. Browser-native formats: pass directly through without transcoding
+        if (BrowserNativeImageExts.Contains(ext))
+        {
+            return new ImagePreviewResult(cachedFilePath, exifW, exifH, exifCamera, IsTranscoded: false, Supported: true);
+        }
+
+        // 2. Compressed SVG (.svgz) -> gunzip into sibling .svg
+        if (ext == "svgz")
+        {
+            var outSvg = cachedFilePath + ".preview.svg";
+            if (!File.Exists(outSvg))
+            {
+                try
+                {
+                    using var fs = File.OpenRead(cachedFilePath);
+                    using var gz = new GZipStream(fs, CompressionMode.Decompress);
+                    using var ms = new MemoryStream();
+                    CopyBounded(gz, ms, 16 * 1024 * 1024);
+                    WriteAtomic(outSvg, ms.ToArray());
+                }
+                catch
+                {
+                    return new ImagePreviewResult(cachedFilePath, null, null, null, false, false);
+                }
+            }
+            return new ImagePreviewResult(outSvg, null, null, null, IsTranscoded: true, Supported: true);
+        }
+
+        // Check existing transcoded cache hit first
+        var pngOut = cachedFilePath + ".preview.png";
+        var jpgOut = cachedFilePath + ".preview.jpg";
+        if (File.Exists(pngOut))
+        {
+            var (pw, ph) = TryReadPngDimensions(pngOut);
+            return new ImagePreviewResult(pngOut, exifW ?? pw, exifH ?? ph, exifCamera, IsTranscoded: true, Supported: true);
+        }
+        if (File.Exists(jpgOut))
+        {
+            var (jw, jh) = TryReadJpegDimensions(jpgOut);
+            return new ImagePreviewResult(jpgOut, exifW ?? jw, exifH ?? jh, exifCamera, IsTranscoded: true, Supported: true);
+        }
+
+        // 3. Pure-C# fast decoders for ICNS, PSD/PSB, TGA, Netpbm (PPM/PGM/PBM/PNM)
+        if (ext == "icns" && TryExtractIcnsPng(cachedFilePath, pngOut, out int icW, out int icH))
+        {
+            return new ImagePreviewResult(pngOut, icW, icH, null, IsTranscoded: true, Supported: true);
+        }
+
+        if (ext is "psd" or "psb" && TryExtractPsdPreview(cachedFilePath, jpgOut, out int psdW, out int psdH))
+        {
+            return new ImagePreviewResult(jpgOut, psdW > 0 ? psdW : null, psdH > 0 ? psdH : null, exifCamera, IsTranscoded: true, Supported: true);
+        }
+
+        if (ext == "tga" && TryDecodeTgaToPng(cachedFilePath, pngOut, out int tgaW, out int tgaH))
+        {
+            return new ImagePreviewResult(pngOut, tgaW, tgaH, null, IsTranscoded: true, Supported: true);
+        }
+
+        if (ext is "ppm" or "pgm" or "pbm" or "pnm" && TryDecodeNetpbmToPng(cachedFilePath, pngOut, out int pnmW, out int pnmH))
+        {
+            return new ImagePreviewResult(pngOut, pnmW, pnmH, null, IsTranscoded: true, Supported: true);
+        }
+
+        // 4. Windows Imaging Component (WIC) native decode -> PNG (handles TIFF, WDP/JXR, DDS, CUR, HEIC/RAW when OS codecs present)
+        if (OperatingSystem.IsWindows() && TryDecodeViaWic(cachedFilePath, pngOut, maxDimension: 2400, out int wicW, out int wicH))
+        {
+            return new ImagePreviewResult(pngOut, exifW ?? wicW, exifH ?? wicH, exifCamera, IsTranscoded: true, Supported: true);
+        }
+
+        // 5. Pure-C# Embedded JPEG Preview Extractor for Camera RAW (works even with ZERO codecs installed!)
+        if (CameraRawExts.Contains(ext) && TryExtractLargestEmbeddedJpeg(cachedFilePath, jpgOut, out int rawW, out int rawH))
+        {
+            return new ImagePreviewResult(jpgOut, exifW ?? rawW, exifH ?? rawH, exifCamera, IsTranscoded: true, Supported: true);
+        }
+
+        // Fallback: hand original path back (Chromium may still render if a future codec supports it, else clean error card)
+        return new ImagePreviewResult(cachedFilePath, exifW, exifH, exifCamera, IsTranscoded: false, Supported: false);
+    }
+
+    /// <summary>
+    /// Formats a classic Hex + ASCII dump for inspecting unknown binary files safely.
+    /// </summary>
+    public static (string HexText, string SignatureLabel) BuildHexPreview(byte[] data, ulong totalFileSize, int maxDisplayBytes = 8192)
+    {
+        var sig = DetectBinarySignature(data);
+        int len = Math.Min(data.Length, maxDisplayBytes);
+        var sb = new StringBuilder(len * 5 + 256);
+        for (int offset = 0; offset < len; offset += 16)
+        {
+            sb.Append(offset.ToString("X8"));
+            sb.Append("  ");
+            int rowLen = Math.Min(16, len - offset);
+            for (int i = 0; i < 16; i++)
+            {
+                if (i == 8) sb.Append(' ');
+                if (i < rowLen)
+                {
+                    sb.Append(data[offset + i].ToString("X2"));
+                    sb.Append(' ');
+                }
+                else
+                {
+                    sb.Append("   ");
+                }
+            }
+            sb.Append(" |");
+            for (int i = 0; i < rowLen; i++)
+            {
+                byte b = data[offset + i];
+                sb.Append(b is >= 0x20 and <= 0x7E ? (char)b : '.');
+            }
+            sb.AppendLine("|");
+        }
+        return (sb.ToString(), sig);
+    }
+
+    public static string DetectBinarySignature(byte[] b)
+    {
+        if (b.Length < 4) return "Binary";
+        if (b[0] == 0x4D && b[1] == 0x5A) return "Windows PE / Executable (MZ)";
+        if (b[0] == 0x7F && b[1] == 0x45 && b[2] == 0x4C && b[3] == 0x46) return "ELF Executable / Shared Object";
+        if ((b[0] == 0xCF && b[1] == 0xFA && b[2] == 0xED && b[3] == 0xFE) ||
+            (b[0] == 0xFE && b[1] == 0xED && b[2] == 0xFA && b[3] == 0xCF) ||
+            (b[0] == 0xCA && b[1] == 0xFE && b[2] == 0xBA && b[3] == 0xBE)) return "Mach-O / Java Class Binary";
+        if (b[0] == 0x00 && b[1] == 0x61 && b[2] == 0x73 && b[3] == 0x6D) return "WebAssembly Module (WASM)";
+        if (b.Length >= 16 && Encoding.ASCII.GetString(b, 0, 15) == "SQLite format 3") return "SQLite 3 Database";
+        if (b[0] == 0x25 && b[1] == 0x50 && b[2] == 0x44 && b[3] == 0x46) return "PDF Document";
+        if (b[0] == 0xD0 && b[1] == 0xCF && b[2] == 0x11 && b[3] == 0xE0) return "Microsoft Compound Document (OLE2)";
+        if (b[0] == 0x50 && b[1] == 0x4B && b[2] == 0x03 && b[3] == 0x04) return "ZIP Container";
+        if (b[0] == 0x37 && b[1] == 0x7A && b[2] == 0xBC && b[3] == 0xAF) return "7-Zip Archive";
+        if (b[0] == 0x52 && b[1] == 0x61 && b[2] == 0x72 && b[3] == 0x21) return "RAR Archive";
+        if (b[0] == 0x38 && b[1] == 0x42 && b[2] == 0x50 && b[3] == 0x53) return "Adobe Photoshop Document (PSD)";
+        if (b[0] == 0x62 && b[1] == 0x70 && b[2] == 0x6C && b[3] == 0x69) return "Apple Binary Property List";
+        if (b[0] == 0x4F && b[1] == 0x67 && b[2] == 0x67 && b[3] == 0x53) return "Ogg Media Container";
+        if (b[0] == 0x66 && b[1] == 0x4C && b[2] == 0x61 && b[3] == 0x43) return "FLAC Audio";
+        if (b[0] == 0x1A && b[1] == 0x45 && b[2] == 0xDF && b[3] == 0xA3) return "Matroska / WebM Media";
+        if (b.Length >= 12 && b[4] == 0x66 && b[5] == 0x74 && b[6] == 0x79 && b[7] == 0x70) return "ISO Base Media (MP4 / HEIF / CR3)";
+        return "Binary Data";
+    }
+
+    // =========================================================================
+    // Quick EXIF Camera Model & Dimensions Reader
+    // =========================================================================
+
+    private static (string? CameraModel, int? Width, int? Height) TryReadQuickMetadata(string path, string ext)
+    {
+        try
+        {
+            using var fs = File.OpenRead(path);
+            int headerLen = (int)Math.Min(fs.Length, 256 * 1024);
+            if (headerLen < 16) return (null, null, null);
+            var buf = new byte[headerLen];
+            int read = fs.Read(buf, 0, headerLen);
+            if (read < 16) return (null, null, null);
+
+            // JPEG: scan APP1 (Exif) and SOF0/SOF2
+            if (buf[0] == 0xFF && buf[1] == 0xD8)
+            {
+                string? camera = null;
+                int? w = null, h = null;
+                int pos = 2;
+                while (pos + 4 < read)
+                {
+                    if (buf[pos] != 0xFF) break;
+                    while (pos < read && buf[pos] == 0xFF) pos++;
+                    if (pos >= read) break;
+                    byte marker = buf[pos++];
+                    if (marker is 0xD9 or 0xDA) break;
+                    if (pos + 2 > read) break;
+                    int segLen = (buf[pos] << 8) | buf[pos + 1];
+                    if (segLen < 2 || pos + segLen > read) break;
+
+                    if (marker == 0xE1 && segLen > 14 &&
+                        buf[pos + 2] == (byte)'E' && buf[pos + 3] == (byte)'x' &&
+                        buf[pos + 4] == (byte)'i' && buf[pos + 5] == (byte)'f' &&
+                        buf[pos + 6] == 0 && buf[pos + 7] == 0)
+                    {
+                        var (cam, _, _) = ParseTiffIfd0(buf.AsSpan(pos + 8, segLen - 8));
+                        if (!string.IsNullOrEmpty(cam)) camera = cam;
+                    }
+                    else if ((marker is >= 0xC0 and <= 0xC3) || (marker is >= 0xC5 and <= 0xC7) || (marker is >= 0xC9 and <= 0xCB))
+                    {
+                        if (segLen >= 7)
+                        {
+                            h = (buf[pos + 3] << 8) | buf[pos + 4];
+                            w = (buf[pos + 5] << 8) | buf[pos + 6];
+                        }
+                    }
+                    pos += segLen;
+                }
+                return (camera, w, h);
+            }
+
+            // TIFF / DNG / CR2 / NEF / ARW / ORF / RW2 / PEF
+            if ((buf[0] == (byte)'I' && buf[1] == (byte)'I') || (buf[0] == (byte)'M' && buf[1] == (byte)'M'))
+            {
+                return ParseTiffIfd0(buf.AsSpan(0, read));
+            }
+
+            // PNG
+            if (read >= 24 && buf[0] == 0x89 && buf[1] == 0x50 && buf[2] == 0x4E && buf[3] == 0x47)
+            {
+                int w = BinaryPrimitives.ReadInt32BigEndian(buf.AsSpan(16, 4));
+                int h = BinaryPrimitives.ReadInt32BigEndian(buf.AsSpan(20, 4));
+                return (null, w > 0 ? w : null, h > 0 ? h : null);
+            }
+
+            // PSD / PSB
+            if (read >= 26 && buf[0] == (byte)'8' && buf[1] == (byte)'B' && buf[2] == (byte)'P' && buf[3] == (byte)'S')
+            {
+                int h = BinaryPrimitives.ReadInt32BigEndian(buf.AsSpan(14, 4));
+                int w = BinaryPrimitives.ReadInt32BigEndian(buf.AsSpan(18, 4));
+                return (null, w > 0 ? w : null, h > 0 ? h : null);
+            }
+        }
+        catch { }
+        return (null, null, null);
+    }
+
+    private static (string? CameraModel, int? Width, int? Height) ParseTiffIfd0(ReadOnlySpan<byte> tiff)
+    {
+        if (tiff.Length < 12) return (null, null, null);
+        bool le = tiff[0] == (byte)'I' && tiff[1] == (byte)'I';
+        bool be = tiff[0] == (byte)'M' && tiff[1] == (byte)'M';
+        if (!le && !be) return (null, null, null);
+
+        static ushort ReadU16(ReadOnlySpan<byte> s, int off, bool littleEndian) =>
+            littleEndian ? BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(off, 2)) : BinaryPrimitives.ReadUInt16BigEndian(s.Slice(off, 2));
+        static uint ReadU32(ReadOnlySpan<byte> s, int off, bool littleEndian) =>
+            littleEndian ? BinaryPrimitives.ReadUInt32LittleEndian(s.Slice(off, 4)) : BinaryPrimitives.ReadUInt32BigEndian(s.Slice(off, 4));
+
+        uint ifdOffset = ReadU32(tiff, 4, le);
+        if (ifdOffset > (uint)(tiff.Length - 2)) return (null, null, null);
+        int pos = (int)ifdOffset;
+        int count = ReadU16(tiff, pos, le);
+        pos += 2;
+
+        string? make = null, model = null;
+        int? width = null, height = null;
+
+        for (int i = 0; i < count && pos + 12 <= tiff.Length; i++, pos += 12)
+        {
+            ushort tag = ReadU16(tiff, pos, le);
+            ushort type = ReadU16(tiff, pos + 2, le);
+            uint num = ReadU32(tiff, pos + 4, le);
+            if (tag is 0x010F or 0x0110 && type == 2 && num > 0 && num < 256)
+            {
+                string val;
+                if (num <= 4)
+                {
+                    val = Encoding.ASCII.GetString(tiff.Slice(pos + 8, (int)num)).TrimEnd('\0', ' ');
+                }
+                else
+                {
+                    uint valOff = ReadU32(tiff, pos + 8, le);
+                    if ((ulong)valOff + num <= (ulong)tiff.Length)
+                        val = Encoding.ASCII.GetString(tiff.Slice((int)valOff, (int)num)).TrimEnd('\0', ' ');
+                    else
+                        continue;
+                }
+                if (tag == 0x010F) make = val;
+                else model = val;
+            }
+            else if (tag is 0x0100 or 0x0101)
+            {
+                int dim = type == 3 ? ReadU16(tiff, pos + 8, le) : (int)ReadU32(tiff, pos + 8, le);
+                if (dim > 0 && dim < 100000)
+                {
+                    if (tag == 0x0100) width = dim;
+                    else height = dim;
+                }
+            }
+        }
+
+        string? camera = null;
+        if (!string.IsNullOrWhiteSpace(model))
+        {
+            camera = (!string.IsNullOrWhiteSpace(make) && !model.StartsWith(make, StringComparison.OrdinalIgnoreCase))
+                ? $"{make} {model}"
+                : model;
+        }
+        return (camera, width, height);
+    }
+
+    private static (int? W, int? H) TryReadPngDimensions(string path)
+    {
+        try
+        {
+            using var fs = File.OpenRead(path);
+            Span<byte> hdr = stackalloc byte[24];
+            if (fs.Read(hdr) == 24 && hdr[0] == 0x89 && hdr[1] == 0x50)
+            {
+                return (BinaryPrimitives.ReadInt32BigEndian(hdr.Slice(16, 4)), BinaryPrimitives.ReadInt32BigEndian(hdr.Slice(20, 4)));
+            }
+        }
+        catch { }
+        return (null, null);
+    }
+
+    private static (int? W, int? H) TryReadJpegDimensions(string path)
+    {
+        var (_, w, h) = TryReadQuickMetadata(path, "jpg");
+        return (w, h);
+    }
+
+    // =========================================================================
+    // Embedded JPEG Extractor for Camera RAW (CR2/CR3/NEF/ARW/DNG/RAF/ORF/RW2...)
+    // =========================================================================
+
+    private static bool TryExtractLargestEmbeddedJpeg(string rawPath, string outJpgPath, out int width, out int height)
+    {
+        width = 0;
+        height = 0;
+        try
+        {
+            var info = new FileInfo(rawPath);
+            if (!info.Exists || info.Length > 180L * 1024 * 1024) return false;
+            var data = File.ReadAllBytes(rawPath);
+
+            int bestStart = -1, bestLen = 0;
+            int searchPos = 0;
+            while (searchPos + 16 < data.Length)
+            {
+                int soi = FindSequence(data, searchPos, 0xFF, 0xD8, 0xFF);
+                if (soi < 0 || soi + 3 >= data.Length) break;
+                byte next = data[soi + 3];
+                if (next is not (0xE0 or 0xE1 or 0xDB or 0xC0 or 0xC4 or 0xFE))
+                {
+                    searchPos = soi + 3;
+                    continue;
+                }
+                // Walk JPEG segments to find real EOI (FF D9)
+                int end = WalkJpegEnd(data, soi);
+                if (end > soi)
+                {
+                    int len = end - soi;
+                    if (len >= 8192 && len > bestLen)
+                    {
+                        bestStart = soi;
+                        bestLen = len;
+                    }
+                    searchPos = end;
+                }
+                else
+                {
+                    searchPos = soi + 3;
+                }
+            }
+
+            if (bestStart >= 0 && bestLen >= 8192)
+            {
+                var slice = new byte[bestLen];
+                Buffer.BlockCopy(data, bestStart, slice, 0, bestLen);
+                WriteAtomic(outJpgPath, slice);
+                var (w, h) = TryReadJpegDimensions(outJpgPath);
+                width = w ?? 0;
+                height = h ?? 0;
+                return true;
+            }
+        }
+        catch { }
+        return false;
+    }
+
+    private static int WalkJpegEnd(byte[] data, int soi)
+    {
+        int pos = soi + 2;
+        bool sawSof = false;
+        while (pos + 2 <= data.Length)
+        {
+            if (data[pos] != 0xFF) return -1;
+            while (pos < data.Length && data[pos] == 0xFF) pos++;
+            if (pos >= data.Length) return -1;
+            byte marker = data[pos++];
+            if (marker == 0xD9) return sawSof ? pos : -1;
+            if (marker is 0x01 or (>= 0xD0 and <= 0xD7)) continue;
+            if (pos + 2 > data.Length) return -1;
+            int segLen = (data[pos] << 8) | data[pos + 1];
+            if (segLen < 2 || pos + segLen > data.Length) return -1;
+            if ((marker is >= 0xC0 and <= 0xC3) || (marker is >= 0xC5 and <= 0xC7)) sawSof = true;
+            pos += segLen;
+            if (marker == 0xDA) // Start of Scan: scan entropy-coded data until non-stuffed FF D9
+            {
+                while (pos + 1 < data.Length)
+                {
+                    if (data[pos] == 0xFF)
+                    {
+                        byte m = data[pos + 1];
+                        if (m == 0x00 || (m is >= 0xD0 and <= 0xD7))
+                        {
+                            pos += 2;
+                            continue;
+                        }
+                        if (m == 0xD9) return sawSof ? pos + 2 : -1;
+                        if (m == 0xFF) { pos++; continue; }
+                        // Another marker inside scan (e.g. progressive JPEG second SOS)
+                        break;
+                    }
+                    pos++;
+                }
+            }
+        }
+        return -1;
+    }
+
+    private static int FindSequence(byte[] data, int start, byte b0, byte b1, byte b2)
+    {
+        int limit = data.Length - 3;
+        for (int i = start; i <= limit; i++)
+        {
+            if (data[i] == b0 && data[i + 1] == b1 && data[i + 2] == b2) return i;
+        }
+        return -1;
+    }
+
+    // =========================================================================
+    // PSD / PSB Embedded Thumbnail Extractor (Resource ID 1036 / 1033)
+    // =========================================================================
+
+    private static bool TryExtractPsdPreview(string psdPath, string outJpgPath, out int width, out int height)
+    {
+        width = 0;
+        height = 0;
+        try
+        {
+            using var fs = File.OpenRead(psdPath);
+            using var br = new BinaryReader(fs);
+            var sig = br.ReadBytes(4);
+            if (sig.Length < 4 || sig[0] != (byte)'8' || sig[1] != (byte)'B' || sig[2] != (byte)'P' || sig[3] != (byte)'S')
+                return false;
+            ushort version = ReadU16BE(br);
+            if (version is not (1 or 2)) return false;
+            br.ReadBytes(6); // reserved
+            _ = ReadU16BE(br); // channels
+            height = (int)ReadU32BE(br);
+            width = (int)ReadU32BE(br);
+            _ = ReadU16BE(br); // depth
+            _ = ReadU16BE(br); // color mode
+
+            // Color mode data section
+            uint colorLen = ReadU32BE(br);
+            fs.Seek(colorLen, SeekOrigin.Current);
+
+            // Image resources section
+            uint resLen = ReadU32BE(br);
+            long resEnd = fs.Position + resLen;
+            while (fs.Position + 12 <= resEnd && fs.Position + 12 <= fs.Length)
+            {
+                var rSig = br.ReadBytes(4);
+                if (rSig.Length < 4 || rSig[0] != (byte)'8' || rSig[1] != (byte)'B' || rSig[2] != (byte)'I' || rSig[3] != (byte)'M')
+                    break;
+                ushort resId = ReadU16BE(br);
+                byte nameLen = br.ReadByte();
+                int namePad = (nameLen % 2 == 0) ? nameLen + 1 : nameLen;
+                fs.Seek(namePad, SeekOrigin.Current);
+                uint dataLen = ReadU32BE(br);
+                long nextPos = fs.Position + dataLen + (dataLen % 2);
+                if ((resId == 1036 || resId == 1033) && dataLen > 28 && dataLen < 16 * 1024 * 1024)
+                {
+                    var thumbBlock = br.ReadBytes((int)dataLen);
+                    // 28-byte Photoshop thumbnail header followed by raw JPEG
+                    if (thumbBlock.Length > 30 && thumbBlock[28] == 0xFF && thumbBlock[29] == 0xD8)
+                    {
+                        var jpg = new byte[thumbBlock.Length - 28];
+                        Buffer.BlockCopy(thumbBlock, 28, jpg, 0, jpg.Length);
+                        WriteAtomic(outJpgPath, jpg);
+                        return true;
+                    }
+                }
+                fs.Seek(nextPos, SeekOrigin.Begin);
+            }
+        }
+        catch { }
+        return false;
+    }
+
+    // =========================================================================
+    // macOS ICNS Embedded PNG Extractor
+    // =========================================================================
+
+    private static bool TryExtractIcnsPng(string icnsPath, string outPngPath, out int width, out int height)
+    {
+        width = 0;
+        height = 0;
+        try
+        {
+            var data = File.ReadAllBytes(icnsPath);
+            if (data.Length < 16 || data[0] != (byte)'i' || data[1] != (byte)'c' || data[2] != (byte)'n' || data[3] != (byte)'s')
+                return false;
+
+            byte[]? bestPng = null;
+            int pos = 8;
+            while (pos + 8 <= data.Length)
+            {
+                int chunkLen = BinaryPrimitives.ReadInt32BigEndian(data.AsSpan(pos + 4, 4));
+                if (chunkLen < 8 || chunkLen > data.Length - pos) break;
+                int payloadLen = chunkLen - 8;
+                if (payloadLen >= 24 &&
+                    data[pos + 8] == 0x89 && data[pos + 9] == 0x50 && data[pos + 10] == 0x4E && data[pos + 11] == 0x47)
+                {
+                    if (bestPng is null || payloadLen > bestPng.Length)
+                    {
+                        bestPng = new byte[payloadLen];
+                        Buffer.BlockCopy(data, pos + 8, bestPng, 0, payloadLen);
+                    }
+                }
+                pos += chunkLen;
+            }
+            if (bestPng is not null)
+            {
+                WriteAtomic(outPngPath, bestPng);
+                width = BinaryPrimitives.ReadInt32BigEndian(bestPng.AsSpan(16, 4));
+                height = BinaryPrimitives.ReadInt32BigEndian(bestPng.AsSpan(20, 4));
+                return true;
+            }
+        }
+        catch { }
+        return false;
+    }
+
+    // =========================================================================
+    // Pure-C# TGA Decoder (Uncompressed & RLE, 8/24/32-bit) -> PNG
+    // =========================================================================
+
+    private static bool TryDecodeTgaToPng(string tgaPath, string outPngPath, out int width, out int height)
+    {
+        width = 0;
+        height = 0;
+        try
+        {
+            var data = File.ReadAllBytes(tgaPath);
+            if (data.Length < 18) return false;
+            int idLen = data[0];
+            int colorMapType = data[1];
+            int imageType = data[2];
+            int colorMapLen = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(5, 2));
+            int colorMapDepth = data[7];
+            width = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(12, 2));
+            height = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(14, 2));
+            int bpp = data[16];
+            byte desc = data[17];
+            bool topOrigin = (desc & 0x20) != 0;
+
+            if (width <= 0 || height <= 0 || width > 8192 || height > 8192) return false;
+            if (colorMapType != 0) return false;
+            if (imageType is not (2 or 3 or 10 or 11)) return false;
+            if (bpp is not (8 or 24 or 32)) return false;
+
+            int bytesPerPixel = bpp / 8;
+            // Per TGA spec, color map specification bytes are ignored when colorMapType == 0
+            int pos = 18 + idLen;
+            if (pos >= data.Length) return false;
+
+            int pixelCount = width * height;
+            var rgba = new byte[pixelCount * 4];
+            bool rle = imageType is 10 or 11;
+
+            void WritePixel(int idx, int srcOff)
+            {
+                int dst = idx * 4;
+                if (bytesPerPixel == 1)
+                {
+                    byte g = data[srcOff];
+                    rgba[dst] = g; rgba[dst + 1] = g; rgba[dst + 2] = g; rgba[dst + 3] = 255;
+                }
+                else if (bytesPerPixel == 3)
+                {
+                    rgba[dst] = data[srcOff + 2];
+                    rgba[dst + 1] = data[srcOff + 1];
+                    rgba[dst + 2] = data[srcOff];
+                    rgba[dst + 3] = 255;
+                }
+                else
+                {
+                    rgba[dst] = data[srcOff + 2];
+                    rgba[dst + 1] = data[srcOff + 1];
+                    rgba[dst + 2] = data[srcOff];
+                    rgba[dst + 3] = data[srcOff + 3];
+                }
+            }
+
+            if (!rle)
+            {
+                if (pos + pixelCount * bytesPerPixel > data.Length) return false;
+                for (int i = 0; i < pixelCount; i++)
+                {
+                    WritePixel(i, pos + i * bytesPerPixel);
+                }
+            }
+            else
+            {
+                int i = 0;
+                while (i < pixelCount && pos < data.Length)
+                {
+                    byte header = data[pos++];
+                    int count = (header & 0x7F) + 1;
+                    if ((header & 0x80) != 0)
+                    {
+                        if (pos + bytesPerPixel > data.Length) break;
+                        for (int k = 0; k < count && i < pixelCount; k++, i++) WritePixel(i, pos);
+                        pos += bytesPerPixel;
+                    }
+                    else
+                    {
+                        for (int k = 0; k < count && i < pixelCount && pos + bytesPerPixel <= data.Length; k++, i++)
+                        {
+                            WritePixel(i, pos);
+                            pos += bytesPerPixel;
+                        }
+                    }
+                }
+            }
+
+            if (!topOrigin) FlipVerticalRgba(rgba, width, height);
+            var png = EncodeRgbaToPng(rgba, width, height);
+            WriteAtomic(outPngPath, png);
+            return true;
+        }
+        catch { return false; }
+    }
+
+    // =========================================================================
+    // Pure-C# Netpbm Decoder (P1-P6: PBM / PGM / PPM) -> PNG
+    // =========================================================================
+
+    private static bool TryDecodeNetpbmToPng(string path, string outPngPath, out int width, out int height)
+    {
+        width = 0;
+        height = 0;
+        try
+        {
+            var data = File.ReadAllBytes(path);
+            if (data.Length < 7 || data[0] != (byte)'P') return false;
+            char magic = (char)data[1];
+            if (magic is < '1' or > '6') return false;
+
+            int pos = 2;
+            string? NextToken()
+            {
+                while (pos < data.Length)
+                {
+                    byte c = data[pos];
+                    if (c == (byte)'#')
+                    {
+                        while (pos < data.Length && data[pos] != (byte)'\n') pos++;
+                        continue;
+                    }
+                    if (c is (byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n') { pos++; continue; }
+                    break;
+                }
+                if (pos >= data.Length) return null;
+                int start = pos;
+                while (pos < data.Length && data[pos] is not ((byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n' or (byte)'#')) pos++;
+                return Encoding.ASCII.GetString(data, start, pos - start);
+            }
+
+            if (!int.TryParse(NextToken(), out width) || !int.TryParse(NextToken(), out height)) return false;
+            if (width <= 0 || height <= 0 || width > 8192 || height > 8192) return false;
+            int maxVal = 1;
+            if (magic is '2' or '3' or '5' or '6')
+            {
+                if (!int.TryParse(NextToken(), out maxVal) || maxVal <= 0 || maxVal > 65535) return false;
+            }
+            // Skip optional comment and single whitespace separator (handling CRLF as one separator) before binary payload
+            if (magic is '4' or '5' or '6' && pos < data.Length)
+            {
+                if (data[pos] == (byte)'#')
+                {
+                    while (pos < data.Length && data[pos] != (byte)'\n') pos++;
+                }
+                if (pos < data.Length)
+                {
+                    if (data[pos] == (byte)'\r' && pos + 1 < data.Length && data[pos + 1] == (byte)'\n') pos += 2;
+                    else pos++;
+                }
+            }
+
+            var rgba = new byte[width * height * 4];
+            if (magic == '6' && maxVal <= 255)
+            {
+                for (int i = 0; i < width * height && pos + 3 <= data.Length; i++, pos += 3)
+                {
+                    rgba[i * 4] = (byte)(data[pos] * 255 / maxVal);
+                    rgba[i * 4 + 1] = (byte)(data[pos + 1] * 255 / maxVal);
+                    rgba[i * 4 + 2] = (byte)(data[pos + 2] * 255 / maxVal);
+                    rgba[i * 4 + 3] = 255;
+                }
+            }
+            else if (magic == '5' && maxVal <= 255)
+            {
+                for (int i = 0; i < width * height && pos < data.Length; i++, pos++)
+                {
+                    byte g = (byte)(data[pos] * 255 / maxVal);
+                    rgba[i * 4] = g; rgba[i * 4 + 1] = g; rgba[i * 4 + 2] = g; rgba[i * 4 + 3] = 255;
+                }
+            }
+            else if (magic == '3')
+            {
+                for (int i = 0; i < width * height; i++)
+                {
+                    if (!int.TryParse(NextToken(), out int r) || !int.TryParse(NextToken(), out int g) || !int.TryParse(NextToken(), out int b)) break;
+                    rgba[i * 4] = (byte)Math.Clamp(r * 255 / maxVal, 0, 255);
+                    rgba[i * 4 + 1] = (byte)Math.Clamp(g * 255 / maxVal, 0, 255);
+                    rgba[i * 4 + 2] = (byte)Math.Clamp(b * 255 / maxVal, 0, 255);
+                    rgba[i * 4 + 3] = 255;
+                }
+            }
+            else if (magic == '2')
+            {
+                for (int i = 0; i < width * height; i++)
+                {
+                    if (!int.TryParse(NextToken(), out int v)) break;
+                    byte g = (byte)Math.Clamp(v * 255 / maxVal, 0, 255);
+                    rgba[i * 4] = g; rgba[i * 4 + 1] = g; rgba[i * 4 + 2] = g; rgba[i * 4 + 3] = 255;
+                }
+            }
+            else if (magic == '4')
+            {
+                int rowBytes = (width + 7) / 8;
+                for (int y = 0; y < height && pos + rowBytes <= data.Length; y++, pos += rowBytes)
+                {
+                    for (int x = 0; x < width; x++)
+                    {
+                        bool black = ((data[pos + (x >> 3)] >> (7 - (x & 7))) & 1) != 0;
+                        byte g = black ? (byte)0 : (byte)255;
+                        int dst = (y * width + x) * 4;
+                        rgba[dst] = g; rgba[dst + 1] = g; rgba[dst + 2] = g; rgba[dst + 3] = 255;
+                    }
+                }
+            }
+            else if (magic == '1')
+            {
+                // P1 ASCII bitmap allows dense rows like "010101" without spaces
+                for (int i = 0; i < width * height; i++)
+                {
+                    while (pos < data.Length)
+                    {
+                        byte c = data[pos];
+                        if (c == (byte)'#')
+                        {
+                            while (pos < data.Length && data[pos] != (byte)'\n') pos++;
+                            continue;
+                        }
+                        if (c is (byte)'0' or (byte)'1') break;
+                        pos++;
+                    }
+                    if (pos >= data.Length) break;
+                    byte g = data[pos++] == (byte)'1' ? (byte)0 : (byte)255;
+                    rgba[i * 4] = g; rgba[i * 4 + 1] = g; rgba[i * 4 + 2] = g; rgba[i * 4 + 3] = 255;
+                }
+            }
+            else
+            {
+                return false;
+            }
+
+            WriteAtomic(outPngPath, EncodeRgbaToPng(rgba, width, height));
+            return true;
+        }
+        catch { return false; }
+    }
+
+    // =========================================================================
+    // Windows Imaging Component (WIC) Native Transcoder -> PNG (Zero NuGet)
+    // =========================================================================
+
+    private static bool TryDecodeViaWic(string inputPath, string outPngPath, int maxDimension, out int origWidth, out int origHeight)
+    {
+        origWidth = 0;
+        origHeight = 0;
+        if (!OperatingSystem.IsWindows()) return false;
+
+        IWICImagingFactory? factory = null;
+        IWICBitmapDecoder? decoder = null;
+        IWICBitmapFrameDecode? frame = null;
+        IWICFormatConverter? converter = null;
+        IWICBitmapScaler? scaler = null;
+        try
+        {
+            var clsid = new Guid("CACAF262-9370-4615-A13B-9F5539DA4C0A"); // CLSID_WICImagingFactory
+            var factoryType = Type.GetTypeFromCLSID(clsid);
+            if (factoryType is null) return false;
+            factory = Activator.CreateInstance(factoryType) as IWICImagingFactory;
+            if (factory is null) return false;
+
+            const uint GENERIC_READ = 0x80000000;
+            int hr = factory.CreateDecoderFromFilename(inputPath, IntPtr.Zero, GENERIC_READ, 0 /*WICDecodeMetadataCacheOnDemand*/, out decoder);
+            if (hr != 0 || decoder is null) return false;
+
+            hr = decoder.GetFrame(0, out frame);
+            if (hr != 0 || frame is null) return false;
+
+            hr = frame.GetSize(out uint w, out uint h);
+            if (hr != 0 || w == 0 || h == 0 || w > 65536 || h > 65536) return false;
+            origWidth = (int)w;
+            origHeight = (int)h;
+
+            IWICBitmapSource source = frame;
+            uint targetW = w, targetH = h;
+            if (w > (uint)maxDimension || h > (uint)maxDimension)
+            {
+                double scale = Math.Min((double)maxDimension / w, (double)maxDimension / h);
+                targetW = Math.Max(1u, (uint)Math.Round(w * scale));
+                targetH = Math.Max(1u, (uint)Math.Round(h * scale));
+                if (factory.CreateBitmapScaler(out scaler) == 0 && scaler is not null &&
+                    scaler.Initialize(source, targetW, targetH, 3 /*WICBitmapInterpolationModeFant*/) == 0)
+                {
+                    source = scaler;
+                }
+                else
+                {
+                    targetW = w;
+                    targetH = h;
+                }
+            }
+
+            hr = factory.CreateFormatConverter(out converter);
+            if (hr != 0 || converter is null) return false;
+            var guidRgba32 = new Guid("F5C7AD2D-6A8D-43DD-A7A8-A29935261AE9"); // GUID_WICPixelFormat32bppRGBA
+            hr = converter.Initialize(source, ref guidRgba32, 0, IntPtr.Zero, 0.0, 0);
+            if (hr != 0) return false;
+
+            ulong stride64 = (ulong)targetW * 4UL;
+            ulong bufferSize64 = stride64 * (ulong)targetH;
+            if (bufferSize64 == 0 || bufferSize64 > 128UL * 1024UL * 1024UL) return false;
+            uint stride = (uint)stride64;
+            uint bufferSize = (uint)bufferSize64;
+            var rgba = new byte[bufferSize];
+            hr = converter.CopyPixels(IntPtr.Zero, stride, bufferSize, rgba);
+            if (hr != 0) return false;
+
+            WriteAtomic(outPngPath, EncodeRgbaToPng(rgba, (int)targetW, (int)targetH));
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            if (converter is not null) Marshal.FinalReleaseComObject(converter);
+            if (scaler is not null) Marshal.FinalReleaseComObject(scaler);
+            if (frame is not null) Marshal.FinalReleaseComObject(frame);
+            if (decoder is not null) Marshal.FinalReleaseComObject(decoder);
+            if (factory is not null) Marshal.FinalReleaseComObject(factory);
+        }
+    }
+
+    [ComImport, Guid("EC5EC8A9-C395-4314-9C77-54D7A935FF70"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IWICImagingFactory
+    {
+        [PreserveSig]
+        int CreateDecoderFromFilename(
+            [MarshalAs(UnmanagedType.LPWStr)] string wzFilename,
+            IntPtr pguidVendor,
+            uint dwDesiredAccess,
+            uint metadataOptions,
+            out IWICBitmapDecoder ppIDecoder);
+
+        [PreserveSig] int CreateDecoderFromStream(IntPtr pIStream, IntPtr pguidVendor, uint metadataOptions, out IntPtr ppIDecoder);
+        [PreserveSig] int CreateDecoderFromFileHandle(IntPtr hFile, IntPtr pguidVendor, uint metadataOptions, out IntPtr ppIDecoder);
+        [PreserveSig] int CreateComponentInfo(ref Guid clsidComponent, out IntPtr ppIInfo);
+        [PreserveSig] int CreateDecoder(ref Guid guidContainerFormat, IntPtr pguidVendor, out IntPtr ppIDecoder);
+        [PreserveSig] int CreateEncoder(ref Guid guidContainerFormat, IntPtr pguidVendor, out IntPtr ppIEncoder);
+        [PreserveSig] int CreatePalette(out IntPtr ppIPalette);
+        [PreserveSig] int CreateFormatConverter(out IWICFormatConverter ppIFormatConverter);
+        [PreserveSig] int CreateBitmapScaler(out IWICBitmapScaler ppIBitmapScaler);
+    }
+
+    [ComImport, Guid("9EDDE9E7-8DEE-47EA-99DF-E6FAF2ED44BF"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IWICBitmapDecoder
+    {
+        [PreserveSig] int QueryCapability(IntPtr pIStream, out uint pdwCapability);
+        [PreserveSig] int Initialize(IntPtr pIStream, uint cacheOptions);
+        [PreserveSig] int GetContainerFormat(out Guid pguidContainerFormat);
+        [PreserveSig] int GetDecoderInfo(out IntPtr ppIDecoderInfo);
+        [PreserveSig] int CopyPalette(IntPtr pIPalette);
+        [PreserveSig] int GetMetadataQueryReader(out IntPtr ppIMetadataQueryReader);
+        [PreserveSig] int GetPreview(out IntPtr ppIBitmapSource);
+        [PreserveSig] int GetColorContexts(uint cCount, IntPtr ppIColorContexts, out uint pcActualCount);
+        [PreserveSig] int GetThumbnail(out IntPtr ppIThumbnail);
+        [PreserveSig] int GetFrameCount(out uint pCount);
+        [PreserveSig] int GetFrame(uint index, out IWICBitmapFrameDecode ppIBitmapFrame);
+    }
+
+    [ComImport, Guid("00000120-A8F2-4877-BA0A-FD2B6645FB94"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IWICBitmapSource
+    {
+        [PreserveSig] int GetSize(out uint puiWidth, out uint puiHeight);
+        [PreserveSig] int GetPixelFormat(out Guid pPixelFormat);
+        [PreserveSig] int GetResolution(out double pDpiX, out double pDpiY);
+        [PreserveSig] int CopyPalette(IntPtr pIPalette);
+        [PreserveSig] int CopyPixels(IntPtr prc, uint cbStride, uint cbBufferSize, [Out] byte[] pbBuffer);
+    }
+
+    [ComImport, Guid("3B16811B-6A43-4EC9-A813-3D930C13B940"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IWICBitmapFrameDecode : IWICBitmapSource
+    {
+        [PreserveSig] new int GetSize(out uint puiWidth, out uint puiHeight);
+        [PreserveSig] new int GetPixelFormat(out Guid pPixelFormat);
+        [PreserveSig] new int GetResolution(out double pDpiX, out double pDpiY);
+        [PreserveSig] new int CopyPalette(IntPtr pIPalette);
+        [PreserveSig] new int CopyPixels(IntPtr prc, uint cbStride, uint cbBufferSize, [Out] byte[] pbBuffer);
+    }
+
+    [ComImport, Guid("00000301-A8F2-4877-BA0A-FD2B6645FB94"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IWICFormatConverter : IWICBitmapSource
+    {
+        [PreserveSig] new int GetSize(out uint puiWidth, out uint puiHeight);
+        [PreserveSig] new int GetPixelFormat(out Guid pPixelFormat);
+        [PreserveSig] new int GetResolution(out double pDpiX, out double pDpiY);
+        [PreserveSig] new int CopyPalette(IntPtr pIPalette);
+        [PreserveSig] new int CopyPixels(IntPtr prc, uint cbStride, uint cbBufferSize, [Out] byte[] pbBuffer);
+        [PreserveSig]
+        int Initialize(IWICBitmapSource pISource, ref Guid dstFormat, uint dither, IntPtr pIPalette, double alphaThresholdPercent, uint paletteTranslate);
+    }
+
+    [ComImport, Guid("00000302-A8F2-4877-BA0A-FD2B6645FB94"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IWICBitmapScaler : IWICBitmapSource
+    {
+        [PreserveSig] new int GetSize(out uint puiWidth, out uint puiHeight);
+        [PreserveSig] new int GetPixelFormat(out Guid pPixelFormat);
+        [PreserveSig] new int GetResolution(out double pDpiX, out double pDpiY);
+        [PreserveSig] new int CopyPalette(IntPtr pIPalette);
+        [PreserveSig] new int CopyPixels(IntPtr prc, uint cbStride, uint cbBufferSize, [Out] byte[] pbBuffer);
+        [PreserveSig]
+        int Initialize(IWICBitmapSource pISource, uint uiWidth, uint uiHeight, uint mode);
+    }
+
+    // =========================================================================
+    // Pure-C# Minimal RGBA -> PNG Encoder (Zero System.Drawing Dependency)
+    // =========================================================================
+
+    private static byte[] EncodeRgbaToPng(byte[] rgba, int width, int height)
+    {
+        using var ms = new MemoryStream(width * height + 1024);
+        ms.Write(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A });
+
+        var ihdr = new byte[13];
+        BinaryPrimitives.WriteInt32BigEndian(ihdr.AsSpan(0, 4), width);
+        BinaryPrimitives.WriteInt32BigEndian(ihdr.AsSpan(4, 4), height);
+        ihdr[8] = 8; // bit depth
+        ihdr[9] = 6; // RGBA
+        WritePngChunk(ms, "IHDR", ihdr);
+
+        using (var idatStream = new MemoryStream())
+        {
+            using (var zlib = new ZLibStream(idatStream, CompressionLevel.Fastest, leaveOpen: true))
+            {
+                int rowBytes = width * 4;
+                var rowBuf = new byte[rowBytes + 1];
+                rowBuf[0] = 0; // Filter None
+                for (int y = 0; y < height; y++)
+                {
+                    Buffer.BlockCopy(rgba, y * rowBytes, rowBuf, 1, rowBytes);
+                    zlib.Write(rowBuf, 0, rowBuf.Length);
+                }
+            }
+            WritePngChunk(ms, "IDAT", idatStream.ToArray());
+        }
+
+        WritePngChunk(ms, "IEND", Array.Empty<byte>());
+        return ms.ToArray();
+    }
+
+    private static void WritePngChunk(Stream s, string type, byte[] data)
+    {
+        Span<byte> lenBuf = stackalloc byte[4];
+        BinaryPrimitives.WriteInt32BigEndian(lenBuf, data.Length);
+        s.Write(lenBuf);
+        var typeBytes = Encoding.ASCII.GetBytes(type);
+        s.Write(typeBytes);
+        if (data.Length > 0) s.Write(data);
+
+        uint crc = 0xFFFFFFFFu;
+        crc = UpdateCrc32(crc, typeBytes);
+        crc = UpdateCrc32(crc, data);
+        crc ^= 0xFFFFFFFFu;
+        Span<byte> crcBuf = stackalloc byte[4];
+        BinaryPrimitives.WriteUInt32BigEndian(crcBuf, crc);
+        s.Write(crcBuf);
+    }
+
+    private static readonly uint[] CrcTable = BuildCrcTable();
+
+    private static uint[] BuildCrcTable()
+    {
+        var table = new uint[256];
+        for (uint n = 0; n < 256; n++)
+        {
+            uint c = n;
+            for (int k = 0; k < 8; k++) c = (c & 1) != 0 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+            table[n] = c;
+        }
+        return table;
+    }
+
+    private static uint UpdateCrc32(uint crc, ReadOnlySpan<byte> data)
+    {
+        foreach (byte b in data) crc = CrcTable[(crc ^ b) & 0xFF] ^ (crc >> 8);
+        return crc;
+    }
+
+    private static void FlipVerticalRgba(byte[] rgba, int width, int height)
+    {
+        int stride = width * 4;
+        var tmp = new byte[stride];
+        for (int y = 0; y < height / 2; y++)
+        {
+            int top = y * stride;
+            int bot = (height - 1 - y) * stride;
+            Buffer.BlockCopy(rgba, top, tmp, 0, stride);
+            Buffer.BlockCopy(rgba, bot, rgba, top, stride);
+            Buffer.BlockCopy(tmp, 0, rgba, bot, stride);
+        }
+    }
+
+    private static ushort ReadU16BE(BinaryReader br)
+    {
+        var b = br.ReadBytes(2);
+        return b.Length == 2 ? BinaryPrimitives.ReadUInt16BigEndian(b) : (ushort)0;
+    }
+
+    private static uint ReadU32BE(BinaryReader br)
+    {
+        var b = br.ReadBytes(4);
+        return b.Length == 4 ? BinaryPrimitives.ReadUInt32BigEndian(b) : 0u;
+    }
+
+    private static void CopyBounded(Stream src, Stream dst, int maxBytes)
+    {
+        var buf = new byte[16384];
+        int total = 0;
+        int read;
+        while ((read = src.Read(buf, 0, Math.Min(buf.Length, maxBytes - total))) > 0)
+        {
+            dst.Write(buf, 0, read);
+            total += read;
+            if (total >= maxBytes) break;
+        }
+    }
+
+    private static void WriteAtomic(string path, byte[] bytes)
+    {
+        var tmp = path + ".tmp." + Guid.NewGuid().ToString("N")[..8];
+        File.WriteAllBytes(tmp, bytes);
+        try { File.Move(tmp, path, overwrite: true); }
+        catch
+        {
+            try { File.Delete(tmp); } catch { }
+            if (!File.Exists(path)) throw;
+        }
+    }
+}

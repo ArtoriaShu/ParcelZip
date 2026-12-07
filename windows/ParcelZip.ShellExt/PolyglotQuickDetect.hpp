@@ -80,11 +80,17 @@ inline bool IsSplitArchiveFilename(std::wstring_view path) {
 
 inline bool IsKnownArchivePath(std::wstring_view path) {
     static constexpr const wchar_t* kExts[] = {
-        L"zip", L"zipx", L"cbz", L"jar", L"war", L"ear", L"apk", L"ipa", L"epub", L"xpi",
-        L"7z", L"cb7", L"rar", L"cbr",
+        L"zip", L"zipx", L"7z", L"rar",
         L"tar", L"tgz", L"tbz", L"tbz2", L"txz", L"tlz", L"taz", L"tzst",
-        L"gz", L"gzip", L"bz2", L"bzip2", L"xz", L"lzma", L"zst", L"lz4",
-        L"iso", L"dmg", L"cab", L"arj", L"lzh", L"lha", L"cpio", L"rpm", L"deb", L"xar", L"pkg", L"wim", L"esd"
+        L"gz", L"gzip", L"bz", L"bz2", L"bzip2", L"xz", L"lz", L"lzma", L"lzma86", L"zst", L"lz4", L"br", L"z",
+        L"cbz", L"cb7", L"cbr", L"cbt",
+        L"jar", L"war", L"ear", L"apk", L"aab", L"ipa", L"epub", L"xpi", L"crx",
+        L"appx", L"msix", L"vsix", L"nupkg", L"whl", L"ova", L"xip",
+        L"iso", L"img", L"udf", L"dmg", L"cab", L"arj", L"lzh", L"lha", L"pma",
+        L"cpio", L"ar", L"rpm", L"deb", L"udeb", L"xar", L"pkg",
+        L"wim", L"swm", L"esd", L"ppkg", L"msi", L"msp", L"msm", L"chm", L"nsis",
+        L"vhd", L"vhdx", L"vmdk", L"vdi", L"qcow", L"qcow2",
+        L"squashfs", L"cramfs", L"hfs", L"hfsx", L"apfs", L"ntfs", L"fat", L"ext", L"ext2", L"ext3", L"ext4"
     };
     auto ext = GetExtensionLower(path);
     for (const auto* e : kExts) {

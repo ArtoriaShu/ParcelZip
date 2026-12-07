@@ -105,6 +105,24 @@ public sealed class HostWindow : Form
             core.Settings.IsZoomControlEnabled = false;
             core.Settings.IsBuiltInErrorPageEnabled = false;
 
+            // Block all untrusted top-level or iframe navigations (e.g. meta refresh / links inside sandboxed HTML preview)
+            static bool IsAllowedNavigationUri(string? uri)
+            {
+                if (string.IsNullOrEmpty(uri)) return false;
+                return uri.Equals("about:blank", StringComparison.OrdinalIgnoreCase)
+                    || uri.Equals("about:srcdoc", StringComparison.OrdinalIgnoreCase)
+                    || uri.StartsWith("https://parcelzip.app/", StringComparison.OrdinalIgnoreCase)
+                    || uri.StartsWith("https://parcelzip.preview/", StringComparison.OrdinalIgnoreCase);
+            }
+            core.NavigationStarting += (_, args) =>
+            {
+                if (!IsAllowedNavigationUri(args.Uri)) args.Cancel = true;
+            };
+            core.FrameNavigationStarting += (_, args) =>
+            {
+                if (!IsAllowedNavigationUri(args.Uri)) args.Cancel = true;
+            };
+
             // Open external Markdown/web links in the system browser instead of an unskinned popup window
             core.NewWindowRequested += (_, args) =>
             {

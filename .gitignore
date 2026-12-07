@@ -1,10 +1,11 @@
 .DS_Store
 build/
+macos/build/
 DerivedData/
 *.xcuserdata
 *.xcworkspace/xcuserdata/
-ParcelZip.xcodeproj/xcuserdata/
-ParcelZip.xcodeproj/project.xcworkspace/xcuserdata/
+macos/ParcelZip.xcodeproj/xcuserdata/
+macos/ParcelZip.xcodeproj/project.xcworkspace/xcuserdata/
 windows/*/bin/
 windows/*/obj/
 windows/dist/

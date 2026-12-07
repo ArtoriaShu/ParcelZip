@@ -106,7 +106,7 @@ public static class Win32InteropHelper
     {
         using var dlg = new OpenFileDialog
         {
-            Filter = "Archives & Polyglots (*.*)|*.*|Common Archives|*.zip;*.7z;*.rar;*.tar;*.gz;*.bz2;*.xz;*.iso;*.dmg;*.cbz;*.cbr;*.mp4;*.jpg;*.png",
+            Filter = "Archives & Polyglots (*.*)|*.*|Common Archives|*.zip;*.zipx;*.7z;*.rar;*.tar;*.gz;*.tgz;*.bz2;*.tbz2;*.xz;*.txz;*.zst;*.tzst;*.lz4;*.iso;*.img;*.udf;*.dmg;*.cab;*.arj;*.lzh;*.lha;*.wim;*.esd;*.chm;*.msi;*.vhd;*.vhdx;*.vmdk;*.cbz;*.cbr;*.cb7;*.cbt;*.mp4;*.jpg;*.png",
             CheckFileExists = true,
             Multiselect = false
         };

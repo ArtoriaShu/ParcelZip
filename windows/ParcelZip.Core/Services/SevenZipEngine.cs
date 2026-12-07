@@ -565,7 +565,7 @@ public sealed class SevenZipEngine
             Directory.CreateDirectory(Path.GetDirectoryName(output)!);
             var progress = new ArchiveProgressReporter(L10n.S("正在压缩"), 0, 0, 1, onProgress);
 
-            if (options.Format is OutputArchiveFormat.TarGz or OutputArchiveFormat.TarXz)
+            if (options.Format is OutputArchiveFormat.TarGz or OutputArchiveFormat.TarBz2 or OutputArchiveFormat.TarXz)
             {
                 var tempDir = MakeTempDirectory();
                 try
@@ -580,10 +580,16 @@ public sealed class SevenZipEngine
                     AddSourcesSync(sources, tarPath, tarSwitches, null, handle, first);
                     first.Finish();
 
-                    var compressType = options.Format == OutputArchiveFormat.TarGz ? "gzip" : "xz";
+                    var compressType = options.Format switch
+                    {
+                        OutputArchiveFormat.TarGz => "gzip",
+                        OutputArchiveFormat.TarBz2 => "bzip2",
+                        _ => "xz"
+                    };
                     var tempCompressed = Path.Combine(tempDir, Path.GetFileName(output));
                     var second = new ArchiveProgressReporter(progress.Title, 0, 0.5, 1.0, onProgress);
-                    AddSourcesSync([tarPath], tempCompressed, [$"-t{compressType}", $"-mx={(int)options.Level}"], null, handle, second);
+                    int outerLevel = Math.Max(1, (int)options.Level);
+                    AddSourcesSync([tarPath], tempCompressed, [$"-t{compressType}", $"-mx={outerLevel}"], null, handle, second);
                     second.Finish();
                     File.Move(WindowsPathSanitizer.ToLongPath(tempCompressed), WindowsPathSanitizer.ToLongPath(output), overwrite: true);
                     return output;

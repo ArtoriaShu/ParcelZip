@@ -146,6 +146,13 @@
           <span data-i18n="添加">添加</span>
         </button>
 
+        <button id="btn-delete-entries" class="tool-btn" type="button" disabled title="删除选中条目 (Del)">
+          <svg class="icon-sm" viewBox="0 0 16 16" fill="none">
+            <path d="M3 4.5H13M6 4.5V3.2A1.2 1.2 0 0 1 7.2 2h1.6A1.2 1.2 0 0 1 10 3.2V4.5M5 4.5L5.6 12.6A1.2 1.2 0 0 0 6.8 13.7h2.4a1.2 1.2 0 0 0 1.2-1.1L11 4.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <span data-i18n="删除">删除</span>
+        </button>
+
         <button id="btn-test" class="tool-btn" type="button" title="测试压缩包完整性">
           <svg class="icon-sm" viewBox="0 0 16 16" fill="none">
             <path d="M8 1.8L13.2 4V7.8C13.2 11 10.95 13.35 8 14.3C5.05 13.35 2.8 11 2.8 7.8V4L8 1.8Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/>
@@ -323,6 +330,11 @@
               <div id="preview-subtitle" class="preview-subtitle"></div>
             </div>
             <div class="preview-actions" id="preview-actions">
+              <!-- Prev / Next quick item stepper -->
+              <div class="zoom-controls" id="preview-nav-controls">
+                <button id="btn-preview-prev" class="mini-btn" type="button" title="上一项 / 上一张图 (↑)">↑</button>
+                <button id="btn-preview-next" class="mini-btn" type="button" title="下一项 / 下一张图 (↓)">↓</button>
+              </div>
               <!-- Image zoom controls -->
               <div id="preview-zoom-controls" class="zoom-controls hidden">
                 <button id="btn-zoom-out" class="mini-btn" type="button" title="缩小">−</button>
@@ -433,6 +445,7 @@
             <button id="lb-zoom-reset" class="mini-pill" type="button">适应</button>
             <button id="lb-zoom-in" class="mini-btn" type="button">+</button>
           </div>
+          <button id="lb-mode-toggle" class="lb-btn hidden" type="button">源码</button>
           <button id="lb-external" class="lb-btn" type="button" data-i18n="使用外部应用打开">外部打开</button>
           <button id="lb-extract" class="lb-btn" type="button" data-i18n="提取到…">提取到…</button>
           <button id="lb-close" class="lb-btn lb-close-btn" type="button" aria-label="Close">✕</button>
@@ -448,6 +461,10 @@
       <button id="lb-next" class="lb-nav-btn lb-next" type="button" aria-label="Next">
         <svg viewBox="0 0 24 24" fill="none"><path d="M9 5L16 12L9 19" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </button>
+
+      <div id="lightbox-filmstrip-bar" class="filmstrip-bar lightbox-filmstrip hidden">
+        <div id="lightbox-filmstrip-track" class="filmstrip-track"></div>
+      </div>
     </div>
 
     <!-- Modal Layer -->
