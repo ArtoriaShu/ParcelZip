@@ -18,6 +18,7 @@
   <img src="https://img.shields.io/badge/架构-Apple%20Silicon%20(arm64)-1D1D1F?style=flat-square" alt="Apple Silicon" />
   <img src="https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift 6" />
   <img src="https://img.shields.io/badge/内核-7--Zip%2026.02-2563EB?style=flat-square" alt="7-Zip 26.02" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/协议-GPL--3.0-16A34A?style=flat-square" alt="GPL-3.0 License" /></a>
 </p>
 
 ---
@@ -135,4 +136,8 @@ ParcelZip/
 
 ## 第三方组件说明
 
-- **7-Zip (`7zz` 26.02)**（Igor Pavlov）：以独立命令行可执行文件形式内置。7-Zip 主体遵循 **GNU LGPL v2.1+**，其中的 unRAR 解压部分受 **unRAR 许可限制**（不得使用 unRAR 源码重建 RAR 压缩器）。详见 [7-zip.org/license.txt](https://www.7-zip.org/license.txt)。
+- **7-Zip (`7zz` 26.02)**（Igor Pavlov）：以独立命令行可执行文件形式内置。7-Zip 主体遵循 **GNU LGPL v2.1+**，其中的 unRAR 解压部分受 **unRAR 许可限制**（不得使用 unRAR 源码重建 RAR 压缩器）。详见 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) 与 [7-zip.org/license.txt](https://www.7-zip.org/license.txt)。
+
+## 开源协议
+
+ParcelZip 基于 **GNU General Public License v3.0（GPL-3.0）** 开源，完整条款见 [LICENSE](LICENSE)。
