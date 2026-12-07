@@ -23,7 +23,7 @@ public struct SettingsView: View {
                 .tag(1)
         }
         .id(settings.appLanguage)
-        .frame(width: 540, height: 590)
+        .frame(width: 540, height: 620)
         .onAppear {
             settings.refreshFinderSyncStatus()
         }
@@ -115,6 +115,7 @@ public struct SettingsView: View {
                 Toggle(L10n.s("解压完成后自动在访达中定位结果"), isOn: $settings.revealInFinderAfterExtract)
                 Toggle(L10n.s("打开压缩包时默认显示左侧目录树"), isOn: $settings.showSidebarByDefault)
                 Toggle(L10n.s("打开压缩包时默认显示右侧快速预览面板"), isOn: $settings.showPreviewInspectorByDefault)
+                Toggle(L10n.s("按空格键时使用全窗灯箱（关闭则使用系统快速查看）"), isOn: $settings.useLightboxOnSpacebar)
 
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {

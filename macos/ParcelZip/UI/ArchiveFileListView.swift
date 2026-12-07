@@ -323,7 +323,11 @@ public struct ArchiveFileListView: NSViewRepresentable {
         }
 
         public func handleSpacebar() {
-            viewModel.toggleLightboxForSelected()
+            if AppSettings.shared.useLightboxOnSpacebar {
+                viewModel.toggleLightboxForSelected()
+            } else {
+                Task { await viewModel.toggleQuickLookForSelected() }
+            }
         }
 
         public func handleReturnKey() {
@@ -360,8 +364,13 @@ public struct ArchiveFileListView: NSViewRepresentable {
                 if item.isDirectory {
                     menu.addItem(withTitle: L10n.s("打开文件夹"), action: #selector(contextOpenItem), keyEquivalent: "").target = self
                 } else {
-                    menu.addItem(withTitle: L10n.s("空格灯箱预览 (空格)"), action: #selector(contextLightbox), keyEquivalent: "").target = self
-                    menu.addItem(withTitle: L10n.s("系统 Quick Look"), action: #selector(contextQuickLook), keyEquivalent: "").target = self
+                    if AppSettings.shared.useLightboxOnSpacebar {
+                        menu.addItem(withTitle: L10n.s("空格灯箱预览 (空格)"), action: #selector(contextLightbox), keyEquivalent: "").target = self
+                        menu.addItem(withTitle: L10n.s("系统 Quick Look"), action: #selector(contextQuickLook), keyEquivalent: "").target = self
+                    } else {
+                        menu.addItem(withTitle: L10n.s("系统 Quick Look (空格)"), action: #selector(contextQuickLook), keyEquivalent: "").target = self
+                        menu.addItem(withTitle: L10n.s("全窗灯箱预览"), action: #selector(contextLightbox), keyEquivalent: "").target = self
+                    }
                     if item.isPotentiallyNestedArchive {
                         menu.addItem(withTitle: L10n.s("穿透打开嵌套 / 伪装压缩包"), action: #selector(contextDrillNested), keyEquivalent: "").target = self
                     }

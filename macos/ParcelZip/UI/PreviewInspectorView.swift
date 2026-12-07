@@ -8,6 +8,7 @@ import SwiftUI
 
 public struct PreviewInspectorView: View {
     @ObservedObject public var viewModel: ArchiveDocumentViewModel
+    @ObservedObject private var settings = AppSettings.shared
     public let isExpandedLayout: Bool
     public let onToggleExpandedLayout: () -> Void
     public let onSelectProportion: (CGFloat) -> Void
@@ -223,7 +224,7 @@ public struct PreviewInspectorView: View {
             }
             .buttonStyle(.borderless)
             .disabled(viewModel.primarySelectedEntry == nil || viewModel.primarySelectedEntry?.isDirectory == true)
-            .help(L10n.s("空格灯箱预览 (空格)"))
+            .help(settings.useLightboxOnSpacebar ? L10n.s("空格灯箱预览 (空格)") : L10n.s("全窗灯箱预览"))
 
             Button {
                 Task { await viewModel.toggleQuickLookForSelected() }
@@ -233,7 +234,7 @@ public struct PreviewInspectorView: View {
             }
             .buttonStyle(.borderless)
             .disabled(viewModel.primarySelectedEntry == nil || viewModel.primarySelectedEntry?.isDirectory == true)
-            .help(L10n.s("系统 Quick Look"))
+            .help(settings.useLightboxOnSpacebar ? L10n.s("系统 Quick Look") : L10n.s("系统 Quick Look (空格)"))
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)

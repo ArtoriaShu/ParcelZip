@@ -72,6 +72,7 @@
 "偏移" = "Desfase";
 "停止" = "Detener";
 "免改后缀识别" = "Detección sin renombrar";
+"全窗灯箱预览" = "Visor a ventana completa";
 "全量 CRC 完整性校验通过：共 %d 个文件（%@），耗时 %.2f 秒" = "Comprobación CRC completa superada: %d archivos (%@) en %.2f s";
 "共 %d 个文件 · %@" = "%d archivos · %@";
 "关联常见压缩格式" = "Asociar formatos de archivo comunes";
@@ -240,6 +241,7 @@
 "抢救提取目标文件夹" = "Carpeta de destino para archivos rescatados";
 "拖出任意文件到访达直接提取 · 空格快速查看 · ⌘↑ 返回上级" = "Arrastra al Finder para extraer · Espacio para Vista rápida · ⌘↑ Subir";
 "拖出提取失败：%@" = "Error al extraer al arrastrar: %@";
+"按空格键时使用全窗灯箱（关闭则使用系统快速查看）" = "Usar visor a ventana completa con Espacio (si no, Vista rápida del sistema)";
 "损坏/跳过条目" = "Dañados / Omitidos";
 "损坏条目报告" = "Informe de elementos dañados";
 "损坏条目（%d）：" = "Elementos dañados (%d):";

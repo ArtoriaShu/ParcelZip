@@ -4587,6 +4587,24 @@ TRANSLATIONS.update({
         "Définit l’action par défaut au double-clic dans le Finder. « Parcourir et prévisualiser » dans le menu contextuel ouvre toujours la fenêtre.",
         "Controla la acción predeterminada al hacer doble clic en Finder. «Explorar y previsualizar» en el menú contextual siempre abre la ventana.",
     ),
+    "按空格键时使用全窗灯箱（关闭则使用系统快速查看）": (
+        "Use Full-Window Lightbox on Spacebar (off uses system Quick Look)",
+        "按空白鍵時使用全視窗燈箱（關閉則使用系統快速查看）",
+        "スペースキーで全画面ライトボックスを使用（オフ時はシステム Quick Look）",
+        "스페이스바에 전체 창 라이트박스 사용 (끄면 시스템 Quick Look 사용)",
+        "Vollfenster-Leuchtkasten bei Leertaste (aus nutzt System-Übersicht)",
+        "Utiliser la visionneuse plein cadre avec Espace (sinon Coup d’œil système)",
+        "Usar visor a ventana completa con Espacio (si no, Vista rápida del sistema)",
+    ),
+    "全窗灯箱预览": (
+        "Full-Window Lightbox Preview",
+        "全視窗燈箱預覽",
+        "全画面ライトボックスプレビュー",
+        "전체 창 라이트박스 미리보기",
+        "Vollfenster-Leuchtkasten",
+        "Visionneuse plein cadre",
+        "Visor a ventana completa",
+    ),
 })
 
 

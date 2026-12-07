@@ -45,6 +45,8 @@ public struct ImageFilmstripBar: View {
     @ObservedObject public var viewModel: ArchiveDocumentViewModel
     public let darkAppearance: Bool
 
+    @State private var lastClickedID: String?
+
     public init(viewModel: ArchiveDocumentViewModel, darkAppearance: Bool = false) {
         self.viewModel = viewModel
         self.darkAppearance = darkAppearance
@@ -67,6 +69,9 @@ public struct ImageFilmstripBar: View {
                             isSelected: entry.id == selectedID,
                             darkAppearance: darkAppearance
                         ) {
+                            if entry.id != selectedID {
+                                lastClickedID = entry.id
+                            }
                             viewModel.updateSelection([entry.id])
                         }
                         .id(entry.id)
@@ -75,19 +80,30 @@ public struct ImageFilmstripBar: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
             }
+            .transaction { $0.animation = nil }
             .frame(height: 68)
             .background(darkAppearance ? Color.black.opacity(0.45) : Color(nsColor: .controlBackgroundColor).opacity(0.65))
             .onAppear {
                 if let id = selectedID {
                     DispatchQueue.main.async {
-                        proxy.scrollTo(id, anchor: .center)
+                        var tx = Transaction()
+                        tx.disablesAnimations = true
+                        withTransaction(tx) {
+                            proxy.scrollTo(id, anchor: .center)
+                        }
                     }
                 }
             }
             .onChange(of: selectedID) { _, newID in
                 guard let newID else { return }
-                withAnimation(.easeInOut(duration: 0.16)) {
-                    proxy.scrollTo(newID, anchor: .center)
+                if newID == lastClickedID {
+                    lastClickedID = nil
+                    return
+                }
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    proxy.scrollTo(newID)
                 }
             }
         }
@@ -116,12 +132,13 @@ private struct FilmstripThumbCell: View {
     }
 
     var body: some View {
+        let displayImage = thumbImage ?? FilmstripThumbnailCache.shared.cachedImage(for: cacheKey)
         Button(action: onSelect) {
             ZStack {
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(darkAppearance ? Color.white.opacity(0.08) : Color.primary.opacity(0.06))
 
-                if let img = thumbImage {
+                if let img = displayImage {
                     Image(nsImage: img)
                         .resizable()
                         .aspectRatio(contentMode: .fill)

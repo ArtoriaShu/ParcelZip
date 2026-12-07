@@ -792,12 +792,12 @@
     }
   }
 
-  function selectSingleEntry(entryId, index, shouldPreview = true) {
+  function selectSingleEntry(entryId, index, shouldPreview = true, options = {}) {
     appState.selectedIds.clear();
     appState.selectedIds.add(entryId);
     appState.primarySelectedId = entryId;
     appState.lastClickedIndex = index;
-    updateSelectionUI();
+    updateSelectionUI(options);
     if (shouldPreview) {
       loadEntryPreview(entryId);
     }
@@ -816,7 +816,22 @@
     openLightbox();
   }
 
-  function updateSelectionUI() {
+  function ensureFilmstripThumbVisible(track, thumb) {
+    if (!track || !thumb) return;
+    const pad = 10;
+    const left = thumb.offsetLeft;
+    const right = left + thumb.offsetWidth;
+    const viewLeft = track.scrollLeft;
+    const viewRight = viewLeft + track.clientWidth;
+    if (left < viewLeft + pad) {
+      track.scrollLeft = Math.max(0, left - pad);
+    } else if (right > viewRight - pad) {
+      track.scrollLeft = right - track.clientWidth + pad;
+    }
+  }
+
+  function updateSelectionUI(options = {}) {
+    const fromFilmstrip = !!options.fromFilmstrip;
     dom.filelistBody.querySelectorAll('.file-row').forEach((row) => {
       const sel = appState.selectedIds.has(row.dataset.id);
       row.classList.toggle('selected', sel);
@@ -826,16 +841,16 @@
     dom.filmstripTrack.querySelectorAll('.film-thumb').forEach((thumb) => {
       const active = thumb.dataset.id === appState.primarySelectedId;
       thumb.classList.toggle('active', active);
-      if (active) {
-        thumb.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: 'smooth' });
+      if (active && !fromFilmstrip) {
+        ensureFilmstripThumbVisible(dom.filmstripTrack, thumb);
       }
     });
     if (dom.lightboxFilmstripTrack) {
       dom.lightboxFilmstripTrack.querySelectorAll('.film-thumb').forEach((thumb) => {
         const active = thumb.dataset.id === appState.primarySelectedId;
         thumb.classList.toggle('active', active);
-        if (active) {
-          thumb.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: 'smooth' });
+        if (active && !fromFilmstrip) {
+          ensureFilmstripThumbVisible(dom.lightboxFilmstripTrack, thumb);
         }
       });
     }
@@ -2015,11 +2030,15 @@
   // =========================================================================
   // 12. Bottom Image Filmstrip
   // =========================================================================
+  let lastFilmstripKey = '';
+  let lastLightboxFilmstripKey = '';
+
   function renderFilmstrip() {
     const entries = appState.archive.entries || [];
     const images = entries.filter((e) => !e.isDirectory && e.fileType === 'image');
 
     if (images.length < 2) {
+      lastFilmstripKey = '';
       dom.filmstripBar.classList.add('hidden');
       dom.filmstripTrack.innerHTML = '';
       return;
@@ -2027,6 +2046,14 @@
 
     dom.filmstripBar.classList.remove('hidden');
     const track = dom.filmstripTrack;
+    const key = `${appState.archive.archivePath || ''}\x01${appState.archive.currentDirectoryPath || ''}\x01${images.map((e) => e.id).join('\0')}`;
+    if (key === lastFilmstripKey && track.childElementCount === images.length) {
+      track.querySelectorAll('.film-thumb').forEach((thumb) => {
+        thumb.classList.toggle('active', thumb.dataset.id === appState.primarySelectedId);
+      });
+      return;
+    }
+    lastFilmstripKey = key;
     track.innerHTML = '';
     const frag = document.createDocumentFragment();
     const uncachedIds = [];
@@ -2054,8 +2081,8 @@
       }
 
       btn.addEventListener('click', () => {
-        const idx = entries.findIndex((x) => x.id === imgEntry.id);
-        selectSingleEntry(imgEntry.id, idx, true);
+        const idx = (appState.archive.entries || []).findIndex((x) => x.id === imgEntry.id);
+        selectSingleEntry(imgEntry.id, idx, true, { fromFilmstrip: true });
         scrollEntryRowIntoView(imgEntry.id);
       });
 
@@ -2122,11 +2149,20 @@
     const entries = appState.archive.entries || [];
     const images = entries.filter((e) => !e.isDirectory && e.fileType === 'image');
     if (images.length < 2) {
+      lastLightboxFilmstripKey = '';
       dom.lightboxFilmstripBar.classList.add('hidden');
       dom.lightboxFilmstripTrack.innerHTML = '';
       return;
     }
     dom.lightboxFilmstripBar.classList.remove('hidden');
+    const key = `${appState.archive.archivePath || ''}\x01${appState.archive.currentDirectoryPath || ''}\x01${images.map((e) => e.id).join('\0')}`;
+    if (key === lastLightboxFilmstripKey && dom.lightboxFilmstripTrack.childElementCount === images.length) {
+      dom.lightboxFilmstripTrack.querySelectorAll('.film-thumb').forEach((thumb) => {
+        thumb.classList.toggle('active', thumb.dataset.id === appState.primarySelectedId);
+      });
+      return;
+    }
+    lastLightboxFilmstripKey = key;
     dom.lightboxFilmstripTrack.innerHTML = '';
     const frag = document.createDocumentFragment();
     images.forEach((imgEntry) => {
@@ -2148,8 +2184,8 @@
         btn.appendChild(ph);
       }
       btn.addEventListener('click', () => {
-        const idx = entries.findIndex((x) => x.id === imgEntry.id);
-        selectSingleEntry(imgEntry.id, idx, true);
+        const idx = (appState.archive.entries || []).findIndex((x) => x.id === imgEntry.id);
+        selectSingleEntry(imgEntry.id, idx, true, { fromFilmstrip: true });
         scrollEntryRowIntoView(imgEntry.id);
       });
       frag.appendChild(btn);
@@ -2166,7 +2202,13 @@
     dom.lightbox.classList.remove('hidden');
     updateLightboxHeader();
     renderLightboxFilmstrip();
-    dom.lightboxFilmstripTrack?.querySelector('.film-thumb.active')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+    const activeLbThumb = dom.lightboxFilmstripTrack?.querySelector('.film-thumb.active');
+    if (activeLbThumb && dom.lightboxFilmstripTrack) {
+      dom.lightboxFilmstripTrack.scrollLeft = Math.max(
+        0,
+        activeLbThumb.offsetLeft - (dom.lightboxFilmstripTrack.clientWidth - activeLbThumb.offsetWidth) / 2
+      );
+    }
 
     if (appState.previewData && appState.previewData.entryId === entry.id) {
       renderLightboxContent(appState.previewData);

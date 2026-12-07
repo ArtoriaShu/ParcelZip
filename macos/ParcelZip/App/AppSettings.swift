@@ -71,6 +71,9 @@ public final class AppSettings: ObservableObject {
     @Published public var showPreviewInspectorByDefault: Bool {
         didSet { UserDefaults.standard.set(showPreviewInspectorByDefault, forKey: "showPreviewInspectorByDefault") }
     }
+    @Published public var useLightboxOnSpacebar: Bool {
+        didSet { UserDefaults.standard.set(useLightboxOnSpacebar, forKey: "useLightboxOnSpacebar") }
+    }
     @Published public var defaultPreviewWidthFraction: Double {
         didSet {
             let clamped = min(max(defaultPreviewWidthFraction, 0.20), 0.72)
@@ -101,6 +104,7 @@ public final class AppSettings: ObservableObject {
             "revealInFinderAfterExtract": true,
             "showSidebarByDefault": true,
             "showPreviewInspectorByDefault": true,
+            "useLightboxOnSpacebar": false,
             "defaultPreviewWidthFraction": 0.26
         ])
         appTheme = defaults.string(forKey: "appTheme").flatMap(AppThemeMode.init(rawValue:)) ?? .system
@@ -112,6 +116,7 @@ public final class AppSettings: ObservableObject {
         revealInFinderAfterExtract = defaults.bool(forKey: "revealInFinderAfterExtract")
         showSidebarByDefault = defaults.bool(forKey: "showSidebarByDefault")
         showPreviewInspectorByDefault = defaults.bool(forKey: "showPreviewInspectorByDefault")
+        useLightboxOnSpacebar = defaults.bool(forKey: "useLightboxOnSpacebar")
         let savedFraction = defaults.double(forKey: "defaultPreviewWidthFraction")
         defaultPreviewWidthFraction = min(max(savedFraction > 0 ? savedFraction : 0.26, 0.20), 0.72)
         applyAppearance()
