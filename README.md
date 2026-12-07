@@ -1,28 +1,138 @@
-# ParcelZip
+<p align="center">
+  <img src="Resources/AppIcon.svg" width="112" height="112" alt="ParcelZip App Icon" />
+</p>
 
-**ParcelZip** 是一款免费、原生、专为 Apple Silicon（arm64）打造的 macOS 压缩与解压软件——对标 Windows Bandizip 的顺滑交互，同时原生解决 Mac 处理「视频种 / 图种」伪装压缩包的核心痛点。
+<h1 align="center">ParcelZip</h1>
 
-## 核心特性
+<p align="center">
+  <strong>A fast, native macOS archive manager built with Swift, SwiftUI, and 7-Zip.</strong><br/>
+  Bandizip-style workflow with automatic detection, browsing, and repair for disguised video/image-seed archives.
+</p>
 
-- **原生 Swift + SwiftUI + AppKit**：跟随系统深浅色模式、毛玻璃侧边栏目录树、高性能 `NSTableView` 文件列表与原生拖拽提取（`NSFilePromiseProvider`）。
-- **免改后缀自动识别视频种 / 图种**：无论是 `.zip`，还是未改后缀的 `.mp4 / .jpg / .png / .gif / .webp / .bin`，毫秒级定位前置伪装偏移与隐藏压缩包（支持 ZIP / ZIP64 / 7z / RAR），无需重命名即可直接浏览、看图、解压或一键剥离伪装头修复。
-- **内置官方 7-Zip 26.02 (`7zz` arm64)**：全格式支持 `ZIP / ZIP64 / 7z / RAR / RAR5 / TAR / GZ / BZ2 / XZ / ISO / DMG` 与分卷压缩。
-- **包内极速预览与看图**：
-  - 选中文件按 **空格** 触发系统原生 **Quick Look**；
-  - 右侧可开关内置预览面板，按方向键 `↑ / ↓` 直接在 5 GB+ 大包内秒速翻图（显示分辨率与原图尺寸）、浏览代码文本、播放视频与查看 PDF。
-- **访达右键扩展 (`ParcelZipFinderSync`)**：
-  - 默认 **方案 B**（收进 1 行清爽子菜单 `ParcelZip ▸`），可在设置页随时切换为 **方案 A**（平铺高频操作 + 更多子菜单）；
-  - 对非压缩包后缀的文件执行 `< 0.5 ms` 尾字节预检，命中隐藏压缩包时直接展示「智能解压（隐藏压缩包）」与「浏览隐藏内容」。
-- **智能解压与乱码一键切换**：自动判断单一根目录 vs 多散落条目，默认跳过 `__MACOSX` 和 `.DS_Store`；工具栏一键切换 `自动 / UTF-8 / GBK / Shift-JIS / Big5 / EUC-KR`。
-- **完整压缩包创建、编辑与两类修复**：
-  - 支持 `.zip / .7z / .tar(.gz/.xz)`、无损仅存储模式（`-mx=0`）、AES-256 加密、分卷打包，以及在包内直接添加/删除/重命名；
-  - 支持 **伪装头剥离 + ZIP 结构修复** 与 **残缺/CRC 损坏包抢救提取**。
-- **清爽无密码本**：仅保留会话级内存密码输入（批量任务可选本次会话复用，不持久化保存）。
+<p align="center">
+  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a>
+</p>
 
-## 构建与安装
+<p align="center">
+  <img src="https://img.shields.io/badge/macOS-14.0%2B-000000?style=flat-square&logo=apple" alt="macOS 14+" />
+  <img src="https://img.shields.io/badge/Arch-Apple%20Silicon%20(arm64)-1D1D1F?style=flat-square" alt="Apple Silicon" />
+  <img src="https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift 6" />
+  <img src="https://img.shields.io/badge/Engine-7--Zip%2026.02-2563EB?style=flat-square" alt="7-Zip 26.02" />
+</p>
+
+---
+
+## Overview
+
+ParcelZip is a free, lightweight, native macOS archive utility designed for Apple Silicon. It combines a familiar three-pane Bandizip-inspired interface with first-class support for **disguised (polyglot) archives**—such as `.mp4`, `.jpg`, `.png`, or `.gif` files with an appended ZIP / ZIP64 / 7z / RAR payload—so you never need to manually rename extensions or fight broken headers again.
+
+## Features
+
+### Full Archive Format Support
+- Powered by the bundled official **7-Zip 26.02 (`7zz` arm64)** engine.
+- Browse and extract `ZIP`, `ZIP64`, `7z`, `RAR`, `RAR5`, `TAR`, `GZ`, `BZ2`, `XZ`, `ISO`, `DMG`, and multi-volume split archives.
+- Create `.zip`, `.7z`, `.tar`, `.tar.gz`, and `.tar.xz` archives with configurable compression levels (including **Store / zero-compression mode** for photo packs & media), AES-256 encryption, optional filename encryption (`-mhe=on`), split volumes, and automatic exclusion of `.DS_Store` and `__MACOSX`.
+- Edit standard `.zip`, `.7z`, and `.tar` archives in place: add files/folders, rename entries, and delete items.
+
+### Zero-Rename Polyglot & Nested Archive Handling
+- **Automatic disguise detection**: Instantly opens disguised `.mp4`, `.jpg`, `.png`, `.gif`, `.webp`, `.bin`, or extensionless files by locating ZIP/ZIP64 EOCD offsets in `< 0.5 ms` and scanning embedded `7z` / `RAR4` / `RAR5` signatures.
+- **Multi-layer nested browsing**: Drill straight through nested archives (e.g. `.7z` → disguised `.mp4` → encrypted `ZIP64`) with a unified top breadcrumb bar, automatic disk-space pre-checks, and automatic cleanup of temporary scratch directories.
+- **One-click Recursive Unpack**: Automatically unwrap single-branch nested archives straight to the final payload in the original archive's folder, discarding all intermediate temporary files.
+
+### Instant In-Archive Preview & Quick Look
+- **Built-in right preview inspector**: Stream-extracts individual entries on demand (opening single images inside 5 GB+ encrypted archives in ~10 ms) with off-main-thread `ImageIO` thumbnail decoding, adjacent-image prefetching, double-click `1:1` / Fit zoom toggle, text/code preview (UTF-8 & GBK fallback), native AppKit `AVPlayerView` video/audio playback, and `PDFKit` viewing.
+- **Native Quick Look**: Press `Space` on any entry to open macOS Quick Look with its original filename.
+- **Smooth three-pane layout**: Freely drag both split dividers to any width, toggle the sidebar (`⌥⌘S`) or preview inspector (`⌥⌘P`), or pick instant preview proportion presets (`40%`, `55%`, `72%`, Focus Mode).
+- **Drag-out extraction**: Drag any file or folder straight from the archive table onto Finder or Desktop to extract only those items.
+
+### Smart Extract, Encoding & Repair
+- **Smart Extract**: Automatically extracts single-root archives cleanly into the current folder and multi-item archives into a newly created named folder, skipping `__MACOSX` and `.DS_Store` by default.
+- **Safe conflict policies**: Extracts to a private staging directory first with path validation, then publishes using your chosen collision policy (**Keep Both**, **Skip**, or **Overwrite**).
+- **One-click code page switcher**: Switch between `Auto`, `UTF-8`, `GBK`, `Shift-JIS`, `Big5`, and `EUC-KR` from the toolbar to fix garbled filenames immediately.
+- **Two-mode Archive Repair**:
+  1. **Strip Disguise & Fix Structure**: Streams off prepended MP4/image bytes and trailing garbage, normalizes ZIP/ZIP64 central directory offsets (with `/usr/bin/zip -FF` fallback), and lets you verify CRC integrity on the repaired output.
+  2. **Salvage Damaged Archives**: Recovers intact files from truncated or CRC-corrupted archives and generates a copyable per-entry damage report.
+
+### Finder Context Menu Extension (`ParcelZipFinderSync`)
+- Lightweight sandboxed Finder Sync extension monitoring your Home directory and `/Volumes` (external drives).
+- **Two menu styles** configurable in Settings (`⌘,`):
+  - **Compact Submenu (default)**: Keeps Finder clean with a single `ParcelZip ▸` submenu.
+  - **Flat Frequent Actions**: Surfaces common actions directly at the top level with a `More ParcelZip Actions ▸` submenu.
+- **Millisecond polyglot pre-check**: Automatically exposes hidden-archive actions when right-clicking disguised `.mp4` / `.jpg` / `.png` files or symlinks, and automatically collapses multi-volume split selections.
+
+### Clean & Privacy-First
+- **No password manager**: Passwords are never saved to disk or Keychain—only held transiently in memory for the active window or current batch operation.
+- **Independent multi-window support**: Open multiple archives side-by-side in separate windows.
+
+---
+
+## Requirements
+
+- **macOS 14.0 (Sonoma)** or later
+- **Apple Silicon (arm64)**
+- **Xcode** (for building from source)
+
+---
+
+## Installation (Build from Source)
 
 ```bash
+git clone https://github.com/ArtoriaShu/ParcelZip.git
+cd ParcelZip
 ./scripts/build-and-install.sh
 ```
 
-脚本会自动校验内置 `7zz` 26.00 arm64 引擎、生成立体包裹 `AppIcon.icns`、生成 `ParcelZip.xcodeproj`、使用 `xcodebuild` 编译签名，并安装到 `/Applications/ParcelZip.app` 同时注册与启用访达右键扩展。
+What `scripts/build-and-install.sh` does automatically:
+1. Verifies the bundled official `7zz` 26.02 arm64 binary against its pinned SHA-256 checksum (downloading it if absent).
+2. Generates `Resources/AppIcon.icns` from the vector definition if missing.
+3. Generates `ParcelZip.xcodeproj` and builds Release arm64 targets (`ParcelZip.app` + `ParcelZipFinderSync.appex`).
+4. Signs the app and extension, installs `/Applications/ParcelZip.app`, cleans temporary build products from LaunchServices so Spotlight shows only one copy, and activates the Finder Sync extension via `pluginkit`.
+
+### Enabling Finder Integration & Default File Associations
+- Open **ParcelZip → Settings (`⌘,`)**:
+  - Under **Finder Context Menu**, check live extension status, click **Enable Finder Extension** (or open System Settings), and switch between Compact Submenu and Flat modes.
+  - Under **General & Extract**, click **Set as Default App** to associate `.zip`, `.7z`, `.rar`, `.tar`, `.gz`, `.bz2`, and `.xz` with ParcelZip, and configure your preferred conflict policy.
+
+---
+
+## Usage & Keyboard Shortcuts
+
+| Action | Shortcut / Gesture |
+| --- | --- |
+| Open archive (current window) | `⌘ O` |
+| Open archive in new window | `⇧ ⌘ O` |
+| Create new archive | `⌘ N` |
+| Quick Look selected entry | `Space` |
+| Navigate files / flip images | `↑` / `↓` |
+| Toggle image Fit / `1:1` actual size | Double-click image |
+| Go up one folder / parent nested layer | `⌘ ↑` |
+| Filter filenames in archive | `⌘ F` |
+| Toggle left sidebar directory tree | `⌥ ⌘ S` |
+| Toggle right preview inspector | `⌥ ⌘ P` |
+| Open Settings | `⌘ ,` |
+| Extract single file or folder | Drag directly to Finder / Desktop |
+| Delete selected entries (editable archives) | `⌘ Delete` |
+
+---
+
+## Project Structure
+
+```text
+ParcelZip/
+├── Shared/                  # Shared between main app & FinderSync (polyglot detector, IPC bridge, constants)
+├── ParcelZip/
+│   ├── App/                 # App entry, multi-window AppCoordinator, AppDelegate, AppSettings
+│   ├── Core/                # 7zz engine, SmartExtract, ArchiveRepair, NestedWorkspaceManager, PreviewCache
+│   ├── ViewModels/          # ArchiveDocumentViewModel
+│   └── UI/                  # SwiftUI + AppKit views (NSTableView, QuickLook, SplitView, Preview, Sheets)
+├── ParcelZipFinderSync/     # Sandboxed Finder Sync context menu extension
+├── Resources/               # AppIcon.svg, AppIcon.icns, bundled 7zz binary
+├── Tests/                   # End-to-end Swift verification suite
+└── scripts/                 # 7zz fetcher, icon generator, xcodeproj generator, build-and-install script
+```
+
+---
+
+## Third-Party Components
+
+- **7-Zip (`7zz` 26.02)** by Igor Pavlov — bundled as an external CLI executable. Most of 7-Zip is licensed under the **GNU LGPL v2.1+**, with the unRAR decompression code subject to the **unRAR license restriction** (cannot be used to recreate a RAR compression algorithm). See [7-zip.org/license.txt](https://www.7-zip.org/license.txt).
