@@ -166,11 +166,11 @@ public final class AppCoordinator: ObservableObject {
             do {
                 try await perform(command, handle: taskHandle)
             } catch is CancellationError {
-                showToast("操作已取消。")
+                showToast(L10n.s("操作已取消。"))
             } catch ArchiveEngineError.cancelled {
-                showToast("操作已取消。")
+                showToast(L10n.s("操作已取消。"))
             } catch {
-                alertTitle = "操作失败"
+                alertTitle = L10n.s("操作失败")
                 alertMessage = error.localizedDescription
             }
             progressID = nil
@@ -277,7 +277,7 @@ public final class AppCoordinator: ObservableObject {
                 mode = retry.batch.mode
             } else {
                 let panel = NSOpenPanel()
-                panel.prompt = "解压到此处"
+                panel.prompt = L10n.s("解压到此处")
                 panel.canChooseFiles = false
                 panel.canChooseDirectories = true
                 panel.canCreateDirectories = true
@@ -293,9 +293,9 @@ public final class AppCoordinator: ObservableObject {
                                              excludeMacJunk: true)
             let output = try await SevenZipEngine.shared.createArchive(
                 sources: urls, options: options, taskHandle: handle,
-                onProgress: beginProgress(title: "正在创建压缩包", url: destination))
+                onProgress: beginProgress(title: L10n.s("正在创建压缩包"), url: destination))
             NSWorkspace.shared.activateFileViewerSelecting([output])
-            showToast("已创建「\(output.lastPathComponent)」。")
+            showToast(L10n.f("已创建「%@」。", output.lastPathComponent))
             return
         case .open, .repairArchive, .addToArchive: return
         }
@@ -307,13 +307,13 @@ public final class AppCoordinator: ObservableObject {
             do {
                 let result = try await withPassword(for: url, remainingCount: urls.count - index,
                                                     sessionPassword: &sessionPassword) { password in
-                    let progress = self.beginProgress(title: testing ? "正在测试完整性" : "正在解压", url: url)
+                    let progress = self.beginProgress(title: testing ? L10n.s("正在测试完整性") : L10n.s("正在解压"), url: url)
                     if testing {
                         let report = try await SevenZipEngine.shared.testIntegrity(
                             at: url, password: password, taskHandle: handle, onProgress: progress)
                         let detail = report.errors.isEmpty ? report.rawSummary : report.errors.joined(separator: "\n")
                         return BatchItemResult(archiveURL: url, succeeded: report.passed,
-                                               summary: report.passed ? "通过（\(report.testedFilesCount) 个文件）" : "未通过",
+                                               summary: report.passed ? L10n.f("通过（%d 个文件）", report.testedFilesCount) : L10n.s("未通过"),
                                                errorMessage: report.passed ? nil : detail)
                     }
                     let settings = AppSettings.shared
@@ -321,18 +321,18 @@ public final class AppCoordinator: ObservableObject {
                         archiveURL: url, mode: mode, destinationOverrideParent: nil, password: password, codePage: .auto,
                         skipMacJunk: settings.skipMacJunkOnExtract, conflictPolicy: settings.extractConflictPolicy,
                         taskHandle: handle, onProgress: progress)
-                    return BatchItemResult(archiveURL: url, succeeded: true, outputURL: output, summary: "已解压")
+                    return BatchItemResult(archiveURL: url, succeeded: true, outputURL: output, summary: L10n.s("已解压"))
                 }
                 results.append(result)
             } catch PasswordError.skipped {
-                results.append(BatchItemResult(archiveURL: url, succeeded: false, skipped: true, summary: "已跳过"))
+                results.append(BatchItemResult(archiveURL: url, succeeded: false, skipped: true, summary: L10n.s("已跳过")))
             } catch is CancellationError, ArchiveEngineError.cancelled {
                 results += urls[index...].map {
-                    BatchItemResult(archiveURL: $0, succeeded: false, skipped: true, summary: "批处理已取消")
+                    BatchItemResult(archiveURL: $0, succeeded: false, skipped: true, summary: L10n.s("批处理已取消"))
                 }
                 break
             } catch {
-                results.append(BatchItemResult(archiveURL: url, succeeded: false, summary: testing ? "测试失败" : "解压失败",
+                results.append(BatchItemResult(archiveURL: url, succeeded: false, summary: testing ? L10n.s("测试失败") : L10n.s("解压失败"),
                                                errorMessage: error.localizedDescription))
             }
         }
@@ -346,19 +346,19 @@ public final class AppCoordinator: ObservableObject {
             batch = retry.batch
             batch.items[retry.index] = retried
         }
-        let title = testing ? "完整性测试结果" : "解压结果"
+        let title = testing ? L10n.s("完整性测试结果") : L10n.s("解压结果")
         if batch.items.count > 1 || batch.items.contains(where: { !$0.succeeded }) {
             lastBatch = batch
             batchResultsTitle = title
             batchResults = batch.items
         } else if let item = batch.items.first {
-            showToast("「\(item.archiveURL.lastPathComponent)」\(item.summary)。")
+            showToast(L10n.f("「%@」%@。", item.archiveURL.lastPathComponent, item.summary))
         }
     }
 
     private func compressionDestination(for urls: [URL], first: URL, format: OutputArchiveFormat) -> URL {
         let parent = first.deletingLastPathComponent()
-        let stem = urls.count == 1 ? first.lastPathComponent : "归档"
+        let stem = urls.count == 1 ? first.lastPathComponent : L10n.s("归档")
         var name = stem
         var suffix = 2
         while true {

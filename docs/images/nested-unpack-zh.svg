@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 310" width="1040" height="310">
+  <rect width="1040" height="310" rx="16" fill="#F8FAFC" stroke="#E2E8F0"/>
+  <g font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Helvetica Neue, sans-serif">
+    <text x="36" y="42" font-size="18" font-weight="700" fill="#0F172A">多层嵌套压缩包：一体化面包屑穿透 &amp; 一键解压到底</text>
+    <text x="36" y="65" font-size="12.5" fill="#64748B">自动预检磁盘剩余空间 · 返回上层/关闭窗口自动回收 GB 级临时缓存 · 解压默认落盘到最外层原目录</text>
+
+    <!-- 4 Flow Nodes -->
+    <rect x="36" y="96" width="214" height="122" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+    <rect x="52" y="110" width="112" height="20" rx="10" fill="#EFF6FF"/>
+    <text x="62" y="124" font-size="10.5" font-weight="600" fill="#2563EB">第 1 层 · 外层包</text>
+    <text x="52" y="156" font-size="14" font-weight="700" fill="#0F172A">📦 archive_pack.7z</text>
+    <text x="52" y="180" font-size="11.5" fill="#64748B">LZMA2 · 6.15 GB</text>
+
+    <path d="M254 157 L282 157" stroke="#94A3B8" stroke-width="2.2" stroke-linecap="round"/>
+    <polygon points="280,151 290,157 280,163" fill="#94A3B8"/>
+
+    <rect x="294" y="96" width="222" height="122" rx="12" fill="#FFF7ED" stroke="#FB923C" stroke-width="1.5"/>
+    <rect x="310" y="110" width="128" height="20" rx="10" fill="#FFEDD5"/>
+    <text x="320" y="124" font-size="10.5" font-weight="600" fill="#C2410C">第 2 层 · 伪装视频种</text>
+    <text x="310" y="156" font-size="14" font-weight="700" fill="#0F172A">🎬 video_seed.mp4</text>
+    <text x="310" y="180" font-size="11.5" fill="#C2410C">自动识别 ZIP64 · 偏移 1.45 MB</text>
+
+    <path d="M520 157 L548 157" stroke="#FB923C" stroke-width="2.2" stroke-linecap="round"/>
+    <polygon points="546,151 556,157 546,163" fill="#FB923C"/>
+
+    <rect x="560" y="96" width="214" height="122" rx="12" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.5"/>
+    <rect x="576" y="110" width="116" height="20" rx="10" fill="#DBEAFE"/>
+    <text x="586" y="124" font-size="10.5" font-weight="600" fill="#1D4ED8">第 3 层 · 真实内容</text>
+    <text x="576" y="156" font-size="14" font-weight="700" fill="#0F172A">🔒 photos/ (249 JPG)</text>
+    <text x="576" y="180" font-size="11.5" fill="#64748B">会话密码解锁 · 极速看图</text>
+
+    <path d="M778 157 L806 157" stroke="#22C55E" stroke-width="2.2" stroke-linecap="round"/>
+    <polygon points="804,151 814,157 804,163" fill="#22C55E"/>
+
+    <rect x="818" y="96" width="186" height="122" rx="12" fill="#F0FDF4" stroke="#22C55E" stroke-width="1.5"/>
+    <rect x="834" y="110" width="108" height="20" rx="10" fill="#DCFCE7"/>
+    <text x="844" y="124" font-size="10.5" font-weight="600" fill="#15803D">最终干净输出</text>
+    <text x="834" y="156" font-size="13" font-weight="700" fill="#14532D">📁 ~/Downloads/photos/</text>
+    <text x="834" y="180" font-size="11" fill="#15803D">中间 6 GB 临时文件自动销毁</text>
+
+    <!-- Bottom Unified Breadcrumb Preview Pill -->
+    <rect x="36" y="242" width="968" height="42" rx="10" fill="#FFFFFF" stroke="#E2E8F0"/>
+    <text x="56" y="268" font-size="12.5" font-weight="600" fill="#334155">顶部一体化面包屑： 📦 archive_pack.7z  ›  🎬 video_seed.mp4 (第2层)  ›  📁 photos</text>
+  </g>
+</svg>

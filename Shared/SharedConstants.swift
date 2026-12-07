@@ -67,6 +67,38 @@ public enum SharedConstants {
     }
 }
 
+public enum AppLanguage: String, Codable, CaseIterable, Identifiable, Sendable {
+    case system = "system"
+    case en = "en"
+    case zhHans = "zh-Hans"
+    case zhHant = "zh-Hant"
+    case ja = "ja"
+    case ko = "ko"
+    case de = "de"
+    case fr = "fr"
+    case es = "es"
+
+    public var id: String { rawValue }
+
+    public var lprojCode: String? {
+        self == .system ? nil : rawValue
+    }
+
+    public var displayName: String {
+        switch self {
+        case .system: return L10n.s("跟随系统")
+        case .en: return "English"
+        case .zhHans: return "简体中文"
+        case .zhHant: return "繁體中文"
+        case .ja: return "日本語"
+        case .ko: return "한국어"
+        case .de: return "Deutsch"
+        case .fr: return "Français"
+        case .es: return "Español"
+        }
+    }
+}
+
 public enum FinderMenuStyle: String, Codable, CaseIterable, Sendable {
     /// Default: clean single submenu "ParcelZip ▸"
     case submenu = "submenu"
@@ -75,8 +107,8 @@ public enum FinderMenuStyle: String, Codable, CaseIterable, Sendable {
 
     public var displayName: String {
         switch self {
-        case .submenu: return "方案 B：收进单行子菜单（默认 · 最清爽）"
-        case .flat: return "方案 A：平铺高频操作 + 更多子菜单"
+        case .submenu: return L10n.s("方案 B：收进单行子菜单（默认 · 最清爽）")
+        case .flat: return L10n.s("方案 A：平铺高频操作 + 更多子菜单")
         }
     }
 }
@@ -84,10 +116,29 @@ public enum FinderMenuStyle: String, Codable, CaseIterable, Sendable {
 public struct SharedFinderPreferences: Codable, Equatable, Sendable {
     public var menuStyle: FinderMenuStyle
     public var detectDisguisedArchivesInMenu: Bool
+    public var appLanguage: AppLanguage
 
-    public init(menuStyle: FinderMenuStyle = .submenu, detectDisguisedArchivesInMenu: Bool = true) {
+    public init(
+        menuStyle: FinderMenuStyle = .submenu,
+        detectDisguisedArchivesInMenu: Bool = true,
+        appLanguage: AppLanguage = .system
+    ) {
         self.menuStyle = menuStyle
         self.detectDisguisedArchivesInMenu = detectDisguisedArchivesInMenu
+        self.appLanguage = appLanguage
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case menuStyle
+        case detectDisguisedArchivesInMenu
+        case appLanguage
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.menuStyle = try c.decodeIfPresent(FinderMenuStyle.self, forKey: .menuStyle) ?? .submenu
+        self.detectDisguisedArchivesInMenu = try c.decodeIfPresent(Bool.self, forKey: .detectDisguisedArchivesInMenu) ?? true
+        self.appLanguage = try c.decodeIfPresent(AppLanguage.self, forKey: .appLanguage) ?? .system
     }
 
     public static func load() -> SharedFinderPreferences {
@@ -99,7 +150,8 @@ public struct SharedFinderPreferences: Codable, Equatable, Sendable {
            let raw = defaults.string(forKey: "finderMenuStyle"),
            let style = FinderMenuStyle(rawValue: raw) {
             let detect = defaults.object(forKey: "detectDisguisedArchivesInMenu") as? Bool ?? true
-            return SharedFinderPreferences(menuStyle: style, detectDisguisedArchivesInMenu: detect)
+            let lang = defaults.string(forKey: "appLanguage").flatMap(AppLanguage.init(rawValue:)) ?? .system
+            return SharedFinderPreferences(menuStyle: style, detectDisguisedArchivesInMenu: detect, appLanguage: lang)
         }
         return SharedFinderPreferences()
     }
@@ -114,6 +166,7 @@ public struct SharedFinderPreferences: Codable, Equatable, Sendable {
         if let defaults = UserDefaults(suiteName: SharedConstants.appBundleID) {
             defaults.set(menuStyle.rawValue, forKey: "finderMenuStyle")
             defaults.set(detectDisguisedArchivesInMenu, forKey: "detectDisguisedArchivesInMenu")
+            defaults.set(appLanguage.rawValue, forKey: "appLanguage")
         }
     }
 }

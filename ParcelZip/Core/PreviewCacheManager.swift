@@ -18,7 +18,7 @@ public final class PreviewCacheManager: @unchecked Sendable {
         explicitType: DetectedArchiveType?
     ) async throws -> URL {
         guard !entry.isDirectory else {
-            throw ArchiveEngineError.unsupportedOperation("无法预览压缩包中的目录。")
+            throw ArchiveEngineError.unsupportedOperation(L10n.s("无法预览压缩包中的目录。"))
         }
         if entry.size > sizeLimit {
             try lock.withLock { try evictOldFiles() }
@@ -145,7 +145,7 @@ public final class PreviewCacheManager: @unchecked Sendable {
     }
 
     private static var previewTooLarge: ArchiveEngineError {
-        .unsupportedOperation("此文件超过 512 MB 的预览大小上限。")
+        .unsupportedOperation(L10n.s("此文件超过 512 MB 的预览大小上限。"))
     }
 
     private static func hex(_ bytes: some Sequence<UInt8>) -> String {

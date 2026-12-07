@@ -28,7 +28,7 @@ public struct TaskProgressOverlay: View {
                 }
                 if showCancel {
                     Button(role: .cancel, action: onCancel) {
-                        Text("取消")
+                        Text(L10n.s("取消"))
                             .font(.system(size: 12, weight: .medium))
                     }
                     .buttonStyle(.bordered)
@@ -45,7 +45,7 @@ public struct TaskProgressOverlay: View {
             }
 
             HStack(spacing: 12) {
-                Text(progress.currentItem.isEmpty ? "正在处理数据…" : progress.currentItem)
+                Text(progress.currentItem.isEmpty ? L10n.s("正在处理数据…") : progress.currentItem)
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -57,7 +57,7 @@ public struct TaskProgressOverlay: View {
                         .foregroundStyle(.secondary)
                 }
                 if let eta = progress.estimatedRemainingSeconds, eta >= 1 {
-                    Text("剩余 \(formatETA(eta))")
+                    Text(L10n.f("剩余 %@", formatETA(eta)))
                         .font(.system(size: 11).monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
@@ -80,11 +80,11 @@ public struct TaskProgressOverlay: View {
 
     private func formatETA(_ seconds: TimeInterval) -> String {
         let s = Int(seconds.rounded())
-        if s < 60 { return "\(s) 秒" }
+        if s < 60 { return L10n.f("%d 秒", s) }
         let m = s / 60
         let rem = s % 60
-        if m < 60 { return "\(m) 分 \(rem) 秒" }
+        if m < 60 { return L10n.f("%d 分 %d 秒", m, rem) }
         let h = m / 60
-        return "\(h) 小时 \(m % 60) 分"
+        return L10n.f("%d 小时 %d 分", h, m % 60)
     }
 }

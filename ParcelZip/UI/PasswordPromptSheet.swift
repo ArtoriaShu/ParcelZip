@@ -57,7 +57,7 @@ public struct PasswordPromptSheet: View {
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(.red)
-                    Text("密码验证未通过，请检查大小写后重试。")
+                    Text(L10n.s("密码验证未通过，请检查大小写后重试。"))
                         .font(.system(size: 12))
                         .foregroundStyle(.red)
                 }
@@ -70,9 +70,9 @@ public struct PasswordPromptSheet: View {
             HStack(spacing: 8) {
                 Group {
                     if revealPassword {
-                        TextField("请输入密码", text: $password)
+                        TextField(L10n.s("请输入密码"), text: $password)
                     } else {
-                        SecureField("请输入密码", text: $password)
+                        SecureField(L10n.s("请输入密码"), text: $password)
                     }
                 }
                 .textFieldStyle(.roundedBorder)
@@ -88,33 +88,33 @@ public struct PasswordPromptSheet: View {
                         .frame(width: 24)
                 }
                 .buttonStyle(.borderless)
-                .help(revealPassword ? "隐藏密码" : "显示密码")
+                .help(revealPassword ? L10n.s("隐藏密码") : L10n.s("显示密码"))
             }
 
             if showSessionReuseOption {
-                Toggle("本次批量任务会话内复用此密码（不持久化保存）", isOn: $rememberForSession)
+                Toggle(L10n.s("本次批量任务会话内复用此密码（不持久化保存）"), isOn: $rememberForSession)
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
             } else {
-                Text("ParcelZip 不保存密码本，密码仅在当前打开会话的内存中临时使用。")
+                Text(L10n.s("ParcelZip 不保存密码本，密码仅在当前打开会话的内存中临时使用。"))
                     .font(.system(size: 11))
                     .foregroundStyle(.tertiary)
             }
 
             HStack {
                 if let onSkip {
-                    Button("跳过此包") {
+                    Button(L10n.s("跳过此包")) {
                         onSkip()
                     }
                     .buttonStyle(.bordered)
                 }
                 Spacer()
-                Button(onSkip != nil ? "取消全部" : "取消", role: .cancel) {
+                Button(onSkip != nil ? L10n.s("取消全部") : L10n.s("取消"), role: .cancel) {
                     onCancel()
                 }
                 .keyboardShortcut(.cancelAction)
 
-                Button("确定") {
+                Button(L10n.s("确定")) {
                     submitIfValid()
                 }
                 .keyboardShortcut(.defaultAction)

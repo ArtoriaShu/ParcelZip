@@ -45,7 +45,7 @@ public struct SidebarTreeView: View {
             Button {
                 viewModel.navigateToNestedFrame(at: viewModel.nestedStack.count - 2)
             } label: {
-                Label("返回第 \(viewModel.nestedStack.count - 1) 层", systemImage: "chevron.left")
+                Label(L10n.f("返回第 %d 层", viewModel.nestedStack.count - 1), systemImage: "chevron.left")
                     .font(.system(size: 11.5, weight: .semibold))
             }
             .buttonStyle(.bordered)
@@ -53,7 +53,7 @@ public struct SidebarTreeView: View {
 
             Spacer()
 
-            Text("第 \(viewModel.nestedStack.count) 层")
+            Text(L10n.f("第 %d 层", viewModel.nestedStack.count))
                 .font(.system(size: 10.5, weight: .semibold))
                 .foregroundStyle(.orange)
                 .padding(.horizontal, 6)
@@ -84,17 +84,17 @@ public struct SidebarTreeView: View {
                             .foregroundStyle(.secondary)
                     }
                     if viewModel.isInsideNestedArchive {
-                        Text("嵌套只读")
+                        Text(L10n.s("嵌套只读"))
                             .font(.system(size: 10, weight: .medium))
                             .foregroundStyle(.orange)
                     } else if meta.isEditable {
-                        Text("可编辑")
+                        Text(L10n.s("可编辑"))
                             .font(.system(size: 10, weight: .medium))
                             .foregroundStyle(.green)
                     }
                     Spacer()
                 }
-                Text("包体积：\(formatByteCount(meta.physicalSize))")
+                Text(L10n.f("包体积：%@", formatByteCount(meta.physicalSize)))
                     .font(.system(size: 11).monospacedDigit())
                     .foregroundStyle(.secondary)
             }

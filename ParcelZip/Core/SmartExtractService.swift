@@ -100,12 +100,12 @@ public final class SmartExtractService: @unchecked Sendable {
     ) -> String {
         let included = Self.includedEntries(entries, skipMacJunk: skipMacJunk)
         let plan = extractionPlan(for: archiveURL, entries: included, mode: mode, parent: destinationParent)
-        if let folder = plan.folder { return "新建文件夹「\(folder)」" }
-        if let folder = plan.rootDirectory { return "当前目录（\(folder)/）" }
+        if let folder = plan.folder { return L10n.f("新建文件夹「%@」", folder) }
+        if let folder = plan.rootDirectory { return L10n.f("当前目录（%@/）", folder) }
         if plan.parent.standardizedFileURL != destinationParent.standardizedFileURL {
-            return "「\(plan.parent.lastPathComponent)」"
+            return L10n.f("「%@」", plan.parent.lastPathComponent)
         }
-        return "当前目录"
+        return L10n.s("当前目录")
     }
 
     public func cleanArchiveStem(for url: URL) -> String {
@@ -220,7 +220,7 @@ public final class SmartExtractService: @unchecked Sendable {
             }
         }
         guard hardLinks.values.allSatisfy({ $0.expected == $0.found }) else {
-            throw unsafePath("硬链接")
+            throw unsafePath(L10n.s("硬链接"))
         }
         return counts
     }
@@ -264,7 +264,7 @@ public final class SmartExtractService: @unchecked Sendable {
                 }
             }
             if !removeStaging {
-                throw ArchiveEngineError.unsupportedOperation("发布失败，已保留暂存目录以便恢复。\n\(error.localizedDescription)")
+                throw ArchiveEngineError.unsupportedOperation(L10n.f("发布失败，已保留暂存目录以便恢复。\n%@", error.localizedDescription))
             }
             throw error
         }
@@ -309,7 +309,7 @@ public final class SmartExtractService: @unchecked Sendable {
     }
 
     private static func unsafePath(_ path: String) -> ArchiveEngineError {
-        .unsupportedOperation("压缩包包含不安全的路径或链接「\(path)」。")
+        .unsupportedOperation(L10n.f("压缩包包含不安全的路径或链接「%@」。", path))
     }
 
     private static func posixError(_ code: Int32) -> POSIXError {

@@ -155,7 +155,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
 
     public var smartExtractMenuTitle: String {
         guard archiveURL != nil, let outParent = outermostArchiveParentDirectory else {
-            return "智能解压到此处"
+            return L10n.s("智能解压到此处")
         }
         let targetName = SmartExtractService.shared.previewDestinationName(
             for: URL(fileURLWithPath: currentDisplayName),
@@ -164,7 +164,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
             destinationParent: outParent,
             skipMacJunk: AppSettings.shared.skipMacJunkOnExtract
         )
-        return "智能解压（→ \(targetName)）"
+        return L10n.f("智能解压（→ %@）", targetName)
     }
 
     public var displayedEntries: [ArchiveEntry] {
@@ -321,7 +321,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
             if openGeneration == gen {
                 isLoadingArchive = false
                 if isArchiveOpen {
-                    workspaceErrorMessage = "无法打开「\(url.lastPathComponent)」：\(error.localizedDescription)"
+                    workspaceErrorMessage = L10n.f("无法打开「%@」：%@", url.lastPathComponent, error.localizedDescription)
                 } else {
                     loadErrorMessage = error.localizedDescription
                 }
@@ -359,7 +359,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         } catch {
             if openGeneration == gen {
                 isLoadingArchive = false
-                workspaceErrorMessage = "重新加载失败：\(error.localizedDescription)"
+                workspaceErrorMessage = L10n.f("重新加载失败：%@", error.localizedDescription)
             }
         }
     }
@@ -426,8 +426,8 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                 return (result.metadata, result.entries, pw)
             } catch ArchiveEngineError.passwordRequired {
                 guard let entered = await promptForPassword(
-                    title: "打开加密压缩包",
-                    subtitle: "「\(url.lastPathComponent)」已加密文件名，请输入密码查看内容。",
+                    title: L10n.s("打开加密压缩包"),
+                    subtitle: L10n.f("「%@」已加密文件名，请输入密码查看内容。", url.lastPathComponent),
                     isRetry: false
                 ) else {
                     throw ArchiveEngineError.cancelled
@@ -435,8 +435,8 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                 pw = entered
             } catch ArchiveEngineError.wrongPassword {
                 guard let entered = await promptForPassword(
-                    title: "密码不正确",
-                    subtitle: "请重新输入「\(url.lastPathComponent)」的解压密码。",
+                    title: L10n.s("密码不正确"),
+                    subtitle: L10n.f("请重新输入「%@」的解压密码。", url.lastPathComponent),
                     isRetry: true
                 ) else {
                     throw ArchiveEngineError.cancelled
@@ -543,10 +543,10 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                        ) {
                         QuickLookCoordinator.shared.showPreview(url: cached, title: entry.name)
                     } else {
-                        showToast("「\(entry.name)」不是嵌套压缩包")
+                        showToast(L10n.f("「%@」不是嵌套压缩包", entry.name))
                     }
                 } else {
-                    showToast("「\(entry.name)」不是有效的嵌套压缩包")
+                    showToast(L10n.f("「%@」不是有效的嵌套压缩包", entry.name))
                 }
                 return
             }
@@ -593,13 +593,13 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                 restoreSelection: []
             )
             isLoadingArchive = false
-            showToast("已穿透第 \(nestedStack.count) 层：\(entry.name)")
+            showToast(L10n.f("已穿透第 %d 层：%@", nestedStack.count, entry.name))
         } catch ArchiveEngineError.cancelled {
             isLoadingArchive = false
-            showToast("已取消穿透打开")
+            showToast(L10n.s("已取消穿透打开"))
         } catch {
             isLoadingArchive = false
-            workspaceErrorMessage = "无法穿透打开「\(entry.name)」：\(error.localizedDescription)"
+            workspaceErrorMessage = L10n.f("无法穿透打开「%@」：%@", entry.name, error.localizedDescription)
         }
     }
 
@@ -639,7 +639,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
             } catch {
                 if openGeneration == gen {
                     isLoadingArchive = false
-                    workspaceErrorMessage = "返回上一层失败：\(error.localizedDescription)"
+                    workspaceErrorMessage = L10n.f("返回上一层失败：%@", error.localizedDescription)
                 }
             }
         }
@@ -652,7 +652,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
             let handle = ArchiveTaskHandle()
             activeTaskHandle = handle
             activeTaskCancellable = true
-            activeTask = ArchiveTaskProgress(title: "正在一键穿透解压 \(currentDisplayName)", fractionCompleted: -1)
+            activeTask = ArchiveTaskProgress(title: L10n.f("正在一键穿透解压 %@", currentDisplayName), fractionCompleted: -1)
             defer {
                 activeTask = nil
                 activeTaskHandle = nil
@@ -669,8 +669,8 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                     passwordProvider: { [weak self] archiveName, isRetry in
                         guard let self else { return nil }
                         return await self.promptForPassword(
-                            title: isRetry ? "密码错误，请重试" : "穿透解压需要密码",
-                            subtitle: "内层压缩包「\(archiveName)」受密码保护。",
+                            title: isRetry ? L10n.s("密码错误，请重试") : L10n.s("穿透解压需要密码"),
+                            subtitle: L10n.f("内层压缩包「%@」受密码保护。", archiveName),
                             isRetry: isRetry
                         )
                     },
@@ -681,15 +681,15 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                     }
                 )
                 let chain = report.layersTraversed.joined(separator: " → ")
-                showToast("穿透解压完成（\(report.layersTraversed.count) 层 · \(report.extractedFileCount) 个文件）：\(report.outputURL.lastPathComponent)")
+                showToast(L10n.f("穿透解压完成（%d 层 · %d 个文件）：%@", report.layersTraversed.count, report.extractedFileCount, report.outputURL.lastPathComponent))
                 if AppSettings.shared.revealInFinderAfterExtract {
                     NSWorkspace.shared.activateFileViewerSelecting([report.outputURL])
                 }
                 _ = chain
             } catch ArchiveEngineError.cancelled {
-                showToast("已取消穿透解压")
+                showToast(L10n.s("已取消穿透解压"))
             } catch {
-                workspaceErrorMessage = "穿透解压失败：\(error.localizedDescription)"
+                workspaceErrorMessage = L10n.f("穿透解压失败：%@", error.localizedDescription)
             }
         }
     }
@@ -700,12 +700,12 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         let panel = NSSavePanel()
         panel.directoryURL = defaultParent
         panel.nameFieldStringValue = currentDisplayName
-        panel.prompt = "导出此层"
+        panel.prompt = L10n.s("导出此层")
         guard panel.runModal() == .OK, let dest = panel.url else { return }
 
         Task {
             activeTaskCancellable = false
-            activeTask = ArchiveTaskProgress(title: "正在导出 \(currentDisplayName)", fractionCompleted: -1)
+            activeTask = ArchiveTaskProgress(title: L10n.f("正在导出 %@", currentDisplayName), fractionCompleted: -1)
             defer { activeTask = nil }
             do {
                 try await Task.detached(priority: .userInitiated) {
@@ -715,10 +715,10 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                     }
                     try fm.copyItem(at: currentURL, to: dest)
                 }.value
-                showToast("已导出到：\(dest.lastPathComponent)")
+                showToast(L10n.f("已导出到：%@", dest.lastPathComponent))
                 NSWorkspace.shared.activateFileViewerSelecting([dest])
             } catch {
-                workspaceErrorMessage = "导出失败：\(error.localizedDescription)"
+                workspaceErrorMessage = L10n.f("导出失败：%@", error.localizedDescription)
             }
         }
     }
@@ -772,7 +772,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         activeTaskHandle = handle
         activeTaskCancellable = true
         activeTask = ArchiveTaskProgress(
-            title: "正在提取 \(entry.name)（\(formatByteCount(entry.size))）",
+            title: L10n.f("正在提取 %@（%@）", entry.name, formatByteCount(entry.size)),
             fractionCompleted: -1,
             currentItem: entry.path
         )
@@ -816,25 +816,25 @@ public final class ArchiveDocumentViewModel: ObservableObject {
             } catch ArchiveEngineError.passwordRequired {
                 activeTask = nil
                 guard let entered = await promptForPassword(
-                    title: "输入压缩包密码",
-                    subtitle: "提取「\(entry.name)」需要密码（仅本次会话有效）。",
+                    title: L10n.s("输入压缩包密码"),
+                    subtitle: L10n.f("提取「%@」需要密码（仅本次会话有效）。", entry.name),
                     isRetry: false
                 ) else {
                     throw ArchiveEngineError.cancelled
                 }
                 pw = entered
-                activeTask = ArchiveTaskProgress(title: "正在提取 \(entry.name)", fractionCompleted: -1)
+                activeTask = ArchiveTaskProgress(title: L10n.f("正在提取 %@", entry.name), fractionCompleted: -1)
             } catch ArchiveEngineError.wrongPassword {
                 activeTask = nil
                 guard let entered = await promptForPassword(
-                    title: "密码错误",
-                    subtitle: "请重新输入密码以提取「\(entry.name)」。",
+                    title: L10n.s("密码错误"),
+                    subtitle: L10n.f("请重新输入密码以提取「%@」。", entry.name),
                     isRetry: true
                 ) else {
                     throw ArchiveEngineError.cancelled
                 }
                 pw = entered
-                activeTask = ArchiveTaskProgress(title: "正在提取 \(entry.name)", fractionCompleted: -1)
+                activeTask = ArchiveTaskProgress(title: L10n.f("正在提取 %@", entry.name), fractionCompleted: -1)
             }
         }
     }
@@ -928,7 +928,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                 self?.previewFileURL = nil
                 self?.isLoadingPreview = false
                 self?.previewNeedsPassword = true
-                self?.previewErrorMessage = "密码错误或需要密码才能预览此文件"
+                self?.previewErrorMessage = L10n.s("密码错误或需要密码才能预览此文件")
             } catch {
                 guard !Task.isCancelled else { return }
                 self?.previewFileURL = nil
@@ -1000,7 +1000,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                 self.previewEntryID = entry.id
                 self.previewFileURL = url
             } catch ArchiveEngineError.cancelled {
-                showToast("已取消提取预览")
+                showToast(L10n.s("已取消提取预览"))
             } catch {
                 self.previewErrorMessage = error.localizedDescription
             }
@@ -1011,8 +1011,8 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         Task {
             guard archiveURL != nil, let entry = primarySelectedEntry else { return }
             guard let pw = await promptForPassword(
-                title: "输入密码以预览文件",
-                subtitle: "「\(entry.name)」位于加密压缩包内，密码仅在当前窗口会话中生效。",
+                title: L10n.s("输入密码以预览文件"),
+                subtitle: L10n.f("「%@」位于加密压缩包内，密码仅在当前窗口会话中生效。", entry.name),
                 isRetry: previewErrorMessage != nil
             ) else { return }
             sessionPassword = pw
@@ -1074,7 +1074,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
             ? Self.autoPreviewImageTextLimitBytes
             : Self.autoPreviewMediaOtherLimitBytes
         if entry.size > limit {
-            showToast("「\(entry.name)」体积达 \(formatByteCount(entry.size))，请在右侧预览卡片中确认提取或穿透打开")
+            showToast(L10n.f("「%@」体积达 %@，请在右侧预览卡片中确认提取或穿透打开", entry.name, formatByteCount(entry.size)))
             if !isPreviewVisible {
                 isPreviewVisible = true
                 refreshPreviewForSelection()
@@ -1088,7 +1088,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         } catch ArchiveEngineError.cancelled {
             return
         } catch {
-            showToast("快速查看失败：\(error.localizedDescription)")
+            showToast(L10n.f("快速查看失败：%@", error.localizedDescription))
         }
     }
 
@@ -1110,8 +1110,8 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                 return url
             } catch ArchiveEngineError.passwordRequired {
                 guard let entered = await promptForPassword(
-                    title: "输入压缩包密码",
-                    subtitle: "提取「\(entry.name)」需要密码（仅本次会话有效）。",
+                    title: L10n.s("输入压缩包密码"),
+                    subtitle: L10n.f("提取「%@」需要密码（仅本次会话有效）。", entry.name),
                     isRetry: false
                 ) else {
                     throw ArchiveEngineError.cancelled
@@ -1119,8 +1119,8 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                 pw = entered
             } catch ArchiveEngineError.wrongPassword {
                 guard let entered = await promptForPassword(
-                    title: "密码错误",
-                    subtitle: "请重新输入密码以提取「\(entry.name)」。",
+                    title: L10n.s("密码错误"),
+                    subtitle: L10n.f("请重新输入密码以提取「%@」。", entry.name),
                     isRetry: true
                 ) else {
                     throw ArchiveEngineError.cancelled
@@ -1153,7 +1153,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
-        panel.prompt = selectedOnly ? "提取选中项到此处" : "解压到此处"
+        panel.prompt = selectedOnly ? L10n.s("提取选中项到此处") : L10n.s("解压到此处")
         panel.directoryURL = outermostArchiveParentDirectory ?? archiveURL.deletingLastPathComponent()
         guard panel.runModal() == .OK, let dest = panel.url else { return }
 
@@ -1169,7 +1169,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         let handle = ArchiveTaskHandle()
         activeTaskHandle = handle
         activeTaskCancellable = true
-        activeTask = ArchiveTaskProgress(title: "正在解压 \(currentDisplayName)", fractionCompleted: -1)
+        activeTask = ArchiveTaskProgress(title: L10n.f("正在解压 %@", currentDisplayName), fractionCompleted: -1)
         defer {
             activeTask = nil
             activeTaskHandle = nil
@@ -1198,7 +1198,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                     sessionPassword = pw
                     if !nestedStack.isEmpty { nestedStack[nestedStack.count - 1].password = pw }
                 }
-                showToast("解压完成：\(outputURL.lastPathComponent)")
+                showToast(L10n.f("解压完成：%@", outputURL.lastPathComponent))
                 if AppSettings.shared.revealInFinderAfterExtract {
                     NSWorkspace.shared.activateFileViewerSelecting([outputURL])
                 }
@@ -1206,26 +1206,26 @@ public final class ArchiveDocumentViewModel: ObservableObject {
             } catch ArchiveEngineError.passwordRequired {
                 activeTask = nil
                 guard let entered = await promptForPassword(
-                    title: "输入解压密码",
-                    subtitle: "「\(currentDisplayName)」受密码保护。",
+                    title: L10n.s("输入解压密码"),
+                    subtitle: L10n.f("「%@」受密码保护。", currentDisplayName),
                     isRetry: false
                 ) else { return }
                 pw = entered
-                activeTask = ArchiveTaskProgress(title: "正在解压 \(currentDisplayName)", fractionCompleted: -1)
+                activeTask = ArchiveTaskProgress(title: L10n.f("正在解压 %@", currentDisplayName), fractionCompleted: -1)
             } catch ArchiveEngineError.wrongPassword {
                 activeTask = nil
                 guard let entered = await promptForPassword(
-                    title: "密码错误",
-                    subtitle: "请重新输入「\(currentDisplayName)」的解压密码。",
+                    title: L10n.s("密码错误"),
+                    subtitle: L10n.f("请重新输入「%@」的解压密码。", currentDisplayName),
                     isRetry: true
                 ) else { return }
                 pw = entered
-                activeTask = ArchiveTaskProgress(title: "正在解压 \(currentDisplayName)", fractionCompleted: -1)
+                activeTask = ArchiveTaskProgress(title: L10n.f("正在解压 %@", currentDisplayName), fractionCompleted: -1)
             } catch ArchiveEngineError.cancelled {
-                showToast("已取消解压")
+                showToast(L10n.s("已取消解压"))
                 return
             } catch {
-                workspaceErrorMessage = "解压失败：\(error.localizedDescription)"
+                workspaceErrorMessage = L10n.f("解压失败：%@", error.localizedDescription)
                 return
             }
         }
@@ -1235,7 +1235,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         let handle = ArchiveTaskHandle()
         activeTaskHandle = handle
         activeTaskCancellable = true
-        activeTask = ArchiveTaskProgress(title: "正在提取 \(entryPaths.count) 个项目", fractionCompleted: -1)
+        activeTask = ArchiveTaskProgress(title: L10n.f("正在提取 %d 个项目", entryPaths.count), fractionCompleted: -1)
         defer {
             activeTask = nil
             activeTaskHandle = nil
@@ -1266,7 +1266,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                     sessionPassword = pw
                     if !nestedStack.isEmpty { nestedStack[nestedStack.count - 1].password = pw }
                 }
-                showToast("已提取选中项到 \(destination.lastPathComponent)")
+                showToast(L10n.f("已提取选中项到 %@", destination.lastPathComponent))
                 if AppSettings.shared.revealInFinderAfterExtract {
                     NSWorkspace.shared.activateFileViewerSelecting([destination])
                 }
@@ -1274,26 +1274,26 @@ public final class ArchiveDocumentViewModel: ObservableObject {
             } catch ArchiveEngineError.passwordRequired {
                 activeTask = nil
                 guard let entered = await promptForPassword(
-                    title: "输入解压密码",
-                    subtitle: "提取选中文件需要密码。",
+                    title: L10n.s("输入解压密码"),
+                    subtitle: L10n.s("提取选中文件需要密码。"),
                     isRetry: false
                 ) else { return }
                 pw = entered
-                activeTask = ArchiveTaskProgress(title: "正在提取 \(entryPaths.count) 个项目", fractionCompleted: -1)
+                activeTask = ArchiveTaskProgress(title: L10n.f("正在提取 %d 个项目", entryPaths.count), fractionCompleted: -1)
             } catch ArchiveEngineError.wrongPassword {
                 activeTask = nil
                 guard let entered = await promptForPassword(
-                    title: "密码错误",
-                    subtitle: "密码不正确，请重试。",
+                    title: L10n.s("密码错误"),
+                    subtitle: L10n.s("密码不正确，请重试。"),
                     isRetry: true
                 ) else { return }
                 pw = entered
-                activeTask = ArchiveTaskProgress(title: "正在提取 \(entryPaths.count) 个项目", fractionCompleted: -1)
+                activeTask = ArchiveTaskProgress(title: L10n.f("正在提取 %d 个项目", entryPaths.count), fractionCompleted: -1)
             } catch ArchiveEngineError.cancelled {
-                showToast("已取消提取")
+                showToast(L10n.s("已取消提取"))
                 return
             } catch {
-                workspaceErrorMessage = "提取失败：\(error.localizedDescription)"
+                workspaceErrorMessage = L10n.f("提取失败：%@", error.localizedDescription)
                 return
             }
         }
@@ -1338,7 +1338,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                     let candidate = stagingDir.appendingPathComponent(snapshot.entry.normalizedPath)
                     guard candidate.standardizedFileURL.path.hasPrefix(stagingDir.standardizedFileURL.path + "/") ||
                           candidate.standardizedFileURL == stagingDir.standardizedFileURL else {
-                        throw ArchiveEngineError.unsupportedOperation("检测到非法目录路径，已阻止提取。")
+                        throw ArchiveEngineError.unsupportedOperation(L10n.s("检测到非法目录路径，已阻止提取。"))
                     }
                     stagedItem = FileManager.default.fileExists(atPath: candidate.path) ? candidate : stagingDir
                 } else {
@@ -1367,8 +1367,8 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                 return
             } catch ArchiveEngineError.passwordRequired {
                 guard let entered = await promptForPassword(
-                    title: "输入密码以拖出提取",
-                    subtitle: "「\(snapshot.entry.name)」位于加密压缩包内。",
+                    title: L10n.s("输入密码以拖出提取"),
+                    subtitle: L10n.f("「%@」位于加密压缩包内。", snapshot.entry.name),
                     isRetry: false
                 ) else {
                     throw ArchiveEngineError.cancelled
@@ -1376,8 +1376,8 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                 pw = entered
             } catch ArchiveEngineError.wrongPassword {
                 guard let entered = await promptForPassword(
-                    title: "密码错误",
-                    subtitle: "请重新输入密码以拖出「\(snapshot.entry.name)」。",
+                    title: L10n.s("密码错误"),
+                    subtitle: L10n.f("请重新输入密码以拖出「%@」。", snapshot.entry.name),
                     isRetry: true
                 ) else {
                     throw ArchiveEngineError.cancelled
@@ -1411,7 +1411,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
             let handle = ArchiveTaskHandle()
             activeTaskHandle = handle
             activeTaskCancellable = true
-            activeTask = ArchiveTaskProgress(title: "正在测试完整性 \(currentDisplayName)", fractionCompleted: -1)
+            activeTask = ArchiveTaskProgress(title: L10n.f("正在测试完整性 %@", currentDisplayName), fractionCompleted: -1)
             defer {
                 activeTask = nil
                 activeTaskHandle = nil
@@ -1442,26 +1442,26 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                 } catch ArchiveEngineError.passwordRequired {
                     activeTask = nil
                     guard let entered = await promptForPassword(
-                        title: "输入密码以测试完整性",
-                        subtitle: "校验加密文件 CRC 需要密码。",
+                        title: L10n.s("输入密码以测试完整性"),
+                        subtitle: L10n.s("校验加密文件 CRC 需要密码。"),
                         isRetry: false
                     ) else { return }
                     pw = entered
-                    activeTask = ArchiveTaskProgress(title: "正在测试完整性 \(currentDisplayName)", fractionCompleted: -1)
+                    activeTask = ArchiveTaskProgress(title: L10n.f("正在测试完整性 %@", currentDisplayName), fractionCompleted: -1)
                 } catch ArchiveEngineError.wrongPassword {
                     activeTask = nil
                     guard let entered = await promptForPassword(
-                        title: "密码错误",
-                        subtitle: "请重新输入正确的解压密码。",
+                        title: L10n.s("密码错误"),
+                        subtitle: L10n.s("请重新输入正确的解压密码。"),
                         isRetry: true
                     ) else { return }
                     pw = entered
-                    activeTask = ArchiveTaskProgress(title: "正在测试完整性 \(currentDisplayName)", fractionCompleted: -1)
+                    activeTask = ArchiveTaskProgress(title: L10n.f("正在测试完整性 %@", currentDisplayName), fractionCompleted: -1)
                 } catch ArchiveEngineError.cancelled {
-                    showToast("已取消完整性测试")
+                    showToast(L10n.s("已取消完整性测试"))
                     return
                 } catch {
-                    workspaceErrorMessage = "测试失败：\(error.localizedDescription)"
+                    workspaceErrorMessage = L10n.f("测试失败：%@", error.localizedDescription)
                     return
                 }
             }
@@ -1472,28 +1472,28 @@ public final class ArchiveDocumentViewModel: ObservableObject {
 
     public func addFilesViaPanel() {
         guard isEditableArchive else {
-            showToast(isInsideNestedArchive ? "嵌套临时层为只读，请导出后再编辑。" : "当前格式或伪装压缩包不支持直接修改，请先剥离伪装头修复。")
+            showToast(isInsideNestedArchive ? L10n.s("嵌套临时层为只读，请导出后再编辑。") : L10n.s("当前格式或伪装压缩包不支持直接修改，请先剥离伪装头修复。"))
             return
         }
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
-        panel.prompt = "添加到压缩包"
+        panel.prompt = L10n.s("添加到压缩包")
         guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
         addExternalFiles(panel.urls)
     }
 
     public func addExternalFiles(_ urls: [URL]) {
         guard let archiveURL, isEditableArchive else {
-            showToast("当前压缩包为只读状态，无法直接添加文件。")
+            showToast(L10n.s("当前压缩包为只读状态，无法直接添加文件。"))
             return
         }
         Task {
             let handle = ArchiveTaskHandle()
             activeTaskHandle = handle
             activeTaskCancellable = true
-            activeTask = ArchiveTaskProgress(title: "正在添加 \(urls.count) 个文件到压缩包", fractionCompleted: -1)
+            activeTask = ArchiveTaskProgress(title: L10n.f("正在添加 %d 个文件到压缩包", urls.count), fractionCompleted: -1)
             defer {
                 activeTask = nil
                 activeTaskHandle = nil
@@ -1511,12 +1511,12 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                         }
                     }
                 )
-                showToast("已添加 \(urls.count) 个项目")
+                showToast(L10n.f("已添加 %d 个项目", urls.count))
                 await reloadCurrentArchive()
             } catch ArchiveEngineError.cancelled {
-                showToast("已取消添加")
+                showToast(L10n.s("已取消添加"))
             } catch {
-                workspaceErrorMessage = "添加失败：\(error.localizedDescription)"
+                workspaceErrorMessage = L10n.f("添加失败：%@", error.localizedDescription)
             }
         }
     }
@@ -1527,16 +1527,16 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         let count = selectedEntries.count
 
         let alert = NSAlert()
-        alert.messageText = "确定从压缩包中删除选中的 \(count) 个项目？"
-        alert.informativeText = "此操作将直接修改「\(currentDisplayName)」，无法撤销。"
+        alert.messageText = L10n.f("确定从压缩包中删除选中的 %d 个项目？", count)
+        alert.informativeText = L10n.f("此操作将直接修改「%@」，无法撤销。", currentDisplayName)
         alert.alertStyle = .warning
-        alert.addButton(withTitle: "删除")
-        alert.addButton(withTitle: "取消")
+        alert.addButton(withTitle: L10n.s("删除"))
+        alert.addButton(withTitle: L10n.s("取消"))
         guard alert.runModal() == .alertFirstButtonReturn else { return }
 
         Task {
             activeTaskCancellable = false
-            activeTask = ArchiveTaskProgress(title: "正在删除 \(count) 个项目", fractionCompleted: -1)
+            activeTask = ArchiveTaskProgress(title: L10n.f("正在删除 %d 个项目", count), fractionCompleted: -1)
             defer { activeTask = nil }
             do {
                 try await SevenZipEngine.shared.deleteEntries(
@@ -1545,10 +1545,10 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                     password: sessionPassword
                 )
                 selectedEntryIDs = []
-                showToast("已删除 \(count) 个项目")
+                showToast(L10n.f("已删除 %d 个项目", count))
                 await reloadCurrentArchive()
             } catch {
-                workspaceErrorMessage = "删除失败：\(error.localizedDescription)"
+                workspaceErrorMessage = L10n.f("删除失败：%@", error.localizedDescription)
             }
         }
     }
@@ -1569,7 +1569,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
 
         Task {
             activeTaskCancellable = false
-            activeTask = ArchiveTaskProgress(title: "正在重命名为 \(trimmed)", fractionCompleted: -1)
+            activeTask = ArchiveTaskProgress(title: L10n.f("正在重命名为 %@", trimmed), fractionCompleted: -1)
             defer { activeTask = nil }
             do {
                 try await SevenZipEngine.shared.renameEntry(
@@ -1578,10 +1578,10 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                     newPath: newPath,
                     password: sessionPassword
                 )
-                showToast("已重命名为 \(trimmed)")
+                showToast(L10n.f("已重命名为 %@", trimmed))
                 await reloadCurrentArchive()
             } catch {
-                workspaceErrorMessage = "重命名失败：\(error.localizedDescription)"
+                workspaceErrorMessage = L10n.f("重命名失败：%@", error.localizedDescription)
             }
         }
     }
@@ -1593,8 +1593,8 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
-        panel.message = "支持标准压缩包及未改后缀的视频种 / 图种伪装包（.mp4 / .jpg / .png 等）"
-        panel.prompt = "打开"
+        panel.message = L10n.s("支持标准压缩包及未改后缀的视频种 / 图种伪装包（.mp4 / .jpg / .png 等）")
+        panel.prompt = L10n.s("打开")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         Task { await openArchive(url: url) }
     }
@@ -1620,11 +1620,11 @@ public final class ArchiveDocumentViewModel: ObservableObject {
 
         if isArchiveOpen && isEditableArchive {
             let alert = NSAlert()
-            alert.messageText = "如何处理拖入的 \(urls.count) 个项目？"
-            alert.informativeText = "你可以将它们直接添加到当前压缩包，或打包成新的压缩包。"
-            alert.addButton(withTitle: "添加到当前压缩包")
-            alert.addButton(withTitle: "新建压缩包…")
-            alert.addButton(withTitle: "取消")
+            alert.messageText = L10n.f("如何处理拖入的 %d 个项目？", urls.count)
+            alert.informativeText = L10n.s("你可以将它们直接添加到当前压缩包，或打包成新的压缩包。")
+            alert.addButton(withTitle: L10n.s("添加到当前压缩包"))
+            alert.addButton(withTitle: L10n.s("新建压缩包…"))
+            alert.addButton(withTitle: L10n.s("取消"))
             let response = alert.runModal()
             if response == .alertFirstButtonReturn {
                 addExternalFiles(urls)

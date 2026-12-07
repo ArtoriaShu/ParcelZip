@@ -25,6 +25,7 @@ public struct MainWindowView: View {
     }
 
     public var body: some View {
+        let _ = settings.appLanguage
         ZStack(alignment: .bottom) {
             Group {
                 if viewModel.isArchiveOpen {
@@ -33,6 +34,7 @@ public struct MainWindowView: View {
                     welcomeDropView
                 }
             }
+            .id(settings.appLanguage)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
                 handleDropProviders(providers)
@@ -95,8 +97,10 @@ public struct MainWindowView: View {
             set: { if $0 == nil { coordinator.cancelBatchPassword() } }
         )) { state in
             PasswordPromptSheet(
-                title: state.isRetry ? "密码错误，请重试" : "输入加密压缩包密码",
-                subtitle: "正在处理「\(state.archiveURL.lastPathComponent)」" + (state.remainingCount > 1 ? "（本批还剩 \(state.remainingCount) 个）" : ""),
+                title: state.isRetry ? L10n.s("密码错误，请重试") : L10n.s("输入加密压缩包密码"),
+                subtitle: state.remainingCount > 1
+                    ? L10n.f("正在处理「%@」（本批还剩 %d 个）", state.archiveURL.lastPathComponent, state.remainingCount)
+                    : L10n.f("正在处理「%@」", state.archiveURL.lastPathComponent),
                 isRetry: state.isRetry,
                 showSessionReuseOption: true,
                 onSubmit: { pw, reuse in
@@ -117,7 +121,7 @@ public struct MainWindowView: View {
         )) {
             if let results = coordinator.batchResults {
                 BatchResultsSheet(
-                    title: coordinator.batchResultsTitle ?? "批量操作结果",
+                    title: coordinator.batchResultsTitle ?? L10n.s("批量操作结果"),
                     results: results,
                     onRetry: { item in
                         coordinator.retryBatchItem(item)
@@ -134,7 +138,7 @@ public struct MainWindowView: View {
                 initialSources: viewModel.createInitialSources,
                 onCreated: { newArchiveURL in
                     viewModel.showCreateSheet = false
-                    viewModel.showToast("已创建压缩包：\(newArchiveURL.lastPathComponent)")
+                    viewModel.showToast(L10n.f("已创建压缩包：%@", newArchiveURL.lastPathComponent))
                     Task { await viewModel.openArchive(url: newArchiveURL) }
                 },
                 onCancel: {
@@ -178,13 +182,13 @@ public struct MainWindowView: View {
         }
         // Coordinator global alerts
         .alert(
-            coordinator.alertTitle ?? "提示",
+            coordinator.alertTitle ?? L10n.s("提示"),
             isPresented: Binding(
                 get: { isActiveWindowForCoordinator && coordinator.alertMessage != nil },
                 set: { if !$0 { coordinator.alertMessage = nil; coordinator.alertTitle = nil } }
             )
         ) {
-            Button("好", role: .cancel) {}
+            Button(L10n.s("好"), role: .cancel) {}
         } message: {
             Text(coordinator.alertMessage ?? "")
         }
@@ -237,7 +241,7 @@ public struct MainWindowView: View {
 
     private var windowTitle: String {
         if viewModel.isInsideNestedArchive {
-            return "\(viewModel.currentDisplayName)（第 \(viewModel.nestedStack.count) 层）"
+            return L10n.f("%@（第 %d 层）", viewModel.currentDisplayName, viewModel.nestedStack.count)
         }
         return viewModel.isArchiveOpen ? viewModel.currentDisplayName : "ParcelZip"
     }
@@ -358,7 +362,7 @@ public struct MainWindowView: View {
             }
             .buttonStyle(.borderless)
             .disabled(viewModel.selectedDirectoryPath.isEmpty && !viewModel.isInsideNestedArchive)
-            .help("返回上一级目录或上一层压缩包 (⌘↑)")
+            .help(L10n.s("返回上一级目录或上一层压缩包 (⌘↑)"))
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 4) {
@@ -372,27 +376,27 @@ public struct MainWindowView: View {
                         }
                         if isCurrentLayer {
                             Menu {
-                                Button("返回此层根目录") {
+                                Button(L10n.s("返回此层根目录")) {
                                     viewModel.navigateToDirectory("")
                                 }
                                 if !viewModel.isInsideNestedArchive, let rootURL = viewModel.archiveURL {
                                     Divider()
-                                    Button("在访达中显示原文件") {
+                                    Button(L10n.s("在访达中显示原文件")) {
                                         NSWorkspace.shared.activateFileViewerSelecting([rootURL])
                                     }
-                                    Button("剥离伪装头 / 修复此压缩包…") {
+                                    Button(L10n.s("剥离伪装头 / 修复此压缩包…")) {
                                         viewModel.openRepairSheetForCurrentArchive()
                                     }
                                 }
                                 if viewModel.isInsideNestedArchive {
                                     Divider()
-                                    Button("将此层导出到原目录…") {
+                                    Button(L10n.s("将此层导出到原目录…")) {
                                         viewModel.exportCurrentNestedLayer()
                                     }
-                                    Button("剥离伪装头并另存到原目录…") {
+                                    Button(L10n.s("剥离伪装头并另存到原目录…")) {
                                         viewModel.openRepairSheetForCurrentArchive()
                                     }
-                                    Button("返回上一层（并释放临时缓存）") {
+                                    Button(L10n.s("返回上一层（并释放临时缓存）")) {
                                         viewModel.navigateToNestedFrame(at: idx - 1)
                                     }
                                 }
@@ -404,7 +408,7 @@ public struct MainWindowView: View {
                                         .font(.system(size: 11.5, weight: .semibold))
                                         .lineLimit(1)
                                     if viewModel.nestedStack.count > 1 {
-                                        Text("第\(idx + 1)层")
+                                        Text(L10n.f("第 %d 层", idx + 1))
                                             .font(.system(size: 9.5, weight: .bold))
                                             .padding(.horizontal, 4)
                                             .padding(.vertical, 1)
@@ -436,7 +440,7 @@ public struct MainWindowView: View {
                                 .background(Color.primary.opacity(0.06), in: Capsule())
                             }
                             .buttonStyle(.plain)
-                            .help("点击返回第 \(idx + 1) 层：\(frame.displayName)")
+                            .help(L10n.f("点击返回第 %d 层：%@", idx + 1, frame.displayName))
                         }
                     }
 
@@ -462,7 +466,7 @@ public struct MainWindowView: View {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
-                TextField("筛选文件名… (⌘F)", text: $viewModel.searchQuery)
+                TextField(L10n.s("筛选文件名… (⌘F)"), text: $viewModel.searchQuery)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12))
                     .frame(width: 150)
@@ -493,21 +497,21 @@ public struct MainWindowView: View {
                 .font(.system(size: 14))
                 .foregroundStyle(.orange)
             VStack(alignment: .leading, spacing: 1) {
-                Text("检测到单层嵌套 / 潜在伪装压缩包：\(candidate.name)（\(formatByteCount(candidate.size))）")
+                Text(L10n.f("检测到单层嵌套 / 潜在伪装压缩包：%@（%@）", candidate.name, formatByteCount(candidate.size)))
                     .font(.system(size: 12, weight: .semibold))
                     .lineLimit(1)
-                Text("可直接穿透预览下一层，或一键剥开全部嵌套直接解压到原目录")
+                Text(L10n.s("可直接穿透预览下一层，或一键剥开全部嵌套直接解压到原目录"))
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            Button("穿透浏览下一层") {
+            Button(L10n.s("穿透浏览下一层")) {
                 Task { await viewModel.drillIntoNestedArchive(candidate) }
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
 
-            Button("一键穿透解压到底") {
+            Button(L10n.s("一键穿透解压到底")) {
                 viewModel.recursiveExtractCurrentArchive()
             }
             .buttonStyle(.bordered)
@@ -526,7 +530,7 @@ public struct MainWindowView: View {
                         .font(.system(size: 11, weight: .semibold))
                     Text(badge)
                         .font(.system(size: 11, weight: .medium))
-                    Button("剥离修复") {
+                    Button(L10n.s("剥离修复")) {
                         viewModel.openRepairSheetForCurrentArchive()
                     }
                     .buttonStyle(.link)
@@ -541,26 +545,26 @@ public struct MainWindowView: View {
             if viewModel.isLoadingArchive {
                 HStack(spacing: 5) {
                     ProgressView().controlSize(.mini)
-                    Text("正在解析目录…")
+                    Text(L10n.s("正在解析目录…"))
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                 }
             } else {
-                Text("共 \(viewModel.totalFileCount) 个文件 · \(formatByteCount(viewModel.totalUncompressedSize))")
+                Text(L10n.f("共 %d 个文件 · %@", viewModel.totalFileCount, formatByteCount(viewModel.totalUncompressedSize)))
                     .font(.system(size: 11.5).monospacedDigit())
                     .foregroundStyle(.secondary)
             }
 
             if !viewModel.selectedEntries.isEmpty {
                 Divider().frame(height: 12)
-                Text("已选 \(viewModel.selectedEntries.count) 项（\(formatByteCount(viewModel.selectedTotalSize))）")
+                Text(L10n.f("已选 %d 项（%@）", viewModel.selectedEntries.count, formatByteCount(viewModel.selectedTotalSize)))
                     .font(.system(size: 11.5).monospacedDigit())
                     .foregroundStyle(.primary)
             }
 
             Spacer()
 
-            Text("拖出任意文件到访达直接提取 · 空格快速查看 · ⌘↑ 返回上级")
+            Text(L10n.s("拖出任意文件到访达直接提取 · 空格快速查看 · ⌘↑ 返回上级"))
                 .font(.system(size: 11))
                 .foregroundStyle(.tertiary)
         }
@@ -592,9 +596,9 @@ public struct MainWindowView: View {
                 }
 
                 VStack(spacing: 6) {
-                    Text("欢迎使用 ParcelZip")
+                    Text(L10n.s("欢迎使用 ParcelZip"))
                         .font(.system(size: 24, weight: .bold))
-                    Text("原生极速 macOS 压缩管理器 · 免改后缀直开视频种 / 图种伪装压缩包")
+                    Text(L10n.s("原生极速 macOS 压缩管理器 · 免改后缀直开视频种 / 图种伪装压缩包"))
                         .font(.system(size: 13.5))
                         .foregroundStyle(.secondary)
                 }
@@ -602,7 +606,7 @@ public struct MainWindowView: View {
                 if viewModel.isLoadingArchive {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
-                        Text("正在解析压缩包结构…")
+                        Text(L10n.s("正在解析压缩包结构…"))
                             .font(.system(size: 12.5))
                             .foregroundStyle(.secondary)
                     }
@@ -624,7 +628,7 @@ public struct MainWindowView: View {
                     Button {
                         viewModel.openArchiveViaPanel()
                     } label: {
-                        Label("打开压缩包…", systemImage: "folder.badge.plus")
+                        Label(L10n.s("打开压缩包…"), systemImage: "folder.badge.plus")
                             .frame(minWidth: 130)
                     }
                     .buttonStyle(.borderedProminent)
@@ -633,7 +637,7 @@ public struct MainWindowView: View {
                     Button {
                         viewModel.openCreateArchiveSheet()
                     } label: {
-                        Label("新建压缩包…", systemImage: "plus.rectangle.on.folder")
+                        Label(L10n.s("新建压缩包…"), systemImage: "plus.rectangle.on.folder")
                             .frame(minWidth: 130)
                     }
                     .buttonStyle(.bordered)
@@ -653,9 +657,9 @@ public struct MainWindowView: View {
             )
 
             HStack(spacing: 24) {
-                featureChip(icon: "film.stack", title: "免改后缀识别", detail: "直接拖入 .mp4 / .jpg 伪装包")
-                featureChip(icon: "eye", title: "包内极速看图", detail: "5 GB+ 大包流式秒切 + 胶片条")
-                featureChip(icon: "square.stack.3d.down.right", title: "套娃一键穿透", detail: "多层嵌套直解到底自动清缓存")
+                featureChip(icon: "film.stack", title: L10n.s("免改后缀识别"), detail: L10n.s("直接拖入 .mp4 / .jpg 伪装包"))
+                featureChip(icon: "eye", title: L10n.s("包内极速看图"), detail: L10n.s("5 GB+ 大包流式秒切 + 胶片条"))
+                featureChip(icon: "square.stack.3d.down.right", title: L10n.s("套娃一键穿透"), detail: L10n.s("多层嵌套直解到底自动清缓存"))
             }
             .padding(.top, 4)
 
@@ -690,7 +694,7 @@ public struct MainWindowView: View {
                     Image(systemName: "arrow.down.doc.fill")
                         .font(.system(size: 36))
                         .foregroundStyle(Color.accentColor)
-                    Text("松开鼠标即可打开压缩包或添加到归档")
+                    Text(L10n.s("松开鼠标即可打开压缩包或添加到归档"))
                         .font(.system(size: 15, weight: .semibold))
                 }
                 .padding(20)
@@ -709,80 +713,80 @@ public struct MainWindowView: View {
                 Button {
                     isSidebarVisible.toggle()
                 } label: {
-                    Label("侧边栏", systemImage: "sidebar.left")
+                    Label(L10n.s("侧边栏"), systemImage: "sidebar.left")
                 }
                 .keyboardShortcut("s", modifiers: [.command, .option])
-                .help("显示或隐藏左侧目录树 (⌥⌘S)")
+                .help(L10n.s("显示或隐藏左侧目录树 (⌥⌘S)"))
             }
 
             Button {
                 viewModel.openArchiveViaPanel()
             } label: {
-                Label("打开", systemImage: "folder")
+                Label(L10n.s("打开"), systemImage: "folder")
             }
-            .help("打开压缩包或伪装包 (⌘O)")
+            .help(L10n.s("打开压缩包或伪装包 (⌘O)"))
 
             Button {
                 viewModel.openCreateArchiveSheet()
             } label: {
-                Label("新建", systemImage: "plus.app")
+                Label(L10n.s("新建"), systemImage: "plus.app")
             }
-            .help("创建新压缩包 (⌘N)")
+            .help(L10n.s("创建新压缩包 (⌘N)"))
         }
 
         if viewModel.isArchiveOpen {
             ToolbarItemGroup(placement: .primaryAction) {
                 Menu {
                     Button(viewModel.smartExtractMenuTitle) { viewModel.smartExtractCurrentArchive() }
-                    Button("解压到原目录") { viewModel.extractHereCurrentArchive() }
-                    Button("解压到同名文件夹") { viewModel.extractToNamedFolderCurrentArchive() }
+                    Button(L10n.s("解压到原目录")) { viewModel.extractHereCurrentArchive() }
+                    Button(L10n.s("解压到同名文件夹")) { viewModel.extractToNamedFolderCurrentArchive() }
                     if viewModel.singleNestedCandidate != nil {
                         Divider()
-                        Button("一键穿透解压到底（跳过中间套娃）") { viewModel.recursiveExtractCurrentArchive() }
+                        Button(L10n.s("一键穿透解压到底（跳过中间套娃）")) { viewModel.recursiveExtractCurrentArchive() }
                     }
                     Divider()
-                    Button("解压到指定目录…") { viewModel.extractToChosenFolder(selectedOnly: false) }
+                    Button(L10n.s("解压到指定目录…")) { viewModel.extractToChosenFolder(selectedOnly: false) }
                     if !viewModel.selectedEntries.isEmpty {
-                        Button("仅提取选中项到…") { viewModel.extractToChosenFolder(selectedOnly: true) }
+                        Button(L10n.s("仅提取选中项到…")) { viewModel.extractToChosenFolder(selectedOnly: true) }
                     }
                 } label: {
-                    Label("解压", systemImage: "arrow.down.circle.fill")
+                    Label(L10n.s("解压"), systemImage: "arrow.down.circle.fill")
                 } primaryAction: {
                     viewModel.smartExtractCurrentArchive()
                 }
-                .help("智能解压（下拉查看精确目标路径与更多模式）")
+                .help(L10n.s("智能解压（下拉查看精确目标路径与更多模式）"))
 
                 Button {
                     viewModel.testCurrentArchiveIntegrity()
                 } label: {
-                    Label("测试", systemImage: "checkmark.shield")
+                    Label(L10n.s("测试"), systemImage: "checkmark.shield")
                 }
-                .help("测试压缩包完整性")
+                .help(L10n.s("测试压缩包完整性"))
 
                 Button {
                     viewModel.openRepairSheetForCurrentArchive()
                 } label: {
-                    Label("修复", systemImage: "wrench.and.screwdriver")
+                    Label(L10n.s("修复"), systemImage: "wrench.and.screwdriver")
                 }
-                .help("剥离伪装头 / 修复压缩包")
+                .help(L10n.s("剥离伪装头 / 修复压缩包"))
 
                 Divider()
 
                 Button {
                     viewModel.addFilesViaPanel()
                 } label: {
-                    Label("添加", systemImage: "doc.badge.plus")
+                    Label(L10n.s("添加"), systemImage: "doc.badge.plus")
                 }
                 .disabled(!viewModel.isEditableArchive)
-                .help(viewModel.isEditableArchive ? "添加文件到当前压缩包" : "此格式、嵌套层或伪装包为只读")
+                .help(viewModel.isEditableArchive ? L10n.s("添加文件到当前压缩包") : L10n.s("此格式、嵌套层或伪装包为只读"))
 
                 Button {
                     viewModel.deleteSelectedEntries()
                 } label: {
-                    Label("删除", systemImage: "trash")
+                    Label(L10n.s("删除"), systemImage: "trash")
                 }
                 .disabled(!viewModel.isEditableArchive || viewModel.selectedEntries.isEmpty)
-                .help("删除选中条目")
+                .help(L10n.s("删除选中条目"))
 
                 Menu {
                     ForEach(CodePageOption.allCases) { option in
@@ -799,7 +803,7 @@ public struct MainWindowView: View {
                 } label: {
                     Label(viewModel.codePage.shortLabel, systemImage: "character.book.closed")
                 }
-                .help("切换文件名编码以消除乱码")
+                .help(L10n.s("切换文件名编码以消除乱码"))
 
                 Button {
                     withAnimation(.easeInOut(duration: 0.16)) {
@@ -809,10 +813,10 @@ public struct MainWindowView: View {
                         viewModel.refreshPreviewForSelection()
                     }
                 } label: {
-                    Label("预览", systemImage: "sidebar.right")
+                    Label(L10n.s("预览"), systemImage: "sidebar.right")
                 }
                 .keyboardShortcut("p", modifiers: [.command, .option])
-                .help("开关右侧内置预览面板 (⌥⌘P)")
+                .help(L10n.s("开关右侧内置预览面板 (⌥⌘P)"))
             }
         }
     }
@@ -896,7 +900,7 @@ private struct IntegrityReportSheet: View {
                     .font(.system(size: 32))
                     .foregroundStyle(report.passed ? .green : .red)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(report.passed ? "完整性校验通过" : "检测到压缩包错误")
+                    Text(report.passed ? L10n.s("完整性校验通过") : L10n.s("检测到压缩包错误"))
                         .font(.system(size: 16, weight: .bold))
                     Text(report.archiveURL.lastPathComponent)
                         .font(.system(size: 12))
@@ -907,23 +911,23 @@ private struct IntegrityReportSheet: View {
 
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
                 GridRow {
-                    Text("校验文件数").foregroundStyle(.secondary)
-                    Text("\(report.testedFilesCount) 个").monospacedDigit()
+                    Text(L10n.s("校验文件数")).foregroundStyle(.secondary)
+                    Text(L10n.f("%d 个", report.testedFilesCount)).monospacedDigit()
                 }
                 GridRow {
-                    Text("校验数据总量").foregroundStyle(.secondary)
+                    Text(L10n.s("校验数据总量")).foregroundStyle(.secondary)
                     Text(formatByteCount(report.totalUncompressedBytes)).monospacedDigit()
                 }
                 GridRow {
-                    Text("耗时").foregroundStyle(.secondary)
-                    Text(String(format: "%.2f 秒", report.durationSeconds)).monospacedDigit()
+                    Text(L10n.s("耗时")).foregroundStyle(.secondary)
+                    Text(L10n.f("%.2f 秒", report.durationSeconds)).monospacedDigit()
                 }
             }
             .font(.system(size: 12.5))
 
             if !report.errors.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("错误详情（\(report.errors.count) 条）")
+                    Text(L10n.f("错误详情（%d 条）", report.errors.count))
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.red)
                     ScrollView {
@@ -943,7 +947,7 @@ private struct IntegrityReportSheet: View {
 
             HStack {
                 Spacer()
-                Button("完成", action: onClose)
+                Button(L10n.s("完成"), action: onClose)
                     .keyboardShortcut(.defaultAction)
                     .buttonStyle(.borderedProminent)
             }
@@ -963,21 +967,21 @@ private struct RenameEntrySheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("重命名条目")
+            Text(L10n.s("重命名条目"))
                 .font(.system(size: 15, weight: .semibold))
-            Text("原路径：\(state.entry.normalizedPath)")
+            Text(L10n.f("原路径：%@", state.entry.normalizedPath))
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
                 .lineLimit(2)
-            TextField("输入新名称", text: $name)
+            TextField(L10n.s("输入新名称"), text: $name)
                 .textFieldStyle(.roundedBorder)
                 .focused($focused)
                 .onSubmit { onCommit(name) }
             HStack {
                 Spacer()
-                Button("取消", role: .cancel, action: onCancel)
+                Button(L10n.s("取消"), role: .cancel, action: onCancel)
                     .keyboardShortcut(.cancelAction)
-                Button("重命名") { onCommit(name) }
+                Button(L10n.s("重命名")) { onCommit(name) }
                     .keyboardShortcut(.defaultAction)
                     .buttonStyle(.borderedProminent)
                     .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name == state.entry.name || name.contains("/"))

@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 public struct ArchiveFileListView: NSViewRepresentable {
     @ObservedObject public var viewModel: ArchiveDocumentViewModel
+    @ObservedObject private var settings = AppSettings.shared
 
     public init(viewModel: ArchiveDocumentViewModel) {
         self.viewModel = viewModel
@@ -35,11 +36,11 @@ public struct ArchiveFileListView: NSViewRepresentable {
         tableView.setDraggingSourceOperationMask(.copy, forLocal: false)
 
         let columns: [(id: String, title: String, width: CGFloat, minWidth: CGFloat, maxWidth: CGFloat, sortKey: ArchiveSortColumn)] = [
-            ("name", "名称", 220, 140, 900, .name),
-            ("size", "原始大小", 84, 68, 140, .size),
-            ("packed", "压缩后", 84, 68, 140, .packedSize),
-            ("modified", "修改时间", 132, 108, 180, .modifiedDate),
-            ("method", "方式", 104, 72, 180, .method)
+            ("name", L10n.s("名称"), 220, 140, 900, .name),
+            ("size", L10n.s("原始大小"), 84, 68, 140, .size),
+            ("packed", L10n.s("压缩后"), 84, 68, 140, .packedSize),
+            ("modified", L10n.s("修改时间"), 132, 108, 180, .modifiedDate),
+            ("method", L10n.s("方式"), 104, 72, 180, .method)
         ]
 
         for col in columns {
@@ -86,8 +87,28 @@ public struct ArchiveFileListView: NSViewRepresentable {
         let coordinator = context.coordinator
         coordinator.viewModel = viewModel
 
+        let languageChanged = coordinator.lastLanguage != settings.appLanguage
+        if let tableView = coordinator.tableView {
+            let localizedTitles: [String: String] = [
+                "name": L10n.s("名称"),
+                "size": L10n.s("原始大小"),
+                "packed": L10n.s("压缩后"),
+                "modified": L10n.s("修改时间"),
+                "method": L10n.s("方式")
+            ]
+            for column in tableView.tableColumns {
+                if let newTitle = localizedTitles[column.identifier.rawValue], column.title != newTitle {
+                    column.title = newTitle
+                }
+            }
+            if languageChanged {
+                coordinator.lastLanguage = settings.appLanguage
+                tableView.headerView?.needsDisplay = true
+            }
+        }
+
         let newEntries = viewModel.displayedEntries
-        if coordinator.entries != newEntries {
+        if coordinator.entries != newEntries || languageChanged {
             coordinator.entries = newEntries
             coordinator.tableView?.reloadData()
         }
@@ -116,6 +137,7 @@ public struct ArchiveFileListView: NSViewRepresentable {
         public weak var tableView: NSTableView?
         public var isUpdatingSelectionFromTable = false
         public var isSyncingSelectionFromSwiftUI = false
+        public var lastLanguage: AppLanguage = AppSettings.shared.appLanguage
 
         private let promiseQueue: OperationQueue = {
             let q = OperationQueue()
@@ -192,12 +214,12 @@ public struct ArchiveFileListView: NSViewRepresentable {
             Task { @MainActor in
                 do {
                     try await self.viewModel.fulfillDragPromise(snapshot: snapshot, to: url)
-                    self.viewModel.showToast("已拖出提取：\(snapshot.entry.name)")
+                    self.viewModel.showToast(L10n.f("已拖出提取：%@", snapshot.entry.name))
                     completionHandler(nil)
                 } catch ArchiveEngineError.cancelled {
                     completionHandler(ArchiveEngineError.cancelled)
                 } catch {
-                    self.viewModel.showToast("拖出提取失败：\(error.localizedDescription)")
+                    self.viewModel.showToast(L10n.f("拖出提取失败：%@", error.localizedDescription))
                     completionHandler(error)
                 }
             }
@@ -234,7 +256,7 @@ public struct ArchiveFileListView: NSViewRepresentable {
                 if let method = entry.method, !method.isEmpty {
                     parts.append(method)
                 } else if entry.isDirectory {
-                    parts.append("文件夹")
+                    parts.append(L10n.s("文件夹"))
                 }
                 return makeTextCell(tableView: tableView, id: "MethodCell", text: parts.isEmpty ? "—" : parts.joined(separator: " "), alignment: .left, secondary: true, monospacedDigits: false)
 
@@ -336,24 +358,24 @@ public struct ArchiveFileListView: NSViewRepresentable {
 
             if selected.count == 1, let item = selected.first {
                 if item.isDirectory {
-                    menu.addItem(withTitle: "打开文件夹", action: #selector(contextOpenItem), keyEquivalent: "").target = self
+                    menu.addItem(withTitle: L10n.s("打开文件夹"), action: #selector(contextOpenItem), keyEquivalent: "").target = self
                 } else {
-                    menu.addItem(withTitle: "快速查看 (空格)", action: #selector(contextQuickLook), keyEquivalent: "").target = self
+                    menu.addItem(withTitle: L10n.s("快速查看 (空格)"), action: #selector(contextQuickLook), keyEquivalent: "").target = self
                     if item.isPotentiallyNestedArchive {
-                        menu.addItem(withTitle: "穿透打开嵌套 / 伪装压缩包", action: #selector(contextDrillNested), keyEquivalent: "").target = self
+                        menu.addItem(withTitle: L10n.s("穿透打开嵌套 / 伪装压缩包"), action: #selector(contextDrillNested), keyEquivalent: "").target = self
                     }
                 }
                 menu.addItem(.separator())
             }
 
-            menu.addItem(withTitle: "提取选中项到…", action: #selector(contextExtractSelected), keyEquivalent: "").target = self
+            menu.addItem(withTitle: L10n.s("提取选中项到…"), action: #selector(contextExtractSelected), keyEquivalent: "").target = self
 
             if viewModel.isEditableArchive {
                 menu.addItem(.separator())
                 if selected.count == 1 {
-                    menu.addItem(withTitle: "重命名…", action: #selector(contextRename), keyEquivalent: "").target = self
+                    menu.addItem(withTitle: L10n.s("重命名…"), action: #selector(contextRename), keyEquivalent: "").target = self
                 }
-                menu.addItem(withTitle: "从压缩包删除", action: #selector(contextDelete), keyEquivalent: "").target = self
+                menu.addItem(withTitle: L10n.s("从压缩包删除"), action: #selector(contextDelete), keyEquivalent: "").target = self
             }
         }
 
@@ -436,7 +458,7 @@ private final class NameTableCellView: NSTableCellView {
         titleLabel.font = NSFont.systemFont(ofSize: 12.5)
 
         lockBadge.translatesAutoresizingMaskIntoConstraints = false
-        lockBadge.image = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: "已加密")
+        lockBadge.image = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: L10n.s("已加密"))
         lockBadge.contentTintColor = .systemOrange
         lockBadge.isHidden = true
 

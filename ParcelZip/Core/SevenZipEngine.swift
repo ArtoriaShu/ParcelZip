@@ -122,7 +122,7 @@ public final class SevenZipEngine: @unchecked Sendable {
         try await ArchiveProcess.perform(handle: taskHandle) { handle in
             let list = try Self.makeListFile(entries ?? [])
             defer { if let list { try? FileManager.default.removeItem(at: list) } }
-            let progress = ArchiveProgressReporter(title: "正在解压", totalBytes: totalExpectedBytes, callback: onProgress)
+            let progress = ArchiveProgressReporter(title: L10n.s("正在解压"), totalBytes: totalExpectedBytes, callback: onProgress)
             let result = try self.extraction(
                 from: url, destination: destination, password: password, codePage: codePage,
                 explicitType: explicitType, command: keepDirectoryStructure ? "x" : "e",
@@ -160,7 +160,7 @@ public final class SevenZipEngine: @unchecked Sendable {
         try await ArchiveProcess.perform { handle in
             guard url.resolvingSymlinksInPath().standardizedFileURL !=
                     destinationFile.resolvingSymlinksInPath().standardizedFileURL else {
-                throw ArchiveEngineError.unsupportedOperation("请选择不同于原压缩包的临时文件位置。")
+                throw ArchiveEngineError.unsupportedOperation(L10n.s("请选择不同于原压缩包的临时文件位置。"))
             }
             try Data().write(to: destinationFile, options: .atomic)
             var extracted = false
@@ -176,7 +176,7 @@ public final class SevenZipEngine: @unchecked Sendable {
             }
             try result.checkSuccess(password: password)
             if result.stderr.split(separator: "\n").contains("No files to process") {
-                throw ArchiveEngineError.unsupportedOperation("压缩包中找不到文件「\(entryPath)」。")
+                throw ArchiveEngineError.unsupportedOperation(L10n.f("压缩包中找不到文件「%@」。", entryPath))
             }
             try output.close()
             extracted = true
@@ -191,7 +191,7 @@ public final class SevenZipEngine: @unchecked Sendable {
     ) async throws -> IntegrityTestReport {
         try await ArchiveProcess.perform(handle: taskHandle) { handle in
             let start = ProcessInfo.processInfo.systemUptime
-            let progress = ArchiveProgressReporter(title: "正在验证压缩包", totalBytes: totalExpectedBytes, callback: onProgress)
+            let progress = ArchiveProgressReporter(title: L10n.s("正在验证压缩包"), totalBytes: totalExpectedBytes, callback: onProgress)
             let detection = explicitType == nil ? PolyglotDetector.detect(url: url) : nil
             let result = try self.readArchive(password: password, explicitType: explicitType, detection: detection,
                                               handle: handle, progress: progress) {
@@ -219,10 +219,10 @@ public final class SevenZipEngine: @unchecked Sendable {
     ) async throws -> URL {
         try await ArchiveProcess.perform(handle: taskHandle) { handle in
             guard !sources.isEmpty else {
-                throw ArchiveEngineError.unsupportedOperation("请选择要压缩的文件。")
+                throw ArchiveEngineError.unsupportedOperation(L10n.s("请选择要压缩的文件。"))
             }
             let output = options.outputURL
-            let progress = ArchiveProgressReporter(title: "正在压缩", callback: onProgress)
+            let progress = ArchiveProgressReporter(title: L10n.s("正在压缩"), callback: onProgress)
             if options.format == .tarGz || options.format == .tarXz {
                 let temporary = try ArchiveProcess.makeTemporaryDirectory()
                 defer { try? FileManager.default.removeItem(at: temporary) }
@@ -262,14 +262,14 @@ public final class SevenZipEngine: @unchecked Sendable {
     ) async throws {
         guard !files.isEmpty else { return }
         try await ArchiveProcess.perform(handle: taskHandle) { handle in
-            let progress = ArchiveProgressReporter(title: "正在添加文件", callback: onProgress)
+            let progress = ArchiveProgressReporter(title: L10n.s("正在添加文件"), callback: onProgress)
             if targetSubdirectory.isEmpty {
                 try self.addSources(files, to: archiveURL, switches: [], password: password, handle: handle, progress: progress)
             } else {
                 let components = targetSubdirectory.split(separator: "/")
                 guard !targetSubdirectory.hasPrefix("/"), !components.isEmpty,
                       components.allSatisfy({ $0 != "." && $0 != ".." }) else {
-                    throw ArchiveEngineError.unsupportedOperation("无效的压缩包目录「\(targetSubdirectory)」。")
+                    throw ArchiveEngineError.unsupportedOperation(L10n.f("无效的压缩包目录「%@」。", targetSubdirectory))
                 }
                 let staging = try ArchiveProcess.makeTemporaryDirectory()
                 defer { try? FileManager.default.removeItem(at: staging) }
@@ -327,7 +327,7 @@ public final class SevenZipEngine: @unchecked Sendable {
     private static func makeListFile(_ paths: [String]) throws -> URL? {
         guard !paths.isEmpty else { return nil }
         guard paths.allSatisfy({ !$0.isEmpty && !$0.contains("\r") && !$0.contains("\n") }) else {
-            throw ArchiveEngineError.unsupportedOperation("文件列表不能包含空路径或换行符。")
+            throw ArchiveEngineError.unsupportedOperation(L10n.s("文件列表不能包含空路径或换行符。"))
         }
         // 7zz strips surrounding whitespace and then removes one pair of double quotes.
         let content = paths.map { "\"\($0)\"\n" }.joined()

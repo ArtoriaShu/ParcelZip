@@ -44,6 +44,11 @@ public struct PreviewInspectorView: View {
             }
         }
         .background(Color(nsColor: .windowBackgroundColor))
+        .onAppear {
+            if loadedImage == nil && loadedText == nil && avPlayer == nil, let url = viewModel.previewFileURL {
+                loadPreviewContent(from: url, entry: viewModel.primarySelectedEntry)
+            }
+        }
         .onChange(of: viewModel.previewFileURL) { _, newURL in
             loadPreviewContent(from: newURL, entry: viewModel.primarySelectedEntry)
         }
@@ -66,7 +71,7 @@ public struct PreviewInspectorView: View {
 
     private var headerBar: some View {
         HStack(spacing: 8) {
-            Text("快速预览")
+            Text(L10n.s("快速预览"))
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
@@ -85,11 +90,11 @@ public struct PreviewInspectorView: View {
 
             // Quick proportion switcher + drag divider hint
             Menu {
-                Button("标准预览（40% 宽）") { onSelectProportion(0.40) }
-                Button("半屏预览（55% 宽）") { onSelectProportion(0.55) }
-                Button("沉浸大图（72% 宽）") { onSelectProportion(0.72) }
+                Button(L10n.s("标准预览（40% 宽）")) { onSelectProportion(0.40) }
+                Button(L10n.s("半屏预览（55% 宽）")) { onSelectProportion(0.55) }
+                Button(L10n.s("沉浸大图（72% 宽）")) { onSelectProportion(0.72) }
                 Divider()
-                Button(isExpandedLayout ? "恢复三栏布局" : "隐藏侧边栏 · 专注看图") {
+                Button(isExpandedLayout ? L10n.s("恢复三栏布局") : L10n.s("隐藏侧边栏 · 专注看图")) {
                     onToggleExpandedLayout()
                 }
             } label: {
@@ -98,7 +103,7 @@ public struct PreviewInspectorView: View {
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
-            .help("调整预览区占比（也可直接拖动分栏线自由缩放）")
+            .help(L10n.s("调整预览区占比（也可直接拖动分栏线自由缩放）"))
 
             HStack(spacing: 2) {
                 Button {
@@ -108,7 +113,7 @@ public struct PreviewInspectorView: View {
                         .frame(width: 22, height: 22)
                 }
                 .buttonStyle(.borderless)
-                .help("上一项 / 上一张图 (↑)")
+                .help(L10n.s("上一项 / 上一张图 (↑)"))
 
                 Button {
                     viewModel.selectNextPreviewItem()
@@ -117,7 +122,7 @@ public struct PreviewInspectorView: View {
                         .frame(width: 22, height: 22)
                 }
                 .buttonStyle(.borderless)
-                .help("下一项 / 下一张图 (↓)")
+                .help(L10n.s("下一项 / 下一张图 (↓)"))
             }
 
             if let entry = viewModel.primarySelectedEntry, entry.isImageFile, loadedImage != nil {
@@ -128,7 +133,7 @@ public struct PreviewInspectorView: View {
                         .frame(width: 22, height: 22)
                 }
                 .buttonStyle(.borderless)
-                .help(zoomActualSize ? "适应窗口（双击图片也可切换）" : "查看原图尺寸 1:1（双击图片也可切换）")
+                .help(zoomActualSize ? L10n.s("适应窗口（双击图片也可切换）") : L10n.s("查看原图尺寸 1:1（双击图片也可切换）"))
             }
 
             Button {
@@ -139,7 +144,7 @@ public struct PreviewInspectorView: View {
             }
             .buttonStyle(.borderless)
             .disabled(viewModel.primarySelectedEntry == nil || viewModel.primarySelectedEntry?.isDirectory == true)
-            .help("系统 Quick Look (空格)")
+            .help(L10n.s("系统 Quick Look (空格)"))
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -157,7 +162,7 @@ public struct PreviewInspectorView: View {
                         .font(.system(size: 14, weight: .semibold))
                         .lineLimit(2)
                         .multilineTextAlignment(.center)
-                    Button("进入此文件夹") {
+                    Button(L10n.s("进入此文件夹")) {
                         viewModel.navigateToDirectory(entry.normalizedPath)
                     }
                     .buttonStyle(.bordered)
@@ -177,9 +182,9 @@ public struct PreviewInspectorView: View {
                             .font(.system(size: 24))
                             .foregroundStyle(.orange)
                     }
-                    Text("加密文件预览")
+                    Text(L10n.s("加密文件预览"))
                         .font(.system(size: 14, weight: .semibold))
-                    Text("输入密码后即可在包内直接上下翻图、预览文本或视频。")
+                    Text(L10n.s("输入密码后即可在包内直接上下翻图、预览文本或视频。"))
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -188,7 +193,7 @@ public struct PreviewInspectorView: View {
                             .font(.system(size: 11))
                             .foregroundStyle(.red)
                     }
-                    Button("输入密码解锁预览") {
+                    Button(L10n.s("输入密码解锁预览")) {
                         viewModel.unlockAndPreviewSelected()
                     }
                     .buttonStyle(.borderedProminent)
@@ -200,7 +205,7 @@ public struct PreviewInspectorView: View {
                 VStack(spacing: 10) {
                     ProgressView()
                         .controlSize(.regular)
-                    Text("正在按需流式提取预览…")
+                    Text(L10n.s("正在按需流式提取预览…"))
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                 }
@@ -210,7 +215,7 @@ public struct PreviewInspectorView: View {
                     Image(systemName: "exclamationmark.triangle")
                         .font(.system(size: 28))
                         .foregroundStyle(.orange)
-                    Text("无法预览此文件")
+                    Text(L10n.s("无法预览此文件"))
                         .font(.system(size: 13, weight: .semibold))
                     Text(err)
                         .font(.system(size: 11))
@@ -229,10 +234,10 @@ public struct PreviewInspectorView: View {
                 Image(systemName: "doc.text.magnifyingglass")
                     .font(.system(size: 36))
                     .foregroundStyle(.tertiary)
-                Text("选中任意文件即可预览")
+                Text(L10n.s("选中任意文件即可预览"))
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(.secondary)
-                Text("支持方向键 ↑↓ 快速翻图 · 拖动分栏线自由调整占比 · 空格 Quick Look")
+                Text(L10n.s("支持方向键 ↑↓ 快速翻图 · 拖动分栏线自由调整占比 · 空格 Quick Look"))
                     .font(.system(size: 11))
                     .foregroundStyle(.tertiary)
                     .multilineTextAlignment(.center)
@@ -257,7 +262,7 @@ public struct PreviewInspectorView: View {
                 .font(.system(size: 13.5, weight: .semibold))
                 .lineLimit(2)
                 .multilineTextAlignment(.center)
-            Text("文件体积为 \(formatByteCount(entry.size))，为避免占用临时空间与等待，默认不自动提取预览。")
+            Text(L10n.f("文件体积为 %@，为避免占用临时空间与等待，默认不自动提取预览。", formatByteCount(entry.size)))
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -265,7 +270,7 @@ public struct PreviewInspectorView: View {
             HStack(spacing: 6) {
                 Image(systemName: space.isSufficient ? "internaldrive" : "exclamationmark.triangle.fill")
                     .foregroundStyle(space.isSufficient ? Color.secondary : Color.red)
-                Text("临时盘可用：\(formatByteCount(space.availableBytes))")
+                Text(L10n.f("临时盘可用：%@", formatByteCount(space.availableBytes)))
                     .font(.system(size: 11).monospacedDigit())
                     .foregroundStyle(space.isSufficient ? Color.secondary : Color.red)
             }
@@ -278,7 +283,7 @@ public struct PreviewInspectorView: View {
                     Button {
                         Task { await viewModel.drillIntoNestedArchive(entry) }
                     } label: {
-                        Label("穿透浏览下一层", systemImage: "square.stack.3d.down.right")
+                        Label(L10n.s("穿透浏览下一层"), systemImage: "square.stack.3d.down.right")
                             .frame(maxWidth: 210)
                     }
                     .buttonStyle(.borderedProminent)
@@ -287,21 +292,21 @@ public struct PreviewInspectorView: View {
                     Button {
                         viewModel.recursiveExtractCurrentArchive()
                     } label: {
-                        Label("一键穿透解压到底", systemImage: "arrow.down.to.line.compact")
+                        Label(L10n.s("一键穿透解压到底"), systemImage: "arrow.down.to.line.compact")
                             .frame(maxWidth: 210)
                     }
                     .buttonStyle(.bordered)
                     .disabled(!space.isSufficient)
                 }
                 HStack(spacing: 8) {
-                    Button("提取并预览") {
+                    Button(L10n.s("提取并预览")) {
                         viewModel.forcePreviewSelected()
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                     .disabled(!space.isSufficient)
 
-                    Button("提取到…") {
+                    Button(L10n.s("提取到…")) {
                         viewModel.extractToChosenFolder(selectedOnly: true)
                     }
                     .buttonStyle(.bordered)
@@ -359,7 +364,7 @@ public struct PreviewInspectorView: View {
                 if loadedTextTruncated {
                     HStack {
                         Image(systemName: "info.circle")
-                        Text("文件较大，仅展示前 512 KB 预览")
+                        Text(L10n.s("文件较大，仅展示前 512 KB 预览"))
                         Spacer()
                     }
                     .font(.system(size: 11))
@@ -393,14 +398,14 @@ public struct PreviewInspectorView: View {
                     .lineLimit(2)
                     .multilineTextAlignment(.center)
                 HStack(spacing: 8) {
-                    Button("快速查看 (空格)") {
+                    Button(L10n.s("快速查看 (空格)")) {
                         QuickLookCoordinator.shared.showPreview(url: cachedURL, title: entry.name)
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
 
                     if entry.isPotentiallyNestedArchive {
-                        Button("穿透打开嵌套包") {
+                        Button(L10n.s("穿透打开嵌套包")) {
                             Task { await viewModel.drillIntoNestedArchive(entry) }
                         }
                         .buttonStyle(.borderedProminent)
@@ -423,17 +428,17 @@ public struct PreviewInspectorView: View {
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 3) {
                 if let px = imagePixelSize, entry.isImageFile {
                     GridRow {
-                        Text("分辨率").foregroundStyle(.secondary)
-                        Text("\(Int(px.width)) × \(Int(px.height)) 像素").monospacedDigit()
+                        Text(L10n.s("分辨率")).foregroundStyle(.secondary)
+                        Text(L10n.f("%d × %d 像素", Int(px.width), Int(px.height))).monospacedDigit()
                     }
                 }
                 if !entry.isDirectory {
                     GridRow {
-                        Text("原始大小").foregroundStyle(.secondary)
+                        Text(L10n.s("原始大小")).foregroundStyle(.secondary)
                         Text(formatByteCount(entry.size)).monospacedDigit()
                     }
                     GridRow {
-                        Text("压缩后").foregroundStyle(.secondary)
+                        Text(L10n.s("压缩后")).foregroundStyle(.secondary)
                         HStack(spacing: 4) {
                             Text(formatByteCount(entry.packedSize)).monospacedDigit()
                             if let ratio = entry.compressionRatio {
@@ -446,7 +451,7 @@ public struct PreviewInspectorView: View {
                 }
                 if let method = entry.method, !method.isEmpty {
                     GridRow {
-                        Text("方式").foregroundStyle(.secondary)
+                        Text(L10n.s("方式")).foregroundStyle(.secondary)
                         Text(method)
                     }
                 }

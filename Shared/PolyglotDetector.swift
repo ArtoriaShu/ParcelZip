@@ -101,11 +101,11 @@ public struct PolyglotDetectionResult: Equatable, Sendable {
         guard isDisguised else { return nil }
         if payloadOffset > 0 {
             if let container = disguiseContainer {
-                return "检测到伪装 \(archiveType.displayName)（\(container)）· 偏移 \(formattedOffset)"
+                return L10n.f("检测到伪装 %@（%@）· 偏移 %@", archiveType.displayName, container, formattedOffset)
             }
-            return "检测到伪装 \(archiveType.displayName) · 偏移 \(formattedOffset)"
+            return L10n.f("检测到伪装 %@ · 偏移 %@", archiveType.displayName, formattedOffset)
         }
-        return "检测到伪装后缀 \(archiveType.displayName)"
+        return L10n.f("检测到伪装后缀 %@", archiveType.displayName)
     }
 }
 
@@ -265,43 +265,43 @@ public enum PolyglotDetector {
         // MP4 / MOV / M4V: bytes 4..8 == "ftyp"
         if headBytes.count >= 12,
            headBytes[4] == 0x66 && headBytes[5] == 0x74 && headBytes[6] == 0x79 && headBytes[7] == 0x70 {
-            return "MP4/MOV 视频"
+            return L10n.s("MP4/MOV 视频")
         }
         // JPEG: FF D8 FF
         if headBytes[0] == 0xFF && headBytes[1] == 0xD8 && headBytes[2] == 0xFF {
-            return "JPEG 图片"
+            return L10n.s("JPEG 图片")
         }
         // PNG: 89 50 4E 47 0D 0A 1A 0A
         if headBytes.count >= 8 &&
             headBytes[0] == 0x89 && headBytes[1] == 0x50 && headBytes[2] == 0x4E && headBytes[3] == 0x47 {
-            return "PNG 图片"
+            return L10n.s("PNG 图片")
         }
         // GIF: GIF87a / GIF89a
         if headBytes.count >= 6 &&
             headBytes[0] == 0x47 && headBytes[1] == 0x49 && headBytes[2] == 0x46 && headBytes[3] == 0x38 {
-            return "GIF 动图"
+            return L10n.s("GIF 动图")
         }
         // WebP: RIFF....WEBP
         if headBytes.count >= 12 &&
             headBytes[0] == 0x52 && headBytes[1] == 0x49 && headBytes[2] == 0x46 && headBytes[3] == 0x46 &&
             headBytes[8] == 0x57 && headBytes[9] == 0x45 && headBytes[10] == 0x42 && headBytes[11] == 0x50 {
-            return "WebP 图片"
+            return L10n.s("WebP 图片")
         }
         // Matroska / WebM: 1A 45 DF A3
         if headBytes[0] == 0x1A && headBytes[1] == 0x45 && headBytes[2] == 0xDF && headBytes[3] == 0xA3 {
-            return "MKV/WebM 视频"
+            return L10n.s("MKV/WebM 视频")
         }
         // FLV
         if headBytes[0] == 0x46 && headBytes[1] == 0x4C && headBytes[2] == 0x56 {
-            return "FLV 视频"
+            return L10n.s("FLV 视频")
         }
         // BMP
         if headBytes[0] == 0x42 && headBytes[1] == 0x4D {
-            return "BMP 图片"
+            return L10n.s("BMP 图片")
         }
         // PDF
         if headBytes[0] == 0x25 && headBytes[1] == 0x50 && headBytes[2] == 0x44 && headBytes[3] == 0x46 {
-            return "PDF 文档"
+            return L10n.s("PDF 文档")
         }
         return nil
     }

@@ -3,9 +3,11 @@ import SwiftUI
 @main
 struct ParcelZipApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @ObservedObject private var settings = AppSettings.shared
     @Environment(\.openWindow) private var openWindow
 
     var body: some Scene {
+        let _ = settings.appLanguage
         let open = openWindow
         let _ = appDelegate.installSceneOpener { payload in open(id: "parcelzip-main", value: payload) }
         WindowGroup("ParcelZip", id: "parcelzip-main", for: WindowLaunchPayload.self) { $payload in
@@ -22,21 +24,21 @@ struct ParcelZipApp: App {
         .defaultSize(width: 1120, height: 700)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("打开压缩包…") {
+                Button(L10n.s("打开压缩包…")) {
                     if appDelegate.hasFocusedMainWindow {
                         NotificationCenter.default.post(name: .parcelZipOpenInFocusedWindow, object: nil)
                     } else {
                         openArchivePanel()
                     }
                 }.keyboardShortcut("o")
-                Button("在新窗口中打开…") { openArchivePanel() }
+                Button(L10n.s("在新窗口中打开…")) { openArchivePanel() }
                     .keyboardShortcut("o", modifiers: [.command, .shift])
-                Button("新建压缩包…") {
+                Button(L10n.s("新建压缩包…")) {
                     if appDelegate.hasFocusedMainWindow {
                         NotificationCenter.default.post(name: .parcelZipCreateInFocusedWindow, object: nil)
                     } else {
                         let panel = NSOpenPanel()
-                        panel.prompt = "选择要压缩的项目"
+                        panel.prompt = L10n.s("选择要压缩的项目")
                         panel.canChooseDirectories = true
                         panel.allowsMultipleSelection = true
                         panel.begin { result in
@@ -46,10 +48,10 @@ struct ParcelZipApp: App {
                 }.keyboardShortcut("n")
             }
             CommandGroup(after: .textEditing) {
-                Button("查找文件名") {
+                Button(L10n.s("查找文件名")) {
                     NotificationCenter.default.post(name: .parcelZipFocusSearch, object: nil)
                 }.keyboardShortcut("f")
-                Button("返回上级 / 上一层") {
+                Button(L10n.s("返回上级 / 上一层")) {
                     NotificationCenter.default.post(name: .parcelZipNavigateUp, object: nil)
                 }.keyboardShortcut(.upArrow, modifiers: .command)
             }

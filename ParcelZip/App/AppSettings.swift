@@ -6,6 +6,13 @@ import CoreServices
 public final class AppSettings: ObservableObject {
     public static let shared = AppSettings()
 
+    @Published public var appLanguage: AppLanguage {
+        didSet {
+            L10n.setLanguage(appLanguage)
+            saveFinderPreferences()
+            refreshFinderSyncStatus()
+        }
+    }
     @Published public var finderMenuStyle: FinderMenuStyle { didSet { saveFinderPreferences() } }
     @Published public var detectDisguisedInFinderMenu: Bool { didSet { saveFinderPreferences() } }
     @Published public var skipMacJunkOnExtract: Bool {
@@ -21,14 +28,17 @@ public final class AppSettings: ObservableObject {
         didSet { UserDefaults.standard.set(showPreviewInspectorByDefault, forKey: "showPreviewInspectorByDefault") }
     }
     @Published public var finderSyncEnabled = false
-    @Published public var finderSyncStatusMessage = "正在检查 Finder 扩展…"
+    @Published public var finderSyncStatusMessage = ""
 
     private var statusRequest = UUID()
 
     private init() {
         let preferences = SharedFinderPreferences.load()
+        appLanguage = preferences.appLanguage
+        L10n.setLanguage(preferences.appLanguage)
         finderMenuStyle = preferences.menuStyle
         detectDisguisedInFinderMenu = preferences.detectDisguisedArchivesInMenu
+        finderSyncStatusMessage = L10n.s("正在检查 Finder 扩展…")
         let defaults = UserDefaults.standard
         defaults.register(defaults: ["skipMacJunkOnExtract": true, "revealInFinderAfterExtract": true,
                                     "showPreviewInspectorByDefault": true])
@@ -40,8 +50,11 @@ public final class AppSettings: ObservableObject {
     }
 
     private func saveFinderPreferences() {
-        SharedFinderPreferences(menuStyle: finderMenuStyle,
-                               detectDisguisedArchivesInMenu: detectDisguisedInFinderMenu).save()
+        SharedFinderPreferences(
+            menuStyle: finderMenuStyle,
+            detectDisguisedArchivesInMenu: detectDisguisedInFinderMenu,
+            appLanguage: appLanguage
+        ).save()
     }
 
     private nonisolated static func pluginKit(_ arguments: [String]) throws -> (Int32, String) {
@@ -67,12 +80,12 @@ public final class AppSettings: ObservableObject {
                     let lines = output.components(separatedBy: .newlines).filter {
                         $0.contains(SharedConstants.finderSyncBundleID)
                     }.map { $0.trimmingCharacters(in: .whitespaces) }
-                    if lines.contains(where: { $0.hasPrefix("+") }) { return (true, "Finder 扩展已启用。") }
-                    if lines.contains(where: { $0.hasPrefix("-") }) { return (false, "Finder 扩展已停用。") }
-                    if !lines.isEmpty { return (false, "Finder 扩展已注册，请在系统设置中确认已启用。") }
-                    return (false, code == 0 ? "尚未注册 Finder 扩展。" : "无法查询 Finder 扩展状态：\(output)")
+                    if lines.contains(where: { $0.hasPrefix("+") }) { return (true, L10n.s("Finder 扩展已启用。")) }
+                    if lines.contains(where: { $0.hasPrefix("-") }) { return (false, L10n.s("Finder 扩展已停用。")) }
+                    if !lines.isEmpty { return (false, L10n.s("Finder 扩展已注册，请在系统设置中确认已启用。")) }
+                    return (false, code == 0 ? L10n.s("尚未注册 Finder 扩展。") : L10n.f("无法查询 Finder 扩展状态：%@", output))
                 } catch {
-                    return (false, "无法检查 Finder 扩展：\(error.localizedDescription)")
+                    return (false, L10n.f("无法检查 Finder 扩展：%@", error.localizedDescription))
                 }
             }.value
             guard statusRequest == request else { return }
@@ -83,7 +96,7 @@ public final class AppSettings: ObservableObject {
 
     public func enableFinderSyncExtension() {
         statusRequest = UUID()
-        finderSyncStatusMessage = "正在启用 Finder 扩展…"
+        finderSyncStatusMessage = L10n.s("正在启用 Finder 扩展…")
         Task {
             await Task.detached(priority: .utility) {
                 let path = "/Applications/ParcelZip.app/Contents/PlugIns/ParcelZipFinderSync.appex"
@@ -106,7 +119,7 @@ public final class AppSettings: ObservableObject {
         let failed = types.filter {
             LSSetDefaultRoleHandlerForContentType($0 as CFString, .all, SharedConstants.appBundleID as CFString) != noErr
         }
-        if failed.isEmpty { return "已将 ParcelZip 设为这 7 种常用压缩格式的默认打开方式。" }
-        return "已设置 \(types.count - failed.count) 种格式。以下格式设置失败：\(failed.joined(separator: "、"))。"
+        if failed.isEmpty { return L10n.s("已将 ParcelZip 设为这 7 种常用压缩格式的默认打开方式。") }
+        return L10n.f("已设置 %d 种格式。以下格式设置失败：%@。", types.count - failed.count, failed.joined(separator: L10n.s("、")))
     }
 }

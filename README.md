@@ -18,7 +18,12 @@
   <img src="https://img.shields.io/badge/Arch-Apple%20Silicon%20(arm64)-1D1D1F?style=flat-square" alt="Apple Silicon" />
   <img src="https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift 6" />
   <img src="https://img.shields.io/badge/Engine-7--Zip%2026.02-2563EB?style=flat-square" alt="7-Zip 26.02" />
+  <img src="https://img.shields.io/badge/Languages-8%20Locales-7C3AED?style=flat-square" alt="8 Languages" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-16A34A?style=flat-square" alt="GPL-3.0 License" /></a>
+</p>
+
+<p align="center">
+  <img src="docs/images/workspace-showcase-en.svg" width="100%" alt="ParcelZip Three-Pane Native macOS Workspace" />
 </p>
 
 ---
@@ -40,6 +45,14 @@ ParcelZip is a free, lightweight, native macOS archive utility designed for Appl
 - **Multi-layer nested browsing**: Drill straight through nested archives (e.g. `.7z` → disguised `.mp4` → encrypted `ZIP64`) with a unified top breadcrumb bar, automatic disk-space pre-checks, and automatic cleanup of temporary scratch directories.
 - **One-click Recursive Unpack**: Automatically unwrap single-branch nested archives straight to the final payload in the original archive's folder, discarding all intermediate temporary files.
 
+<p align="center">
+  <img src="docs/images/polyglot-repair-en.svg" width="100%" alt="Zero-Rename Polyglot Detection & Streaming Strip Repair" />
+</p>
+
+<p align="center">
+  <img src="docs/images/nested-unpack-en.svg" width="100%" alt="Multi-Layer Nested Archives & Recursive Unpack Flow" />
+</p>
+
 ### Instant In-Archive Preview & Quick Look
 - **Built-in right preview inspector**: Stream-extracts individual entries on demand (opening single images inside 5 GB+ encrypted archives in ~10 ms) with off-main-thread `ImageIO` thumbnail decoding, adjacent-image prefetching, double-click `1:1` / Fit zoom toggle, text/code preview (UTF-8 & GBK fallback), native AppKit `AVPlayerView` video/audio playback, and `PDFKit` viewing.
 - **Native Quick Look**: Press `Space` on any entry to open macOS Quick Look with its original filename.
@@ -60,6 +73,14 @@ ParcelZip is a free, lightweight, native macOS archive utility designed for Appl
   - **Compact Submenu (default)**: Keeps Finder clean with a single `ParcelZip ▸` submenu.
   - **Flat Frequent Actions**: Surfaces common actions directly at the top level with a `More ParcelZip Actions ▸` submenu.
 - **Millisecond polyglot pre-check**: Automatically exposes hidden-archive actions when right-clicking disguised `.mp4` / `.jpg` / `.png` files or symlinks, and automatically collapses multi-volume split selections.
+
+<p align="center">
+  <img src="docs/images/finder-menus-en.svg" width="100%" alt="Finder Context Menu Modes" />
+</p>
+
+### Multi-Language Support (8 Languages)
+- Automatically follows macOS system language, or switch live in **Settings (`⌘,`) → General → Language** (applies instantaneously to both the main app and Finder context menus):
+  - **English** · **简体中文** · **繁體中文** · **日本語** · **한국어** · **Deutsch** · **Français** · **Español**
 
 ### Clean & Privacy-First
 - **No password manager**: Passwords are never saved to disk or Keychain—only held transiently in memory for the active window or current batch operation.

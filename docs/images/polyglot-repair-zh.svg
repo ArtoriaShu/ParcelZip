@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 410" width="1040" height="410">
+  <defs>
+    <linearGradient id="pbg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FAFAF9"/>
+      <stop offset="100%" stop-color="#F1F5F9"/>
+    </linearGradient>
+  </defs>
+  <rect width="1040" height="410" rx="16" fill="url(#pbg)" stroke="#E2E8F0"/>
+  <g font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Helvetica Neue, sans-serif">
+    <text x="36" y="44" font-size="18" font-weight="700" fill="#0F172A">视频种 / 图种伪装压缩包：免改后缀探测与流式剥离修复原理</text>
+    <text x="36" y="67" font-size="12.5" fill="#64748B">无需手动重命名 .mp4 / .jpg · 毫秒级 O(1) 定位真实偏移 · 8 MB 流式剥离支持 5 GB+ 大包</text>
+    <text x="36" y="104" font-size="12" font-weight="600" fill="#334155">原始伪装文件：Demo_Pack.mp4（示例 5.73 GB）</text>
+
+    <rect x="36" y="116" width="236" height="82" rx="10" fill="#FFEDD5" stroke="#FB923C" stroke-width="1.5"/>
+    <text x="154" y="144" text-anchor="middle" font-size="13" font-weight="700" fill="#9A3412">前置伪装外壳</text>
+    <text x="154" y="164" text-anchor="middle" font-size="11.5" fill="#C2410C">MP4 / JPG / PNG / GIF</text>
+    <text x="154" y="184" text-anchor="middle" font-size="10.5" font-family="ui-monospace, Menlo, monospace" fill="#EA580C">0 → 1.45 MB</text>
+
+    <rect x="278" y="116" width="548" height="82" rx="10" fill="#DBEAFE" stroke="#3B82F6" stroke-width="1.5"/>
+    <text x="552" y="144" text-anchor="middle" font-size="13.5" font-weight="700" fill="#1E3A8A">隐藏压缩包主体（ZIP64 / 7z / RAR5）</text>
+    <text x="552" y="164" text-anchor="middle" font-size="11.5" fill="#1D4ED8">PK\x03\x04 本地文件头 + 加密数据流 + 中央目录</text>
+    <text x="552" y="184" text-anchor="middle" font-size="10.5" font-family="ui-monospace, Menlo, monospace" fill="#2563EB">1.45 MB → 5.73 GB</text>
+
+    <rect x="832" y="116" width="172" height="82" rx="10" fill="#DCFCE7" stroke="#22C55E" stroke-width="1.5"/>
+    <text x="918" y="144" text-anchor="middle" font-size="13" font-weight="700" fill="#14532D">尾部 EOCD</text>
+    <text x="918" y="164" text-anchor="middle" font-size="11.5" font-family="ui-monospace, Menlo, monospace" fill="#15803D">PK\x05\x06 + ZIP64</text>
+    <text x="918" y="184" text-anchor="middle" font-size="10.5" fill="#16A34A">仅读尾 64 KB</text>
+
+    <path d="M918 204 L918 228 L194 228 L194 246" fill="none" stroke="#16A34A" stroke-width="2" stroke-dasharray="5 4"/>
+    <polygon points="189,244 199,244 194,252" fill="#16A34A"/>
+    <path d="M552 204 L552 246" fill="none" stroke="#2563EB" stroke-width="2"/>
+    <polygon points="547,244 557,244 552,252" fill="#2563EB"/>
+    <path d="M846 228 L846 246" fill="none" stroke="#EA580C" stroke-width="2"/>
+    <polygon points="841,244 851,244 846,252" fill="#EA580C"/>
+
+    <rect x="36" y="254" width="308" height="124" rx="12" fill="#FFFFFF" stroke="#E2E8F0"/>
+    <circle cx="57" cy="274" r="5" fill="#16A34A"/>
+    <text x="70" y="279" font-size="13" font-weight="700" fill="#0F172A">1. 毫秒级尾字节探测 (&lt; 0.5 ms)</text>
+    <text x="52" y="308" font-size="12" fill="#475569">通过 ZIP64 Locator 反推精确前置偏移，</text>
+    <text x="52" y="328" font-size="12" fill="#475569">无需扫描整段视频，访达右键与双击</text>
+    <text x="52" y="348" font-size="12" fill="#475569">均可毫秒级识别隐藏压缩包。</text>
+
+    <rect x="366" y="254" width="308" height="124" rx="12" fill="#FFFFFF" stroke="#E2E8F0"/>
+    <circle cx="387" cy="274" r="5" fill="#2563EB"/>
+    <text x="400" y="279" font-size="13" font-weight="700" fill="#0F172A">2. 免改后缀直接浏览与预览</text>
+    <text x="382" y="308" font-size="12" fill="#475569">自动传入 -tzip / -t7z / -trar5 调用</text>
+    <text x="382" y="328" font-size="12" fill="#475569">7zz 26.02 引擎，秒列全部条目并按需</text>
+    <text x="382" y="348" font-size="12" fill="#475569">流式单图提取（5 GB+ 包约 10 ms）。</text>
+
+    <rect x="696" y="254" width="308" height="124" rx="12" fill="#FFFFFF" stroke="#E2E8F0"/>
+    <circle cx="717" cy="274" r="5" fill="#EA580C"/>
+    <text x="730" y="279" font-size="13" font-weight="700" fill="#0F172A">3. 一键流式剥离修复 (8 MB 缓冲)</text>
+    <text x="712" y="308" font-size="12" fill="#475569">8 MB 分块流式剥离前置伪装与尾部</text>
+    <text x="712" y="328" font-size="12" fill="#475569">垃圾字节，自动校正中央目录偏移，</text>
+    <text x="712" y="348" font-size="12" fill="#475569">另存为 0 偏移干净标准压缩包。</text>
+  </g>
+</svg>

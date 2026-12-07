@@ -32,7 +32,7 @@ public struct BatchResultsSheet: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(.system(size: 15, weight: .bold))
-                    Text("成功 \(succeededCount) 项 · 跳过 \(skippedCount) 项 · 失败 \(failedCount) 项")
+                    Text(L10n.f("成功 %d 项 · 跳过 %d 项 · 失败 %d 项", succeededCount, skippedCount, failedCount))
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                 }
@@ -66,13 +66,13 @@ public struct BatchResultsSheet: View {
                             Spacer(minLength: 8)
 
                             if let out = item.outputURL, item.succeeded {
-                                Button("定位") {
+                                Button(L10n.s("定位")) {
                                     NSWorkspace.shared.activateFileViewerSelecting([out])
                                 }
                                 .buttonStyle(.bordered)
                                 .controlSize(.small)
                             } else if !item.succeeded {
-                                Button("重试") {
+                                Button(L10n.s("重试")) {
                                     onRetry(item)
                                 }
                                 .buttonStyle(.bordered)
@@ -91,12 +91,12 @@ public struct BatchResultsSheet: View {
             HStack {
                 let revealable = results.compactMap { $0.succeeded ? $0.outputURL : nil }
                 if !revealable.isEmpty {
-                    Button("在访达中显示全部结果") {
+                    Button(L10n.s("在访达中显示全部结果")) {
                         NSWorkspace.shared.activateFileViewerSelecting(revealable)
                     }
                 }
                 Spacer()
-                Button("完成", action: onClose)
+                Button(L10n.s("完成"), action: onClose)
                     .keyboardShortcut(.defaultAction)
                     .buttonStyle(.borderedProminent)
             }

@@ -40,6 +40,7 @@ final class FinderSync: FIFinderSync {
         }
         guard !urls.isEmpty else { return nil }
         let prefs = SharedFinderPreferences.load()
+        L10n.setLanguage(prefs.appLanguage)
         let allPaths = urls.map(\.path)
         var archiveURLs: [URL] = []
         var disguised = false
@@ -61,16 +62,16 @@ final class FinderSync: FIFinderSync {
         }
         let archives = Self.primaryVolumes(in: archiveURLs).map(\.path)
         let archive: [(String, FinderCommandAction)] = disguised ? [
-            ("智能解压（隐藏压缩包）", .smartExtract), ("浏览隐藏内容", .open),
-            ("剥离伪装头并修复…", .repairArchive), ("测试隐藏包完整性", .testIntegrity)
+            (L10n.s("智能解压（隐藏压缩包）"), .smartExtract), (L10n.s("浏览隐藏内容"), .open),
+            (L10n.s("剥离伪装头并修复…"), .repairArchive), (L10n.s("测试隐藏包完整性"), .testIntegrity)
         ] : [
-            ("智能解压到此处", .smartExtract), ("解压到当前文件夹", .extractHere),
-            ("解压到同名文件夹", .extractToFolder), ("解压到…", .extractToCustom),
-            ("浏览与预览", .open), ("测试完整性", .testIntegrity), ("修复压缩包", .repairArchive)
+            (L10n.s("智能解压到此处"), .smartExtract), (L10n.s("解压到当前文件夹"), .extractHere),
+            (L10n.s("解压到同名文件夹"), .extractToFolder), (L10n.s("解压到…"), .extractToCustom),
+            (L10n.s("浏览与预览"), .open), (L10n.s("测试完整性"), .testIntegrity), (L10n.s("修复压缩包"), .repairArchive)
         ]
         let compression: [(String, FinderCommandAction)] = [
-            ("压缩为 .zip", .compressZip), ("压缩为 .7z", .compress7z),
-            ("无损仅存储打包 (.zip)", .compressStoreZip), ("添加到压缩包…", .addToArchive)
+            (L10n.s("压缩为 .zip"), .compressZip), (L10n.s("压缩为 .7z"), .compress7z),
+            (L10n.s("无损仅存储打包 (.zip)"), .compressStoreZip), (L10n.s("添加到压缩包…"), .addToArchive)
         ]
         var groups: [[Action]] = []
         if !archives.isEmpty { groups.append(archive.map { Action(title: $0.0, kind: $0.1, paths: archives) }) }
@@ -93,7 +94,7 @@ final class FinderSync: FIFinderSync {
             if index > 0 { submenu.addItem(.separator()) }
             for action in group { add(action, to: submenu) }
         }
-        let parent = NSMenuItem(title: prefs.menuStyle == .submenu ? "ParcelZip" : "更多 ParcelZip 操作",
+        let parent = NSMenuItem(title: prefs.menuStyle == .submenu ? "ParcelZip" : L10n.s("更多 ParcelZip 操作"),
                                 action: nil, keyEquivalent: "")
         parent.image = NSImage(systemSymbolName: "shippingbox", accessibilityDescription: nil)
         parent.submenu = submenu

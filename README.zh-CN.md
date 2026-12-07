@@ -18,7 +18,12 @@
   <img src="https://img.shields.io/badge/架构-Apple%20Silicon%20(arm64)-1D1D1F?style=flat-square" alt="Apple Silicon" />
   <img src="https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift 6" />
   <img src="https://img.shields.io/badge/内核-7--Zip%2026.02-2563EB?style=flat-square" alt="7-Zip 26.02" />
+  <img src="https://img.shields.io/badge/多语言-8%20种主流语言-7C3AED?style=flat-square" alt="8 种语言" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/协议-GPL--3.0-16A34A?style=flat-square" alt="GPL-3.0 License" /></a>
+</p>
+
+<p align="center">
+  <img src="docs/images/workspace-showcase-zh.svg" width="100%" alt="ParcelZip 原生三栏主界面展示" />
 </p>
 
 ---
@@ -40,6 +45,14 @@ ParcelZip 是一款专为 Apple Silicon 打造的免费原生 macOS 压缩管理
 - **多层嵌套穿透浏览**：支持 `.7z → 伪装 .mp4 → 加密 ZIP64` 等多层套娃穿透浏览，顶部一体化胶囊面包屑清晰展示当前层级与目录，自动执行磁盘空间预检并在返回上层或关闭窗口时回收临时缓存。
 - **一键穿透解压到底**：自动识别单分支套娃，一路剥开中间层直接将最里层的真实内容解压到原文件所在目录，自动销毁全部中间临时文件。
 
+<p align="center">
+  <img src="docs/images/polyglot-repair-zh.svg" width="100%" alt="视频种与图种伪装压缩包免改后缀探测与流式剥离修复原理" />
+</p>
+
+<p align="center">
+  <img src="docs/images/nested-unpack-zh.svg" width="100%" alt="多层嵌套压缩包穿透浏览与一键解压到底流程" />
+</p>
+
 ### 包内极速看图与原生预览
 - **右侧可开关预览面板**：按需流式单文件提取（5 GB+ 加密大包内提取单张图片约 10 ms），支持后台 `ImageIO` 下采样解码、预加载相邻图片、双击图片切换 **适应窗口 / 1:1 原图**、文本/代码预览（UTF-8 & GBK 自动回退）、原生 AppKit `AVPlayerView` 视频/音频播放与 `PDFKit` 浏览。
 - **系统原生 Quick Look**：选中包内任意文件按 **空格键** 立即呼出 Quick Look（显示原始文件名，超大文件自动防误触保护）。
@@ -60,6 +73,14 @@ ParcelZip 是一款专为 Apple Silicon 打造的免费原生 macOS 压缩管理
   - **方案 B（默认 · 最清爽）**：全部操作收进 1 行 `ParcelZip ▸` 子菜单。
   - **方案 A（高频平铺）**：常用操作直接平铺在一级菜单，其余收进 `更多 ParcelZip 操作 ▸`。
 - **右键伪装预检 & 分卷合并**：右键非压缩包后缀的文件或替身/软链时毫秒级预检，命中隐藏压缩包直接露出专属解压/浏览菜单；多选分卷时自动去重合并为首个主卷。
+
+<p align="center">
+  <img src="docs/images/finder-menus-zh.svg" width="100%" alt="访达右键菜单方案 B 与方案 A 对比" />
+</p>
+
+### 8 种主流语言原生支持
+- 默认跟随 macOS 系统语言，也可在 **设置（`⌘,`）→ 常规与解压 → 界面语言** 中实时切换（主程序界面与访达右键菜单即时同步生效）：
+  - **English** · **简体中文** · **繁體中文** · **日本語** · **한국어** · **Deutsch** · **Français** · **Español**
 
 ### 清爽无负担
 - **不内置密码本**：绝不持久化保存密码到磁盘或钥匙串，仅在当前窗口或单次批量任务的内存中临时使用。

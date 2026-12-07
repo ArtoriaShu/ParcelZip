@@ -223,18 +223,18 @@ public enum CodePageOption: String, CaseIterable, Identifiable, Sendable {
 
     public var displayName: String {
         switch self {
-        case .auto: return "自动检测"
+        case .auto: return L10n.s("自动检测")
         case .utf8: return "UTF-8"
-        case .gbk: return "简体中文 (GBK)"
-        case .shiftJIS: return "日文 (Shift-JIS)"
-        case .big5: return "繁体中文 (Big5)"
-        case .eucKR: return "韩文 (EUC-KR)"
+        case .gbk: return L10n.s("简体中文 (GBK)")
+        case .shiftJIS: return L10n.s("日文 (Shift-JIS)")
+        case .big5: return L10n.s("繁体中文 (Big5)")
+        case .eucKR: return L10n.s("韩文 (EUC-KR)")
         }
     }
 
     public var shortLabel: String {
         switch self {
-        case .auto: return "编码: 自动"
+        case .auto: return L10n.s("编码: 自动")
         case .utf8: return "UTF-8"
         case .gbk: return "GBK"
         case .shiftJIS: return "Shift-JIS"
@@ -296,12 +296,12 @@ public enum CompressionLevel: Int, CaseIterable, Identifiable, Sendable {
 
     public var displayName: String {
         switch self {
-        case .store: return "仅存储（无损极速 · 适合图包/视频）"
-        case .fastest: return "极速压缩 (-mx1)"
-        case .fast: return "快速压缩 (-mx3)"
-        case .normal: return "标准压缩 (-mx5)"
-        case .maximum: return "高压缩率 (-mx7)"
-        case .ultra: return "极限压缩 (-mx9)"
+        case .store: return L10n.s("仅存储（无损极速 · 适合图包/视频）")
+        case .fastest: return L10n.s("极速压缩 (-mx1)")
+        case .fast: return L10n.s("快速压缩 (-mx3)")
+        case .normal: return L10n.s("标准压缩 (-mx5)")
+        case .maximum: return L10n.s("高压缩率 (-mx7)")
+        case .ultra: return L10n.s("极限压缩 (-mx9)")
         }
     }
 }
@@ -346,9 +346,9 @@ public enum ExtractConflictPolicy: String, Codable, CaseIterable, Identifiable, 
 
     public var displayName: String {
         switch self {
-        case .keepBoth: return "保留两者（自动重命名）"
-        case .skip: return "跳过已存在文件"
-        case .overwrite: return "替换已存在文件"
+        case .keepBoth: return L10n.s("保留两者（自动重命名）")
+        case .skip: return L10n.s("跳过已存在文件")
+        case .overwrite: return L10n.s("替换已存在文件")
         }
     }
 }
@@ -477,18 +477,18 @@ public enum RepairMode: String, CaseIterable, Identifiable, Sendable {
     public var title: String {
         switch self {
         case .stripDisguiseAndFixStructure:
-            return "剥离伪装头 / 修复结构偏移"
+            return L10n.s("剥离伪装头 / 修复结构偏移")
         case .salvageDamagedArchive:
-            return "残缺或损坏包抢救提取"
+            return L10n.s("残缺或损坏包抢救提取")
         }
     }
 
     public var subtitle: String {
         switch self {
         case .stripDisguiseAndFixStructure:
-            return "剥离前置 MP4/图片伪装数据与尾部垃圾字节，校正 ZIP 中央目录并另存为干净的标准压缩包"
+            return L10n.s("剥离前置 MP4/图片伪装数据与尾部垃圾字节，校正 ZIP 中央目录并另存为干净的标准压缩包")
         case .salvageDamagedArchive:
-            return "针对下载不完整或局部 CRC 损坏的压缩包，跳过坏块尽量抢救所有完好文件并生成损坏报告"
+            return L10n.s("针对下载不完整或局部 CRC 损坏的压缩包，跳过坏块尽量抢救所有完好文件并生成损坏报告")
         }
     }
 }
@@ -554,26 +554,26 @@ public enum ArchiveEngineError: LocalizedError, Sendable {
     public var errorDescription: String? {
         switch self {
         case .binaryNotFound(let detail):
-            return "找不到内置 7zz 引擎：\(detail)"
+            return L10n.f("找不到内置 7zz 引擎：%@", detail)
         case .passwordRequired:
-            return "此压缩包已加密，请输入密码。"
+            return L10n.s("此压缩包已加密，请输入密码。")
         case .wrongPassword:
-            return "密码错误，请重新输入。"
+            return L10n.s("密码错误，请重新输入。")
         case .cancelled:
-            return "操作已取消。"
+            return L10n.s("操作已取消。")
         case .notAnArchive(let name):
-            return "无法将「\(name)」识别为有效的压缩包或伪装压缩包。"
+            return L10n.f("无法将「%@」识别为有效的压缩包或伪装压缩包。", name)
         case .unsupportedOperation(let reason):
             return reason
         case .commandFailed(let code, let stderr):
             let trimmed = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-            return trimmed.isEmpty ? "压缩引擎返回错误（退出码 \(code)）。" : trimmed
+            return trimmed.isEmpty ? L10n.f("压缩引擎返回错误（退出码 %d）。", code) : trimmed
         case .repairFailed(let reason):
-            return "修复失败：\(reason)"
+            return L10n.f("修复失败：%@", reason)
         case .insufficientDiskSpace(let required, let available):
             let req = ByteCountFormatter.string(fromByteCount: Int64(min(required, UInt64(Int64.max))), countStyle: .file)
             let avail = ByteCountFormatter.string(fromByteCount: Int64(min(available, UInt64(Int64.max))), countStyle: .file)
-            return "磁盘可用空间不足：需要约 \(req)，当前仅剩余 \(avail)。"
+            return L10n.f("磁盘可用空间不足：需要约 %@，当前仅剩余 %@。", req, avail)
         }
     }
 }

@@ -11,7 +11,7 @@ public final class ArchiveRepairService: @unchecked Sendable {
         try await ArchiveProcess.perform(handle: taskHandle) { handle in
             guard sourceURL.resolvingSymlinksInPath().standardizedFileURL !=
                     destinationURL.resolvingSymlinksInPath().standardizedFileURL else {
-                throw ArchiveEngineError.repairFailed("请选择不同于原压缩包的保存位置。")
+                throw ArchiveEngineError.repairFailed(L10n.s("请选择不同于原压缩包的保存位置。"))
             }
             let fileManager = FileManager.default
             let destination = destinationURL.standardizedFileURL
@@ -40,7 +40,7 @@ public final class ArchiveRepairService: @unchecked Sendable {
                 let end = isZIP ? try ZIPDirectory.read(from: source, size: size, prefix: prefix).endOffset
                     : detection?.archiveEndOffset ?? size
                 guard prefix < end, end <= size else {
-                    throw ArchiveEngineError.repairFailed("压缩包数据范围无效。")
+                    throw ArchiveEngineError.repairFailed(L10n.s("压缩包数据范围无效。"))
                 }
                 tail = size - end
                 try Self.copyPayload(from: source, start: prefix, count: end - prefix, to: repaired,
@@ -66,11 +66,15 @@ public final class ArchiveRepairService: @unchecked Sendable {
             guard rename(repaired.path, destination.path) == 0 else {
                 throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
             }
-            onProgress?(ArchiveTaskProgress(title: "正在修复压缩包", fractionCompleted: 1))
-            let summary = reconstructed
-                ? "已重建 ZIP 中央目录并验证修复结果。"
-                : "已剥离 \(prefix) 字节前缀及 \(tail) 字节尾部数据。"
-                    + (adjustedOffsets ? "已校正 ZIP 中央目录偏移。" : "")
+            onProgress?(ArchiveTaskProgress(title: L10n.s("正在修复压缩包"), fractionCompleted: 1))
+            let summary: String
+            if reconstructed {
+                summary = L10n.s("已重建 ZIP 中央目录并验证修复结果。")
+            } else if adjustedOffsets {
+                summary = L10n.f("已剥离 %llu 字节前缀及 %llu 字节尾部数据。已校正 ZIP 中央目录偏移。", prefix, tail)
+            } else {
+                summary = L10n.f("已剥离 %llu 字节前缀及 %llu 字节尾部数据。", prefix, tail)
+            }
             return RepairReport(
                 mode: .stripDisguiseAndFixStructure, succeeded: true, outputURL: destinationURL,
                 strippedPrefixBytes: prefix, strippedTrailingBytes: tail, adjustedOffsets: adjustedOffsets, summary: summary
@@ -83,7 +87,7 @@ public final class ArchiveRepairService: @unchecked Sendable {
         taskHandle: ArchiveTaskHandle? = nil, onProgress: (@Sendable (ArchiveTaskProgress) -> Void)? = nil
     ) async throws -> RepairReport {
         try await ArchiveProcess.perform(handle: taskHandle) { handle in
-            let progress = ArchiveProgressReporter(title: "正在抢救文件", callback: onProgress)
+            let progress = ArchiveProgressReporter(title: L10n.s("正在抢救文件"), callback: onProgress)
             let engine = SevenZipEngine.shared
             let result = try engine.extraction(from: sourceURL, destination: destinationDirectory, password: password,
                                                codePage: codePage, logEntries: true, handle: handle, progress: progress)
@@ -129,8 +133,8 @@ public final class ArchiveRepairService: @unchecked Sendable {
             progress.finish()
             let succeeded = result.succeeded || !intact.isEmpty
             let summary = succeeded
-                ? "已抢救 \(intact.count) 个完好文件，记录 \(damaged.count) 项损坏。"
-                : "未能抢救出完好文件，记录 \(damaged.count) 项损坏。"
+                ? L10n.f("已抢救 %d 个完好文件，记录 %d 项损坏。", intact.count, damaged.count)
+                : L10n.f("未能抢救出完好文件，记录 %d 项损坏。", damaged.count)
             return RepairReport(mode: .salvageDamagedArchive, succeeded: succeeded, outputURL: destinationDirectory,
                                 salvagedFileCount: intact.count, damagedEntries: damaged, summary: summary)
         }
@@ -149,14 +153,14 @@ public final class ArchiveRepairService: @unchecked Sendable {
         try Data().write(to: destination, options: .withoutOverwriting)
         let output = try FileHandle(forWritingTo: destination)
         defer { try? output.close() }
-        let progress = ArchiveProgressReporter(title: "正在剥离伪装数据", totalBytes: count, range: 0...0.99, callback: onProgress)
+        let progress = ArchiveProgressReporter(title: L10n.s("正在剥离伪装数据"), totalBytes: count, range: 0...0.99, callback: onProgress)
         try input.seek(toOffset: start)
         var copied: UInt64 = 0
         while copied < count {
             try handle.checkCancellation()
             let length = Int(min(8 * 1024 * 1024, count - copied))
             guard let data = try input.read(upToCount: length), !data.isEmpty else {
-                throw ArchiveEngineError.repairFailed("复制时原压缩包提前结束。")
+                throw ArchiveEngineError.repairFailed(L10n.s("复制时原压缩包提前结束。"))
             }
             try output.write(contentsOf: data)
             copied += UInt64(data.count)
@@ -176,7 +180,7 @@ public final class ArchiveRepairService: @unchecked Sendable {
                 line.hasPrefix("Offset = ") && UInt64(line.dropFirst("Offset = ".count)) != 0
             }
             guard beforeEntries.contains("Type = zip"), !hasPrefix else {
-                throw ArchiveEngineError.repairFailed("修复的 ZIP 仍包含前置数据或无法读取中央目录。")
+                throw ArchiveEngineError.repairFailed(L10n.s("修复的 ZIP 仍包含前置数据或无法读取中央目录。"))
             }
         }
     }
@@ -189,7 +193,7 @@ public final class ArchiveRepairService: @unchecked Sendable {
         if let size = inputAttributes[.size] as? NSNumber {
             try checkOutputSpace(requiredBytes: size.uint64Value, for: destination)
         }
-        onProgress?(ArchiveTaskProgress(title: "正在重建 ZIP 中央目录", fractionCompleted: -1))
+        onProgress?(ArchiveTaskProgress(title: L10n.s("正在重建 ZIP 中央目录"), fractionCompleted: -1))
         let answer = destination.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
         try Data("y\nq\n".utf8).write(to: answer, options: .withoutOverwriting)
         defer { try? FileManager.default.removeItem(at: answer) }
@@ -264,7 +268,7 @@ private struct ZIPDirectory {
     let storedLocatorOffset: UInt64?
 
     static func read(from file: FileHandle, size: UInt64, prefix: UInt64, isStripped: Bool = false) throws -> ZIPDirectory {
-        guard size >= 22 else { throw invalid("找不到 ZIP 中央目录结束记录。") }
+        guard size >= 22 else { throw invalid(L10n.s("找不到 ZIP 中央目录结束记录。")) }
         let tailSize = Int(min(size, 1024 * 1024))
         let tailStart = size - UInt64(tailSize)
         let tail = try bytes(from: file, at: tailStart, count: tailSize)
@@ -278,7 +282,7 @@ private struct ZIPDirectory {
                 return directory
             }
         }
-        throw invalid("ZIP 中央目录缺失或已损坏。")
+        throw invalid(L10n.s("ZIP 中央目录缺失或已损坏。"))
     }
 
     private static func readRecord(
@@ -362,16 +366,16 @@ private struct ZIPDirectory {
         var position = directoryOffset
         for _ in 0..<entryCount {
             try handle.checkCancellation()
-            guard directoryEnd - position >= 46 else { throw Self.invalid("ZIP 中央目录记录不完整。") }
+            guard directoryEnd - position >= 46 else { throw Self.invalid(L10n.s("ZIP 中央目录记录不完整。")) }
             let header = try Self.bytes(from: file, at: position, count: 46)
             guard UInt32(Self.readLE(header, 0, 4)) == Self.centralHeader else {
-                throw Self.invalid("ZIP 中央目录记录无效。")
+                throw Self.invalid(L10n.s("ZIP 中央目录记录无效。"))
             }
             let nameSize = Int(Self.readLE(header, 28, 2))
             let extraSize = Int(Self.readLE(header, 30, 2))
             let commentSize = Self.readLE(header, 32, 2)
             let recordSize = UInt64(46 + nameSize + extraSize) + commentSize
-            guard recordSize <= directoryEnd - position else { throw Self.invalid("ZIP 中央目录记录越界。") }
+            guard recordSize <= directoryEnd - position else { throw Self.invalid(L10n.s("ZIP 中央目录记录越界。")) }
             let fields = try Self.bytes(from: file, at: position + 46, count: nameSize + extraSize)
             let stored = Self.readLE(header, 42, 4)
             let offsetLocation: UInt64
@@ -401,7 +405,7 @@ private struct ZIPDirectory {
                 let name = try Self.bytes(from: file, at: offset + 30, count: nameSize)
                 if fields.prefix(nameSize).elementsEqual(name) { relative = offset; break }
             }
-            guard let relative else { throw Self.invalid("ZIP 文件条目的本地头偏移无效。") }
+            guard let relative else { throw Self.invalid(L10n.s("ZIP 文件条目的本地头偏移无效。")) }
             if relative != relativeOrAbsolute {
                 try Self.writeLE(relative, width: offsetWidth, to: file, at: offsetLocation)
                 changed = true
@@ -410,7 +414,7 @@ private struct ZIPDirectory {
         }
 
         if storedOffset32 != Self.missing32, storedOffset32 != directoryOffset {
-            guard directoryOffset < Self.missing32 else { throw Self.invalid("ZIP 中央目录偏移超出 32 位范围。") }
+            guard directoryOffset < Self.missing32 else { throw Self.invalid(L10n.s("ZIP 中央目录偏移超出 32 位范围。")) }
             try Self.writeLE(directoryOffset, width: 4, to: file, at: eocdOffset + 16)
             changed = true
         }
@@ -443,7 +447,7 @@ private struct ZIPDirectory {
             }
             start = dataStart + size
         }
-        throw invalid("ZIP64 条目缺少本地头偏移。")
+        throw invalid(L10n.s("ZIP64 条目缺少本地头偏移。"))
     }
 
     private static func signature(in file: FileHandle, at offset: UInt64) throws -> UInt32 {
@@ -454,7 +458,7 @@ private struct ZIPDirectory {
         if count == 0 { return [] }
         try file.seek(toOffset: offset)
         guard let data = try file.read(upToCount: count), data.count == count else {
-            throw invalid("ZIP 记录在文件结束处被截断。")
+            throw invalid(L10n.s("ZIP 记录在文件结束处被截断。"))
         }
         return Array(data)
     }

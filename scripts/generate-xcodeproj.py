@@ -68,7 +68,15 @@ def generate():
                          file(f"{directory}/{directory}.entitlements", "text.plist.entitlements")]
         groups.append(group(directory, children))
     bin_path, icon_path = "Resources/Bin/7zz", "Resources/AppIcon.icns"
-    groups.append(group("Resources", [file(bin_path, "compiled.mach-o.executable"), file(icon_path, "image.icns")]))
+    lproj_dirs = sorted(
+        p.relative_to(ROOT).as_posix()
+        for p in (ROOT / "Resources" / "Localization").glob("*.lproj")
+        if p.is_dir()
+    )
+    resource_children = [file(bin_path, "compiled.mach-o.executable"), file(icon_path, "image.icns")]
+    for lproj in lproj_dirs:
+        resource_children.append(file(lproj, "folder"))
+    groups.append(group("Resources", resource_children))
     frameworks = {name: add("framework:" + name, "PBXFileReference", lastKnownFileType="wrapper.framework",
                             name=name + ".framework", path=f"System/Library/Frameworks/{name}.framework", sourceTree="SDKROOT")
                   for name in ("Cocoa", "FinderSync", "AVKit", "AVFoundation", "PDFKit", "Quartz")}
@@ -119,13 +127,17 @@ def generate():
                  if fw in (app_frameworks if is_app else ext_frameworks)]
         phases = [phase(name, "PBXSourcesBuildPhase", "Sources", source_entries),
                   phase(name, "PBXFrameworksBuildPhase", "Frameworks", links)]
+        lproj_build_files = [build_file(name, lproj, files[lproj]) for lproj in lproj_dirs]
         if is_app:
-            phases.append(phase(name, "PBXResourcesBuildPhase", "Resources", [build_file(name, icon_path, files[icon_path])]))
+            phases.append(phase(name, "PBXResourcesBuildPhase", "Resources", [build_file(name, icon_path, files[icon_path])] + lproj_build_files))
             phases.append(phase(name, "PBXCopyFilesBuildPhase", "Engine", [build_file(name, bin_path, files[bin_path])],
                                 dstPath="Bin", dstSubfolderSpec=7, name="Copy 7zz"))
             embed = build_file(name, EXT, products[EXT], settings=dict(ATTRIBUTES=["CodeSignOnCopy", "RemoveHeadersOnCopy"]))
             phases.append(phase(name, "PBXCopyFilesBuildPhase", "Extensions", [embed],
                                 dstPath="", dstSubfolderSpec=13, name="Embed App Extensions"))
+        else:
+            if lproj_build_files:
+                phases.append(phase(name, "PBXResourcesBuildPhase", "Resources", lproj_build_files))
         settings = dict(PRODUCT_NAME=name, PRODUCT_BUNDLE_IDENTIFIER="com.parcelzip.app" + ("" if is_app else ".FinderSync"),
                         INFOPLIST_FILE=f"{name}/Info.plist", GENERATE_INFOPLIST_FILE="NO",
                         CODE_SIGN_ENTITLEMENTS=f"{name}/{name}.entitlements", CODE_SIGN_IDENTITY="-", CODE_SIGN_STYLE="Manual",
@@ -140,7 +152,8 @@ def generate():
                            productType="com.apple.product-type." + ("application" if is_app else "app-extension")))
     add("project", "PBXProject", attributes=dict(LastSwiftUpdateCheck="1600", LastUpgradeCheck="1600",
         BuildIndependentTargetsInParallel="YES"), buildConfigurationList=config, compatibilityVersion="Xcode 14.0",
-        developmentRegion="zh_CN", hasScannedForEncodings=0, knownRegions=["zh_CN", "en", "Base"], mainGroup=main_group,
+        developmentRegion="en", hasScannedForEncodings=0,
+        knownRegions=["en", "zh-Hans", "zh-Hant", "ja", "ko", "de", "fr", "es", "Base"], mainGroup=main_group,
         productRefGroup=product_group, projectDirPath="", projectRoot="", targets=targets)
     contents = dict(archiveVersion=1, classes={}, objectVersion=56, objects=objects, rootObject=project_id)
     PROJECT.mkdir(exist_ok=True)

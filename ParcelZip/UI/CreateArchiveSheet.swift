@@ -7,7 +7,7 @@ public struct CreateArchiveSheet: View {
     public let onCancel: () -> Void
 
     @State private var sources: [URL] = []
-    @State private var archiveName: String = "新建压缩包"
+    @State private var archiveName: String = L10n.s("新建压缩包")
     @State private var destinationDirectory: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop")
     @State private var format: OutputArchiveFormat = .zip
     @State private var level: CompressionLevel = .normal
@@ -42,7 +42,7 @@ public struct CreateArchiveSheet: View {
                 Image(systemName: "shippingbox.fill")
                     .font(.system(size: 18))
                     .foregroundStyle(Color.accentColor)
-                Text("创建新压缩包")
+                Text(L10n.s("创建新压缩包"))
                     .font(.system(size: 16, weight: .bold))
                 Spacer()
             }
@@ -56,10 +56,10 @@ public struct CreateArchiveSheet: View {
                     // Source files box
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
-                            Text("待打包文件（\(sources.count) 项）")
+                            Text(L10n.f("待打包文件（%d 项）", sources.count))
                                 .font(.system(size: 12.5, weight: .semibold))
                             Spacer()
-                            Button("添加文件或文件夹…") {
+                            Button(L10n.s("添加文件或文件夹…")) {
                                 pickSourceFiles()
                             }
                             .controlSize(.small)
@@ -72,7 +72,7 @@ public struct CreateArchiveSheet: View {
                                     Image(systemName: "doc.badge.plus")
                                         .font(.system(size: 22))
                                         .foregroundStyle(.secondary)
-                                    Text("点击右上角添加需要压缩的文件或文件夹")
+                                    Text(L10n.s("点击右上角添加需要压缩的文件或文件夹"))
                                         .font(.system(size: 12))
                                         .foregroundStyle(.secondary)
                                 }
@@ -111,11 +111,11 @@ public struct CreateArchiveSheet: View {
 
                     // Output location & name
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("输出位置与格式")
+                        Text(L10n.s("输出位置与格式"))
                             .font(.system(size: 12.5, weight: .semibold))
 
                         HStack(spacing: 8) {
-                            TextField("压缩包名称", text: $archiveName)
+                            TextField(L10n.s("压缩包名称"), text: $archiveName)
                                 .textFieldStyle(.roundedBorder)
                             Text(".\(format.fileExtension)")
                                 .font(.system(size: 12.5, weight: .medium).monospaced())
@@ -131,7 +131,7 @@ public struct CreateArchiveSheet: View {
                                 .lineLimit(1)
                                 .truncationMode(.head)
                             Spacer()
-                            Button("选择目录…") {
+                            Button(L10n.s("选择目录…")) {
                                 pickDestinationDirectory()
                             }
                             .controlSize(.small)
@@ -141,7 +141,7 @@ public struct CreateArchiveSheet: View {
                     // Format & Compression Level
                     Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 10) {
                         GridRow {
-                            Text("格式")
+                            Text(L10n.s("格式"))
                                 .font(.system(size: 12.5))
                                 .foregroundStyle(.secondary)
                             Picker("", selection: $format) {
@@ -154,7 +154,7 @@ public struct CreateArchiveSheet: View {
                         }
 
                         GridRow {
-                            Text("压缩级别")
+                            Text(L10n.s("压缩级别"))
                                 .font(.system(size: 12.5))
                                 .foregroundStyle(.secondary)
                             Picker("", selection: $level) {
@@ -172,27 +172,27 @@ public struct CreateArchiveSheet: View {
                     // Encryption
                     if format.supportsEncryption {
                         VStack(alignment: .leading, spacing: 8) {
-                            Toggle("设置密码加密（AES-256）", isOn: $useEncryption)
+                            Toggle(L10n.s("设置密码加密（AES-256）"), isOn: $useEncryption)
                                 .font(.system(size: 12.5, weight: .medium))
 
                             if useEncryption {
                                 HStack(spacing: 8) {
-                                    SecureField("输入密码", text: $password)
+                                    SecureField(L10n.s("输入密码"), text: $password)
                                         .textFieldStyle(.roundedBorder)
-                                    SecureField("确认密码", text: $confirmPassword)
+                                    SecureField(L10n.s("确认密码"), text: $confirmPassword)
                                         .textFieldStyle(.roundedBorder)
                                 }
                                 if !confirmPassword.isEmpty && password != confirmPassword {
-                                    Text("两次输入的密码不一致")
+                                    Text(L10n.s("两次输入的密码不一致"))
                                         .font(.system(size: 11))
                                         .foregroundStyle(.red)
                                 }
                                 if format == .zip {
-                                    Toggle("使用强加密 AES-256（取消则使用兼容 ZipCrypto）", isOn: $useAES256)
+                                    Toggle(L10n.s("使用强加密 AES-256（取消则使用兼容 ZipCrypto）"), isOn: $useAES256)
                                         .font(.system(size: 11.5))
                                         .foregroundStyle(.secondary)
                                 } else if format == .sevenZip {
-                                    Toggle("同时加密文件名（-mhe=on）", isOn: $encryptFileNames)
+                                    Toggle(L10n.s("同时加密文件名（-mhe=on）"), isOn: $encryptFileNames)
                                         .font(.system(size: 11.5))
                                         .foregroundStyle(.secondary)
                                 }
@@ -203,12 +203,12 @@ public struct CreateArchiveSheet: View {
                     // Split volumes
                     if format.supportsSplitVolumes {
                         VStack(alignment: .leading, spacing: 8) {
-                            Toggle("分卷压缩", isOn: $enableSplit)
+                            Toggle(L10n.s("分卷压缩"), isOn: $enableSplit)
                                 .font(.system(size: 12.5, weight: .medium))
 
                             if enableSplit {
                                 HStack(spacing: 8) {
-                                    Text("每卷大小 (MB)")
+                                    Text(L10n.s("每卷大小 (MB)"))
                                         .font(.system(size: 12))
                                         .foregroundStyle(.secondary)
                                     TextField("MB", value: $splitSizeMB, format: .number)
@@ -226,7 +226,7 @@ public struct CreateArchiveSheet: View {
                         }
                     }
 
-                    Toggle("自动排除 macOS 系统垃圾文件（.DS_Store / __MACOSX）", isOn: $excludeMacJunk)
+                    Toggle(L10n.s("自动排除 macOS 系统垃圾文件（.DS_Store / __MACOSX）"), isOn: $excludeMacJunk)
                         .font(.system(size: 12))
 
                     if let err = errorMessage {
@@ -241,7 +241,7 @@ public struct CreateArchiveSheet: View {
                     if isCreating, let prog = progress {
                         VStack(alignment: .leading, spacing: 6) {
                             HStack {
-                                Text(prog.currentItem.isEmpty ? "正在写入压缩包…" : prog.currentItem)
+                                Text(prog.currentItem.isEmpty ? L10n.s("正在写入压缩包…") : prog.currentItem)
                                     .font(.system(size: 11.5))
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
@@ -266,7 +266,7 @@ public struct CreateArchiveSheet: View {
 
             HStack {
                 Spacer()
-                Button(isCreating ? "停止" : "取消", role: .cancel) {
+                Button(isCreating ? L10n.s("停止") : L10n.s("取消"), role: .cancel) {
                     if isCreating {
                         taskHandle?.cancel()
                     } else {
@@ -275,7 +275,7 @@ public struct CreateArchiveSheet: View {
                 }
                 .keyboardShortcut(.cancelAction)
 
-                Button("开始压缩") {
+                Button(L10n.s("开始压缩")) {
                     startCompression()
                 }
                 .keyboardShortcut(.defaultAction)
@@ -315,7 +315,7 @@ public struct CreateArchiveSheet: View {
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
-        panel.prompt = "添加"
+        panel.prompt = L10n.s("添加")
         if panel.runModal() == .OK {
             for url in panel.urls where !sources.contains(url) {
                 sources.append(url)
@@ -334,7 +334,7 @@ public struct CreateArchiveSheet: View {
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
         panel.directoryURL = destinationDirectory
-        panel.prompt = "选择"
+        panel.prompt = L10n.s("选择")
         if panel.runModal() == .OK, let url = panel.url {
             destinationDirectory = url
         }
@@ -357,7 +357,7 @@ public struct CreateArchiveSheet: View {
         )
         let handle = ArchiveTaskHandle()
         taskHandle = handle
-        progress = ArchiveTaskProgress(title: "正在创建 \(outputURL.lastPathComponent)", fractionCompleted: -1)
+        progress = ArchiveTaskProgress(title: L10n.f("正在创建 %@", outputURL.lastPathComponent), fractionCompleted: -1)
 
         Task {
             do {
@@ -379,7 +379,7 @@ public struct CreateArchiveSheet: View {
                 isCreating = false
                 taskHandle = nil
                 progress = nil
-                errorMessage = "已取消压缩"
+                errorMessage = L10n.s("已取消压缩")
             } catch {
                 isCreating = false
                 taskHandle = nil
