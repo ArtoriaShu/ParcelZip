@@ -5,19 +5,18 @@
 <h1 align="center">ParcelZip</h1>
 
 <p align="center">
-  <strong>A fast, free, native macOS archive manager built with Swift, SwiftUI, and 7-Zip.</strong><br/>
-  Zero-rename disguised archive detection · Multi-layer nested browsing &amp; one-click deep unpack · Instant in-archive image &amp; media preview.
+  <strong>A fast, free, native macOS &amp; Windows archive manager built with Swift, .NET 10, and 7-Zip.</strong><br/>
+  Zero-rename disguised archive detection · Multi-layer nested browsing &amp; one-click deep unpack · Instant in-archive image, filmstrip, lightbox &amp; lyric/subtitle preview.
 </p>
 
 <p align="center">
-  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a>
+  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a> · <a href="windows/README.md">Windows Docs</a>
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/macOS-14.0%2B-000000?style=flat-square&logo=apple" alt="macOS 14+" />
-  <img src="https://img.shields.io/badge/Arch-Apple%20Silicon%20(arm64)-1D1D1F?style=flat-square" alt="Apple Silicon" />
-  <img src="https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift 6" />
-  <img src="https://img.shields.io/badge/Engine-7--Zip%2026.02-2563EB?style=flat-square" alt="7-Zip 26.02" />
+  <img src="https://img.shields.io/badge/macOS-14.0%2B%20(arm64)-000000?style=flat-square&logo=apple" alt="macOS 14+" />
+  <img src="https://img.shields.io/badge/Windows-10%2F11%20(x64)-0078D4?style=flat-square&logo=windows" alt="Windows 10/11" />
+  <img src="https://img.shields.io/badge/Engine-7--Zip%2026.02-2563EB?style=flat-square&logoColor=white" alt="7-Zip 26.02" />
   <img src="https://img.shields.io/badge/Languages-8%20Locales-7C3AED?style=flat-square" alt="8 Languages" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-16A34A?style=flat-square" alt="GPL-3.0 License" /></a>
 </p>
@@ -62,11 +61,10 @@ ParcelZip is crafted natively for Apple Silicon to handle both everyday compress
   <img src="docs/images/polyglot-repair-en.svg" width="100%" alt="Zero-Rename Polyglot Detection & Streaming Strip Repair" />
 </p>
 
-### Instant In-Archive Preview & Smooth Three-Pane Workspace
-- **Built-in right preview inspector**: Stream-extracts individual entries on demand (opening a single photo inside a 5 GB+ encrypted archive in ~10 ms) with off-main-thread `ImageIO` downsampling, adjacent-image prefetching, double-click `1:1` / Fit zoom toggle, text/code preview (UTF-8 & GBK fallback), native AppKit `AVPlayerView` video/audio playback, and `PDFKit` viewing.
-- **Native Quick Look**: Press `Space` on any entry to open macOS Quick Look with its original filename, with built-in large-file confirmation guards to prevent accidental multi-GB extraction.
-- **Freely resizable three-pane layout**: Drag both split dividers smoothly to any width, toggle the directory sidebar (`⌥⌘S`) or preview inspector (`⌥⌘P`), or switch instant preview proportion presets (`40%`, `55%`, `72%`, Focus Mode).
-- **Direct drag-out extraction**: Drag any file or folder straight from the archive table onto Finder or Desktop to extract only the selected items.
+### Instant In-Archive Preview, Filmstrip & Spacebar Lightbox (macOS & Windows)
+- **Built-in right preview inspector & file properties footer**: Stream-extracts individual entries on demand (opening a single photo inside a 5 GB+ encrypted archive in ~10 ms) with auto-fit image viewing, double-click `1:1` / Fit zoom toggle, bottom **thumbnail filmstrip**, **file properties footer** (resolution, original/packed size, compression ratio, method, CRC32), rich **Markdown & Lyrics/Subtitle preview** (`.lrc`, `.srt`, `.vtt`, `.ass`, `.ssa`, `.sbv`, `.sub` with raw source toggle & smart UTF-8/UTF-16/GB18030/Shift-JIS decoding), video/audio playback, and PDF viewing.
+- **Full-window Spacebar Lightbox**: Press `Space` on any entry on both macOS and Windows to launch the full-window lightbox with `←` / `→` instant image flipping, zoom/pan, bottom filmstrip, and `Esc` / `Space` to close (macOS also keeps native Quick Look one click away).
+- **Windows 10/11 Native Port (`windows/`)**: Includes a crisp macOS-inspired Light & Graphite Dark desktop app (.NET 10 + WebView2, installer & portable ZIP), native C++20 Win11 Explorer context menu (`IExplorerCommand`), and a zero-dependency pure-C# ZIP/ZIP64 Central Directory reconstructor. See [windows/README.md](windows/README.md) for Windows build details.
 
 ### Full Format Support, Smart Extract & Encoding Switcher
 - **Official 7-Zip 26.02 (`7zz` arm64) engine**: Browse and extract `ZIP`, `ZIP64`, `7z`, `RAR`, `RAR5`, `TAR`, `GZ`, `BZ2`, `XZ`, `ISO`, `DMG`, and multi-volume split archives.

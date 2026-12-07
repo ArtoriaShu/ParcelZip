@@ -1,0 +1,80 @@
+﻿; *** Inno Setup 6.5+ Traditional Chinese messages ***
+
+[LangOptions]
+LanguageName=繁體中文
+LanguageID=$0404
+LanguageCodePage=950
+
+[Messages]
+SetupAppTitle=安裝程式
+SetupWindowTitle=安裝 - %1
+UninstallAppTitle=解除安裝
+UninstallAppFullTitle=解除安裝 %1
+InformationTitle=資訊
+ConfirmTitle=確認
+ErrorTitle=錯誤
+SetupLdrStartupMessage=這將安裝 %1。是否繼續？
+SetupAlreadyRunning=安裝程式已在執行中。
+PrivilegesRequiredOverrideTitle=選擇安裝模式
+PrivilegesRequiredOverrideInstruction=選擇安裝模式
+PrivilegesRequiredOverrideAllUsers=為所有使用者安裝(&A)
+PrivilegesRequiredOverrideAllUsersRecommended=為所有使用者安裝(&A)（建議）
+PrivilegesRequiredOverrideCurrentUser=僅為我安裝(&M)
+PrivilegesRequiredOverrideCurrentUserRecommended=僅為我安裝(&M)（建議）
+ExitSetupTitle=結束安裝程式
+ExitSetupMessage=安裝尚未完成。如果現在結束，將不會安裝此程式。%n%n確定要結束安裝程式嗎？
+ButtonBack=< 上一步(&B)
+ButtonNext=下一步(&N) >
+ButtonInstall=安裝(&I)
+ButtonOK=確定
+ButtonCancel=取消
+ButtonYes=是(&Y)
+ButtonNo=否(&N)
+ButtonFinish=完成(&F)
+ButtonBrowse=瀏覽(&B)...
+ButtonWizardBrowse=瀏覽(&R)...
+ButtonNewFolder=新增資料夾(&M)
+SelectLanguageTitle=選擇安裝語言
+SelectLanguageLabel=請選擇安裝過程中使用的語言。
+ClickNext=按一下「下一步」繼續，或按一下「取消」結束安裝程式。
+WelcomeLabel1=歡迎使用 [name] 安裝精靈
+WelcomeLabel2=這將在您的電腦上安裝 [name/ver]。%n%n建議您在繼續前關閉所有其他應用程式。
+WizardSelectDir=選擇目標位置
+SelectDirDesc=您想將 [name] 安裝到哪裡？
+SelectDirLabel3=安裝程式會將 [name] 安裝到以下資料夾中。
+SelectDirBrowseLabel=按一下「下一步」繼續。如果想選擇其他資料夾，請按一下「瀏覽」。
+DiskSpaceGBLabel=至少需要 [gb] GB 可用磁碟空間。
+DiskSpaceMBLabel=至少需要 [mb] MB 可用磁碟空間。
+WizardSelectTasks=選擇附加工作
+SelectTasksDesc=要執行哪些附加工作？
+SelectTasksLabel2=選擇安裝 [name] 時要執行的附加工作，然後按一下「下一步」。
+WizardReady=準備安裝
+ReadyLabel1=安裝程式已準備好在您的電腦上開始安裝 [name]。
+ReadyLabel2a=按一下「安裝」繼續，如果想變更設定，請按一下「上一步」。
+ReadyLabel2b=按一下「安裝」繼續。
+ReadyMemoDir=目標位置：
+ReadyMemoGroup=開始功能表資料夾：
+ReadyMemoTasks=附加工作：
+WizardInstalling=正在安裝
+InstallingLabel=安裝程式正在您的電腦上安裝 [name]，請稍候。
+FinishedHeadingLabel=正在完成 [name] 安裝精靈
+FinishedLabelNoIcons=安裝程式已在您的電腦上完成 [name] 的安裝。
+FinishedLabel=安裝程式已在您的電腦上完成 [name] 的安裝。您可以透過捷徑啟動此應用程式。
+ClickFinish=按一下「完成」結束安裝程式。
+StatusCreateDirs=正在建立目錄...
+StatusExtractFiles=正在解壓縮檔案...
+StatusCreateIcons=正在建立捷徑...
+StatusSavingUninstall=正在儲存解除安裝資訊...
+StatusRunProgram=正在完成安裝...
+ConfirmUninstall=確定要徹底移除 %1 及其所有元件嗎？
+UninstallStatusLabel=正在從您的電腦中移除 %1，請稍候。
+UninstalledAll=已成功從您的電腦中移除 %1。
+WizardUninstalling=解除安裝狀態
+StatusUninstalling=正在解除安裝 %1...
+
+[CustomMessages]
+NameAndVersion=%1 版本 %2
+AdditionalIcons=附加捷徑：
+CreateDesktopIcon=建立桌面捷徑(&D)
+UninstallProgram=解除安裝 %1
+LaunchProgram=啟動 %1

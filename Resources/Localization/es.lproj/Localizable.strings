@@ -30,6 +30,7 @@
 "ZIP 文件条目的本地头偏移无效。" = "Desplazamiento de cabecera local no válido en la entrada ZIP.";
 "ZIP 记录在文件结束处被截断。" = "El registro ZIP está truncado al final del archivo.";
 "ZIP64 条目缺少本地头偏移。" = "A la entrada ZIP64 le falta el desplazamiento de cabecera local.";
+"← → 翻图 · 双击缩放 · Space / Esc 关闭" = "← → Navegar · Doble clic para zoom · Espacio / Esc cerrar";
 "、" = ", ";
 "「%@」" = "«%@»";
 "「%@」%@。" = "«%@»: %@.";
@@ -47,6 +48,7 @@
 "上一项 / 上一张图 (↑)" = "Elemento / imagen anterior (↑)";
 "下一项 / 下一张图 (↓)" = "Elemento / imagen siguiente (↓)";
 "不会修改或破坏原始文件。" = "No se modificará ni dañará el archivo original.";
+"专辑" = "Álbum";
 "两次输入的密码不一致" = "Las contraseñas no coinciden";
 "中央目录偏移" = "Desplazamiento del directorio central";
 "临时盘可用：%@" = "Espacio libre temporal: %@";
@@ -54,6 +56,7 @@
 "仅提取选中项到…" = "Extraer selección en…";
 "从压缩包删除" = "Eliminar del archivo";
 "伪装外壳：%@" = "Contenedor camuflado: %@";
+"作词" = "Letrista";
 "你可以将它们直接添加到当前压缩包，或打包成新的压缩包。" = "Puedes añadirlos directamente al archivo actual o crear un archivo comprimido nuevo.";
 "使用强加密 AES-256（取消则使用兼容 ZipCrypto）" = "Usar cifrado fuerte AES-256 (desmarcar para ZipCrypto)";
 "侧边栏" = "Barra lateral";
@@ -63,6 +66,7 @@
 "修复失败：%@" = "Error al reparar: %@";
 "修复的 ZIP 仍包含前置数据或无法读取中央目录。" = "El ZIP reparado aún contiene datos prefijados o un directorio central ilegible.";
 "修改时间" = "Fecha de modificación";
+"偏移" = "Desfase";
 "停止" = "Detener";
 "免改后缀识别" = "Detección sin renombrar";
 "全量 CRC 完整性校验通过：共 %d 个文件（%@），耗时 %.2f 秒" = "Comprobación CRC completa superada: %d archivos (%@) en %.2f s";
@@ -72,8 +76,8 @@
 "内层压缩包「%@」受密码保护。" = "El archivo interno «%@» está protegido con contraseña.";
 "分卷压缩" = "Dividir en volúmenes";
 "分辨率" = "Dimensiones";
-"切换为 Markdown 渲染视图" = "Cambiar a vista renderizada de Markdown";
-"切换为 Markdown 源码视图" = "Cambiar al código fuente de Markdown";
+"切换为渲染视图" = "Cambiar a vista renderizada";
+"切换为源码视图" = "Cambiar a vista de código fuente";
 "切换文件名编码以消除乱码" = "Cambiar la codificación de nombres de archivo";
 "列表更宽" = "Lista más ancha";
 "创建新压缩包" = "Crear nuevo archivo";
@@ -81,6 +85,7 @@
 "删除" = "Eliminar";
 "删除失败：%@" = "Error al eliminar: %@";
 "删除选中条目" = "Eliminar elementos seleccionados";
+"制作" = "Creador";
 "刷新状态" = "Actualizar estado";
 "前置偏移：%@" = "Desplazamiento inicial: %@";
 "剥离伪装头 / 修复压缩包" = "Quitar camuflaje / Reparar archivo";
@@ -151,6 +156,7 @@
 "尾部冗余：%@" = "Basura final: %@";
 "嵌套临时层为只读，请导出后再编辑。" = "Los niveles anidados temporales son de solo lectura. Exporta este nivel para editarlo.";
 "嵌套只读" = "Anidado (Solo lectura)";
+"工具" = "Herramienta";
 "已修复" = "reparado";
 "已全部清理" = "Vaciado";
 "已创建「%@」。" = "Se creó «%@».";
@@ -239,6 +245,7 @@
 "操作已取消。" = "Operación cancelada.";
 "支持方向键 ↑↓ 快速翻图 · 拖动分栏线自由调整占比 · 空格 Quick Look" = "Usa ↑↓ para pasar imágenes · Arrastra el divisor · Espacio para Vista rápida";
 "支持标准压缩包及未改后缀的视频种 / 图种伪装包（.mp4 / .jpg / .png 等）" = "Compatible con archivos estándar y archivos camuflados en video/imagen (.mp4, .jpg, .png, etc.)";
+"放大" = "Acercar";
 "文件体积为 %@，为避免占用临时空间与等待，默认不自动提取预览。" = "Este archivo ocupa %@. Se omitió la vista previa automática para ahorrar espacio temporal y tiempo.";
 "文件列表不能包含空路径或换行符。" = "La lista de archivos no puede contener rutas vacías ni saltos de línea.";
 "文件夹" = "Carpeta";
@@ -261,6 +268,7 @@
 "无法预览压缩包中的目录。" = "No se pueden previsualizar carpetas dentro de un archivo.";
 "无法预览此文件" = "No se puede previsualizar este archivo";
 "日文 (Shift-JIS)" = "Japonés (Shift-JIS)";
+"时长" = "Duración";
 "显示密码" = "Mostrar contraseña";
 "显示或隐藏左侧目录树 (⌥⌘S)" = "Mostrar u ocultar la barra lateral de carpetas (⌥⌘S)";
 "显示模式" = "Estilo de menú";
@@ -283,6 +291,7 @@
 "标准压缩 (-mx5)" = "Normal (-mx5)";
 "标准压缩包结构" = "Estructura de archivo estándar";
 "标准预览（40% 宽）" = "Vista previa estándar (40 %)";
+"标题" = "Título";
 "校验加密文件 CRC 需要密码。" = "Se requiere contraseña para comprobar el CRC de los archivos cifrados.";
 "校验完整性" = "Verificar integridad";
 "校验提示：%@" = "Aviso de verificación: %@";
@@ -360,6 +369,7 @@
 "源文件：%@" = "Archivo de origen: %@";
 "点击右上角添加需要压缩的文件或文件夹" = "Haz clic arriba para añadir archivos o carpetas para comprimir";
 "点击返回第 %d 层：%@" = "Haz clic para volver al nivel %d: %@";
+"版本" = "Versión";
 "用默认应用打开" = "Abrir con app predeterminada";
 "界面语言" = "Idioma de la interfaz";
 "直接拖入 .mp4 / .jpg 伪装包" = "Arrastra directamente archivos camuflados .mp4 / .jpg";
@@ -369,6 +379,7 @@
 "确定从压缩包中删除选中的 %d 个项目？" = "¿Eliminar los %d elementos seleccionados del archivo?";
 "确认密码" = "Confirmar contraseña";
 "磁盘可用空间不足：需要约 %@，当前仅剩余 %@。" = "Espacio en disco insuficiente: se necesitan aprox. %@, solo quedan %@.";
+"空格灯箱预览 (空格)" = "Vista rápida (Espacio)";
 "穿透打开嵌套 / 伪装压缩包" = "Abrir archivo anidado / camuflado";
 "穿透打开嵌套包" = "Abrir archivo anidado";
 "穿透浏览下一层" = "Explorar siguiente nivel";
@@ -379,6 +390,7 @@
 "第 %d 层" = "Nivel %d";
 "筛选文件名… (⌘F)" = "Filtrar nombres… (⌘F)";
 "简体中文 (GBK)" = "Chino simplificado (GBK)";
+"系统 Quick Look" = "Vista rápida del sistema";
 "系统 Quick Look (空格)" = "Vista rápida del sistema (Espacio)";
 "系统内置播放器暂不支持此媒体格式或编码，可使用默认应用打开或空格快速查看。" = "El reproductor integrado no admite este formato o códec multimedia. Ábrelo con la app predeterminada o pulsa Espacio para Vista rápida.";
 "紧凑预览（26% 宽）" = "Vista previa compacta (26 %)";
@@ -386,9 +398,11 @@
 "结构修复未完成" = "Reparación de estructura incompleta";
 "结构剥离与修复完成（可正常打开目录）" = "Camuflaje eliminado y estructura reparada (directorio verificado)";
 "编码: 自动" = "Codificación: Auto";
+"缩小" = "Alejar";
 "耗时" = "Duración";
 "自动排除 macOS 系统垃圾文件（.DS_Store / __MACOSX）" = "Excluir archivos del sistema macOS (.DS_Store / __MACOSX)";
 "自动检测" = "Detección automática";
+"艺术家" = "Artista";
 "解压" = "Extraer";
 "解压与浏览体验" = "Extracción y navegación";
 "解压到…" = "Extraer en…";
@@ -442,6 +456,7 @@
 "返回此层根目录" = "Ir a la raíz de este nivel";
 "返回第 %d 层" = "Volver al nivel %d";
 "进入此文件夹" = "Abrir esta carpeta";
+"适应" = "Ajustar";
 "适应窗口（双击图片也可切换）" = "Ajustar a la ventana (o doble clic en la imagen)";
 "选中任意文件即可预览" = "Selecciona cualquier archivo para previsualizar";
 "选择" = "Elegir";

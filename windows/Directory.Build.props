@@ -1,0 +1,16 @@
+<Project>
+  <PropertyGroup>
+    <Version>1.2.0</Version>
+    <AssemblyVersion>1.2.0.0</AssemblyVersion>
+    <FileVersion>1.2.0.0</FileVersion>
+    <Company>ParcelZip</Company>
+    <Product>ParcelZip</Product>
+    <Authors>ParcelZip Contributors</Authors>
+    <Copyright>Copyright (c) ParcelZip Contributors. Licensed under GPL-3.0.</Copyright>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+  </PropertyGroup>
+</Project>

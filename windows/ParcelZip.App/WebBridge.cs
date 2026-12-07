@@ -1,0 +1,1211 @@
+using System.Collections.Concurrent;
+using System.ComponentModel;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+using ParcelZip.App.Interop;
+using ParcelZip.App.ViewModels;
+using ParcelZip.Core.Constants;
+using ParcelZip.Core.Localization;
+using ParcelZip.Core.Models;
+using ParcelZip.Core.Services;
+
+namespace ParcelZip.App;
+
+public sealed record PasswordPromptResponse(string Password, bool RememberForSession, bool Skipped, bool Cancelled);
+
+public sealed class WebBridge : IDisposable
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true
+    };
+
+    private readonly HostWindow _window;
+    private readonly WebView2 _webView;
+    private readonly ArchiveDocumentViewModel _vm;
+    private CoreWebView2? _core;
+
+    private readonly ConcurrentDictionary<string, TaskCompletionSource<PasswordPromptResponse>> _pendingPasswords = new();
+    private ArchiveTaskHandle? _modalTaskHandle;
+    private volatile bool _isDraggingOut;
+
+    public WebBridge(HostWindow window, WebView2 webView, ArchiveDocumentViewModel vm)
+    {
+        _window = window;
+        _webView = webView;
+        _vm = vm;
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+
+        _vm.PasswordPromptHandler = async (title, subtitle, isRetry) =>
+        {
+            var resp = await RequestPasswordAsync(title, subtitle, isRetry, showSessionReuseOption: false, showSkipButton: false);
+            return resp is { Cancelled: false, Skipped: false } ? resp.Password : null;
+        };
+
+        _vm.PropertyChanged += OnViewModelPropertyChanged;
+        _vm.ArchiveStateChanged += OnArchiveStateChanged;
+        L10n.LanguageChanged += OnLanguageChanged;
+    }
+
+    public void Attach(CoreWebView2 core)
+    {
+        _core = core;
+        _core.WebMessageReceived += OnWebMessageReceived;
+    }
+
+    public Task<PasswordPromptResponse> RequestPasswordAsync(
+        string title, string subtitle, bool isRetry, bool showSessionReuseOption, bool showSkipButton)
+    {
+        var reqId = Guid.NewGuid().ToString("N");
+        var tcs = new TaskCompletionSource<PasswordPromptResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _pendingPasswords[reqId] = tcs;
+
+        PushEvent("openDialog", new
+        {
+            dialog = "password",
+            payload = new { requestId = reqId, title, subtitle, isRetry, showSessionReuseOption, showSkipButton }
+        });
+        return tcs.Task;
+    }
+
+    public void OpenCreateDialog(IReadOnlyList<string> initialSources)
+    {
+        var list = initialSources.Where(p => File.Exists(p) || Directory.Exists(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var defaultDir = list.Count > 0
+            ? (Path.GetDirectoryName(Path.GetFullPath(list[0])) ?? Environment.GetFolderPath(Environment.SpecialFolder.Desktop))
+            : Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
+        var defaultName = list.Count == 1
+            ? Path.GetFileNameWithoutExtension(list[0].TrimEnd(Path.DirectorySeparatorChar))
+            : L10n.S("新建压缩包");
+        if (string.IsNullOrWhiteSpace(defaultName)) defaultName = "Archive";
+
+        PushEvent("openDialog", new
+        {
+            dialog = "create",
+            payload = new
+            {
+                sources = list,
+                initialSources = list,
+                defaultDir,
+                defaultOutputDir = defaultDir,
+                defaultName
+            }
+        });
+    }
+
+    public void OpenRepairDialog(string sourcePath)
+    {
+        PushEvent("openDialog", new
+        {
+            dialog = "repair",
+            payload = BuildRepairDefaults(sourcePath)
+        });
+    }
+
+    public void ShowBatchResults(string title, IReadOnlyList<BatchItemResult> results)
+    {
+        var items = results.Select(r => new
+        {
+            archivePath = r.ArchivePath,
+            fileName = Path.GetFileName(r.ArchivePath),
+            succeeded = r.Succeeded,
+            skipped = r.Skipped,
+            outputPath = r.OutputPath,
+            summary = r.Summary,
+            errorMessage = r.ErrorMessage
+        }).ToList();
+
+        PushEvent("openDialog", new
+        {
+            dialog = "batchResults",
+            payload = new { title, items, results = items }
+        });
+    }
+
+    public void PushWindowMaximized(bool maximized) =>
+        PushEvent("windowMaximized", new { maximized });
+
+    public void PushToast(string message) =>
+        PushEvent("toast", new { message });
+
+    public void PushEvent(string eventName, object? data)
+    {
+        if (_core is null || _window.IsDisposed) return;
+        var json = JsonSerializer.Serialize(new { type = "event", @event = eventName, data }, JsonOptions);
+        RunOnUi(() =>
+        {
+            try { _core?.PostWebMessageAsJson(json); } catch { }
+        });
+    }
+
+    private void SendResponse(long id, bool ok, object? data = null, string? error = null)
+    {
+        if (_core is null || _window.IsDisposed) return;
+        var json = ok
+            ? JsonSerializer.Serialize(new { type = "response", id, ok = true, data }, JsonOptions)
+            : JsonSerializer.Serialize(new { type = "response", id, ok = false, error = error ?? "Unknown error" }, JsonOptions);
+        RunOnUi(() =>
+        {
+            try { _core?.PostWebMessageAsJson(json); } catch { }
+        });
+    }
+
+    private async void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
+    {
+        try
+        {
+            using var rawDoc = JsonDocument.Parse(e.WebMessageAsJson);
+            JsonDocument? unwrappedDoc = null;
+            JsonElement root;
+            if (rawDoc.RootElement.ValueKind == JsonValueKind.String && rawDoc.RootElement.GetString() is { } innerJson)
+            {
+                unwrappedDoc = JsonDocument.Parse(innerJson);
+                root = unwrappedDoc.RootElement;
+            }
+            else
+            {
+                root = rawDoc.RootElement;
+            }
+
+            using var _ = unwrappedDoc;
+
+            // Handle native dropped files via WebView2 AdditionalObjects
+            if (root.TryGetProperty("type", out var typeProp) && typeProp.GetString() == "dropFiles")
+            {
+                if (_isDraggingOut) return; // Ignore self-drops while dragging out of this window
+                var droppedPaths = new List<string>();
+                if (e.AdditionalObjects is not null)
+                {
+                    foreach (var obj in e.AdditionalObjects)
+                    {
+                        if (obj is CoreWebView2File file && !string.IsNullOrEmpty(file.Path))
+                        {
+                            droppedPaths.Add(file.Path);
+                        }
+                    }
+                }
+                if (droppedPaths.Count > 0)
+                {
+                    await HandleDroppedPathsAsync(droppedPaths);
+                }
+                return;
+            }
+
+            long id = root.TryGetProperty("id", out var idEl) ? idEl.GetInt64() : 0;
+            string method = root.TryGetProperty("method", out var mEl) ? (mEl.GetString() ?? string.Empty) : string.Empty;
+            JsonElement p = root.TryGetProperty("params", out var pEl) ? pEl : default;
+
+            try
+            {
+                var result = await DispatchMethodAsync(method, p);
+                if (id > 0) SendResponse(id, ok: true, data: result);
+            }
+            catch (Exception ex)
+            {
+                if (id > 0) SendResponse(id, ok: false, error: ex.Message);
+            }
+        }
+        catch
+        {
+            // Ignore malformed messages
+        }
+    }
+
+    private async Task<object?> DispatchMethodAsync(string method, JsonElement p)
+    {
+        switch (method)
+        {
+            case "init":
+                return new
+                {
+                    state = BuildArchiveState(),
+                    settings = BuildSettingsDto(),
+                    i18n = new { lang = L10n.ResolvedLanguageCode(), strings = L10n.GetCurrentCatalog() },
+                    maximized = _window.WindowState == FormWindowState.Maximized
+                };
+
+            case "windowMinimize":
+                _window.WindowState = FormWindowState.Minimized;
+                return null;
+
+            case "windowToggleMaximize":
+                _window.WindowState = _window.WindowState == FormWindowState.Maximized
+                    ? FormWindowState.Normal
+                    : FormWindowState.Maximized;
+                return new { maximized = _window.WindowState == FormWindowState.Maximized };
+
+            case "windowClose":
+                _window.Close();
+                return null;
+
+            case "windowStartDrag":
+                // Defer out of WebView2 WebMessageReceived so Win32 modal drag loop never re-enters COM callback
+                RunOnUiDeferred(() => Win32InteropHelper.BeginWindowDrag(_window.Handle));
+                return null;
+
+            case "openArchivePicker":
+            {
+                bool newWin = GetBool(p, "newWindow");
+                var path = await RunOnUiAsync(() => Win32InteropHelper.PickOpenArchiveFile(_window));
+                if (!string.IsNullOrEmpty(path))
+                {
+                    if (newWin) await ParcelZipAppContext.Instance.OpenInNewWindowAsync(path);
+                    else await _vm.OpenArchiveAsync(path);
+                }
+                return new { opened = !string.IsNullOrEmpty(path) };
+            }
+
+            case "openArchivePath":
+            {
+                var path = GetString(p, "path");
+                if (!string.IsNullOrEmpty(path)) await _vm.OpenArchiveAsync(path);
+                return null;
+            }
+
+            case "navigateDirectory":
+                _vm.CurrentDirectoryPath = GetString(p, "path") ?? string.Empty;
+                PushEvent("state", BuildArchiveState());
+                return null;
+
+            case "navigateBreadcrumb":
+            {
+                int frameIdx = GetInt(p, "frameIndex");
+                var dirPath = GetString(p, "directoryPath") ?? string.Empty;
+                await _vm.NavigateToBreadcrumbAsync(new BreadcrumbSegment(string.Empty, frameIdx, dirPath, false, false));
+                return null;
+            }
+
+            case "navigateUp":
+                await _vm.NavigateUpAsync();
+                PushEvent("state", BuildArchiveState());
+                return null;
+
+            case "drillIntoEntry":
+            {
+                var entry = FindVisibleEntry(GetString(p, "entryId"));
+                if (entry is not null)
+                {
+                    bool entered = await _vm.DrillIntoNestedEntryAsync(entry);
+                    return new { entered };
+                }
+                return new { entered = false };
+            }
+
+            case "setSearch":
+                _vm.SearchQuery = GetString(p, "query") ?? string.Empty;
+                PushEvent("state", BuildArchiveState());
+                return null;
+
+            case "setSort":
+            {
+                var col = GetString(p, "column")?.ToLowerInvariant() switch
+                {
+                    "size" => ArchiveSortColumn.Size,
+                    "ratio" => ArchiveSortColumn.Ratio,
+                    "kind" => ArchiveSortColumn.Kind,
+                    "modified" => ArchiveSortColumn.Modified,
+                    _ => ArchiveSortColumn.Name
+                };
+                _vm.ToggleSort(col);
+                PushEvent("state", BuildArchiveState());
+                return null;
+            }
+
+            case "setCodePage":
+            {
+                _vm.CodePage = GetString(p, "codePage") switch
+                {
+                    "65001" => CodePageOption.Utf8,
+                    "936" => CodePageOption.Gbk,
+                    "932" => CodePageOption.ShiftJis,
+                    "950" => CodePageOption.Big5,
+                    "949" => CodePageOption.EucKr,
+                    _ => CodePageOption.Auto
+                };
+                await _vm.ReloadCurrentArchiveAsync();
+                return null;
+            }
+
+            case "extractArchive":
+            {
+                var mode = GetString(p, "mode");
+                switch (mode)
+                {
+                    case "here": await _vm.ExtractCurrentArchiveAsync(ExtractMode.Here); break;
+                    case "folder": await _vm.ExtractCurrentArchiveAsync(ExtractMode.ToNamedFolder); break;
+                    case "custom":
+                    {
+                        var dir = await RunOnUiAsync(() => Win32InteropHelper.PickFolder(_window));
+                        if (!string.IsNullOrEmpty(dir)) await _vm.ExtractCurrentArchiveAsync(ExtractMode.ToCustom(dir));
+                        break;
+                    }
+                    case "recursive": await _vm.RecursiveExtractToBottomAsync(); break;
+                    default: await _vm.ExtractCurrentArchiveAsync(ExtractMode.Smart); break;
+                }
+                return null;
+            }
+
+            case "extractEntries":
+            {
+                var entries = FindVisibleEntries(GetStringArray(p, "entryIds"));
+                if (entries.Count > 0)
+                {
+                    var dir = await RunOnUiAsync(() => Win32InteropHelper.PickFolder(_window));
+                    if (!string.IsNullOrEmpty(dir)) await _vm.ExtractSelectedEntriesAsync(entries, dir);
+                }
+                return null;
+            }
+
+            case "dragOutEntries":
+            {
+                var entries = FindVisibleEntries(GetStringArray(p, "entryIds"));
+                if (entries.Count > 0)
+                {
+                    var (scratchDir, staged) = await _vm.StageEntriesForDragOutAsync(entries);
+                    if (staged.Count > 0)
+                    {
+                        await RunOnUiAsync(() =>
+                        {
+                            _isDraggingOut = true;
+                            try
+                            {
+                                Win32InteropHelper.StartFileDragOut(staged);
+                            }
+                            finally
+                            {
+                                _isDraggingOut = false;
+                            }
+                            return true;
+                        });
+                    }
+                    if (!string.IsNullOrEmpty(scratchDir))
+                    {
+                        // Give drop target (Explorer, etc.) time to finish copying before releasing temp scratch
+                        _ = Task.Run(async () =>
+                        {
+                            await Task.Delay(TimeSpan.FromSeconds(15));
+                            NestedWorkspaceManager.Shared.ReleaseScratchDirectory(scratchDir);
+                        });
+                    }
+                }
+                return null;
+            }
+
+            case "testIntegrity":
+            {
+                var report = await _vm.TestIntegrityAsync();
+                if (report is not null)
+                {
+                    PushEvent("openDialog", new { dialog = "integrity", payload = BuildIntegrityDto(report) });
+                }
+                return null;
+            }
+
+            case "addFilesToArchive":
+            {
+                var files = await RunOnUiAsync(() => Win32InteropHelper.PickMultipleFiles(_window));
+                if (files.Count > 0) await _vm.AddFilesToCurrentArchiveAsync(files);
+                return null;
+            }
+
+            case "deleteEntries":
+            {
+                var entries = FindVisibleEntries(GetStringArray(p, "entryIds"));
+                if (entries.Count > 0) await _vm.DeleteEntriesAsync(entries);
+                return null;
+            }
+
+            case "renameEntry":
+            {
+                var entry = FindVisibleEntry(GetString(p, "entryId"));
+                var newName = GetString(p, "newName");
+                if (entry is not null && !string.IsNullOrWhiteSpace(newName))
+                {
+                    await _vm.RenameEntryAsync(entry, newName);
+                }
+                return null;
+            }
+
+            case "loadPreview":
+                return await LoadPreviewDtoAsync(GetString(p, "entryId"));
+
+            case "preloadThumbnails":
+                return await PreloadThumbnailsAsync(GetStringArray(p, "entryIds"));
+
+            case "openExternal":
+            {
+                var entry = FindVisibleEntry(GetString(p, "entryId"));
+                if (entry is not null && _vm.CurrentFrame is not null)
+                {
+                    var archivePath = _vm.CurrentFrame.ArchivePath;
+                    var cp = _vm.CodePage;
+                    var cached = await _vm.ExecuteWithPasswordRetryAsync(entry.Name, pwd =>
+                        PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null));
+                    ShellIntegrationService.OpenWithDefaultApp(cached);
+                }
+                return null;
+            }
+
+            case "copyText":
+            {
+                var text = GetString(p, "text") ?? string.Empty;
+                RunOnUi(() => { try { Clipboard.SetText(text); } catch { } });
+                return null;
+            }
+
+            case "cancelTask":
+                _vm.CancelActiveTask();
+                _modalTaskHandle?.Cancel();
+                return null;
+
+            case "submitPassword":
+            {
+                var reqId = GetString(p, "requestId") ?? string.Empty;
+                if (_pendingPasswords.TryRemove(reqId, out var tcs))
+                {
+                    tcs.TrySetResult(new PasswordPromptResponse(
+                        GetString(p, "password") ?? string.Empty,
+                        GetBool(p, "rememberForSession"),
+                        GetBool(p, "skipped"),
+                        GetBool(p, "cancelled")));
+                }
+                return null;
+            }
+
+            case "pickFilesForCreate":
+            {
+                bool folder = GetBool(p, "folder");
+                if (folder)
+                {
+                    var d = await RunOnUiAsync(() => Win32InteropHelper.PickFolder(_window));
+                    return new { paths = string.IsNullOrEmpty(d) ? Array.Empty<string>() : new[] { d } };
+                }
+                return new { paths = await RunOnUiAsync(() => Win32InteropHelper.PickMultipleFiles(_window)) };
+            }
+
+            case "pickFolder":
+                return new { path = await RunOnUiAsync(() => Win32InteropHelper.PickFolder(_window)) };
+
+            case "pickSaveFile":
+            {
+                var suggested = GetString(p, "suggestedName") ?? "repaired";
+                var ext = GetString(p, "ext") ?? "zip";
+                return new { path = await RunOnUiAsync(() => Win32InteropHelper.PickSaveFile(_window, suggested, ext)) };
+            }
+
+            case "createArchive":
+                return await RunCreateArchiveAsync(p);
+
+            case "getRepairDefaults":
+            {
+                var src = GetString(p, "sourcePath") ?? _vm.CurrentFrame?.ArchivePath ?? string.Empty;
+                if (string.IsNullOrWhiteSpace(src))
+                {
+                    src = await RunOnUiAsync(() => Win32InteropHelper.PickOpenArchiveFile(_window)) ?? string.Empty;
+                }
+                return BuildRepairDefaults(src);
+            }
+
+            case "runRepair":
+                return await RunRepairAsync(p);
+
+            case "verifyRepairedArchive":
+            {
+                var path = GetString(p, "path") ?? string.Empty;
+                var pwd = GetString(p, "password");
+                var rep = await SevenZipEngine.Shared.TestIntegrityAsync(path, string.IsNullOrEmpty(pwd) ? null : pwd);
+                return BuildIntegrityDto(rep);
+            }
+
+            case "revealInExplorer":
+            {
+                var path = GetString(p, "path");
+                if (!string.IsNullOrEmpty(path)) ShellIntegrationService.RevealInExplorer(path);
+                return null;
+            }
+
+            case "getSettings":
+            {
+                var shellStatus = await ShellIntegrationService.GetStatusAsync();
+                return new
+                {
+                    settings = BuildSettingsDto(),
+                    shellStatus = new { isEnabled = shellStatus.IsEnabled, statusMessage = shellStatus.StatusMessage }
+                };
+            }
+
+            case "updateSettings":
+                return ApplySettingsUpdate(p);
+
+            case "enableShellExt":
+            {
+                var exe = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "ParcelZip.exe");
+                var (ok, msg) = await ShellIntegrationService.EnableExplorerContextMenuAsync(exe);
+                var st = await ShellIntegrationService.GetStatusAsync();
+                return new { success = ok, message = msg, shellStatus = new { isEnabled = st.IsEnabled, statusMessage = st.StatusMessage } };
+            }
+
+            case "disableShellExt":
+            {
+                var (ok, msg) = await ShellIntegrationService.DisableExplorerContextMenuAsync();
+                var st = await ShellIntegrationService.GetStatusAsync();
+                return new { success = ok, message = msg, shellStatus = new { isEnabled = st.IsEnabled, statusMessage = st.StatusMessage } };
+            }
+
+            case "refreshShellStatus":
+            {
+                var st = await ShellIntegrationService.GetStatusAsync();
+                return new { isEnabled = st.IsEnabled, statusMessage = st.StatusMessage };
+            }
+
+            case "registerFileAssociations":
+            {
+                var exe = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "ParcelZip.exe");
+                return new { message = ShellIntegrationService.RegisterFileAssociationsPerUser(exe) };
+            }
+
+            case "openDefaultApps":
+                ShellIntegrationService.OpenWindowsDefaultAppsSettings();
+                return null;
+
+            case "clearCache":
+                PreviewCacheManager.Shared.ClearCache();
+                NestedWorkspaceManager.Shared.ClearInactiveScratchDirectories();
+                return new { message = L10n.S("已清理所有临时预览与嵌套缓存。") };
+
+            default:
+                throw new NotSupportedException($"Unknown method: {method}");
+        }
+    }
+
+    private async Task HandleDroppedPathsAsync(List<string> paths)
+    {
+        if (paths.Count == 1 && File.Exists(paths[0]) &&
+            (SharedConstants.IsKnownArchivePath(paths[0]) || PolyglotDetector.QuickDetect(paths[0]) is not null))
+        {
+            await _vm.OpenArchiveAsync(paths[0]);
+            return;
+        }
+        if (_vm.IsEditable)
+        {
+            await _vm.AddFilesToCurrentArchiveAsync(paths);
+        }
+        else
+        {
+            OpenCreateDialog(paths);
+        }
+    }
+
+    private async Task<object?> LoadPreviewDtoAsync(string? entryId)
+    {
+        var entry = FindVisibleEntry(entryId);
+        if (entry is null || _vm.CurrentFrame is null) return null;
+
+        if (entry.IsDirectory)
+        {
+            return new { kind = "binary", entryId = entry.Id, name = entry.Name, sizeText = entry.FormattedSize, kindLabel = entry.KindLabel, canDrillIn = false };
+        }
+        if (entry.IsKnownArchiveFile)
+        {
+            return new { kind = "archive", entryId = entry.Id, name = entry.Name, sizeText = entry.FormattedSize, kindLabel = entry.KindLabel, canDrillIn = true };
+        }
+
+        var archivePath = _vm.CurrentFrame.ArchivePath;
+        var cp = _vm.CodePage;
+
+        if (entry.IsImageFile || entry.IsSvgFile)
+        {
+            var cached = await _vm.ExecuteWithPasswordRetryAsync(entry.Name, pwd =>
+                PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null));
+            var usedPwd = _vm.CurrentFrame?.Password;
+            var fileName = Path.GetFileName(cached);
+            var url = $"https://parcelzip.preview/{Uri.EscapeDataString(fileName)}";
+            // Preload adjacent images in background
+            foreach (var adj in _vm.GetAdjacentImageEntries(entry, 2))
+            {
+                _ = Task.Run(async () => { try { await PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, adj, usedPwd, cp, null); } catch { } });
+            }
+            return new { kind = "image", entryId = entry.Id, name = entry.Name, url, sizeText = entry.FormattedSize, kindLabel = entry.KindLabel };
+        }
+
+        if (entry.IsVideoFile)
+        {
+            var cached = await _vm.ExecuteWithPasswordRetryAsync(entry.Name, pwd =>
+                PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null));
+            var url = $"https://parcelzip.preview/{Uri.EscapeDataString(Path.GetFileName(cached))}";
+            return new { kind = "video", entryId = entry.Id, name = entry.Name, url, sizeText = entry.FormattedSize, kindLabel = entry.KindLabel };
+        }
+
+        if (entry.IsAudioFile)
+        {
+            var cached = await _vm.ExecuteWithPasswordRetryAsync(entry.Name, pwd =>
+                PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null));
+            var url = $"https://parcelzip.preview/{Uri.EscapeDataString(Path.GetFileName(cached))}";
+            return new { kind = "audio", entryId = entry.Id, name = entry.Name, url, sizeText = entry.FormattedSize, kindLabel = entry.KindLabel };
+        }
+
+        if (entry.IsPdfFile)
+        {
+            var cached = await _vm.ExecuteWithPasswordRetryAsync(entry.Name, pwd =>
+                PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null));
+            var url = $"https://parcelzip.preview/{Uri.EscapeDataString(Path.GetFileName(cached))}";
+            return new { kind = "pdf", entryId = entry.Id, name = entry.Name, url, sizeText = entry.FormattedSize, kindLabel = entry.KindLabel };
+        }
+
+        if (entry.IsTextLikeFile)
+        {
+            const int maxBytes = 512 * 1024;
+            var bytes = await _vm.ExecuteWithPasswordRetryAsync(entry.Name, pwd =>
+                PreviewCacheManager.Shared.ReadCachedBytesAsync(archivePath, entry, pwd, cp, null, maxBytes));
+            bool truncated = entry.Size > (ulong)maxBytes;
+            if (IsLikelyBinaryData(bytes))
+            {
+                return new { kind = "binary", entryId = entry.Id, name = entry.Name, sizeText = entry.FormattedSize, kindLabel = entry.KindLabel, canDrillIn = false };
+            }
+            var (text, encoding) = DecodeTextSmart(bytes, truncated, cp);
+            if (truncated)
+            {
+                text += $"\n\n--- [{L10n.S("已截断，仅预览前 512 KB")}] ---";
+            }
+            var kind = entry.IsMarkdownFile ? "markdown" : entry.IsSubtitleFile ? "subtitle" : "text";
+            return new { kind, entryId = entry.Id, name = entry.Name, text, encoding, sizeText = entry.FormattedSize, kindLabel = entry.KindLabel };
+        }
+
+        return new { kind = "binary", entryId = entry.Id, name = entry.Name, sizeText = entry.FormattedSize, kindLabel = entry.KindLabel, canDrillIn = entry.IsPotentiallyNestedArchive };
+    }
+
+    private async Task<object> PreloadThumbnailsAsync(List<string> entryIds)
+    {
+        if (_vm.CurrentFrame is null || entryIds.Count == 0) return new { items = Array.Empty<object>() };
+        var archivePath = _vm.CurrentFrame.ArchivePath;
+        var pwd = _vm.CurrentFrame.Password;
+        var cp = _vm.CodePage;
+
+        var items = new List<object>();
+        foreach (var id in entryIds.Take(24))
+        {
+            if (_vm.CurrentFrame is null || !string.Equals(_vm.CurrentFrame.ArchivePath, archivePath, StringComparison.OrdinalIgnoreCase))
+                break;
+            var entry = FindVisibleEntry(id);
+            if (entry is null || (!entry.IsImageFile && !entry.IsSvgFile)) continue;
+            if (entry.IsEncrypted && string.IsNullOrEmpty(pwd)) continue;
+            try
+            {
+                var cached = await PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null);
+                items.Add(new { entryId = entry.Id, url = $"https://parcelzip.preview/{Uri.EscapeDataString(Path.GetFileName(cached))}" });
+            }
+            catch { }
+        }
+        return new { items };
+    }
+
+    private async Task<object> RunCreateArchiveAsync(JsonElement p)
+    {
+        var sources = GetStringArray(p, "sources");
+        var outputDir = GetString(p, "outputDir") ?? Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
+        var name = WindowsPathSanitizer.SanitizeSegment(GetString(p, "name") ?? "Archive");
+        var fmt = GetString(p, "format") switch
+        {
+            "7z" => OutputArchiveFormat.SevenZip,
+            "tar" => OutputArchiveFormat.Tar,
+            "tar.gz" => OutputArchiveFormat.TarGz,
+            "tar.xz" => OutputArchiveFormat.TarXz,
+            _ => OutputArchiveFormat.Zip
+        };
+        var level = (CompressionLevel)GetInt(p, "level", 5);
+        var pwd = GetString(p, "password");
+        int split = GetInt(p, "splitVolumeSizeMB", 0);
+
+        var outPath = Path.Combine(outputDir, $"{name}.{fmt.FileExtension()}");
+        _modalTaskHandle = new ArchiveTaskHandle();
+        try
+        {
+            var created = await SevenZipEngine.Shared.CreateArchiveAsync(
+                sources,
+                new CompressionOptions
+                {
+                    OutputPath = outPath,
+                    Format = fmt,
+                    Level = level,
+                    Password = string.IsNullOrEmpty(pwd) ? null : pwd,
+                    UseAes256 = GetBool(p, "useAes256", true),
+                    EncryptFileNames = GetBool(p, "encryptFileNames", true),
+                    SplitVolumeSizeMB = split > 0 ? split : null,
+                    ExcludeMacJunk = GetBool(p, "excludeMacJunk", true)
+                },
+                taskHandle: _modalTaskHandle,
+                onProgress: prog => PushProgress(prog));
+            PushProgress(null);
+            await _vm.OpenArchiveAsync(created, string.IsNullOrEmpty(pwd) ? null : pwd);
+            return new { createdPath = created };
+        }
+        finally
+        {
+            _modalTaskHandle = null;
+            PushProgress(null);
+        }
+    }
+
+    private async Task<object> RunRepairAsync(JsonElement p)
+    {
+        var sourcePath = GetString(p, "sourcePath") ?? _vm.CurrentFrame?.ArchivePath ?? string.Empty;
+        var mode = GetString(p, "mode") ?? "strip";
+        var outputPath = GetString(p, "outputPath") ?? string.Empty;
+        var pwd = GetString(p, "password");
+
+        _modalTaskHandle = new ArchiveTaskHandle();
+        try
+        {
+            RepairReport rep;
+            if (mode == "salvage")
+            {
+                rep = await ArchiveRepairService.Shared.SalvageDamagedArchiveAsync(
+                    sourcePath, outputPath, string.IsNullOrEmpty(pwd) ? null : pwd,
+                    CodePageOption.Auto, _modalTaskHandle, PushProgress);
+            }
+            else
+            {
+                rep = await ArchiveRepairService.Shared.StripDisguiseAndRepairAsync(
+                    sourcePath, outputPath, _modalTaskHandle, PushProgress);
+            }
+            return new
+            {
+                mode = rep.Mode == RepairMode.SalvageDamagedArchive ? "salvage" : "strip",
+                succeeded = rep.Succeeded,
+                outputPath = rep.OutputPath,
+                summary = rep.Summary,
+                strippedPrefixBytes = rep.StrippedPrefixBytes,
+                strippedTrailingBytes = rep.StrippedTrailingBytes,
+                adjustedOffsets = rep.AdjustedOffsets,
+                salvagedFileCount = rep.SalvagedFileCount,
+                damagedEntries = rep.DamagedEntries.Select(d => new { path = d.Path, reason = d.Reason }).ToList()
+            };
+        }
+        finally
+        {
+            _modalTaskHandle = null;
+            PushProgress(null);
+        }
+    }
+
+    private object BuildRepairDefaults(string sourcePath)
+    {
+        var det = !string.IsNullOrEmpty(sourcePath) && File.Exists(sourcePath) ? PolyglotDetector.Detect(sourcePath) : null;
+        var parentDir = !string.IsNullOrEmpty(sourcePath)
+            ? (Path.GetDirectoryName(Path.GetFullPath(sourcePath)) ?? Environment.GetFolderPath(Environment.SpecialFolder.Desktop))
+            : Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
+        var stem = !string.IsNullOrEmpty(sourcePath) ? SmartExtractService.Shared.CleanArchiveStem(sourcePath) : "Archive";
+        var ext = det?.ArchiveType.SevenZipTypeFlag() ?? "zip";
+        return new
+        {
+            sourcePath,
+            displayName = Path.GetFileName(sourcePath),
+            defaultExt = ext,
+            defaultStripOut = Path.Combine(parentDir, $"{stem}_{L10n.S("已修复")}.{ext}"),
+            defaultSalvageDir = Path.Combine(parentDir, $"{stem}_{L10n.S("抢救结果")}"),
+            detection = det is null ? null : new
+            {
+                archiveType = det.ArchiveType.DisplayName(),
+                isDisguised = det.IsDisguised,
+                isZip64 = det.IsZip64,
+                payloadOffset = det.PayloadOffset,
+                formattedOffset = det.FormattedOffset,
+                disguiseContainer = det.DisguiseContainer,
+                trailingGarbageBytes = det.TrailingGarbageBytes,
+                formattedTrailing = ByteCountFormatter.Format(det.TrailingGarbageBytes)
+            }
+        };
+    }
+
+    private object ApplySettingsUpdate(JsonElement p)
+    {
+        var s = AppSettingsStore.Shared;
+        if (TryGetString(p, "appLanguage", out var lang)) s.AppLanguage = AppLanguageHelper.Parse(lang);
+        if (TryGetString(p, "theme", out var theme) || TryGetString(p, "appTheme", out theme))
+        {
+            s.AppTheme = theme;
+            RunOnUi(() => _window.UpdateBackdropTheme(s.AppTheme));
+        }
+        if (TryGetString(p, "explorerMenuStyle", out var style))
+            s.ExplorerMenuStyle = style == "flat" ? ExplorerMenuStyle.Flat : ExplorerMenuStyle.Submenu;
+        if (TryGetBool(p, "detectDisguisedInExplorerMenu", out var det)) s.DetectDisguisedInExplorerMenu = det;
+        if (TryGetBool(p, "skipMacJunkOnExtract", out var junk)) s.SkipMacJunkOnExtract = junk;
+        if (TryGetString(p, "extractConflictPolicy", out var policy)) s.ExtractConflictPolicy = ExtractConflictPolicyExtensions.Parse(policy);
+        if (TryGetBool(p, "revealInExplorerAfterExtract", out var rev)) s.RevealInExplorerAfterExtract = rev;
+        if (TryGetBool(p, "showSidebarByDefault", out var sb)) s.ShowSidebarByDefault = sb;
+        if (TryGetBool(p, "showPreviewInspectorByDefault", out var pv)) s.ShowPreviewInspectorByDefault = pv;
+        if (p.TryGetProperty("defaultPreviewWidthFraction", out var frac) && frac.TryGetDouble(out var fv))
+            s.DefaultPreviewWidthFraction = fv;
+
+        return new
+        {
+            settings = BuildSettingsDto(),
+            i18n = new { lang = L10n.ResolvedLanguageCode(), strings = L10n.GetCurrentCatalog() }
+        };
+    }
+
+    private static object BuildSettingsDto()
+    {
+        var s = AppSettingsStore.Shared;
+        return new
+        {
+            appLanguage = s.AppLanguage.ToCode(),
+            theme = s.AppTheme,
+            appTheme = s.AppTheme,
+            explorerMenuStyle = s.ExplorerMenuStyle == ExplorerMenuStyle.Flat ? "flat" : "submenu",
+            detectDisguisedInExplorerMenu = s.DetectDisguisedInExplorerMenu,
+            skipMacJunkOnExtract = s.SkipMacJunkOnExtract,
+            extractConflictPolicy = s.ExtractConflictPolicy.WireValue(),
+            revealInExplorerAfterExtract = s.RevealInExplorerAfterExtract,
+            showSidebarByDefault = s.ShowSidebarByDefault,
+            showPreviewInspectorByDefault = s.ShowPreviewInspectorByDefault,
+            defaultPreviewWidthFraction = s.DefaultPreviewWidthFraction
+        };
+    }
+
+    private object BuildArchiveState() => new
+    {
+        isOpen = _vm.IsArchiveOpen,
+        archivePath = _vm.CurrentFrame?.ArchivePath ?? string.Empty,
+        windowTitle = _vm.WindowTitle,
+        isEditable = _vm.IsEditable,
+        canNavigateUp = _vm.CanNavigateUp,
+        canQuickRecursiveUnpack = _vm.CanQuickRecursiveUnpack,
+        codePage = _vm.CodePage.WireValue(),
+        sortColumn = _vm.SortColumn.ToString().ToLowerInvariant(),
+        sortAscending = _vm.SortAscending,
+        currentDirectoryPath = _vm.CurrentDirectoryPath,
+        polyglotBadge = _vm.PolyglotBadgeText,
+        statusSummary = _vm.StatusSummary,
+        breadcrumbs = _vm.Breadcrumbs.Select(b => new
+        {
+            label = b.Label,
+            frameIndex = b.FrameIndex,
+            directoryPath = b.DirectoryPath,
+            isArchiveFrame = b.IsArchiveFrame,
+            isDisguised = b.IsDisguised
+        }).ToList(),
+        directoryTree = _vm.RootDirectory is null ? null : MapTree(_vm.RootDirectory),
+        entries = _vm.VisibleEntries.Select(e => new
+        {
+            id = e.Id,
+            path = e.Path,
+            normalizedPath = e.NormalizedPath,
+            name = e.Name,
+            isDirectory = e.IsDirectory,
+            size = e.Size,
+            packedSize = e.PackedSize,
+            formattedSize = e.FormattedSize,
+            formattedPackedSize = e.FormattedPackedSize,
+            compressionRatio = e.CompressionRatio is { } r ? (int)Math.Round(r * 100) : (int?)null,
+            formattedRatio = e.FormattedRatio,
+            method = e.Method,
+            crc = e.Crc,
+            attributes = e.Attributes,
+            kindLabel = e.KindLabel,
+            formattedModified = e.FormattedModified,
+            isEncrypted = e.IsEncrypted,
+            fileType = ClassifyFileType(e),
+            isKnownArchive = e.IsKnownArchiveFile,
+            isPotentiallyNestedArchive = e.IsPotentiallyNestedArchive
+        }).ToList()
+    };
+
+    private static object MapTree(ArchiveDirectoryNode node) => new
+    {
+        fullPath = node.FullPath,
+        name = node.Name,
+        totalFileCount = node.TotalFileCount,
+        children = node.Children.Select(MapTree).ToList()
+    };
+
+    private static string ClassifyFileType(ArchiveEntry e)
+    {
+        if (e.IsDirectory) return "dir";
+        if (e.IsImageFile || e.IsSvgFile) return "image";
+        if (e.IsVideoFile) return "video";
+        if (e.IsAudioFile) return "audio";
+        if (e.IsPdfFile) return "pdf";
+        if (e.IsMarkdownFile) return "markdown";
+        if (e.IsSubtitleFile) return "subtitle";
+        if (e.IsTextLikeFile) return "text";
+        if (e.IsKnownArchiveFile) return "archive";
+        return "other";
+    }
+
+    private static object BuildIntegrityDto(IntegrityTestReport r) => new
+    {
+        archivePath = r.ArchivePath,
+        fileName = Path.GetFileName(r.ArchivePath),
+        passed = r.Passed,
+        testedFilesCount = r.TestedFilesCount,
+        totalUncompressedBytes = r.TotalUncompressedBytes,
+        formattedSize = ByteCountFormatter.Format(r.TotalUncompressedBytes),
+        formattedTotalSize = ByteCountFormatter.Format(r.TotalUncompressedBytes),
+        durationSeconds = r.DurationSeconds,
+        rawSummary = r.RawSummary,
+        errors = r.Errors
+    };
+
+    private void PushProgress(ArchiveTaskProgress? p)
+    {
+        if (p is null)
+        {
+            PushEvent("progress", null);
+            return;
+        }
+        PushEvent("progress", new
+        {
+            title = p.Title,
+            fraction = p.FractionCompleted,
+            currentItem = p.CurrentItem,
+            speedText = p.BytesPerSecond is > 0 ? $"{ByteCountFormatter.Format((ulong)p.BytesPerSecond.Value)}/s" : string.Empty,
+            etaText = p.EstimatedRemainingSeconds is > 0.5 ? L10n.F("剩余 %@", ByteCountFormatter.FormatDuration(p.EstimatedRemainingSeconds.Value)) : string.Empty
+        });
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ArchiveDocumentViewModel.ActiveTask)) PushProgress(_vm.ActiveTask);
+        else if (e.PropertyName == nameof(ArchiveDocumentViewModel.ToastMessage) && !string.IsNullOrEmpty(_vm.ToastMessage))
+            PushToast(_vm.ToastMessage);
+    }
+
+    private void OnArchiveStateChanged()
+    {
+        RunOnUi(() => _window.Text = _vm.WindowTitle);
+        PushEvent("state", BuildArchiveState());
+    }
+
+    private void OnLanguageChanged()
+    {
+        PushEvent("i18n", new { lang = L10n.ResolvedLanguageCode(), strings = L10n.GetCurrentCatalog() });
+    }
+
+    private ArchiveEntry? FindVisibleEntry(string? id) =>
+        string.IsNullOrEmpty(id) ? null : _vm.VisibleEntries.FirstOrDefault(e => e.Id == id);
+
+    private List<ArchiveEntry> FindVisibleEntries(IReadOnlyList<string> ids)
+    {
+        var set = new HashSet<string>(ids, StringComparer.Ordinal);
+        return _vm.VisibleEntries.Where(e => set.Contains(e.Id)).ToList();
+    }
+
+    internal static bool IsLikelyBinaryData(byte[] bytes)
+    {
+        if (bytes.Length == 0) return false;
+        // Skip BOM-marked UTF-16 / UTF-32
+        if (bytes.Length >= 4 && ((bytes[0] == 0xFF && bytes[1] == 0xFE && bytes[2] == 0x00 && bytes[3] == 0x00) ||
+                                  (bytes[0] == 0x00 && bytes[1] == 0x00 && bytes[2] == 0xFE && bytes[3] == 0xFF)))
+            return false;
+        if (bytes.Length >= 2 && ((bytes[0] == 0xFF && bytes[1] == 0xFE) || (bytes[0] == 0xFE && bytes[1] == 0xFF)))
+            return false;
+
+        int sample = Math.Min(bytes.Length, 4096);
+        int nuls = 0, evenNuls = 0, oddNuls = 0;
+        for (int i = 0; i < sample; i++)
+        {
+            if (bytes[i] == 0)
+            {
+                nuls++;
+                if ((i & 1) == 0) evenNuls++; else oddNuls++;
+            }
+        }
+        if (nuls == 0) return false;
+        double ratio = (double)nuls / sample;
+        // Alternating NULs indicate BOM-less UTF-16, not binary
+        if (ratio > 0.15 && (oddNuls > evenNuls * 4 || evenNuls > oddNuls * 4)) return false;
+        return nuls >= 4 || ratio > 0.01;
+    }
+
+    internal static (string Text, string EncodingName) DecodeTextSmart(
+        byte[] bytes, bool truncated = false, CodePageOption preferredCodePage = CodePageOption.Auto)
+    {
+        if (bytes.Length >= 4 && bytes[0] == 0xFF && bytes[1] == 0xFE && bytes[2] == 0x00 && bytes[3] == 0x00)
+        {
+            int len = bytes.Length - 4;
+            if (truncated) len -= len % 4;
+            return (Encoding.UTF32.GetString(bytes, 4, len), "UTF-32 LE");
+        }
+        if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
+        {
+            var body = TrimTruncatedUtf8(bytes.AsSpan(3), truncated);
+            return (Encoding.UTF8.GetString(body), "UTF-8 (BOM)");
+        }
+        if (bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE)
+        {
+            int len = bytes.Length - 2;
+            if ((len & 1) != 0) len--;
+            return (Encoding.Unicode.GetString(bytes, 2, len), "UTF-16 LE");
+        }
+        if (bytes.Length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF)
+        {
+            int len = bytes.Length - 2;
+            if ((len & 1) != 0) len--;
+            return (Encoding.BigEndianUnicode.GetString(bytes, 2, len), "UTF-16 BE");
+        }
+
+        // BOM-less UTF-16 detection
+        int sample = Math.Min(bytes.Length, 4096);
+        int evenNuls = 0, oddNuls = 0;
+        for (int i = 0; i < sample; i++)
+        {
+            if (bytes[i] == 0) { if ((i & 1) == 0) evenNuls++; else oddNuls++; }
+        }
+        if (sample > 8 && (oddNuls + evenNuls) > sample * 0.15 && (oddNuls > evenNuls * 4 || evenNuls > oddNuls * 4))
+        {
+            int len = bytes.Length & ~1;
+            return oddNuls > evenNuls
+                ? (Encoding.Unicode.GetString(bytes, 0, len), "UTF-16 LE")
+                : (Encoding.BigEndianUnicode.GetString(bytes, 0, len), "UTF-16 BE");
+        }
+
+        var utf8Span = TrimTruncatedUtf8(bytes, truncated);
+        try
+        {
+            return (new UTF8Encoding(false, throwOnInvalidBytes: true).GetString(utf8Span), "UTF-8");
+        }
+        catch
+        {
+            int cpNum = preferredCodePage switch
+            {
+                CodePageOption.ShiftJis => 932,
+                CodePageOption.Big5 => 950,
+                CodePageOption.EucKr => 949,
+                _ => 936
+            };
+            string cpLabel = cpNum switch
+            {
+                932 => "Shift-JIS (CP932)",
+                950 => "Big5 (CP950)",
+                949 => "EUC-KR (CP949)",
+                _ => "GBK (CP936)"
+            };
+            try { return (Encoding.GetEncoding(cpNum).GetString(bytes), cpLabel); }
+            catch { return (Encoding.UTF8.GetString(utf8Span), "UTF-8"); }
+        }
+    }
+
+    private static ReadOnlySpan<byte> TrimTruncatedUtf8(ReadOnlySpan<byte> span, bool truncated)
+    {
+        if (!truncated || span.Length == 0) return span;
+        int i = span.Length - 1;
+        int minIdx = Math.Max(0, span.Length - 4);
+        int cont = 0;
+        while (i >= minIdx && (span[i] & 0xC0) == 0x80)
+        {
+            cont++;
+            if (i == 0) break;
+            i--;
+        }
+        byte lead = span[i];
+        int expected = lead < 0x80 ? 1 : (lead & 0xE0) == 0xC0 ? 2 : (lead & 0xF0) == 0xE0 ? 3 : (lead & 0xF8) == 0xF0 ? 4 : 1;
+        return (cont + 1 < expected) ? span[..i] : span;
+    }
+
+    private void RunOnUi(Action action)
+    {
+        if (_window.IsDisposed || !_window.IsHandleCreated) return;
+        try
+        {
+            if (_window.InvokeRequired) _window.BeginInvoke(action);
+            else action();
+        }
+        catch (ObjectDisposedException) { }
+        catch (InvalidOperationException) { }
+    }
+
+    private void RunOnUiDeferred(Action action)
+    {
+        if (_window.IsDisposed || !_window.IsHandleCreated) return;
+        try
+        {
+            _window.BeginInvoke(() =>
+            {
+                if (!_window.IsDisposed) action();
+            });
+        }
+        catch (ObjectDisposedException) { }
+        catch (InvalidOperationException) { }
+    }
+
+    private Task<T> RunOnUiAsync<T>(Func<T> func)
+    {
+        var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (_window.IsDisposed || !_window.IsHandleCreated)
+        {
+            tcs.TrySetCanceled();
+            return tcs.Task;
+        }
+        try
+        {
+            _window.BeginInvoke(() =>
+            {
+                if (_window.IsDisposed) { tcs.TrySetCanceled(); return; }
+                try { tcs.TrySetResult(func()); }
+                catch (Exception ex) { tcs.TrySetException(ex); }
+            });
+        }
+        catch (Exception ex)
+        {
+            tcs.TrySetException(ex);
+        }
+        return tcs.Task;
+    }
+
+    private static string? GetString(JsonElement el, string name) =>
+        el.ValueKind == JsonValueKind.Object && el.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+
+    private static bool TryGetString(JsonElement el, string name, out string value)
+    {
+        var s = GetString(el, name);
+        if (s is not null) { value = s; return true; }
+        value = string.Empty;
+        return false;
+    }
+
+    private static bool GetBool(JsonElement el, string name, bool fallback = false) =>
+        el.ValueKind == JsonValueKind.Object && el.TryGetProperty(name, out var v) && (v.ValueKind == JsonValueKind.True || v.ValueKind == JsonValueKind.False)
+            ? v.GetBoolean()
+            : fallback;
+
+    private static bool TryGetBool(JsonElement el, string name, out bool value)
+    {
+        if (el.ValueKind == JsonValueKind.Object && el.TryGetProperty(name, out var v) && (v.ValueKind == JsonValueKind.True || v.ValueKind == JsonValueKind.False))
+        {
+            value = v.GetBoolean();
+            return true;
+        }
+        value = false;
+        return false;
+    }
+
+    private static int GetInt(JsonElement el, string name, int fallback = 0) =>
+        el.ValueKind == JsonValueKind.Object && el.TryGetProperty(name, out var v) && v.TryGetInt32(out var i) ? i : fallback;
+
+    private static List<string> GetStringArray(JsonElement el, string name)
+    {
+        var list = new List<string>();
+        if (el.ValueKind == JsonValueKind.Object && el.TryGetProperty(name, out var arr) && arr.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in arr.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.String && item.GetString() is { } s) list.Add(s);
+            }
+        }
+        return list;
+    }
+
+    public void Dispose()
+    {
+        _vm.PropertyChanged -= OnViewModelPropertyChanged;
+        _vm.ArchiveStateChanged -= OnArchiveStateChanged;
+        L10n.LanguageChanged -= OnLanguageChanged;
+        if (_core is not null) _core.WebMessageReceived -= OnWebMessageReceived;
+        foreach (var kv in _pendingPasswords) kv.Value.TrySetResult(new PasswordPromptResponse(string.Empty, false, false, true));
+        _pendingPasswords.Clear();
+    }
+}

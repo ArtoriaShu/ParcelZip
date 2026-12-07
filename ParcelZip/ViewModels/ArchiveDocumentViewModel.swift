@@ -71,8 +71,9 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     // MARK: - Nested Archive Stack
     @Published public var nestedStack: [NestedArchiveFrame] = []
 
-    // MARK: - Preview Inspector State
+    // MARK: - Preview Inspector & Lightbox State
     @Published public var isPreviewVisible: Bool = AppSettings.shared.showPreviewInspectorByDefault
+    @Published public var isLightboxPresented: Bool = false
     @Published public var previewFileURL: URL?
     @Published public var previewEntryID: String?
     @Published public var isLoadingPreview: Bool = false
@@ -401,6 +402,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         self.previewErrorMessage = nil
         self.previewNeedsPassword = false
         self.previewSkippedTooLarge = false
+        self.isLightboxPresented = false
 
         if let restoreDirectory {
             self.selectedDirectoryPath = restoreDirectory
@@ -469,6 +471,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         searchQuery = ""
         selectedDirectoryPath = path
         selectedEntryIDs = []
+        isLightboxPresented = false
         previewTask?.cancel()
         prefetchTask?.cancel()
         previewFileURL = nil
@@ -857,7 +860,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         previewTask?.cancel()
         prefetchTask?.cancel()
         releasePreviewScratchDirectory()
-        guard isPreviewVisible,
+        guard (isPreviewVisible || isLightboxPresented),
               let archiveURL,
               let entry = primarySelectedEntry else {
             isLoadingPreview = false
@@ -903,6 +906,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         previewNeedsPassword = false
         previewSkippedTooLarge = false
         previewErrorMessage = nil
+        previewFileURL = nil
         previewEntryID = entry.id
         isLoadingPreview = true
 
@@ -988,8 +992,10 @@ public final class ArchiveDocumentViewModel: ObservableObject {
             ).localizedDescription
             return
         }
-        Task {
-            releasePreviewScratchDirectory()
+        previewTask?.cancel()
+        previewTask = Task { [weak self] in
+            guard let self else { return }
+            self.releasePreviewScratchDirectory()
             var allocatedScratch: URL?
             var succeeded = false
             defer {
@@ -1000,7 +1006,12 @@ public final class ArchiveDocumentViewModel: ObservableObject {
             do {
                 let scratchDir = try NestedWorkspaceManager.shared.allocateScratchDirectory(requiredBytes: entry.size)
                 allocatedScratch = scratchDir
-                let url = try await extractEntryIntoScratch(entry: entry, archiveURL: archiveURL, scratchDir: scratchDir)
+                let url = try await self.extractEntryIntoScratch(entry: entry, archiveURL: archiveURL, scratchDir: scratchDir)
+                guard !Task.isCancelled,
+                      self.archiveURL == archiveURL,
+                      self.primarySelectedEntry?.id == entry.id else {
+                    return
+                }
                 self.previewScratchDirectory = scratchDir
                 succeeded = true
                 self.previewSkippedTooLarge = false
@@ -1010,9 +1021,11 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                 self.previewEntryID = entry.id
                 self.previewFileURL = url
             } catch ArchiveEngineError.cancelled {
-                showToast(L10n.s("已取消提取预览"))
+                self.showToast(L10n.s("已取消提取预览"))
             } catch {
-                self.previewErrorMessage = error.localizedDescription
+                if !Task.isCancelled && self.primarySelectedEntry?.id == entry.id {
+                    self.previewErrorMessage = error.localizedDescription
+                }
             }
         }
     }
@@ -1068,6 +1081,25 @@ public final class ArchiveDocumentViewModel: ObservableObject {
             return
         }
         updateSelection([items[min(items.count - 1, idx + 1)].id])
+    }
+
+    public func toggleLightboxForSelected() {
+        if isLightboxPresented {
+            isLightboxPresented = false
+            if !isPreviewVisible {
+                previewTask?.cancel()
+                prefetchTask?.cancel()
+            }
+            return
+        }
+        guard archiveURL != nil,
+              let entry = primarySelectedEntry,
+              !entry.isDirectory else { return }
+
+        isLightboxPresented = true
+        if previewEntryID != entry.id || previewFileURL == nil {
+            refreshPreviewForSelection()
+        }
     }
 
     public func toggleQuickLookForSelected() async {

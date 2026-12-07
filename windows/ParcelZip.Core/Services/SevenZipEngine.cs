@@ -1,0 +1,1190 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+using ParcelZip.Core.Localization;
+using ParcelZip.Core.Models;
+
+namespace ParcelZip.Core.Services;
+
+public sealed class ArchiveTaskHandle
+{
+    private readonly object _lock = new();
+    private Process? _process;
+    private bool _cancelled;
+
+    public bool IsCancelled
+    {
+        get { lock (_lock) return _cancelled; }
+    }
+
+    public void Attach(Process process)
+    {
+        lock (_lock)
+        {
+            _process = process;
+            if (_cancelled)
+            {
+                TryKill(process);
+            }
+        }
+    }
+
+    public void Detach(Process process)
+    {
+        lock (_lock)
+        {
+            if (ReferenceEquals(_process, process))
+            {
+                _process = null;
+            }
+        }
+    }
+
+    public void Cancel()
+    {
+        lock (_lock)
+        {
+            if (_cancelled) return;
+            _cancelled = true;
+            if (_process is not null)
+            {
+                TryKill(_process);
+            }
+        }
+    }
+
+    public void CheckCancellation()
+    {
+        if (IsCancelled) throw ArchiveEngineException.Cancelled();
+    }
+
+    private static void TryKill(Process process)
+    {
+        try
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+            }
+        }
+        catch
+        {
+            // Ignore race if process already exited
+        }
+    }
+}
+
+internal sealed class ArchiveProcessResult
+{
+    public int ExitCode { get; init; }
+    public string Stdout { get; init; } = string.Empty;
+    public string Stderr { get; init; } = string.Empty;
+    public List<string> TypeArguments { get; set; } = new();
+
+    public bool Succeeded => ExitCode == 0;
+    public string CombinedOutput => string.Join("\n", new[] { Stdout, Stderr }.Where(s => !string.IsNullOrEmpty(s)));
+    public ArchiveEngineException Failure => ArchiveEngineException.CommandFailed(ExitCode, FailureMessage);
+
+    public string FailureMessage
+    {
+        get
+        {
+            var lines = Diagnostics;
+            if (lines.Count > 0) return string.Join("\n", lines);
+            return string.IsNullOrEmpty(Stderr) ? Stdout : Stderr;
+        }
+    }
+
+    private static readonly string[] DiagnosticMarkers =
+    {
+        "error:", "warning:", "cannot open", "can not open", "unexpected end",
+        "headers error", "crc failed", "data error", "enter password", "wrong password",
+        "break signaled"
+    };
+
+    public List<string> Diagnostics
+    {
+        get
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var list = new List<string>();
+            foreach (var rawLine in CombinedOutput.Split('\n'))
+            {
+                var value = rawLine.TrimStart();
+                var lower = value.ToLowerInvariant();
+                if (DiagnosticMarkers.Any(m => lower.StartsWith(m, StringComparison.Ordinal)) && seen.Add(value))
+                {
+                    list.Add(value);
+                }
+            }
+            return list;
+        }
+    }
+
+    public bool PasswordFailure
+    {
+        get
+        {
+            if (Succeeded) return false;
+            foreach (var line in Diagnostics)
+            {
+                var lower = line.ToLowerInvariant();
+                var message = lower.StartsWith("error: ", StringComparison.Ordinal) ? lower[7..] : lower;
+                if (message.StartsWith("enter password", StringComparison.Ordinal) ||
+                    message.StartsWith("wrong password", StringComparison.Ordinal) ||
+                    message.StartsWith("data error in encrypted file", StringComparison.Ordinal) ||
+                    message.StartsWith("crc failed in encrypted file", StringComparison.Ordinal) ||
+                    message.StartsWith("cannot open encrypted archive", StringComparison.Ordinal) ||
+                    message.StartsWith("can not open encrypted archive", StringComparison.Ordinal))
+                {
+                    return true;
+                }
+                if (!message.StartsWith("crc failed", StringComparison.Ordinal) &&
+                    !message.StartsWith("data error", StringComparison.Ordinal))
+                {
+                    var sep = message.LastIndexOf(" : ", StringComparison.Ordinal);
+                    if (sep >= 0)
+                    {
+                        var tail = message[(sep + 3)..];
+                        if (tail.StartsWith("cannot open encrypted archive", StringComparison.Ordinal) ||
+                            tail.StartsWith("can not open encrypted archive", StringComparison.Ordinal))
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+            return false;
+        }
+    }
+
+    public bool CannotOpenAsArchive => Diagnostics.Any(line =>
+    {
+        var msg = line.ToLowerInvariant();
+        return (msg.Contains("cannot open", StringComparison.Ordinal) || msg.Contains("can not open", StringComparison.Ordinal)) &&
+               (msg.Contains("as archive", StringComparison.Ordinal) || msg.Contains("as [", StringComparison.Ordinal));
+    });
+
+    public void CheckPassword(string? password)
+    {
+        if (PasswordFailure)
+        {
+            throw string.IsNullOrEmpty(password)
+                ? ArchiveEngineException.PasswordRequired()
+                : ArchiveEngineException.WrongPassword();
+        }
+    }
+
+    public void CheckSuccess(string? password)
+    {
+        CheckPassword(password);
+        if (!Succeeded) throw Failure;
+    }
+}
+
+internal sealed class ArchiveProgressReporter
+{
+    public string Title { get; }
+    private readonly ulong _totalBytes;
+    private readonly double _rangeStart;
+    private readonly double _rangeEnd;
+    private readonly Action<ArchiveTaskProgress>? _callback;
+    private readonly Stopwatch _stopwatch = Stopwatch.StartNew();
+
+    public ArchiveProgressReporter(
+        string title,
+        ulong totalBytes = 0,
+        double rangeStart = 0,
+        double rangeEnd = 1,
+        Action<ArchiveTaskProgress>? callback = null)
+    {
+        Title = title;
+        _totalBytes = totalBytes;
+        _rangeStart = rangeStart;
+        _rangeEnd = rangeEnd;
+        _callback = callback;
+    }
+
+    public bool Consume(string line)
+    {
+        var trimmed = line.TrimStart(' ', '\t');
+        var pctIdx = trimmed.IndexOf('%');
+        if (pctIdx <= 0) return false;
+        if (!int.TryParse(trimmed[..pctIdx], NumberStyles.Integer, CultureInfo.InvariantCulture, out var pct)) return false;
+        if (pct < 0 || pct > 100) return false;
+
+        var item = trimmed[(pctIdx + 1)..].TrimStart();
+        int digitCount = 0;
+        while (digitCount < item.Length && char.IsDigit(item[digitCount])) digitCount++;
+        if (digitCount > 0)
+        {
+            item = item[digitCount..].TrimStart();
+        }
+        if (item.Length >= 2 && (item[0] is '-' or '+' or 'T' or 'U' or '=') && item[1] == ' ')
+        {
+            item = item[2..];
+        }
+
+        Emit(pct / 100.0, item);
+        return true;
+    }
+
+    public void Emit(double fraction, string currentItem = "")
+    {
+        if (_callback is null) return;
+        fraction = Math.Clamp(fraction, 0, 1);
+        var elapsed = _stopwatch.Elapsed.TotalSeconds;
+        double? speed = _totalBytes > 0 && fraction > 0 && elapsed > 0
+            ? _totalBytes * fraction / elapsed
+            : null;
+        double? remaining = speed is > 0 ? _totalBytes * (1 - fraction) / speed.Value : null;
+        _callback(new ArchiveTaskProgress(
+            Title: Title,
+            FractionCompleted: _rangeStart + fraction * (_rangeEnd - _rangeStart),
+            CurrentItem: currentItem,
+            BytesPerSecond: speed,
+            EstimatedRemainingSeconds: remaining));
+    }
+
+    public void Finish() => Emit(1.0);
+}
+
+public sealed class SevenZipEngine
+{
+    public static readonly SevenZipEngine Shared = new();
+
+    private static readonly string[] MacJunkExclusions =
+    {
+        "-xr!__MACOSX", "-xr!.DS_Store", "-xr!*/__MACOSX", "-xr!*/.DS_Store"
+    };
+
+    public string? BinaryPath
+    {
+        get
+        {
+            var baseDir = AppContext.BaseDirectory;
+            var candidates = new[]
+            {
+                Path.Combine(baseDir, "Bin", "7z.exe"),
+                Path.Combine(baseDir, "7z.exe"),
+                Path.Combine(baseDir, "..", "ParcelZip.App", "Bin", "7z.exe"),
+                Path.Combine(Environment.CurrentDirectory, "Bin", "7z.exe"),
+                Path.Combine(Environment.CurrentDirectory, "ParcelZip.App", "Bin", "7z.exe"),
+            };
+            return candidates.Select(Path.GetFullPath).FirstOrDefault(File.Exists);
+        }
+    }
+
+    public Task<(ArchiveMetadata Metadata, List<ArchiveEntry> Entries)> ListArchiveAsync(
+        string archivePath,
+        string? password = null,
+        CodePageOption codePage = CodePageOption.Auto,
+        DetectedArchiveType? explicitType = null,
+        ArchiveTaskHandle? taskHandle = null,
+        CancellationToken cancellationToken = default)
+    {
+        return RunAsync(taskHandle, cancellationToken, handle =>
+            ListArchiveSync(archivePath, password, codePage, explicitType, handle));
+    }
+
+    private (ArchiveMetadata Metadata, List<ArchiveEntry> Entries) ListArchiveSync(
+        string archivePath,
+        string? password,
+        CodePageOption codePage,
+        DetectedArchiveType? explicitType,
+        ArchiveTaskHandle handle)
+    {
+        var fullPath = Path.GetFullPath(archivePath);
+        var detection = explicitType is null ? PolyglotDetector.Detect(fullPath) : null;
+        var switches = new List<string> { "l", "-slt" };
+        AddCodePage(switches, codePage);
+
+        var result = ReadArchive(password, explicitType, detection, handle, null, null, flags =>
+        {
+            var args = new List<string>(switches);
+            args.AddRange(flags);
+            args.Add("--");
+            args.Add(fullPath);
+            return args;
+        });
+
+        result.CheckPassword(password);
+        if (!result.Succeeded)
+        {
+            if (result.CannotOpenAsArchive)
+                throw ArchiveEngineException.NotAnArchive(Path.GetFileName(fullPath));
+            throw result.Failure;
+        }
+
+        var (props, entries) = ParseListing(result.Stdout);
+        if (!props.TryGetValue("Type", out var type) || string.IsNullOrEmpty(type))
+        {
+            throw ArchiveEngineException.NotAnArchive(Path.GetFileName(fullPath));
+        }
+
+        bool headerEncrypted =
+            props.GetValueOrDefault("Encrypted") == "+" ||
+            props.GetValueOrDefault("Headers Encrypted") == "+";
+        if (!headerEncrypted && DetectedArchiveTypeExtensions.FromSevenZipType(type) == DetectedArchiveType.SevenZip && !string.IsNullOrEmpty(password))
+        {
+            var probeArgs = new List<string>(switches);
+            probeArgs.AddRange(result.TypeArguments);
+            probeArgs.Add("-p");
+            probeArgs.Add("--");
+            probeArgs.Add(fullPath);
+            var probe = RunSevenZip(probeArgs, handle);
+            headerEncrypted = probe.PasswordFailure;
+        }
+
+        ulong.TryParse(props.GetValueOrDefault("Physical Size"), out var physicalSize);
+        ulong payloadOffset = ulong.TryParse(props.GetValueOrDefault("Offset"), out var parsedOffset)
+            ? parsedOffset
+            : (detection?.PayloadOffset ?? 0);
+        bool isZip64 = props.GetValueOrDefault("64-bit") == "+" ||
+                       (props.GetValueOrDefault("Characteristics")?.Contains("Zip64", StringComparison.OrdinalIgnoreCase) ?? false) ||
+                       (detection?.IsZip64 ?? false);
+
+        var metadata = new ArchiveMetadata(
+            FilePath: fullPath,
+            ArchiveType: type,
+            PhysicalSize: physicalSize,
+            PayloadOffset: payloadOffset,
+            IsZip64: isZip64,
+            IsSolid: props.GetValueOrDefault("Solid") == "+",
+            IsHeaderEncrypted: headerEncrypted,
+            PolyglotDetection: detection);
+
+        return (metadata, entries);
+    }
+
+    public Task ExtractEntriesAsync(
+        string archivePath,
+        IReadOnlyList<string>? entries,
+        string destinationDirectory,
+        string? password = null,
+        CodePageOption codePage = CodePageOption.Auto,
+        DetectedArchiveType? explicitType = null,
+        bool skipMacJunk = true,
+        bool keepDirectoryStructure = true,
+        ulong totalExpectedBytes = 0,
+        ArchiveTaskHandle? taskHandle = null,
+        Action<ArchiveTaskProgress>? onProgress = null,
+        CancellationToken cancellationToken = default)
+    {
+        return RunAsync(taskHandle, cancellationToken, handle =>
+        {
+            var listFile = MakeListFile(entries);
+            try
+            {
+                var progress = new ArchiveProgressReporter(L10n.S("正在解压"), totalExpectedBytes, 0, 1, onProgress);
+                var result = ExtractSync(
+                    archivePath, destinationDirectory, password, codePage, explicitType,
+                    command: keepDirectoryStructure ? "x" : "e",
+                    skipMacJunk: skipMacJunk,
+                    listFile: listFile,
+                    logEntries: false,
+                    handle: handle,
+                    progress: progress);
+                result.CheckSuccess(password);
+                progress.Finish();
+                return true;
+            }
+            finally
+            {
+                if (listFile is not null) WindowsPathSanitizer.SafeDeleteFile(listFile);
+            }
+        });
+    }
+
+    internal ArchiveProcessResult ExtractSync(
+        string archivePath,
+        string destinationDirectory,
+        string? password,
+        CodePageOption codePage,
+        DetectedArchiveType? explicitType,
+        string command,
+        bool skipMacJunk,
+        string? listFile,
+        bool logEntries,
+        ArchiveTaskHandle handle,
+        ArchiveProgressReporter progress)
+    {
+        var fullArchive = Path.GetFullPath(archivePath);
+        var fullDest = Path.GetFullPath(destinationDirectory);
+        Directory.CreateDirectory(WindowsPathSanitizer.ToLongPath(fullDest));
+
+        var detection = explicitType is null ? PolyglotDetector.Detect(fullArchive) : null;
+        var switches = new List<string> { command, "-y", "-bsp1", $"-o{fullDest}" };
+        AddCodePage(switches, codePage);
+        if (skipMacJunk) switches.AddRange(MacJunkExclusions);
+        if (logEntries) switches.Add("-bb1");
+        if (listFile is not null)
+        {
+            switches.Add("-spd");
+            switches.Add("-ssc");
+            switches.Add("-scsUTF-8");
+        }
+
+        return ReadArchive(password, explicitType, detection, handle, progress, null, flags =>
+        {
+            var args = new List<string>(switches);
+            args.AddRange(flags);
+            if (listFile is not null)
+            {
+                args.Add(fullArchive);
+                args.Add($"@{listFile}");
+            }
+            else
+            {
+                args.Add("--");
+                args.Add(fullArchive);
+            }
+            return args;
+        });
+    }
+
+    public Task<string> ExtractSingleFileToTempAsync(
+        string archivePath,
+        string entryPath,
+        string destinationFile,
+        string? password = null,
+        CodePageOption codePage = CodePageOption.Auto,
+        DetectedArchiveType? explicitType = null,
+        ArchiveTaskHandle? taskHandle = null,
+        CancellationToken cancellationToken = default)
+    {
+        return RunAsync(taskHandle, cancellationToken, handle =>
+        {
+            var fullArchive = Path.GetFullPath(archivePath);
+            var fullDest = Path.GetFullPath(destinationFile);
+            if (string.Equals(fullArchive, fullDest, StringComparison.OrdinalIgnoreCase))
+            {
+                throw ArchiveEngineException.UnsupportedOperation(L10n.S("请选择不同于原压缩包的临时文件位置。"));
+            }
+
+            Directory.CreateDirectory(Path.GetDirectoryName(fullDest)!);
+            bool extracted = false;
+            string? listFile = MakeListFile([entryPath]);
+            try
+            {
+                using (var output = new FileStream(WindowsPathSanitizer.ToLongPath(fullDest), FileMode.Create, FileAccess.Write, FileShare.None))
+                {
+                    var detection = explicitType is null ? PolyglotDetector.Detect(fullArchive) : null;
+                    var switches = new List<string> { "x", "-so", "-y", "-bso2", "-bsp0", "-spd", "-ssc", "-scsUTF-8" };
+                    AddCodePage(switches, codePage);
+
+                    var result = ReadArchive(password, explicitType, detection, handle, null, output, flags =>
+                    {
+                        var args = new List<string>(switches);
+                        args.AddRange(flags);
+                        args.Add(fullArchive);
+                        args.Add($"@{listFile}");
+                        return args;
+                    });
+                    result.CheckSuccess(password);
+                    if (result.Stderr.Split('\n').Any(l => l.Trim() == "No files to process"))
+                    {
+                        throw ArchiveEngineException.UnsupportedOperation(L10n.F("压缩包中找不到文件「%@」。", entryPath));
+                    }
+                }
+                extracted = true;
+                return fullDest;
+            }
+            finally
+            {
+                if (listFile is not null) WindowsPathSanitizer.SafeDeleteFile(listFile);
+                if (!extracted) WindowsPathSanitizer.SafeDeleteFile(fullDest);
+            }
+        });
+    }
+
+    public Task<IntegrityTestReport> TestIntegrityAsync(
+        string archivePath,
+        string? password = null,
+        DetectedArchiveType? explicitType = null,
+        ulong totalExpectedBytes = 0,
+        ArchiveTaskHandle? taskHandle = null,
+        Action<ArchiveTaskProgress>? onProgress = null,
+        CancellationToken cancellationToken = default)
+    {
+        return RunAsync(taskHandle, cancellationToken, handle =>
+        {
+            var fullArchive = Path.GetFullPath(archivePath);
+            var sw = Stopwatch.StartNew();
+            var progress = new ArchiveProgressReporter(L10n.S("正在验证压缩包"), totalExpectedBytes, 0, 1, onProgress);
+            var detection = explicitType is null ? PolyglotDetector.Detect(fullArchive) : null;
+
+            var result = ReadArchive(password, explicitType, detection, handle, progress, null, flags =>
+            {
+                var args = new List<string> { "t", "-y", "-bsp1", "-bb1" };
+                args.AddRange(flags);
+                args.Add("--");
+                args.Add(fullArchive);
+                return args;
+            });
+
+            result.CheckPassword(password);
+            var lines = result.Stdout.Split('\n');
+            var declaredSize = ParseSummaryNumber("Size:", lines);
+            var declaredFiles = ParseSummaryNumber("Files:", lines);
+            int fileCount = declaredFiles is { } f && f <= int.MaxValue
+                ? (int)f
+                : lines.Count(l => l.StartsWith("T ", StringComparison.Ordinal) && !l.EndsWith('/') && !l.EndsWith('\\'));
+
+            if (result.Succeeded) progress.Finish();
+            var errors = result.Succeeded || result.Diagnostics.Count > 0
+                ? result.Diagnostics
+                : new List<string> { result.FailureMessage };
+
+            return new IntegrityTestReport(
+                ArchivePath: fullArchive,
+                Passed: result.Succeeded,
+                TestedFilesCount: fileCount,
+                TotalUncompressedBytes: declaredSize ?? totalExpectedBytes,
+                DurationSeconds: sw.Elapsed.TotalSeconds,
+                Errors: errors,
+                RawSummary: result.CombinedOutput);
+        });
+    }
+
+    public Task<string> CreateArchiveAsync(
+        IReadOnlyList<string> sources,
+        CompressionOptions options,
+        ArchiveTaskHandle? taskHandle = null,
+        Action<ArchiveTaskProgress>? onProgress = null,
+        CancellationToken cancellationToken = default)
+    {
+        return RunAsync(taskHandle, cancellationToken, handle =>
+        {
+            if (sources.Count == 0)
+            {
+                throw ArchiveEngineException.UnsupportedOperation(L10n.S("请选择要压缩的文件。"));
+            }
+
+            var output = Path.GetFullPath(options.OutputPath);
+            Directory.CreateDirectory(Path.GetDirectoryName(output)!);
+            var progress = new ArchiveProgressReporter(L10n.S("正在压缩"), 0, 0, 1, onProgress);
+
+            if (options.Format is OutputArchiveFormat.TarGz or OutputArchiveFormat.TarXz)
+            {
+                var tempDir = MakeTempDirectory();
+                try
+                {
+                    var innerTarName = Path.GetFileNameWithoutExtension(output);
+                    if (!innerTarName.EndsWith(".tar", StringComparison.OrdinalIgnoreCase)) innerTarName += ".tar";
+                    var tarPath = Path.Combine(tempDir, innerTarName);
+
+                    var tarSwitches = new List<string> { "-ttar", "-mx=0" };
+                    if (options.ExcludeMacJunk) tarSwitches.AddRange(MacJunkExclusions);
+                    var first = new ArchiveProgressReporter(progress.Title, 0, 0, 0.5, onProgress);
+                    AddSourcesSync(sources, tarPath, tarSwitches, null, handle, first);
+                    first.Finish();
+
+                    var compressType = options.Format == OutputArchiveFormat.TarGz ? "gzip" : "xz";
+                    var tempCompressed = Path.Combine(tempDir, Path.GetFileName(output));
+                    var second = new ArchiveProgressReporter(progress.Title, 0, 0.5, 1.0, onProgress);
+                    AddSourcesSync([tarPath], tempCompressed, [$"-t{compressType}", $"-mx={(int)options.Level}"], null, handle, second);
+                    second.Finish();
+                    File.Move(WindowsPathSanitizer.ToLongPath(tempCompressed), WindowsPathSanitizer.ToLongPath(output), overwrite: true);
+                    return output;
+                }
+                finally
+                {
+                    WindowsPathSanitizer.SafeDeleteDirectory(tempDir);
+                }
+            }
+
+            var password = string.IsNullOrEmpty(options.Password) ? null : options.Password;
+            var switches = new List<string>
+            {
+                $"-t{options.Format.FileExtension()}",
+                $"-mx={(int)options.Level}"
+            };
+            if (password is not null)
+            {
+                if (options.Format == OutputArchiveFormat.Zip && options.UseAes256)
+                    switches.Add("-mem=AES256");
+                if (options.Format == OutputArchiveFormat.SevenZip && options.EncryptFileNames)
+                    switches.Add("-mhe=on");
+            }
+
+            int? splitMb = options.SplitVolumeSizeMB is > 0 && options.Format.SupportsSplitVolumes()
+                ? options.SplitVolumeSizeMB
+                : null;
+            if (splitMb is { } mb) switches.Add($"-v{mb}m");
+            if (options.ExcludeMacJunk) switches.AddRange(MacJunkExclusions);
+
+            // Prevent 7z from appending to a pre-existing archive when creating a brand-new archive
+            if (splitMb is null)
+            {
+                var tempOut = Path.Combine(Path.GetDirectoryName(output)!, $".pz-new-{Guid.NewGuid():N}.{options.Format.FileExtension()}");
+                try
+                {
+                    AddSourcesSync(sources, tempOut, switches, password, handle, progress);
+                    File.Move(WindowsPathSanitizer.ToLongPath(tempOut), WindowsPathSanitizer.ToLongPath(output), overwrite: true);
+                }
+                catch
+                {
+                    WindowsPathSanitizer.SafeDeleteFile(tempOut);
+                    throw;
+                }
+            }
+            else
+            {
+                AddSourcesSync(sources, output, switches, password, handle, progress);
+            }
+            progress.Finish();
+            return splitMb is null ? output : output + ".001";
+        });
+    }
+
+    public Task AddFilesAsync(
+        string archivePath,
+        IReadOnlyList<string> files,
+        string targetSubdirectory = "",
+        string? password = null,
+        ArchiveTaskHandle? taskHandle = null,
+        Action<ArchiveTaskProgress>? onProgress = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (files.Count == 0) return Task.CompletedTask;
+        return RunAsync(taskHandle, cancellationToken, handle =>
+        {
+            var fullArchive = Path.GetFullPath(archivePath);
+            var progress = new ArchiveProgressReporter(L10n.S("正在添加文件"), 0, 0, 1, onProgress);
+            if (string.IsNullOrEmpty(targetSubdirectory))
+            {
+                AddSourcesSync(files, fullArchive, Array.Empty<string>(), password, handle, progress);
+            }
+            else
+            {
+                var segments = targetSubdirectory.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+                if (targetSubdirectory.StartsWith('/') ||
+                    targetSubdirectory.StartsWith('\\') ||
+                    Path.IsPathRooted(targetSubdirectory) ||
+                    segments.Length == 0 ||
+                    segments.Any(s => s is "." or ".." || s.Contains(':')))
+                {
+                    throw ArchiveEngineException.UnsupportedOperation(L10n.F("无效的压缩包目录「%@」。", targetSubdirectory));
+                }
+
+                var staging = MakeTempDirectory();
+                string? listFile = null;
+                try
+                {
+                    var folderRel = Path.Combine(segments);
+                    var targetDir = Path.Combine(staging, folderRel);
+                    Directory.CreateDirectory(WindowsPathSanitizer.ToLongPath(targetDir));
+                    var stagedRelative = new List<string>();
+
+                    foreach (var src in files)
+                    {
+                        handle.CheckCancellation();
+                        var fullSrc = Path.GetFullPath(src);
+                        var name = Path.GetFileName(fullSrc.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                        var dest = Path.Combine(targetDir, name);
+                        StageItemForAdd(fullSrc, dest);
+                        stagedRelative.Add(string.Join("/", segments) + "/" + name);
+                    }
+
+                    listFile = MakeListFile(stagedRelative);
+                    var args = new List<string> { "a", "-y", "-bsp1", "-spd", "-scsUTF-8" };
+                    AddWritePassword(args, password);
+                    args.Add(fullArchive);
+                    args.Add($"@{listFile}");
+                    var result = RunSevenZip(args, handle, currentDirectory: staging, progress: progress);
+                    result.CheckSuccess(password);
+                }
+                finally
+                {
+                    if (listFile is not null) WindowsPathSanitizer.SafeDeleteFile(listFile);
+                    WindowsPathSanitizer.SafeDeleteDirectory(staging);
+                }
+            }
+            progress.Finish();
+            return true;
+        });
+    }
+
+    public Task DeleteEntriesAsync(
+        string archivePath,
+        IReadOnlyList<string> entryPaths,
+        string? password = null,
+        CancellationToken cancellationToken = default)
+    {
+        return RunAsync(null, cancellationToken, handle =>
+        {
+            var listFile = MakeListFile(entryPaths);
+            if (listFile is null) return true;
+            try
+            {
+                var args = new List<string> { "d", "-y", "-spd", "-ssc", "-scsUTF-8" };
+                AddWritePassword(args, password);
+                args.Add(Path.GetFullPath(archivePath));
+                args.Add($"@{listFile}");
+                var result = RunSevenZip(args, handle);
+                result.CheckSuccess(password);
+                return true;
+            }
+            finally
+            {
+                WindowsPathSanitizer.SafeDeleteFile(listFile);
+            }
+        });
+    }
+
+    public Task RenameEntryAsync(
+        string archivePath,
+        string oldPath,
+        string newPath,
+        string? password = null,
+        CancellationToken cancellationToken = default)
+    {
+        return RunAsync(null, cancellationToken, handle =>
+        {
+            var args = new List<string> { "rn", "-y", "-spd", "-ssc" };
+            AddWritePassword(args, password);
+            args.Add("--");
+            args.Add(Path.GetFullPath(archivePath));
+            args.Add(oldPath);
+            args.Add(newPath);
+            var result = RunSevenZip(args, handle);
+            result.CheckSuccess(password);
+            return true;
+        });
+    }
+
+    // --- Internals ---
+
+    private void AddSourcesSync(
+        IReadOnlyList<string> sources,
+        string outputPath,
+        IEnumerable<string> switches,
+        string? password,
+        ArchiveTaskHandle handle,
+        ArchiveProgressReporter progress)
+    {
+        var fullSources = sources.Select(s => Path.GetFullPath(s).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)).ToList();
+        var firstParent = Path.GetDirectoryName(fullSources[0]);
+        bool shareParent = !string.IsNullOrEmpty(firstParent) &&
+                           fullSources.All(s => string.Equals(Path.GetDirectoryName(s), firstParent, StringComparison.OrdinalIgnoreCase));
+        var argPaths = fullSources.Select(s => shareParent ? Path.GetFileName(s) : s).ToList();
+
+        // Use a UTF-8 listfile so @-prefixed names and large multi-file selections (>32 KB) never fail CLI parsing
+        var listFile = MakeListFile(argPaths);
+        try
+        {
+            var args = new List<string> { "a", "-y", "-bsp1", "-spd", "-scsUTF-8" };
+            args.AddRange(switches);
+            AddWritePassword(args, password);
+            args.Add(outputPath);
+            args.Add($"@{listFile}");
+
+            var result = RunSevenZip(args, handle, currentDirectory: shareParent ? firstParent : null, progress: progress);
+            result.CheckSuccess(password);
+        }
+        finally
+        {
+            if (listFile is not null) WindowsPathSanitizer.SafeDeleteFile(listFile);
+        }
+    }
+
+    private static void StageItemForAdd(string source, string destination)
+    {
+        var longSrc = WindowsPathSanitizer.ToLongPath(source);
+        var longDst = WindowsPathSanitizer.ToLongPath(destination);
+        if (Directory.Exists(longSrc))
+        {
+            CopyDirectoryRecursive(source, destination, depth: 0);
+        }
+        else if (File.Exists(longSrc))
+        {
+            File.Copy(longSrc, longDst, overwrite: true);
+        }
+    }
+
+    private static void CopyDirectoryRecursive(string sourceDir, string destDir, int depth)
+    {
+        if (depth > 64) return; // Guard against symlink/junction cycles
+        var longSrcDir = WindowsPathSanitizer.ToLongPath(sourceDir);
+        var longDestDir = WindowsPathSanitizer.ToLongPath(destDir);
+        Directory.CreateDirectory(longDestDir);
+        foreach (var file in Directory.EnumerateFiles(longSrcDir))
+        {
+            var destFile = Path.Combine(destDir, Path.GetFileName(file));
+            File.Copy(file, WindowsPathSanitizer.ToLongPath(destFile), overwrite: true);
+        }
+        foreach (var dir in Directory.EnumerateDirectories(longSrcDir))
+        {
+            try
+            {
+                if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0) continue;
+            }
+            catch { continue; }
+            CopyDirectoryRecursive(dir, Path.Combine(destDir, Path.GetFileName(dir)), depth + 1);
+        }
+    }
+
+    private ArchiveProcessResult ReadArchive(
+        string? password,
+        DetectedArchiveType? explicitType,
+        PolyglotDetectionResult? detection,
+        ArchiveTaskHandle handle,
+        ArchiveProgressReporter? progress,
+        Stream? binaryStdout,
+        Func<List<string>, List<string>> buildArgs)
+    {
+        var detectedType = detection?.ArchiveType;
+        bool forceDetected = detection is not null && (detection.PayloadOffset > 0 || detection.IsDisguised);
+        var type = explicitType ?? (forceDetected ? detectedType : null);
+        var passwordArg = $"-p{password ?? string.Empty}";
+
+        ArchiveProcessResult RunWith(DetectedArchiveType? t)
+        {
+            var flags = new List<string>();
+            if (t is { } dt) flags.Add($"-t{dt.SevenZipTypeFlag()}");
+            var runFlags = new List<string>(flags) { passwordArg };
+            var res = RunSevenZip(buildArgs(runFlags), handle, binaryStdout: binaryStdout, progress: progress);
+            res.TypeArguments = flags;
+            return res;
+        }
+
+        var result = RunWith(type);
+        if (result.Succeeded || result.PasswordFailure) return result;
+
+        DetectedArchiveType? fallbackType = type switch
+        {
+            null when detectedType is not null => detectedType,
+            DetectedArchiveType.Rar when result.CannotOpenAsArchive => DetectedArchiveType.Rar5,
+            _ => null
+        };
+        if (fallbackType is null) return result;
+
+        if (binaryStdout is { CanSeek: true })
+        {
+            binaryStdout.SetLength(0);
+            binaryStdout.Seek(0, SeekOrigin.Begin);
+        }
+
+        var fallback = RunWith(fallbackType);
+        return fallback.CannotOpenAsArchive && type == DetectedArchiveType.Rar ? result : fallback;
+    }
+
+    internal ArchiveProcessResult RunSevenZip(
+        List<string> arguments,
+        ArchiveTaskHandle handle,
+        string? currentDirectory = null,
+        Stream? binaryStdout = null,
+        ArchiveProgressReporter? progress = null)
+    {
+        var binary = BinaryPath ?? throw ArchiveEngineException.BinaryNotFound("Bin\\7z.exe");
+        var finalArgs = new List<string>(arguments);
+        finalArgs.Insert(1, "-sccUTF-8");
+        return RunProcess(binary, finalArgs, handle, currentDirectory, binaryStdout, progress);
+    }
+
+    internal static ArchiveProcessResult RunProcess(
+        string executablePath,
+        IReadOnlyList<string> arguments,
+        ArchiveTaskHandle handle,
+        string? currentDirectory = null,
+        Stream? binaryStdout = null,
+        ArchiveProgressReporter? progress = null)
+    {
+        handle.CheckCancellation();
+
+        var psi = new ProcessStartInfo
+        {
+            FileName = executablePath,
+            WorkingDirectory = string.IsNullOrEmpty(currentDirectory) ? string.Empty : currentDirectory,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = binaryStdout is null ? Encoding.UTF8 : null,
+            StandardErrorEncoding = Encoding.UTF8
+        };
+        foreach (var arg in arguments)
+        {
+            psi.ArgumentList.Add(arg);
+        }
+
+        using var process = new Process { StartInfo = psi };
+        process.Start();
+        handle.Attach(process);
+        try
+        {
+            process.StandardInput.Close();
+
+            var stderrTask = Task.Run(() => process.StandardError.ReadToEnd());
+
+            string stdoutText = string.Empty;
+            if (binaryStdout is not null)
+            {
+                process.StandardOutput.BaseStream.CopyTo(binaryStdout);
+            }
+            else if (progress is not null)
+            {
+                stdoutText = ReadProgressStream(process.StandardOutput.BaseStream, progress);
+            }
+            else
+            {
+                stdoutText = process.StandardOutput.ReadToEnd();
+            }
+
+            process.WaitForExit();
+            var stderrText = stderrTask.GetAwaiter().GetResult();
+            handle.CheckCancellation();
+
+            return new ArchiveProcessResult
+            {
+                ExitCode = process.ExitCode,
+                Stdout = stdoutText.Replace("\r\n", "\n"),
+                Stderr = stderrText.Replace("\r\n", "\n")
+            };
+        }
+        finally
+        {
+            try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { }
+            handle.Detach(process);
+        }
+    }
+
+    private static string ReadProgressStream(Stream stream, ArchiveProgressReporter progress)
+    {
+        var captured = new MemoryStream();
+        var pending = new MemoryStream();
+        var buffer = new byte[4096];
+        int read;
+        while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            for (int i = 0; i < read; i++)
+            {
+                byte b = buffer[i];
+                if (b is 8 or 10 or 13)
+                {
+                    if (pending.Length > 0)
+                    {
+                        var lineBytes = pending.ToArray();
+                        var line = Encoding.UTF8.GetString(lineBytes);
+                        if (!progress.Consume(line) && !string.IsNullOrWhiteSpace(line))
+                        {
+                            captured.Write(lineBytes, 0, lineBytes.Length);
+                            captured.WriteByte(10);
+                        }
+                        pending.SetLength(0);
+                    }
+                }
+                else
+                {
+                    pending.WriteByte(b);
+                }
+            }
+        }
+        if (pending.Length > 0)
+        {
+            var rem = pending.ToArray();
+            captured.Write(rem, 0, rem.Length);
+        }
+        return Encoding.UTF8.GetString(captured.ToArray());
+    }
+
+    private static void AddCodePage(List<string> switches, CodePageOption codePage)
+    {
+        if (codePage.SevenZipFlag() is { } flag) switches.Add(flag);
+    }
+
+    private static void AddWritePassword(List<string> switches, string? password)
+    {
+        if (!string.IsNullOrEmpty(password)) switches.Add($"-p{password}");
+    }
+
+    private static string? MakeListFile(IReadOnlyList<string>? paths)
+    {
+        if (paths is null || paths.Count == 0) return null;
+        foreach (var p in paths)
+        {
+            if (string.IsNullOrEmpty(p) || p.Contains('\r') || p.Contains('\n'))
+            {
+                throw ArchiveEngineException.UnsupportedOperation(L10n.S("文件列表不能包含空路径或换行符。"));
+            }
+        }
+        var tempFile = Path.Combine(Path.GetTempPath(), $"pz-list-{Guid.NewGuid():N}.txt");
+        var sb = new StringBuilder();
+        foreach (var p in paths)
+        {
+            sb.Append('"').Append(p).Append("\"\n");
+        }
+        File.WriteAllText(tempFile, sb.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        return tempFile;
+    }
+
+    internal static string MakeTempDirectory()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"pz-tmp-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        return dir;
+    }
+
+    internal static Task<T> RunAsync<T>(ArchiveTaskHandle? externalHandle, CancellationToken cancellationToken, Func<ArchiveTaskHandle, T> work)
+    {
+        var handle = externalHandle ?? new ArchiveTaskHandle();
+        var reg = cancellationToken.Register(handle.Cancel);
+        return Task.Run(() =>
+        {
+            try
+            {
+                handle.CheckCancellation();
+                return work(handle);
+            }
+            finally
+            {
+                reg.Dispose();
+            }
+        }, cancellationToken);
+    }
+
+    private static (Dictionary<string, string> Properties, List<ArchiveEntry> Entries) ParseListing(string output)
+    {
+        int section = 0; // 0 = preamble, 1 = metadata, 2 = entries
+        var properties = new Dictionary<string, string>(StringComparer.Ordinal);
+        var fields = new Dictionary<string, string>(StringComparer.Ordinal);
+        var entries = new List<ArchiveEntry>();
+        var seenCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+        var lines = output.Split('\n');
+
+        var naturalIds = new HashSet<string>(StringComparer.Ordinal);
+        bool afterSep = false;
+        foreach (var line in lines)
+        {
+            if (!afterSep)
+            {
+                if (line == "----------") afterSep = true;
+                continue;
+            }
+            if (line.StartsWith("Path = ", StringComparison.Ordinal))
+            {
+                naturalIds.Add(line[7..].Replace('\\', '/').Trim('/'));
+            }
+        }
+
+        void FinishEntry()
+        {
+            if (!fields.TryGetValue("Path", out var path) || string.IsNullOrEmpty(path))
+            {
+                fields.Clear();
+                return;
+            }
+            var attributes = fields.GetValueOrDefault("Attributes") ?? fields.GetValueOrDefault("Mode");
+            bool isDir;
+            if (fields.TryGetValue("Folder", out var folderFlag))
+            {
+                isDir = folderFlag == "+";
+            }
+            else
+            {
+                var firstAttr = attributes?.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+                isDir = (firstAttr?.StartsWith('D') ?? false) ||
+                        (attributes?.StartsWith('d') ?? false) ||
+                        path.EndsWith('/') || path.EndsWith('\\');
+            }
+
+            DateTime? modified = null;
+            if (fields.TryGetValue("Modified", out var modStr) && modStr.Length >= 19)
+            {
+                if (DateTime.TryParseExact(modStr[..19], "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture,
+                        DateTimeStyles.None, out var parsed))
+                {
+                    modified = parsed;
+                }
+            }
+
+            var normalized = path.Replace('\\', '/').Trim('/');
+            int count = seenCounts.GetValueOrDefault(normalized) + 1;
+            string uniqueId = normalized;
+            if (count > 1)
+            {
+                uniqueId = $"{normalized}#{count}";
+                while (naturalIds.Contains(uniqueId))
+                {
+                    count++;
+                    uniqueId = $"{normalized}#{count}";
+                }
+            }
+            seenCounts[normalized] = count;
+
+            ulong.TryParse(fields.GetValueOrDefault("Size"), out var size);
+            ulong.TryParse(fields.GetValueOrDefault("Packed Size"), out var packedSize);
+            var crc = fields.GetValueOrDefault("CRC");
+            var method = fields.GetValueOrDefault("Method");
+
+            entries.Add(new ArchiveEntry(
+                path: path,
+                isDirectory: isDir,
+                size: size,
+                packedSize: packedSize,
+                modifiedDate: modified,
+                isEncrypted: fields.GetValueOrDefault("Encrypted") == "+",
+                id: uniqueId,
+                crc: string.IsNullOrEmpty(crc) ? null : crc,
+                method: string.IsNullOrEmpty(method) ? null : method,
+                attributes: attributes));
+
+            fields.Clear();
+        }
+
+        foreach (var rawLine in lines)
+        {
+            var line = rawLine.TrimEnd('\r');
+            if (section != 2)
+            {
+                if (line == "--")
+                {
+                    section = 1;
+                    properties.Clear();
+                }
+                else if (line == "----------")
+                {
+                    section = 2;
+                }
+                else if (section == 1)
+                {
+                    var sep = line.IndexOf(" = ", StringComparison.Ordinal);
+                    if (sep > 0)
+                    {
+                        properties[line[..sep]] = line[(sep + 3)..];
+                    }
+                }
+            }
+            else if (line.Length == 0)
+            {
+                FinishEntry();
+            }
+            else
+            {
+                var sep = line.IndexOf(" = ", StringComparison.Ordinal);
+                if (sep > 0)
+                {
+                    fields[line[..sep]] = line[(sep + 3)..];
+                }
+            }
+        }
+        FinishEntry();
+        return (properties, entries);
+    }
+
+    private static ulong? ParseSummaryNumber(string prefix, string[] lines)
+    {
+        for (int i = lines.Length - 1; i >= 0; i--)
+        {
+            var line = lines[i].TrimEnd('\r');
+            if (line.StartsWith(prefix, StringComparison.Ordinal) &&
+                ulong.TryParse(line[prefix.Length..].Trim(), out var val))
+            {
+                return val;
+            }
+        }
+        return null;
+    }
+}

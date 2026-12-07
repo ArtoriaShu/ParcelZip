@@ -199,74 +199,79 @@ struct ParcelZipVerifier {
         try assert(!repair2.damagedEntries.isEmpty, "Mode 2 salvage should report damaged entry")
         print("  Mode 2 salvage verified (salvaged=\(repair2.salvagedFileCount), damaged=\(repair2.damagedEntries.count)) ✓")
 
-        // MARK: - Test 5, 6, 7: Real 5.73 GB Encrypted MP4+ZIP64 Polyglot (/Users/shu/Downloads/圣诞树.zip)
-        let realSample = URL(fileURLWithPath: "/Users/shu/Downloads/圣诞树.zip")
+        // MARK: - Test 5, 6, 7: Optional Real Large Encrypted MP4+ZIP64 Polyglot via env vars
+        guard let samplePath = ProcessInfo.processInfo.environment["PARCELZIP_TEST_DISGUISED_SAMPLE"],
+              !samplePath.isEmpty else {
+            print("\nℹ️ Skipping optional real large polyglot sample test (set PARCELZIP_TEST_DISGUISED_SAMPLE to run)")
+            return
+        }
+        let samplePassword = ProcessInfo.processInfo.environment["PARCELZIP_TEST_DISGUISED_PASSWORD"] ?? ""
+        let realSample = URL(fileURLWithPath: samplePath)
         guard fm.fileExists(atPath: realSample.path) else {
-            print("\n⚠️ Skipping real 5.73GB sample tests (not found at \(realSample.path))")
+            print("\n⚠️ Skipping real polyglot sample tests (not found at \(realSample.path))")
             return
         }
 
-        print("\n===[5/7] Real 5.73GB Video-Seed Polyglot (.zip & unrenamed .mp4 symlink) ===")
+        print("\n===[5/7] Real Video-Seed Polyglot (.zip & unrenamed .mp4 symlink) ===")
         let tQuick1 = CFAbsoluteTimeGetCurrent()
         let realDet = PolyglotDetector.quickDetect(url: realSample)
         let quickMs1 = (CFAbsoluteTimeGetCurrent() - tQuick1) * 1000
-        try assert(realDet?.archiveType == .zip, "圣诞树.zip must detect ZIP")
-        try assert(realDet?.payloadOffset == 1_452_668, "圣诞树.zip offset must be 1,452,668, got \(realDet?.payloadOffset ?? 0)")
-        try assert(realDet?.isZip64 == true, "圣诞树.zip must detect ZIP64")
-        try assert(realDet?.isDisguised == true, "圣诞树.zip must be marked disguised")
-        print(String(format: "  圣诞树.zip quickDetect: %.3f ms | offset=%llu | container=%@ | ZIP64=%@ ✓",
+        try assert(realDet?.archiveType == .zip, "Sample must detect ZIP")
+        try assert((realDet?.payloadOffset ?? 0) > 0, "Sample offset must be > 0")
+        try assert(realDet?.isDisguised == true, "Sample must be marked disguised")
+        print(String(format: "  Sample quickDetect: %.3f ms | offset=%llu | container=%@ | ZIP64=%@ ✓",
                      quickMs1, realDet!.payloadOffset, realDet!.disguiseContainer ?? "nil", realDet!.isZip64 ? "YES" : "NO"))
 
         // Test unrenamed .mp4 symlink (NEVER touches original!)
-        let mp4Symlink = workDir.appendingPathComponent("圣诞树_伪装未改后缀.mp4")
+        let mp4Symlink = workDir.appendingPathComponent("disguised_unrenamed.mp4")
         try fm.createSymbolicLink(at: mp4Symlink, withDestinationURL: realSample)
         let tQuick2 = CFAbsoluteTimeGetCurrent()
         let mp4Det = PolyglotDetector.quickDetect(url: mp4Symlink)
         let quickMs2 = (CFAbsoluteTimeGetCurrent() - tQuick2) * 1000
-        try assert(mp4Det?.archiveType == .zip && mp4Det?.payloadOffset == 1_452_668 && mp4Det?.isDisguised == true,
-                   "Unrenamed .mp4 symlink must auto-detect hidden ZIP at offset 1,452,668")
+        try assert(mp4Det?.archiveType == .zip && mp4Det?.payloadOffset == realDet?.payloadOffset && mp4Det?.isDisguised == true,
+                   "Unrenamed .mp4 symlink must auto-detect hidden ZIP")
         print(String(format: "  Unrenamed .mp4 symlink quickDetect: %.3f ms | badge=%@ ✓",
                      quickMs2, mp4Det!.statusBadgeText ?? ""))
 
-        print("\n===[6/7] Browse & Instant Preview Extraction on 5.73GB .mp4 Polyglot ===")
+        print("\n===[6/7] Browse & Instant Preview Extraction on .mp4 Polyglot ===")
         let (meta, realEntries) = try await SevenZipEngine.shared.listArchive(at: mp4Symlink)
         let jpgFiles = realEntries.filter { !$0.isDirectory && $0.fileExtension == "jpg" }
-        try assert(jpgFiles.count >= 249, "Expected >=249 jpgs in 圣诞树.zip, got \(jpgFiles.count)")
+        try assert(!jpgFiles.isEmpty, "Expected jpgs in sample archive")
         print("  Listed unrenamed .mp4 directly: \(realEntries.count) entries (\(jpgFiles.count) jpgs), type=\(meta.archiveType), offset=\(meta.payloadOffset) ✓")
 
-        // Wrong password must throw wrongPassword
-        let firstJpg = jpgFiles[0]
-        do {
-            _ = try await PreviewCacheManager.shared.cachedFileURL(
+        if !samplePassword.isEmpty {
+            let firstJpg = jpgFiles[0]
+            do {
+                _ = try await PreviewCacheManager.shared.cachedFileURL(
+                    for: mp4Symlink,
+                    entry: firstJpg,
+                    password: "wrong_password_123",
+                    codePage: .auto,
+                    explicitType: meta.polyglotDetection?.archiveType
+                )
+                try assert(false, "Wrong password must fail")
+            } catch ArchiveEngineError.wrongPassword, ArchiveEngineError.passwordRequired {
+                print("  Wrong password rejection verified ✓")
+            }
+
+            let tPrev = CFAbsoluteTimeGetCurrent()
+            let cachedImg = try await PreviewCacheManager.shared.cachedFileURL(
                 for: mp4Symlink,
                 entry: firstJpg,
-                password: "wrong_password_123",
+                password: samplePassword,
                 codePage: .auto,
                 explicitType: meta.polyglotDetection?.archiveType
             )
-            try assert(false, "Wrong password must fail")
-        } catch ArchiveEngineError.wrongPassword, ArchiveEngineError.passwordRequired {
-            print("  Wrong password rejection verified ✓")
+            let prevMs = (CFAbsoluteTimeGetCurrent() - tPrev) * 1000
+            let cachedData = try Data(contentsOf: cachedImg)
+            try assert(cachedData.count == Int(firstJpg.size), "Extracted JPG size mismatch: \(cachedData.count) vs \(firstJpg.size)")
+            try assert(cachedData.starts(with: [0xFF, 0xD8, 0xFF]), "Extracted file must be valid JPEG")
+            print(String(format: "  Single-file preview extract of %@ (%d bytes): %.1f ms ✓",
+                         firstJpg.name, cachedData.count, prevMs))
         }
 
-        // Real password single-file streaming preview extraction
-        let tPrev = CFAbsoluteTimeGetCurrent()
-        let cachedImg = try await PreviewCacheManager.shared.cachedFileURL(
-            for: mp4Symlink,
-            entry: firstJpg,
-            password: "amitsu0214",
-            codePage: .auto,
-            explicitType: meta.polyglotDetection?.archiveType
-        )
-        let prevMs = (CFAbsoluteTimeGetCurrent() - tPrev) * 1000
-        let cachedData = try Data(contentsOf: cachedImg)
-        try assert(cachedData.count == Int(firstJpg.size), "Extracted JPG size mismatch: \(cachedData.count) vs \(firstJpg.size)")
-        try assert(cachedData.starts(with: [0xFF, 0xD8, 0xFF]), "Extracted file must be valid JPEG")
-        print(String(format: "  Single-file preview extract of %@ (%d bytes) from 5.73GB .mp4: %.1f ms ✓",
-                     firstJpg.name, cachedData.count, prevMs))
-
-        print("\n===[7/7] Strip Disguise Header on Real 5.73GB Video-Seed & Verify Standard ZIP64 ===")
-        let repaired5GB = workDir.appendingPathComponent("圣诞树_stripped_clean.zip")
+        print("\n===[7/7] Strip Disguise Header on Real Video-Seed & Verify Standard ZIP ===")
+        let repaired5GB = workDir.appendingPathComponent("stripped_clean.zip")
         let tRepair = CFAbsoluteTimeGetCurrent()
         let realRepair = try await ArchiveRepairService.shared.stripDisguiseAndRepair(
             sourceURL: mp4Symlink,

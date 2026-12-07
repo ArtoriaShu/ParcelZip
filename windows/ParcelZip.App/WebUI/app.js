@@ -1,0 +1,3547 @@
+(() => {
+  'use strict';
+
+  // =========================================================================
+  // 1. RPC Bridge & i18n
+  // =========================================================================
+  let reqCounter = 0;
+  const pendingRequests = new Map();
+  let i18nStrings = {};
+  let currentLang = 'zh-Hans';
+
+  function hasWebViewBridge() {
+    return !!(window.chrome && window.chrome.webview && typeof window.chrome.webview.postMessage === 'function');
+  }
+
+  function invokeHost(method, params = {}) {
+    if (!hasWebViewBridge()) {
+      console.warn('[ParcelZip] WebView2 bridge unavailable for:', method, params);
+      return Promise.reject(new Error('WebView2 bridge unavailable'));
+    }
+    const id = ++reqCounter;
+    return new Promise((resolve, reject) => {
+      pendingRequests.set(id, { resolve, reject });
+      window.chrome.webview.postMessage(JSON.stringify({ id, method, params }));
+    });
+  }
+
+  function t(key, ...args) {
+    let tpl = (i18nStrings && Object.prototype.hasOwnProperty.call(i18nStrings, key))
+      ? i18nStrings[key]
+      : key;
+    if (!args.length) return tpl;
+
+    let argIndex = 0;
+    return tpl.replace(/%(?:(\d+)\$)?(?:ll|l|h)?(?:\.(\d+))?([@dufs%])/g, (match, pos, prec, spec) => {
+      if (spec === '%') return '%';
+      const idx = pos ? parseInt(pos, 10) - 1 : argIndex++;
+      if (idx < 0 || idx >= args.length) return match;
+      const val = args[idx];
+      if (spec === 'f') {
+        const digits = prec !== undefined ? parseInt(prec, 10) : 2;
+        const num = Number(val);
+        return Number.isFinite(num) ? num.toFixed(digits) : String(val ?? '');
+      }
+      return val === undefined || val === null ? '' : String(val);
+    });
+  }
+
+  function applyStaticI18n() {
+    document.querySelectorAll('[data-i18n]').forEach((el) => {
+      const key = el.getAttribute('data-i18n');
+      if (key) el.textContent = t(key);
+    });
+    const searchInput = dom.searchInput;
+    if (searchInput) {
+      searchInput.placeholder = t('筛选文件名… (⌘F)').replace('⌘', 'Ctrl+');
+    }
+  }
+
+  // =========================================================================
+  // 2. Utilities & Escaping
+  // =========================================================================
+  function escapeHtml(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function formatBytes(bytes) {
+    const n = Number(bytes);
+    if (!Number.isFinite(n) || n < 0) return '0 B';
+    if (n < 1024) return `${Math.round(n)} B`;
+    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    let v = n;
+    let u = 0;
+    while (v >= 1024 && u < units.length - 1) {
+      v /= 1024;
+      u++;
+    }
+    return v >= 100 ? `${v.toFixed(0)} ${units[u]}` : v >= 10 ? `${v.toFixed(1)} ${units[u]}` : `${v.toFixed(2)} ${units[u]}`;
+  }
+
+  function getFileExtension(name) {
+    if (!name) return '';
+    const idx = name.lastIndexOf('.');
+    return idx > 0 ? name.slice(idx + 1).toLowerCase() : '';
+  }
+
+  function getFileStem(name) {
+    if (!name) return '';
+    const idx = name.lastIndexOf('.');
+    return idx > 0 ? name.slice(0, idx) : name;
+  }
+
+  function fileBaseName(path) {
+    if (!path) return '';
+    const norm = String(path).replace(/\\/g, '/').replace(/\/+$/, '');
+    const idx = norm.lastIndexOf('/');
+    return idx >= 0 ? norm.slice(idx + 1) : norm;
+  }
+
+  function debounce(fn, ms) {
+    let timer = null;
+    return (...args) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => fn(...args), ms);
+    };
+  }
+
+  function showToast(message) {
+    if (!message) return;
+    const el = document.createElement('div');
+    el.className = 'toast-pill';
+    el.textContent = message;
+    dom.toastContainer.appendChild(el);
+    requestAnimationFrame(() => el.classList.add('show'));
+    setTimeout(() => {
+      el.classList.remove('show');
+      setTimeout(() => el.remove(), 220);
+    }, 3200);
+  }
+
+  // =========================================================================
+  // 3. Application State
+  // =========================================================================
+  const appState = {
+    archive: {
+      isOpen: false,
+      windowTitle: 'ParcelZip',
+      isEditable: false,
+      canNavigateUp: false,
+      canQuickRecursiveUnpack: false,
+      codePage: 'auto',
+      sortColumn: 'name',
+      sortAscending: true,
+      currentDirectoryPath: '',
+      polyglotBadge: null,
+      statusSummary: '',
+      breadcrumbs: [],
+      directoryTree: null,
+      entries: []
+    },
+    settings: {
+      theme: 'light',
+      appLanguage: 'system',
+      explorerMenuStyle: 'submenu',
+      detectDisguisedInExplorerMenu: true,
+      skipMacJunkOnExtract: true,
+      extractConflictPolicy: 'keep_both',
+      revealInExplorerAfterExtract: true,
+      showSidebarByDefault: true,
+      showPreviewInspectorByDefault: true,
+      defaultPreviewWidthFraction: 0.40
+    },
+    maximized: false,
+    sidebarVisible: true,
+    previewVisible: true,
+    sidebarWidth: 224,
+    previewFraction: 0.40,
+    activePreset: '40',
+    expandedDirs: new Set(['']),
+    selectedIds: new Set(),
+    primarySelectedId: null,
+    lastClickedIndex: -1,
+    previewData: null,
+    previewImageSize: null,
+    previewRawMode: false,
+    previewReqSeq: 0,
+    thumbCache: new Map(), // entryId -> url
+    thumbGen: 0,
+    lightboxOpen: false,
+    activeModal: null, // { type, onClose }
+    dragOutLock: false
+  };
+
+  // =========================================================================
+  // 4. DOM References
+  // =========================================================================
+  const dom = {
+    titlebar: document.getElementById('titlebar'),
+    breadcrumbs: document.getElementById('breadcrumbs'),
+    polyglotBadgeBtn: document.getElementById('polyglot-badge-btn'),
+    polyglotBadgeText: document.getElementById('polyglot-badge-text'),
+    btnThemeToggle: document.getElementById('btn-theme-toggle'),
+    iconThemeSun: document.getElementById('icon-theme-sun'),
+    iconThemeMoon: document.getElementById('icon-theme-moon'),
+    btnSettings: document.getElementById('btn-settings'),
+    winMin: document.getElementById('win-min'),
+    winMax: document.getElementById('win-max'),
+    winMaxIcon: document.getElementById('win-max-icon'),
+    winRestoreIcon: document.getElementById('win-restore-icon'),
+    winClose: document.getElementById('win-close'),
+
+    toolbar: document.getElementById('toolbar'),
+    btnToggleSidebar: document.getElementById('btn-toggle-sidebar'),
+    btnNavUp: document.getElementById('btn-nav-up'),
+    btnOpen: document.getElementById('btn-open'),
+    btnNew: document.getElementById('btn-new'),
+    btnExtractPrimary: document.getElementById('btn-extract-primary'),
+    btnExtractMenu: document.getElementById('btn-extract-menu'),
+    extractDropdown: document.getElementById('extract-dropdown'),
+    menuExtractRecursive: document.getElementById('menu-extract-recursive'),
+    menuExtractSelected: document.getElementById('menu-extract-selected'),
+    btnAddFiles: document.getElementById('btn-add-files'),
+    btnTest: document.getElementById('btn-test'),
+    btnRepair: document.getElementById('btn-repair'),
+    searchInput: document.getElementById('search-input'),
+    btnSearchClear: document.getElementById('btn-search-clear'),
+    codepageSelect: document.getElementById('codepage-select'),
+    layoutPresets: document.getElementById('layout-presets'),
+    btnTogglePreview: document.getElementById('btn-toggle-preview'),
+
+    welcomeView: document.getElementById('welcome-view'),
+    welcomeOpenBtn: document.getElementById('welcome-open-btn'),
+    welcomeNewBtn: document.getElementById('welcome-new-btn'),
+    welcomeRepairBtn: document.getElementById('welcome-repair-btn'),
+
+    workspace: document.getElementById('workspace'),
+    sidebarPane: document.getElementById('sidebar-pane'),
+    recursiveBanner: document.getElementById('recursive-banner'),
+    btnQuickRecursive: document.getElementById('btn-quick-recursive'),
+    dirTree: document.getElementById('dir-tree'),
+    splitterLeft: document.getElementById('splitter-left'),
+    filelistPane: document.getElementById('filelist-pane'),
+    filelistHeader: document.getElementById('filelist-header'),
+    filelistBody: document.getElementById('filelist-body'),
+    filelistEmpty: document.getElementById('filelist-empty'),
+    filelistEmptyText: document.getElementById('filelist-empty-text'),
+    splitterRight: document.getElementById('splitter-right'),
+
+    previewPane: document.getElementById('preview-pane'),
+    previewTitle: document.getElementById('preview-title'),
+    previewSubtitle: document.getElementById('preview-subtitle'),
+    previewZoomControls: document.getElementById('preview-zoom-controls'),
+    btnZoomOut: document.getElementById('btn-zoom-out'),
+    btnZoomReset: document.getElementById('btn-zoom-reset'),
+    btnZoomIn: document.getElementById('btn-zoom-in'),
+    btnPreviewModeToggle: document.getElementById('btn-preview-mode-toggle'),
+    btnPreviewCopy: document.getElementById('btn-preview-copy'),
+    btnPreviewLightbox: document.getElementById('btn-preview-lightbox'),
+    btnPreviewExternal: document.getElementById('btn-preview-external'),
+    btnPreviewExtract: document.getElementById('btn-preview-extract'),
+    previewStage: document.getElementById('preview-stage'),
+    filmstripBar: document.getElementById('filmstrip-bar'),
+    filmstripTrack: document.getElementById('filmstrip-track'),
+    previewMetadataFooter: document.getElementById('preview-metadata-footer'),
+
+    statusSummary: document.getElementById('status-summary'),
+    statusSelection: document.getElementById('status-selection'),
+    statusEditablePill: document.getElementById('status-editable-pill'),
+
+    progressBanner: document.getElementById('progress-banner'),
+    progressTitle: document.getElementById('progress-title'),
+    progressSpeed: document.getElementById('progress-speed'),
+    progressEta: document.getElementById('progress-eta'),
+    progressPct: document.getElementById('progress-pct'),
+    progressFill: document.getElementById('progress-fill'),
+    progressItem: document.getElementById('progress-item'),
+    btnProgressCancel: document.getElementById('btn-progress-cancel'),
+
+    toastContainer: document.getElementById('toast-container'),
+    contextMenu: document.getElementById('context-menu'),
+
+    lightbox: document.getElementById('lightbox'),
+    lightboxName: document.getElementById('lightbox-name'),
+    lightboxCounter: document.getElementById('lightbox-counter'),
+    lightboxMeta: document.getElementById('lightbox-meta'),
+    lightboxZoomControls: document.getElementById('lightbox-zoom-controls'),
+    lbZoomOut: document.getElementById('lb-zoom-out'),
+    lbZoomReset: document.getElementById('lb-zoom-reset'),
+    lbZoomIn: document.getElementById('lb-zoom-in'),
+    lbExternal: document.getElementById('lb-external'),
+    lbExtract: document.getElementById('lb-extract'),
+    lbClose: document.getElementById('lb-close'),
+    lbPrev: document.getElementById('lb-prev'),
+    lbNext: document.getElementById('lb-next'),
+    lightboxStage: document.getElementById('lightbox-stage'),
+
+    modalBackdrop: document.getElementById('modal-backdrop'),
+    modalContainer: document.getElementById('modal-container')
+  };
+
+  // =========================================================================
+  // 5. Theme Management (Pure macOS White Default + Graphite Dark)
+  // =========================================================================
+  const darkMediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+
+  function resolveEffectiveTheme(pref) {
+    if (pref === 'dark') return 'dark';
+    if (pref === 'light') return 'light';
+    return darkMediaQuery.matches ? 'dark' : 'light';
+  }
+
+  function applyTheme(pref) {
+    const mode = pref || 'light';
+    appState.settings.theme = mode;
+    const effective = resolveEffectiveTheme(mode);
+    document.documentElement.setAttribute('data-theme', effective);
+    const isDark = effective === 'dark';
+    dom.iconThemeSun.classList.toggle('hidden', !isDark);
+    dom.iconThemeMoon.classList.toggle('hidden', isDark);
+  }
+
+  darkMediaQuery.addEventListener('change', () => {
+    if (appState.settings.theme === 'system') {
+      applyTheme('system');
+    }
+  });
+
+  // =========================================================================
+  // 6. SVG File Icons
+  // =========================================================================
+  function getEntryIconSvg(entry) {
+    const ft = entry.isDirectory ? 'dir' : (entry.fileType || 'other');
+    switch (ft) {
+      case 'dir':
+        return `<svg class="file-icon" viewBox="0 0 20 20" fill="none"><path d="M2.5 5.5A1.75 1.75 0 0 1 4.25 3.75H8l1.6 1.75h6.15A1.75 1.75 0 0 1 17.5 7.25v7.5a1.75 1.75 0 0 1-1.75 1.75H4.25A1.75 1.75 0 0 1 2.5 14.75V5.5Z" fill="#3B9EFF" fill-opacity="0.22" stroke="#007AFF" stroke-width="1.4" stroke-linejoin="round"/></svg>`;
+      case 'image':
+        return `<svg class="file-icon" viewBox="0 0 20 20" fill="none"><rect x="2.75" y="3.5" width="14.5" height="13" rx="2.5" fill="#34C759" fill-opacity="0.14" stroke="#248A3D" stroke-width="1.35"/><circle cx="7.25" cy="7.75" r="1.4" fill="#248A3D"/><path d="M3.5 14.5L7.6 10.6L10.8 13.5L13.3 11.2L16.5 14.5" stroke="#248A3D" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+      case 'video':
+        return `<svg class="file-icon" viewBox="0 0 20 20" fill="none"><rect x="2.75" y="4" width="14.5" height="12" rx="2.5" fill="#AF52DE" fill-opacity="0.14" stroke="#9B30D9" stroke-width="1.35"/><path d="M8.5 7.5L13 10L8.5 12.5V7.5Z" fill="#9B30D9"/></svg>`;
+      case 'audio':
+        return `<svg class="file-icon" viewBox="0 0 20 20" fill="none"><path d="M8 14.2V5.5L15.5 4V12.7" stroke="#FF2D55" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="6.2" cy="14.5" r="2" fill="#FF2D55" fill-opacity="0.2" stroke="#FF2D55" stroke-width="1.35"/><circle cx="13.7" cy="13" r="2" fill="#FF2D55" fill-opacity="0.2" stroke="#FF2D55" stroke-width="1.35"/></svg>`;
+      case 'pdf':
+        return `<svg class="file-icon" viewBox="0 0 20 20" fill="none"><path d="M5 2.75h6.5L15.5 6.75V16A1.25 1.25 0 0 1 14.25 17.25H5.75A1.25 1.25 0 0 1 4.5 16V4A1.25 1.25 0 0 1 5.75 2.75Z" fill="#FF3B30" fill-opacity="0.13" stroke="#D70015" stroke-width="1.35" stroke-linejoin="round"/><path d="M7 11.5h6M7 14h4" stroke="#D70015" stroke-width="1.3" stroke-linecap="round"/></svg>`;
+      case 'markdown':
+      case 'text':
+        return `<svg class="file-icon" viewBox="0 0 20 20" fill="none"><path d="M5.5 2.75h6L15.5 6.75V16A1.25 1.25 0 0 1 14.25 17.25H5.75A1.25 1.25 0 0 1 4.5 16V4A1.25 1.25 0 0 1 5.75 2.75Z" fill="#5856D6" fill-opacity="0.12" stroke="#5856D6" stroke-width="1.35" stroke-linejoin="round"/><path d="M7.2 9.5h5.6M7.2 12.2h5.6M7.2 14.8h3.4" stroke="#5856D6" stroke-width="1.25" stroke-linecap="round"/></svg>`;
+      case 'subtitle':
+        return `<svg class="file-icon" viewBox="0 0 20 20" fill="none"><rect x="2.75" y="4.25" width="14.5" height="11.5" rx="2.5" fill="#007AFF" fill-opacity="0.12" stroke="#007AFF" stroke-width="1.35"/><path d="M5.75 9.5H11M12.75 9.5H14.25M5.75 12.5H8.5M10.25 12.5H14.25" stroke="#007AFF" stroke-width="1.4" stroke-linecap="round"/></svg>`;
+      case 'archive':
+        return `<svg class="file-icon" viewBox="0 0 20 20" fill="none"><rect x="3" y="3.5" width="14" height="13" rx="2.6" fill="#FF9500" fill-opacity="0.15" stroke="#C25E00" stroke-width="1.35"/><path d="M10 3.5V10.5" stroke="#C25E00" stroke-width="1.4" stroke-dasharray="1.8 1.8"/><rect x="8.1" y="9.8" width="3.8" height="3.2" rx="0.9" fill="#C25E00"/></svg>`;
+      default:
+        return `<svg class="file-icon" viewBox="0 0 20 20" fill="none"><path d="M5.75 2.75h5.75L15.5 6.75V16A1.25 1.25 0 0 1 14.25 17.25H5.75A1.25 1.25 0 0 1 4.5 16V4A1.25 1.25 0 0 1 5.75 2.75Z" fill="var(--bg-pill)" stroke="var(--text-tertiary)" stroke-width="1.35" stroke-linejoin="round"/></svg>`;
+    }
+  }
+
+  // =========================================================================
+  // 7. Layout, Splitters & Presets
+  // =========================================================================
+  function updatePaneVisibility() {
+    dom.sidebarPane.classList.toggle('hidden', !appState.sidebarVisible);
+    dom.splitterLeft.classList.toggle('hidden', !appState.sidebarVisible);
+    dom.previewPane.classList.toggle('hidden', !appState.previewVisible);
+    dom.splitterRight.classList.toggle('hidden', !appState.previewVisible);
+
+    dom.btnToggleSidebar.classList.toggle('active', appState.sidebarVisible);
+    dom.btnTogglePreview.classList.toggle('active', appState.previewVisible);
+
+    dom.sidebarPane.style.width = `${appState.sidebarWidth}px`;
+    dom.previewPane.style.width = `${Math.round(appState.previewFraction * 1000) / 10}%`;
+
+    dom.layoutPresets.querySelectorAll('.seg-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.preset === appState.activePreset);
+    });
+  }
+
+  function applyLayoutPreset(preset) {
+    appState.activePreset = preset;
+    if (preset === '40') {
+      appState.previewVisible = true;
+      appState.previewFraction = 0.40;
+    } else if (preset === '55') {
+      appState.previewVisible = true;
+      appState.previewFraction = 0.55;
+    } else if (preset === '72') {
+      appState.previewVisible = true;
+      appState.previewFraction = 0.72;
+    } else if (preset === 'focus') {
+      appState.sidebarVisible = false;
+      appState.previewVisible = true;
+      appState.previewFraction = 0.76;
+    }
+    updatePaneVisibility();
+  }
+
+  function setupSplitters() {
+    let dragging = null; // 'left' | 'right'
+    let startX = 0;
+    let startWidth = 0;
+
+    function onMouseMove(e) {
+      if (!dragging) return;
+      const wsRect = dom.workspace.getBoundingClientRect();
+      if (dragging === 'left') {
+        const nextW = Math.max(160, Math.min(420, startWidth + (e.clientX - startX)));
+        appState.sidebarWidth = nextW;
+        dom.sidebarPane.style.width = `${nextW}px`;
+      } else if (dragging === 'right') {
+        const dx = startX - e.clientX;
+        const nextPx = Math.max(260, Math.min(wsRect.width * 0.80, startWidth + dx));
+        appState.previewFraction = Math.max(0.20, Math.min(0.80, nextPx / Math.max(1, wsRect.width)));
+        appState.activePreset = '';
+        dom.previewPane.style.width = `${(appState.previewFraction * 100).toFixed(2)}%`;
+        dom.layoutPresets.querySelectorAll('.seg-btn').forEach((b) => b.classList.remove('active'));
+      }
+    }
+
+    function onMouseUp() {
+      if (!dragging) return;
+      dom.splitterLeft.classList.remove('dragging');
+      dom.splitterRight.classList.remove('dragging');
+      document.body.style.cursor = '';
+      dragging = null;
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+    }
+
+    [dom.splitterLeft, dom.splitterRight].forEach((el) => {
+      el.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        dragging = el.dataset.splitter;
+        startX = e.clientX;
+        startWidth = dragging === 'left'
+          ? dom.sidebarPane.getBoundingClientRect().width
+          : dom.previewPane.getBoundingClientRect().width;
+        el.classList.add('dragging');
+        document.body.style.cursor = 'col-resize';
+        window.addEventListener('mousemove', onMouseMove);
+        window.addEventListener('mouseup', onMouseUp);
+      });
+    });
+
+    // Responsive column compaction on filelist pane
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver((entries) => {
+        for (const ent of entries) {
+          const w = ent.contentRect.width;
+          dom.filelistPane.classList.toggle('compact', w < 360);
+          dom.filelistPane.classList.toggle('medium', w >= 360 && w < 520);
+        }
+      });
+      ro.observe(dom.filelistPane);
+    }
+  }
+
+  // =========================================================================
+  // 8. State Rendering (Titlebar, Breadcrumbs, Sidebar Tree, File List, Status)
+  // =========================================================================
+  let lastDirKey = '';
+
+  function handleStateUpdate(newState) {
+    if (!newState) return;
+    const prevOpen = appState.archive.isOpen;
+    appState.archive = { ...appState.archive, ...newState };
+    const st = appState.archive;
+
+    document.title = st.windowTitle || 'ParcelZip';
+
+    // Toggle Welcome vs Workspace
+    dom.welcomeView.classList.toggle('hidden', !!st.isOpen);
+    dom.toolbar.classList.toggle('hidden', !st.isOpen);
+    dom.workspace.classList.toggle('hidden', !st.isOpen);
+
+    // Apply default pane visibility when transitioning from closed -> open
+    if (!prevOpen && st.isOpen) {
+      appState.sidebarVisible = appState.settings.showSidebarByDefault !== false;
+      appState.previewVisible = appState.settings.showPreviewInspectorByDefault !== false;
+      const frac = Number(appState.settings.defaultPreviewWidthFraction);
+      if (Number.isFinite(frac) && frac >= 0.2 && frac <= 0.78) {
+        appState.previewFraction = frac;
+      }
+      updatePaneVisibility();
+    }
+
+    renderBreadcrumbs();
+    renderPolyglotBadge();
+    renderToolbarStates();
+    renderSidebarTree();
+    renderFileList();
+    renderStatusBar();
+
+    // Directory change detection -> refresh filmstrip & prune stale selection
+    const crumbSig = (st.breadcrumbs || []).map((b) => `${b.frameIndex}:${b.label}`).join('/');
+    const dirKey = `${st.archivePath || ''}|${crumbSig}|${st.currentDirectoryPath || ''}`;
+    if (dirKey !== lastDirKey) {
+      lastDirKey = dirKey;
+      appState.thumbCache.clear();
+      appState.thumbGen++;
+      // Expand ancestors of current directory in tree
+      if (st.currentDirectoryPath) {
+        const parts = st.currentDirectoryPath.split('/').filter(Boolean);
+        let acc = '';
+        for (const p of parts) {
+          acc = acc ? `${acc}/${p}` : p;
+          appState.expandedDirs.add(acc);
+        }
+      }
+    }
+
+    const validIds = new Set((st.entries || []).map((e) => e.id));
+    for (const id of Array.from(appState.selectedIds)) {
+      if (!validIds.has(id)) appState.selectedIds.delete(id);
+    }
+    if (appState.primarySelectedId && !validIds.has(appState.primarySelectedId)) {
+      appState.primarySelectedId = null;
+      clearPreview();
+    }
+
+    renderFilmstrip();
+    updateSelectionUI();
+  }
+
+  function renderBreadcrumbs() {
+    const st = appState.archive;
+    const container = dom.breadcrumbs;
+    container.innerHTML = '';
+
+    if (!st.isOpen || !Array.isArray(st.breadcrumbs) || st.breadcrumbs.length === 0) {
+      const span = document.createElement('span');
+      span.className = 'crumb-title-only';
+      span.textContent = st.windowTitle || 'ParcelZip';
+      span.setAttribute('data-drag-region', 'true');
+      container.appendChild(span);
+      return;
+    }
+
+    st.breadcrumbs.forEach((crumb, idx) => {
+      if (idx > 0) {
+        const sep = document.createElement('span');
+        sep.className = 'crumb-sep';
+        sep.textContent = '›';
+        container.appendChild(sep);
+      }
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'crumb-btn';
+      if (crumb.isArchiveFrame) btn.classList.add('is-archive');
+      if (crumb.isDisguised) btn.classList.add('is-disguised');
+      if (idx === st.breadcrumbs.length - 1) btn.classList.add('is-current');
+      btn.title = crumb.label || '';
+
+      if (crumb.isArchiveFrame) {
+        btn.innerHTML = `<svg class="icon-xs" viewBox="0 0 16 16" fill="none"><rect x="2" y="2.5" width="12" height="11" rx="2.2" stroke="currentColor" stroke-width="1.35"/><path d="M8 2.5V8.2" stroke="currentColor" stroke-width="1.3" stroke-dasharray="1.6 1.6"/></svg><span class="crumb-label">${escapeHtml(crumb.label)}</span>`;
+      } else {
+        btn.innerHTML = `<span class="crumb-label">${escapeHtml(crumb.label)}</span>`;
+      }
+
+      btn.addEventListener('click', () => {
+        invokeHost('navigateBreadcrumb', {
+          frameIndex: crumb.frameIndex ?? 0,
+          directoryPath: crumb.directoryPath ?? ''
+        }).catch(handleHostError);
+      });
+      container.appendChild(btn);
+    });
+  }
+
+  function renderPolyglotBadge() {
+    const badge = appState.archive.polyglotBadge;
+    if (appState.archive.isOpen && badge) {
+      dom.polyglotBadgeText.textContent = badge;
+      dom.polyglotBadgeBtn.title = t('剥离伪装头 / 修复压缩包');
+      dom.polyglotBadgeBtn.classList.remove('hidden');
+    } else {
+      dom.polyglotBadgeBtn.classList.add('hidden');
+    }
+  }
+
+  function renderToolbarStates() {
+    const st = appState.archive;
+    dom.btnNavUp.disabled = !st.canNavigateUp;
+    dom.btnAddFiles.disabled = !st.isEditable;
+    dom.btnAddFiles.title = st.isEditable
+      ? t('添加文件到当前压缩包')
+      : t('此格式、嵌套层或伪装包为只读');
+
+    if (dom.codepageSelect.value !== (st.codePage || 'auto')) {
+      dom.codepageSelect.value = st.codePage || 'auto';
+    }
+
+    dom.recursiveBanner.classList.toggle('hidden', !st.canQuickRecursiveUnpack);
+    dom.menuExtractRecursive.classList.toggle('hidden', !st.canQuickRecursiveUnpack);
+    dom.menuExtractSelected.disabled = appState.selectedIds.size === 0;
+
+    // Sort indicators
+    dom.filelistHeader.querySelectorAll('.col-header').forEach((btn) => {
+      const col = btn.dataset.sort;
+      const ind = btn.querySelector('.sort-indicator');
+      if (ind) {
+        ind.textContent = col === st.sortColumn ? (st.sortAscending ? '▲' : '▼') : '';
+      }
+    });
+  }
+
+  function renderSidebarTree() {
+    const root = appState.archive.directoryTree;
+    const container = dom.dirTree;
+    container.innerHTML = '';
+    if (!root) return;
+
+    const currentDir = appState.archive.currentDirectoryPath || '';
+    const frag = document.createDocumentFragment();
+
+    function buildNode(node, depth) {
+      const hasChildren = Array.isArray(node.children) && node.children.length > 0;
+      const isExpanded = appState.expandedDirs.has(node.fullPath);
+
+      const row = document.createElement('div');
+      row.className = 'tree-row';
+      if ((node.fullPath || '') === currentDir) row.classList.add('active');
+      row.style.paddingLeft = `${8 + depth * 14}px`;
+      row.setAttribute('role', 'treeitem');
+      row.setAttribute('aria-expanded', String(isExpanded));
+
+      const caret = document.createElement('span');
+      caret.className = 'tree-caret' + (hasChildren ? (isExpanded ? ' expanded' : '') : ' leaf');
+      caret.innerHTML = `<svg width="10" height="10" viewBox="0 0 10 10" fill="none"><path d="M3.2 2L6.8 5L3.2 8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+      if (hasChildren) {
+        caret.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (appState.expandedDirs.has(node.fullPath)) {
+            appState.expandedDirs.delete(node.fullPath);
+          } else {
+            appState.expandedDirs.add(node.fullPath);
+          }
+          renderSidebarTree();
+        });
+      }
+
+      const icon = document.createElement('span');
+      icon.className = 'tree-icon';
+      icon.innerHTML = depth === 0
+        ? `<svg viewBox="0 0 16 16" fill="none"><rect x="2" y="2.75" width="12" height="10.5" rx="2.2" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.3"/><path d="M8 2.75V8" stroke="currentColor" stroke-width="1.25" stroke-dasharray="1.5 1.5"/></svg>`
+        : `<svg viewBox="0 0 16 16" fill="none"><path d="M2 4.5A1.4 1.4 0 0 1 3.4 3.1h2.9l1.3 1.4h5A1.4 1.4 0 0 1 14 5.9v5.7A1.4 1.4 0 0 1 12.6 13H3.4A1.4 1.4 0 0 1 2 11.6V4.5Z" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/></svg>`;
+
+      const label = document.createElement('span');
+      label.className = 'tree-label';
+      label.textContent = node.name || '/';
+      label.title = node.fullPath || node.name || '/';
+
+      const count = document.createElement('span');
+      count.className = 'tree-count';
+      count.textContent = node.totalFileCount > 0 ? String(node.totalFileCount) : '';
+
+      row.append(caret, icon, label, count);
+      row.addEventListener('click', () => {
+        if (hasChildren && !appState.expandedDirs.has(node.fullPath)) {
+          appState.expandedDirs.add(node.fullPath);
+        }
+        invokeHost('navigateDirectory', { path: node.fullPath || '' }).catch(handleHostError);
+      });
+
+      frag.appendChild(row);
+
+      if (hasChildren && isExpanded) {
+        for (const child of node.children) {
+          buildNode(child, depth + 1);
+        }
+      }
+    }
+
+    buildNode(root, 0);
+    container.appendChild(frag);
+  }
+
+  function renderFileList() {
+    const entries = appState.archive.entries || [];
+    const body = dom.filelistBody;
+    body.innerHTML = '';
+
+    if (!entries.length) {
+      dom.filelistEmpty.classList.remove('hidden');
+      dom.filelistEmptyText.textContent = dom.searchInput.value.trim()
+        ? t('查找文件名') + ': 0'
+        : t('当前目录') + ' (0)';
+      return;
+    }
+
+    dom.filelistEmpty.classList.add('hidden');
+    const frag = document.createDocumentFragment();
+
+    entries.forEach((entry, index) => {
+      const row = document.createElement('div');
+      row.className = 'file-row' + (entry.isDirectory ? ' is-dir' : '');
+      if (appState.selectedIds.has(entry.id)) row.classList.add('selected');
+      row.dataset.id = entry.id;
+      row.dataset.index = String(index);
+      row.setAttribute('role', 'option');
+      row.setAttribute('aria-selected', String(appState.selectedIds.has(entry.id)));
+      row.draggable = true;
+
+      const lockBadge = entry.isEncrypted
+        ? `<svg class="icon-xs file-badge-lock" viewBox="0 0 16 16" fill="none" title="${escapeHtml(t('已加密'))}"><rect x="3.5" y="7" width="9" height="6.5" rx="1.6" stroke="currentColor" stroke-width="1.35"/><path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7" stroke="currentColor" stroke-width="1.35"/></svg>`
+        : '';
+
+      const nestedBadge = entry.isKnownArchive
+        ? `<span class="file-badge-nested">${escapeHtml(t('归档'))}</span>`
+        : '';
+
+      row.innerHTML = `
+        <div class="file-cell file-cell-name">
+          ${getEntryIconSvg(entry)}
+          <span class="file-name-text" title="${escapeHtml(entry.name)}">${escapeHtml(entry.name)}</span>
+          ${lockBadge}
+          ${nestedBadge}
+        </div>
+        <div class="file-cell file-cell-num cell-size">${escapeHtml(entry.formattedSize || '—')}</div>
+        <div class="file-cell file-cell-num cell-ratio">${escapeHtml(entry.formattedRatio || '—')}</div>
+        <div class="file-cell file-cell-meta cell-kind">${escapeHtml(entry.kindLabel || '')}</div>
+        <div class="file-cell file-cell-meta cell-modified">${escapeHtml(entry.formattedModified || '—')}</div>
+      `;
+
+      row.addEventListener('click', (e) => handleRowClick(e, entry, index));
+      row.addEventListener('dblclick', (e) => {
+        e.preventDefault();
+        handleRowDoubleClick(entry);
+      });
+      row.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        if (!appState.selectedIds.has(entry.id)) {
+          selectSingleEntry(entry.id, index, true);
+        }
+        openContextMenu(e.clientX, e.clientY, entry);
+      });
+      row.addEventListener('dragstart', (e) => {
+        e.preventDefault();
+        if (!appState.selectedIds.has(entry.id)) {
+          selectSingleEntry(entry.id, index, false);
+        }
+        triggerDragOut();
+      });
+
+      frag.appendChild(row);
+    });
+
+    body.appendChild(frag);
+  }
+
+  function triggerDragOut() {
+    if (appState.dragOutLock) return;
+    const ids = Array.from(appState.selectedIds);
+    if (!ids.length) return;
+    appState.dragOutLock = true;
+    invokeHost('dragOutEntries', { entryIds: ids })
+      .catch(handleHostError)
+      .finally(() => {
+        setTimeout(() => { appState.dragOutLock = false; }, 350);
+      });
+  }
+
+  function handleRowClick(e, entry, index) {
+    const entries = appState.archive.entries || [];
+    if (e.shiftKey && appState.lastClickedIndex >= 0 && appState.lastClickedIndex < entries.length) {
+      const start = Math.min(appState.lastClickedIndex, index);
+      const end = Math.max(appState.lastClickedIndex, index);
+      if (!e.ctrlKey && !e.metaKey) appState.selectedIds.clear();
+      for (let i = start; i <= end; i++) {
+        appState.selectedIds.add(entries[i].id);
+      }
+      appState.primarySelectedId = entry.id;
+    } else if (e.ctrlKey || e.metaKey) {
+      if (appState.selectedIds.has(entry.id)) {
+        appState.selectedIds.delete(entry.id);
+        if (appState.primarySelectedId === entry.id) {
+          appState.primarySelectedId = Array.from(appState.selectedIds).pop() || null;
+        }
+      } else {
+        appState.selectedIds.add(entry.id);
+        appState.primarySelectedId = entry.id;
+      }
+      appState.lastClickedIndex = index;
+    } else {
+      selectSingleEntry(entry.id, index, true);
+      return;
+    }
+
+    updateSelectionUI();
+    if (appState.primarySelectedId) {
+      loadEntryPreview(appState.primarySelectedId);
+    } else {
+      clearPreview();
+    }
+  }
+
+  function selectSingleEntry(entryId, index, shouldPreview = true) {
+    appState.selectedIds.clear();
+    appState.selectedIds.add(entryId);
+    appState.primarySelectedId = entryId;
+    appState.lastClickedIndex = index;
+    updateSelectionUI();
+    if (shouldPreview) {
+      loadEntryPreview(entryId);
+    }
+  }
+
+  function handleRowDoubleClick(entry) {
+    if (!entry) return;
+    if (entry.isDirectory) {
+      invokeHost('navigateDirectory', { path: entry.normalizedPath || entry.path }).catch(handleHostError);
+      return;
+    }
+    if (entry.isKnownArchive || entry.isPotentiallyNestedArchive) {
+      invokeHost('drillIntoEntry', { entryId: entry.id }).catch(handleHostError);
+      return;
+    }
+    openLightbox();
+  }
+
+  function updateSelectionUI() {
+    dom.filelistBody.querySelectorAll('.file-row').forEach((row) => {
+      const sel = appState.selectedIds.has(row.dataset.id);
+      row.classList.toggle('selected', sel);
+      row.setAttribute('aria-selected', String(sel));
+    });
+
+    dom.filmstripTrack.querySelectorAll('.film-thumb').forEach((thumb) => {
+      const active = thumb.dataset.id === appState.primarySelectedId;
+      thumb.classList.toggle('active', active);
+      if (active) {
+        thumb.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: 'smooth' });
+      }
+    });
+
+    dom.menuExtractSelected.disabled = appState.selectedIds.size === 0;
+    renderStatusBar();
+  }
+
+  function renderStatusBar() {
+    const st = appState.archive;
+    dom.statusSummary.textContent = st.isOpen
+      ? (st.statusSummary || t('共 %d 个文件 · %@', (st.entries || []).length, ''))
+      : 'ParcelZip';
+
+    if (st.isOpen && appState.selectedIds.size > 0) {
+      let totalSize = 0;
+      for (const e of (st.entries || [])) {
+        if (appState.selectedIds.has(e.id) && !e.isDirectory) {
+          totalSize += Number(e.size || 0);
+        }
+      }
+      dom.statusSelection.textContent = t('已选 %d 项（%@）', appState.selectedIds.size, formatBytes(totalSize));
+      dom.statusSelection.classList.remove('hidden');
+    } else {
+      dom.statusSelection.classList.add('hidden');
+    }
+
+    if (st.isOpen) {
+      dom.statusEditablePill.classList.remove('hidden');
+      if (st.isEditable) {
+        dom.statusEditablePill.textContent = t('可编辑');
+        dom.statusEditablePill.classList.add('editable');
+      } else {
+        dom.statusEditablePill.textContent = t('嵌套只读');
+        dom.statusEditablePill.classList.remove('editable');
+      }
+    } else {
+      dom.statusEditablePill.classList.add('hidden');
+    }
+  }
+
+  // =========================================================================
+  // 9. Image Zoom / Pan Controller (Shared by Preview Pane & Lightbox)
+  // =========================================================================
+  class ImageZoomController {
+    constructor(viewportEl, imgEl, labelEl) {
+      this.viewport = viewportEl;
+      this.img = imgEl;
+      this.labelEl = labelEl;
+      this.mode = 'fit'; // 'fit' | 'zoom'
+      this.scale = 1;
+      this.panX = 0;
+      this.panY = 0;
+      this.isPanning = false;
+      this.startX = 0;
+      this.startY = 0;
+
+      this._onWheel = this._onWheel.bind(this);
+      this._onDblClick = this._onDblClick.bind(this);
+      this._onMouseDown = this._onMouseDown.bind(this);
+      this._onMouseMove = this._onMouseMove.bind(this);
+      this._onMouseUp = this._onMouseUp.bind(this);
+
+      viewportEl.addEventListener('wheel', this._onWheel, { passive: false });
+      viewportEl.addEventListener('dblclick', this._onDblClick);
+      viewportEl.addEventListener('mousedown', this._onMouseDown);
+      this.update();
+    }
+
+    getFitScale() {
+      const natW = this.img.naturalWidth || 1;
+      const natH = this.img.naturalHeight || 1;
+      const rect = this.viewport.getBoundingClientRect();
+      const availW = Math.max(1, rect.width - 24);
+      const availH = Math.max(1, rect.height - 24);
+      return Math.min(1, availW / natW, availH / natH);
+    }
+
+    setFit() {
+      this.mode = 'fit';
+      this.scale = 1;
+      this.panX = 0;
+      this.panY = 0;
+      this.update();
+    }
+
+    setZoom(nextScale) {
+      this.mode = 'zoom';
+      const minScale = Math.min(0.1, this.getFitScale() * 0.5);
+      this.scale = Math.max(minScale, Math.min(8.0, nextScale));
+      this.update();
+    }
+
+    stepZoom(factor) {
+      const base = this.mode === 'fit' ? this.getFitScale() : this.scale;
+      this.setZoom(base * factor);
+    }
+
+    toggleFitOneToOne() {
+      if (this.mode === 'fit') {
+        this.panX = 0;
+        this.panY = 0;
+        this.setZoom(1.0);
+      } else {
+        this.setFit();
+      }
+    }
+
+    update() {
+      if (this.mode === 'fit') {
+        this.viewport.classList.remove('zoomed', 'panning');
+        this.img.style.transform = '';
+        if (this.labelEl) this.labelEl.textContent = '适应';
+      } else {
+        this.viewport.classList.add('zoomed');
+        this.img.style.transform = `translate3d(${this.panX}px, ${this.panY}px, 0) scale(${this.scale})`;
+        if (this.labelEl) this.labelEl.textContent = `${Math.round(this.scale * 100)}%`;
+      }
+    }
+
+    _onWheel(e) {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+      this.stepZoom(factor);
+    }
+
+    _onDblClick(e) {
+      e.preventDefault();
+      this.toggleFitOneToOne();
+    }
+
+    _onMouseDown(e) {
+      if (e.button !== 0 || this.mode !== 'zoom') return;
+      e.preventDefault();
+      this.isPanning = true;
+      this.startX = e.clientX - this.panX;
+      this.startY = e.clientY - this.panY;
+      this.viewport.classList.add('panning');
+      window.addEventListener('mousemove', this._onMouseMove);
+      window.addEventListener('mouseup', this._onMouseUp);
+    }
+
+    _onMouseMove(e) {
+      if (!this.isPanning) return;
+      this.panX = e.clientX - this.startX;
+      this.panY = e.clientY - this.startY;
+      this.update();
+    }
+
+    _onMouseUp() {
+      this.isPanning = false;
+      this.viewport.classList.remove('panning');
+      window.removeEventListener('mousemove', this._onMouseMove);
+      window.removeEventListener('mouseup', this._onMouseUp);
+    }
+
+    destroy() {
+      this.viewport.removeEventListener('wheel', this._onWheel);
+      this.viewport.removeEventListener('dblclick', this._onDblClick);
+      this.viewport.removeEventListener('mousedown', this._onMouseDown);
+      window.removeEventListener('mousemove', this._onMouseMove);
+      window.removeEventListener('mouseup', this._onMouseUp);
+    }
+  }
+
+  let inlineZoomCtrl = null;
+  let lightboxZoomCtrl = null;
+
+  // =========================================================================
+  // 10. Rich Preview Renderers (Subtitle / Markdown / Code / Media / Image)
+  // =========================================================================
+  function releaseMediaElements(container) {
+    if (!container) return;
+    container.querySelectorAll('video, audio').forEach((media) => {
+      try {
+        media.pause();
+        media.removeAttribute('src');
+        media.load();
+      } catch {}
+    });
+    container.querySelectorAll('iframe').forEach((frame) => {
+      try {
+        frame.src = 'about:blank';
+      } catch {}
+    });
+  }
+
+  function renderCodeTableHtml(text) {
+    const lines = String(text ?? '').replace(/\r\n/g, '\n').split('\n');
+    const rows = lines.map((line, i) =>
+      `<tr><td class="code-line-num">${i + 1}</td><td class="code-line-text">${escapeHtml(line) || '&nbsp;'}</td></tr>`
+    ).join('');
+    return `<div class="text-viewer"><table class="code-table"><tbody>${rows}</tbody></table></div>`;
+  }
+
+  function renderSubtitleRichHtml(text, fileName) {
+    const ext = getFileExtension(fileName);
+    const raw = String(text ?? '').replace(/\r\n/g, '\n');
+    const lines = raw.split('\n');
+    const metaChips = [];
+    const cues = [];
+
+    if (ext === 'lrc' || ext === 'krc' || ext === 'trc' || ext === 'yrc') {
+      const metaLabelMap = { ti: '标题', ar: '歌手', al: '专辑', by: '制作', offset: '偏移' };
+      const metaRe = /^\[([a-zA-Z]+):([^\]]*)\]$/;
+      const tsRe = /\[(\d{1,3}:\d{2}(?:[.:]\d{1,3})?)\]/g;
+
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        const mm = trimmed.match(metaRe);
+        if (mm && !/^\d+$/.test(mm[1])) {
+          const key = mm[1].toLowerCase();
+          const val = mm[2].trim();
+          if (val) metaChips.push({ k: metaLabelMap[key] || mm[1].toUpperCase(), v: val });
+          continue;
+        }
+        const timestamps = [];
+        let m;
+        tsRe.lastIndex = 0;
+        while ((m = tsRe.exec(trimmed)) !== null) {
+          timestamps.push(m[1]);
+        }
+        const body = trimmed.replace(tsRe, '').trim();
+        if (timestamps.length > 0 || body) {
+          cues.push({ timestamps, text: body });
+        }
+      }
+    } else if (ext === 'ass' || ext === 'ssa') {
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        if (/^(Title|Original Script|PlayResX|PlayResY):/i.test(trimmed)) {
+          const idx = trimmed.indexOf(':');
+          metaChips.push({ k: trimmed.slice(0, idx).trim(), v: trimmed.slice(idx + 1).trim() });
+          continue;
+        }
+        if (/^Dialogue:/i.test(trimmed)) {
+          const rest = trimmed.slice(trimmed.indexOf(':') + 1).trim();
+          const parts = rest.split(',');
+          if (parts.length >= 10) {
+            const start = parts[1].trim();
+            const end = parts[2].trim();
+            const style = parts[3].trim();
+            const actor = parts[4].trim();
+            const dialogue = parts.slice(9).join(',')
+              .replace(/\{[^}]*\}/g, '')
+              .replace(/\\N|\\n/g, '\n')
+              .replace(/\\h/g, ' ')
+              .trim();
+            if (dialogue) {
+              cues.push({
+                timestamps: [`${start} → ${end}`],
+                actor: actor || (style && style !== 'Default' ? style : ''),
+                text: dialogue
+              });
+            }
+          }
+        }
+      }
+    } else {
+      // SRT / VTT / SBV / SUB
+      const cleanedRaw = raw.replace(/^\uFEFF/, '');
+      const blocks = cleanedRaw.split(/\n[ \t]*\n+/);
+      const timeRangeRe = /(\d{1,2}:\d{2}:\d{2}[.,]\d{1,3}|\d{1,2}:\d{2}[.,]\d{1,3})\s*(?:-->|,)\s*(\d{1,2}:\d{2}:\d{2}[.,]\d{1,3}|\d{1,2}:\d{2}[.,]\d{1,3})/;
+      for (const block of blocks) {
+        const bLines = block.split('\n').map((l) => l.trim()).filter(Boolean);
+        if (!bLines.length) continue;
+        if (bLines[0].startsWith('WEBVTT')) {
+          metaChips.push({ k: t('格式'), v: 'WebVTT' });
+          continue;
+        }
+        if (bLines[0].startsWith('NOTE') || bLines[0] === 'STYLE' || bLines[0] === 'REGION') {
+          continue;
+        }
+        let tsIdx = bLines.findIndex((l) => timeRangeRe.test(l));
+        if (tsIdx >= 0) {
+          const m = bLines[tsIdx].match(timeRangeRe);
+          const body = bLines.slice(tsIdx + 1).join('\n').replace(/<[^>]+>/g, '');
+          cues.push({ timestamps: [`${m[1]} → ${m[2]}`], text: body });
+        } else {
+          // Generic fallback line highlighting
+          for (const bl of bLines) {
+            const singleTs = bl.match(/^(\{[^}]+\}|\[[^\]]+\])\s*(.*)$/);
+            if (singleTs) {
+              cues.push({ timestamps: [singleTs[1]], text: singleTs[2] });
+            } else if (!/^\d+$/.test(bl)) {
+              cues.push({ timestamps: [], text: bl });
+            }
+          }
+        }
+      }
+    }
+
+    if (!cues.length && !metaChips.length) {
+      return renderCodeTableHtml(raw);
+    }
+
+    const metaHtml = metaChips.length
+      ? `<div class="sub-meta-bar">${metaChips.map((c) => `<span class="sub-meta-chip"><strong>${escapeHtml(c.k)}</strong> ${escapeHtml(c.v)}</span>`).join('')}</div>`
+      : '';
+
+    const cuesHtml = cues.map((cue) => {
+      const tsHtml = cue.timestamps && cue.timestamps.length
+        ? `<div class="sub-ts-group">${cue.timestamps.map((ts) => `<span class="sub-ts-pill">${escapeHtml(ts)}</span>`).join('')}</div>`
+        : '';
+      const actorHtml = cue.actor ? `<span class="sub-actor-pill">${escapeHtml(cue.actor)}</span>` : '';
+      return `<div class="sub-cue-row">${tsHtml}${actorHtml}<div class="sub-text">${escapeHtml(cue.text || '♪')}</div></div>`;
+    }).join('');
+
+    return `<div class="subtitle-viewer">${metaHtml}<div class="sub-cue-list">${cuesHtml}</div></div>`;
+  }
+
+  function renderMarkdownSafeHtml(mdText) {
+    const src = String(mdText ?? '').replace(/\r\n/g, '\n');
+    const lines = src.split('\n');
+    const out = [];
+    let i = 0;
+
+    function formatInline(raw) {
+      // Split by inline code first so code spans are never transformed
+      const parts = raw.split(/(`[^`]+`)/g);
+      return parts.map((part) => {
+        if (part.startsWith('`') && part.endsWith('`') && part.length >= 2) {
+          return `<code>${escapeHtml(part.slice(1, -1))}</code>`;
+        }
+        let s = escapeHtml(part);
+        // Safe links [label](url)
+        s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, label, url) => {
+          const decodedUrl = url.replace(/&amp;/g, '&');
+          if (/^(https?:|mailto:)/i.test(decodedUrl)) {
+            return `<a href="${escapeHtml(decodedUrl)}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+          }
+          return `${label} (${url})`;
+        });
+        // Bold + Italic
+        s = s.replace(/\*\*\*([^*]+)\*\*\*/g, '<strong><em>$1</em></strong>');
+        s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+        s = s.replace(/__([^_]+)__/g, '<strong>$1</strong>');
+        s = s.replace(/\*([^*\n]+)\*/g, '<em>$1</em>');
+        s = s.replace(/~~([^~]+)~~/g, '<del>$1</del>');
+        return s;
+      }).join('');
+    }
+
+    while (i < lines.length) {
+      const line = lines[i];
+
+      // Fenced code block (accepts c++, c#, ts title="foo", etc.)
+      const fenceMatch = line.match(/^```([^\n]*)$/);
+      if (fenceMatch) {
+        const lang = fenceMatch[1].trim().split(/\s+/)[0] || '';
+        const codeLines = [];
+        i++;
+        while (i < lines.length && !/^```\s*$/.test(lines[i])) {
+          codeLines.push(lines[i]);
+          i++;
+        }
+        i++; // skip closing fence
+        out.push(`<pre><code${lang ? ` data-lang="${escapeHtml(lang)}"` : ''}>${escapeHtml(codeLines.join('\n'))}</code></pre>`);
+        continue;
+      }
+
+      // Blank line
+      if (!line.trim()) {
+        i++;
+        continue;
+      }
+
+      // Horizontal rule
+      if (/^(\*{3,}|-{3,}|_{3,})\s*$/.test(line.trim())) {
+        out.push('<hr />');
+        i++;
+        continue;
+      }
+
+      // Heading (also safely consumes empty "# " lines)
+      const heading = line.match(/^(#{1,6})\s+(.*)$/);
+      if (heading) {
+        const level = heading[1].length;
+        const headingText = heading[2].replace(/\s*#+\s*$/, '').trim();
+        if (headingText) {
+          out.push(`<h${level}>${formatInline(headingText)}</h${level}>`);
+        }
+        i++;
+        continue;
+      }
+
+      // Blockquote
+      if (/^>\s?/.test(line)) {
+        const qLines = [];
+        while (i < lines.length && /^>\s?/.test(lines[i])) {
+          qLines.push(lines[i].replace(/^>\s?/, ''));
+          i++;
+        }
+        out.push(`<blockquote><p>${qLines.map(formatInline).join('<br />')}</p></blockquote>`);
+        continue;
+      }
+
+      // Table
+      if (line.includes('|') && i + 1 < lines.length && /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(lines[i + 1])) {
+        const splitRow = (r) => r.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
+        const headers = splitRow(line);
+        i += 2;
+        const bodyRows = [];
+        while (i < lines.length && lines[i].includes('|') && lines[i].trim()) {
+          bodyRows.push(splitRow(lines[i]));
+          i++;
+        }
+        const ths = headers.map((h) => `<th>${formatInline(h)}</th>`).join('');
+        const trs = bodyRows.map((row) => `<tr>${row.map((c) => `<td>${formatInline(c)}</td>`).join('')}</tr>`).join('');
+        out.push(`<table><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table>`);
+        continue;
+      }
+
+      // Unordered list
+      if (/^\s*[-*+]\s+/.test(line)) {
+        const items = [];
+        while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
+          let itemText = lines[i].replace(/^\s*[-*+]\s+/, '');
+          const task = itemText.match(/^\[([ xX])\]\s+(.*)$/);
+          if (task) {
+            const checked = task[1].toLowerCase() === 'x';
+            items.push(`<li style="list-style:none;margin-left:-1.1em"><input type="checkbox" disabled ${checked ? 'checked' : ''} /> ${formatInline(task[2])}</li>`);
+          } else {
+            items.push(`<li>${formatInline(itemText)}</li>`);
+          }
+          i++;
+        }
+        out.push(`<ul>${items.join('')}</ul>`);
+        continue;
+      }
+
+      // Ordered list
+      if (/^\s*\d+\.\s+/.test(line)) {
+        const items = [];
+        while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+          items.push(`<li>${formatInline(lines[i].replace(/^\s*\d+\.\s+/, ''))}</li>`);
+          i++;
+        }
+        out.push(`<ol>${items.join('')}</ol>`);
+        continue;
+      }
+
+      // Paragraph (with guaranteed forward-progress guard so malformed syntax can never infinite-loop)
+      const pLines = [];
+      while (
+        i < lines.length &&
+        lines[i].trim() &&
+        !/^(#{1,6}\s|```|>\s?|\s*[-*+]\s+|\s*\d+\.\s+|(\*{3,}|-{3,}|_{3,})\s*$)/.test(lines[i])
+      ) {
+        pLines.push(lines[i]);
+        i++;
+      }
+      if (pLines.length === 0) {
+        out.push(`<p>${formatInline(lines[i])}</p>`);
+        i++;
+      } else {
+        out.push(`<p>${pLines.map(formatInline).join('<br />')}</p>`);
+      }
+    }
+
+    return `<div class="markdown-viewer">${out.join('\n')}</div>`;
+  }
+
+  // =========================================================================
+  // 11. Preview Loading, Metadata Footer & Stage Rendering
+  // =========================================================================
+  function renderPreviewMetadataFooter(entry, resolution = null) {
+    const footer = dom.previewMetadataFooter;
+    if (!footer) return;
+    if (!entry) {
+      footer.classList.add('hidden');
+      footer.innerHTML = '';
+      return;
+    }
+
+    const rows = [];
+    if (resolution && resolution.width > 0 && resolution.height > 0) {
+      const wStr = Number(resolution.width).toLocaleString();
+      const hStr = Number(resolution.height).toLocaleString();
+      rows.push({
+        label: t('分辨率'),
+        valueHtml: escapeHtml(t('%d × %d 像素', wStr, hStr))
+      });
+    }
+
+    if (!entry.isDirectory) {
+      rows.push({
+        label: t('原始大小'),
+        valueHtml: escapeHtml(entry.formattedSize || formatBytes(entry.size))
+      });
+      const packedText = entry.formattedPackedSize || (typeof entry.packedSize === 'number' ? formatBytes(entry.packedSize) : '—');
+      const ratioHtml = (entry.compressionRatio !== null && entry.compressionRatio !== undefined)
+        ? `<span class="meta-footer-muted">(${escapeHtml(entry.compressionRatio)}%)</span>`
+        : '';
+      rows.push({
+        label: t('压缩后'),
+        valueHtml: `${escapeHtml(packedText)}${ratioHtml}`
+      });
+    } else if (entry.formattedModified && entry.formattedModified !== '—') {
+      rows.push({
+        label: t('修改时间'),
+        valueHtml: escapeHtml(entry.formattedModified)
+      });
+    }
+
+    if (entry.method) {
+      rows.push({
+        label: t('方式'),
+        valueHtml: escapeHtml(entry.method)
+      });
+    }
+
+    if (entry.crc) {
+      rows.push({
+        label: 'CRC32',
+        valueHtml: `<span class="meta-footer-mono">${escapeHtml(entry.crc)}</span>`
+      });
+    }
+
+    const lockHtml = entry.isEncrypted
+      ? `<span class="meta-footer-lock" title="${escapeHtml(t('加密'))}"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><rect x="3.2" y="7.2" width="9.6" height="6.6" rx="1.6" stroke="currentColor" stroke-width="1.4"/><path d="M5.2 7.2V5.2a2.8 2.8 0 0 1 5.6 0v2" stroke="currentColor" stroke-width="1.4"/></svg></span>`
+      : '';
+
+    const gridHtml = rows.map((r) =>
+      `<span class="meta-footer-label">${escapeHtml(r.label)}</span><span class="meta-footer-value">${r.valueHtml}</span>`
+    ).join('');
+
+    footer.innerHTML = `
+      <div class="meta-footer-header">
+        <span class="meta-footer-filename" title="${escapeHtml(entry.name || '')}">${escapeHtml(entry.name || '')}</span>
+        ${lockHtml}
+      </div>
+      ${gridHtml ? `<div class="meta-footer-grid">${gridHtml}</div>` : ''}
+    `;
+    footer.classList.remove('hidden');
+  }
+
+  function clearPreview() {
+    if (inlineZoomCtrl) {
+      inlineZoomCtrl.destroy();
+      inlineZoomCtrl = null;
+    }
+    releaseMediaElements(dom.previewStage);
+    appState.previewData = null;
+    appState.previewImageSize = null;
+    renderPreviewMetadataFooter(null);
+    dom.previewTitle.textContent = t('快速预览');
+    dom.previewSubtitle.textContent = '';
+    dom.previewZoomControls.classList.add('hidden');
+    dom.btnPreviewModeToggle.classList.add('hidden');
+    dom.btnPreviewCopy.classList.add('hidden');
+    dom.btnPreviewLightbox.classList.add('hidden');
+    dom.btnPreviewExternal.classList.add('hidden');
+    dom.btnPreviewExtract.classList.add('hidden');
+
+    dom.previewStage.innerHTML = `
+      <div class="preview-placeholder">
+        <svg class="placeholder-icon" viewBox="0 0 48 48" fill="none">
+          <rect x="7" y="9" width="34" height="30" rx="6" stroke="currentColor" stroke-width="1.8"/>
+          <circle cx="18" cy="19" r="3" stroke="currentColor" stroke-width="1.7"/>
+          <path d="M10 33L19 24L26 30L31 25L38 32" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <p class="placeholder-title">${escapeHtml(t('选中任意文件即可预览'))}</p>
+        <p class="placeholder-sub">${escapeHtml(t('支持方向键 ↑↓ 快速翻图 · 拖动分栏线自由调整占比 · 空格 Quick Look'))}</p>
+      </div>
+    `;
+  }
+
+  async function loadEntryPreview(entryId) {
+    const entry = (appState.archive.entries || []).find((e) => e.id === entryId);
+    if (!entry) {
+      clearPreview();
+      return;
+    }
+
+    if (entry.isDirectory) {
+      if (inlineZoomCtrl) { inlineZoomCtrl.destroy(); inlineZoomCtrl = null; }
+      releaseMediaElements(dom.previewStage);
+      appState.previewData = null;
+      appState.previewImageSize = null;
+      renderPreviewMetadataFooter(entry, null);
+      dom.previewTitle.textContent = entry.name;
+      dom.previewSubtitle.textContent = entry.kindLabel || t('文件夹');
+      dom.previewZoomControls.classList.add('hidden');
+      dom.btnPreviewModeToggle.classList.add('hidden');
+      dom.btnPreviewCopy.classList.add('hidden');
+      dom.btnPreviewLightbox.classList.add('hidden');
+      dom.btnPreviewExternal.classList.add('hidden');
+      dom.btnPreviewExtract.classList.remove('hidden');
+
+      dom.previewStage.innerHTML = `
+        <div class="preview-card">
+          <div class="preview-card-icon">
+            <svg width="28" height="28" viewBox="0 0 20 20" fill="none"><path d="M2.5 5.5A1.75 1.75 0 0 1 4.25 3.75H8l1.6 1.75h6.15A1.75 1.75 0 0 1 17.5 7.25v7.5a1.75 1.75 0 0 1-1.75 1.75H4.25A1.75 1.75 0 0 1 2.5 14.75V5.5Z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
+          </div>
+          <h3 class="preview-card-title">${escapeHtml(entry.name)}</h3>
+          <p class="preview-card-desc">${escapeHtml(t('文件夹'))}</p>
+          <div class="preview-card-actions">
+            <button id="preview-enter-dir" class="btn btn-primary btn-sm" type="button">${escapeHtml(t('进入此文件夹'))}</button>
+            <button id="preview-extract-dir" class="btn btn-secondary btn-sm" type="button">${escapeHtml(t('提取到…'))}</button>
+          </div>
+        </div>
+      `;
+      dom.previewStage.querySelector('#preview-enter-dir')?.addEventListener('click', () => {
+        invokeHost('navigateDirectory', { path: entry.normalizedPath || entry.path }).catch(handleHostError);
+      });
+      dom.previewStage.querySelector('#preview-extract-dir')?.addEventListener('click', () => {
+        invokeHost('extractEntries', { entryIds: [entry.id] }).catch(handleHostError);
+      });
+      return;
+    }
+
+    const reqSeq = ++appState.previewReqSeq;
+    appState.previewRawMode = false;
+    appState.previewImageSize = null;
+    renderPreviewMetadataFooter(entry, null);
+    dom.previewTitle.textContent = entry.name;
+    dom.previewSubtitle.textContent = [entry.kindLabel, entry.formattedSize].filter(Boolean).join(' · ');
+
+    if (inlineZoomCtrl) { inlineZoomCtrl.destroy(); inlineZoomCtrl = null; }
+    releaseMediaElements(dom.previewStage);
+    dom.previewStage.innerHTML = `<div class="preview-loading"><div class="spinner"></div><span>${escapeHtml(t('正在按需流式提取预览…'))}</span></div>`;
+
+    try {
+      const data = await invokeHost('loadPreview', { entryId });
+      if (reqSeq !== appState.previewReqSeq) return; // stale
+      appState.previewData = data;
+      renderPreviewContent(data, dom.previewStage, false);
+      if (appState.lightboxOpen) {
+        renderLightboxContent(data);
+      }
+    } catch (err) {
+      if (reqSeq !== appState.previewReqSeq) return;
+      appState.previewData = null;
+      dom.previewZoomControls.classList.add('hidden');
+      dom.btnPreviewModeToggle.classList.add('hidden');
+      dom.btnPreviewCopy.classList.add('hidden');
+      dom.btnPreviewLightbox.classList.add('hidden');
+      dom.btnPreviewExternal.classList.remove('hidden');
+      dom.btnPreviewExtract.classList.remove('hidden');
+
+      dom.previewStage.innerHTML = `
+        <div class="preview-card">
+          <div class="preview-card-icon" style="color:var(--warning);background:var(--warning-bg)">
+            <svg width="26" height="26" viewBox="0 0 20 20" fill="none"><rect x="4" y="9" width="12" height="8" rx="2" stroke="currentColor" stroke-width="1.5"/><path d="M6.5 9V6.5a3.5 3.5 0 0 1 7 0V9" stroke="currentColor" stroke-width="1.5"/></svg>
+          </div>
+          <h3 class="preview-card-title">${escapeHtml(entry.name)}</h3>
+          <p class="preview-card-desc">${escapeHtml(err.message || t('无法预览此文件'))}</p>
+          <div class="preview-card-actions">
+            <button id="preview-retry-btn" class="btn btn-primary btn-sm" type="button">${escapeHtml(t('重试'))}</button>
+            <button id="preview-ext-btn" class="btn btn-secondary btn-sm" type="button">${escapeHtml(t('提取到…'))}</button>
+          </div>
+        </div>
+      `;
+      dom.previewStage.querySelector('#preview-retry-btn')?.addEventListener('click', () => loadEntryPreview(entryId));
+      dom.previewStage.querySelector('#preview-ext-btn')?.addEventListener('click', () => {
+        invokeHost('extractEntries', { entryIds: [entryId] }).catch(handleHostError);
+      });
+    }
+  }
+
+  function renderPreviewContent(data, targetStage, isLightbox) {
+    if (!isLightbox) {
+      if (inlineZoomCtrl) { inlineZoomCtrl.destroy(); inlineZoomCtrl = null; }
+    } else {
+      if (lightboxZoomCtrl) { lightboxZoomCtrl.destroy(); lightboxZoomCtrl = null; }
+    }
+    releaseMediaElements(targetStage);
+
+    const kind = data.kind || 'binary';
+    const metaParts = [];
+    if (data.width && data.height) metaParts.push(`${data.width} × ${data.height}`);
+    if (data.sizeText) metaParts.push(data.sizeText);
+    if (data.kindLabel) metaParts.push(data.kindLabel);
+    if (data.encoding) metaParts.push(data.encoding);
+
+    if (!isLightbox) {
+      dom.previewTitle.textContent = data.name || '';
+      dom.previewSubtitle.textContent = metaParts.join(' · ');
+
+      dom.previewZoomControls.classList.toggle('hidden', kind !== 'image');
+      const hasToggle = kind === 'markdown' || kind === 'subtitle';
+      dom.btnPreviewModeToggle.classList.toggle('hidden', !hasToggle);
+      if (hasToggle) {
+        dom.btnPreviewModeToggle.textContent = appState.previewRawMode ? '渲染' : '源码';
+      }
+      const isTextBased = kind === 'text' || kind === 'markdown' || kind === 'subtitle';
+      dom.btnPreviewCopy.classList.toggle('hidden', !isTextBased);
+      dom.btnPreviewLightbox.classList.toggle('hidden', kind === 'archive' || kind === 'binary');
+      dom.btnPreviewExternal.classList.remove('hidden');
+      dom.btnPreviewExtract.classList.remove('hidden');
+    } else {
+      dom.lightboxMeta.textContent = metaParts.join(' · ');
+      dom.lightboxZoomControls.classList.toggle('hidden', kind !== 'image');
+    }
+
+    if (kind === 'image' && data.url) {
+      const vp = document.createElement('div');
+      vp.className = 'image-viewport';
+      const img = document.createElement('img');
+      img.className = 'preview-img';
+      img.alt = data.name || '';
+      img.src = data.url;
+      img.addEventListener('load', () => {
+        if (!data.width && img.naturalWidth) {
+          const dimText = `${img.naturalWidth} × ${img.naturalHeight}`;
+          const updated = [dimText, data.sizeText, data.kindLabel].filter(Boolean).join(' · ');
+          if (!isLightbox) {
+            dom.previewSubtitle.textContent = updated;
+            appState.previewImageSize = { width: img.naturalWidth, height: img.naturalHeight };
+            const currentEntry = (appState.archive.entries || []).find((e) => e.id === data.entryId);
+            if (currentEntry && appState.primarySelectedId === data.entryId) {
+              renderPreviewMetadataFooter(currentEntry, appState.previewImageSize);
+            }
+          } else {
+            dom.lightboxMeta.textContent = updated;
+          }
+        }
+      });
+      img.addEventListener('error', () => {
+        if (!isLightbox) dom.previewZoomControls.classList.add('hidden');
+        else dom.lightboxZoomControls.classList.add('hidden');
+        targetStage.innerHTML = `
+          <div class="preview-card">
+            <div class="preview-card-icon">
+              <svg width="26" height="26" viewBox="0 0 20 20" fill="none"><rect x="3" y="4" width="14" height="12" rx="2" stroke="currentColor" stroke-width="1.4"/><circle cx="7.5" cy="8.5" r="1.4" fill="currentColor"/><path d="M4 14l3.5-3.5 3 2.5 2.5-2 3 3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </div>
+            <h3 class="preview-card-title">${escapeHtml(data.name || '')}</h3>
+            <p class="preview-card-desc">${escapeHtml(t('无法预览此文件'))}</p>
+            <div class="preview-card-actions">
+              <button class="btn btn-primary btn-sm" data-act="external" type="button">${escapeHtml(t('使用外部应用打开'))}</button>
+              <button class="btn btn-secondary btn-sm" data-act="extract" type="button">${escapeHtml(t('提取到…'))}</button>
+            </div>
+          </div>
+        `;
+        targetStage.querySelector('[data-act="external"]')?.addEventListener('click', () => {
+          invokeHost('openExternal', { entryId: data.entryId }).catch(handleHostError);
+        });
+        targetStage.querySelector('[data-act="extract"]')?.addEventListener('click', () => {
+          invokeHost('extractEntries', { entryIds: [data.entryId] }).catch(handleHostError);
+        });
+      });
+      vp.appendChild(img);
+      targetStage.innerHTML = '';
+      targetStage.appendChild(vp);
+
+      const ctrl = new ImageZoomController(vp, img, isLightbox ? dom.lbZoomReset : dom.btnZoomReset);
+      if (isLightbox) lightboxZoomCtrl = ctrl;
+      else inlineZoomCtrl = ctrl;
+      return;
+    }
+
+    if (kind === 'video' && data.url) {
+      targetStage.innerHTML = `<video class="preview-video" controls playsinline preload="metadata" src="${escapeHtml(data.url)}"></video>`;
+      return;
+    }
+
+    if (kind === 'audio' && data.url) {
+      targetStage.innerHTML = `
+        <div class="audio-card">
+          <div class="audio-art">
+            <svg width="30" height="30" viewBox="0 0 24 24" fill="none">
+              <path d="M9 17.5V6.5L19 4.5V15.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+              <circle cx="6.5" cy="17.5" r="2.5" stroke="currentColor" stroke-width="1.8"/>
+              <circle cx="16.5" cy="15.5" r="2.5" stroke="currentColor" stroke-width="1.8"/>
+            </svg>
+          </div>
+          <div class="preview-card-title">${escapeHtml(data.name || '')}</div>
+          <div class="preview-card-desc">${escapeHtml(data.sizeText || '')}</div>
+          <audio controls preload="metadata" src="${escapeHtml(data.url)}"></audio>
+        </div>
+      `;
+      return;
+    }
+
+    if (kind === 'pdf' && data.url) {
+      const pdfUrl = data.url.includes('#') ? data.url : `${data.url}#toolbar=1`;
+      targetStage.innerHTML = `<iframe class="preview-pdf" src="${escapeHtml(pdfUrl)}" title="${escapeHtml(data.name || 'PDF')}"></iframe>`;
+      return;
+    }
+
+    if (kind === 'markdown') {
+      targetStage.innerHTML = appState.previewRawMode
+        ? renderCodeTableHtml(data.text || '')
+        : renderMarkdownSafeHtml(data.text || '');
+      return;
+    }
+
+    if (kind === 'subtitle') {
+      targetStage.innerHTML = appState.previewRawMode
+        ? renderCodeTableHtml(data.text || '')
+        : renderSubtitleRichHtml(data.text || '', data.name || '');
+      return;
+    }
+
+    if (kind === 'text') {
+      targetStage.innerHTML = renderCodeTableHtml(data.text || '');
+      return;
+    }
+
+    if (kind === 'archive' || data.canDrillIn) {
+      targetStage.innerHTML = `
+        <div class="preview-card">
+          <div class="preview-card-icon" style="color:var(--warning);background:var(--warning-bg)">
+            <svg width="28" height="28" viewBox="0 0 20 20" fill="none"><rect x="3" y="3.5" width="14" height="13" rx="2.6" stroke="currentColor" stroke-width="1.45"/><path d="M10 3.5V10.5" stroke="currentColor" stroke-width="1.45" stroke-dasharray="1.8 1.8"/><rect x="8.1" y="9.8" width="3.8" height="3.2" rx="0.9" fill="currentColor"/></svg>
+          </div>
+          <h3 class="preview-card-title">${escapeHtml(data.name || '')}</h3>
+          <p class="preview-card-desc">${escapeHtml([data.kindLabel, data.sizeText].filter(Boolean).join(' · '))}</p>
+          <p class="preview-card-desc">${escapeHtml(t('可直接穿透预览下一层，或一键剥开全部嵌套直接解压到原目录'))}</p>
+          <div class="preview-card-actions">
+            <button class="btn btn-primary btn-sm" data-act="drill" type="button">${escapeHtml(t('穿透浏览下一层'))}</button>
+            <button class="btn btn-secondary btn-sm" data-act="extract" type="button">${escapeHtml(t('提取到…'))}</button>
+          </div>
+        </div>
+      `;
+      targetStage.querySelector('[data-act="drill"]')?.addEventListener('click', () => {
+        if (isLightbox) closeLightbox();
+        invokeHost('drillIntoEntry', { entryId: data.entryId }).catch(handleHostError);
+      });
+      targetStage.querySelector('[data-act="extract"]')?.addEventListener('click', () => {
+        invokeHost('extractEntries', { entryIds: [data.entryId] }).catch(handleHostError);
+      });
+      return;
+    }
+
+    // Binary / Unsupported
+    targetStage.innerHTML = `
+      <div class="preview-card">
+        <div class="preview-card-icon">
+          <svg width="26" height="26" viewBox="0 0 20 20" fill="none"><path d="M5.75 2.75h5.75L15.5 6.75V16A1.25 1.25 0 0 1 14.25 17.25H5.75A1.25 1.25 0 0 1 4.5 16V4A1.25 1.25 0 0 1 5.75 2.75Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
+        </div>
+        <h3 class="preview-card-title">${escapeHtml(data.name || '')}</h3>
+        <p class="preview-card-desc">${escapeHtml([data.kindLabel, data.sizeText].filter(Boolean).join(' · '))}</p>
+        <div class="preview-card-actions">
+          <button class="btn btn-primary btn-sm" data-act="external" type="button">${escapeHtml(t('使用外部应用打开'))}</button>
+          <button class="btn btn-secondary btn-sm" data-act="extract" type="button">${escapeHtml(t('提取到…'))}</button>
+        </div>
+      </div>
+    `;
+    targetStage.querySelector('[data-act="external"]')?.addEventListener('click', () => {
+      invokeHost('openExternal', { entryId: data.entryId }).catch(handleHostError);
+    });
+    targetStage.querySelector('[data-act="extract"]')?.addEventListener('click', () => {
+      invokeHost('extractEntries', { entryIds: [data.entryId] }).catch(handleHostError);
+    });
+  }
+
+  // =========================================================================
+  // 12. Bottom Image Filmstrip
+  // =========================================================================
+  function renderFilmstrip() {
+    const entries = appState.archive.entries || [];
+    const images = entries.filter((e) => !e.isDirectory && e.fileType === 'image');
+
+    if (images.length < 2) {
+      dom.filmstripBar.classList.add('hidden');
+      dom.filmstripTrack.innerHTML = '';
+      return;
+    }
+
+    dom.filmstripBar.classList.remove('hidden');
+    const track = dom.filmstripTrack;
+    track.innerHTML = '';
+    const frag = document.createDocumentFragment();
+    const uncachedIds = [];
+
+    images.forEach((imgEntry) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'film-thumb' + (imgEntry.id === appState.primarySelectedId ? ' active' : '');
+      btn.dataset.id = imgEntry.id;
+      btn.title = imgEntry.name;
+
+      const cachedUrl = appState.thumbCache.get(imgEntry.id);
+      if (cachedUrl) {
+        const im = document.createElement('img');
+        im.src = cachedUrl;
+        im.alt = imgEntry.name;
+        im.loading = 'lazy';
+        btn.appendChild(im);
+      } else {
+        const ph = document.createElement('span');
+        ph.className = 'film-thumb-placeholder';
+        ph.textContent = (getFileExtension(imgEntry.name) || 'IMG').toUpperCase().slice(0, 4);
+        btn.appendChild(ph);
+        uncachedIds.push(imgEntry.id);
+      }
+
+      btn.addEventListener('click', () => {
+        const idx = entries.findIndex((x) => x.id === imgEntry.id);
+        selectSingleEntry(imgEntry.id, idx, true);
+        scrollEntryRowIntoView(imgEntry.id);
+      });
+
+      frag.appendChild(btn);
+    });
+
+    track.appendChild(frag);
+
+    if (uncachedIds.length > 0) {
+      appState.thumbGen++;
+      preloadFilmstripBatches(uncachedIds, appState.thumbGen);
+    }
+  }
+
+  async function preloadFilmstripBatches(ids, gen) {
+    const batchSize = 20;
+    for (let i = 0; i < ids.length; i += batchSize) {
+      if (gen !== appState.thumbGen) return;
+      const chunk = ids.slice(i, i + batchSize);
+      try {
+        const res = await invokeHost('preloadThumbnails', { entryIds: chunk });
+        if (gen !== appState.thumbGen) return;
+        const items = (res && Array.isArray(res.items)) ? res.items : [];
+        for (const item of items) {
+          if (!item || !item.entryId || !item.url) continue;
+          appState.thumbCache.set(item.entryId, item.url);
+          const thumbBtn = dom.filmstripTrack.querySelector(`.film-thumb[data-id="${CSS.escape(item.entryId)}"]`);
+          if (thumbBtn) {
+            thumbBtn.innerHTML = '';
+            const im = document.createElement('img');
+            im.src = item.url;
+            im.alt = thumbBtn.title || '';
+            thumbBtn.appendChild(im);
+          }
+        }
+      } catch {
+        return;
+      }
+    }
+  }
+
+  function scrollEntryRowIntoView(entryId) {
+    const row = dom.filelistBody.querySelector(`.file-row[data-id="${CSS.escape(entryId)}"]`);
+    if (row) row.scrollIntoView({ block: 'nearest' });
+  }
+
+  // =========================================================================
+  // 13. Full-Window Spacebar Lightbox
+  // =========================================================================
+  function getLightboxCandidateEntries() {
+    const entries = (appState.archive.entries || []).filter((e) => !e.isDirectory);
+    const current = entries.find((e) => e.id === appState.primarySelectedId);
+    if (current && current.fileType === 'image') {
+      const imgs = entries.filter((e) => e.fileType === 'image');
+      if (imgs.length > 0) return imgs;
+    }
+    return entries;
+  }
+
+  function openLightbox() {
+    if (!appState.archive.isOpen || !appState.primarySelectedId) return;
+    const entry = (appState.archive.entries || []).find((e) => e.id === appState.primarySelectedId);
+    if (!entry || entry.isDirectory) return;
+
+    appState.lightboxOpen = true;
+    dom.lightbox.classList.remove('hidden');
+    updateLightboxHeader();
+
+    if (appState.previewData && appState.previewData.entryId === entry.id) {
+      renderLightboxContent(appState.previewData);
+    } else {
+      dom.lightboxStage.innerHTML = `<div class="preview-loading" style="color:#fff"><div class="spinner"></div><span>${escapeHtml(t('正在按需流式提取预览…'))}</span></div>`;
+      loadEntryPreview(entry.id);
+    }
+  }
+
+  function renderLightboxContent(data) {
+    updateLightboxHeader();
+    renderPreviewContent(data, dom.lightboxStage, true);
+  }
+
+  function updateLightboxHeader() {
+    const list = getLightboxCandidateEntries();
+    const idx = list.findIndex((e) => e.id === appState.primarySelectedId);
+    const cur = idx >= 0 ? list[idx] : null;
+    dom.lightboxName.textContent = cur ? cur.name : '';
+    dom.lightboxCounter.textContent = idx >= 0 ? `${idx + 1} / ${list.length}` : '';
+    dom.lbPrev.classList.toggle('hidden', list.length <= 1);
+    dom.lbNext.classList.toggle('hidden', list.length <= 1);
+  }
+
+  function stepLightbox(delta) {
+    const list = getLightboxCandidateEntries();
+    if (list.length <= 1) return;
+    const idx = list.findIndex((e) => e.id === appState.primarySelectedId);
+    const nextIdx = idx < 0 ? 0 : (idx + delta + list.length) % list.length;
+    const nextEntry = list[nextIdx];
+    const fullIdx = (appState.archive.entries || []).findIndex((e) => e.id === nextEntry.id);
+    selectSingleEntry(nextEntry.id, fullIdx, true);
+    scrollEntryRowIntoView(nextEntry.id);
+    updateLightboxHeader();
+  }
+
+  function closeLightbox() {
+    if (!appState.lightboxOpen) return;
+    appState.lightboxOpen = false;
+    if (lightboxZoomCtrl) {
+      lightboxZoomCtrl.destroy();
+      lightboxZoomCtrl = null;
+    }
+    releaseMediaElements(dom.lightboxStage);
+    dom.lightboxStage.innerHTML = '';
+    dom.lightbox.classList.add('hidden');
+  }
+
+  // =========================================================================
+  // 14. Right-Click Context Menu
+  // =========================================================================
+  function closeContextMenu() {
+    dom.contextMenu.classList.add('hidden');
+    dom.contextMenu.innerHTML = '';
+  }
+
+  function openContextMenu(x, y, entry) {
+    closeDropdowns();
+    const selIds = Array.from(appState.selectedIds);
+    const single = selIds.length === 1;
+    const isEditable = !!appState.archive.isEditable;
+
+    const items = [];
+    if (single && entry.isDirectory) {
+      items.push({
+        label: t('进入此文件夹'),
+        shortcut: 'Enter',
+        action: () => invokeHost('navigateDirectory', { path: entry.normalizedPath || entry.path }).catch(handleHostError)
+      });
+    } else if (single && (entry.isKnownArchive || entry.isPotentiallyNestedArchive)) {
+      items.push({
+        label: t('穿透浏览下一层'),
+        shortcut: 'Enter',
+        action: () => invokeHost('drillIntoEntry', { entryId: entry.id }).catch(handleHostError)
+      });
+    } else if (single) {
+      items.push({
+        label: t('空格灯箱预览'),
+        shortcut: 'Space',
+        action: () => openLightbox()
+      });
+    }
+
+    items.push({
+      label: t('提取选中项到…'),
+      action: () => invokeHost('extractEntries', { entryIds: selIds }).catch(handleHostError)
+    });
+    if (single && !entry.isDirectory) {
+      items.push({
+        label: t('使用外部应用打开'),
+        action: () => invokeHost('openExternal', { entryId: entry.id }).catch(handleHostError)
+      });
+    }
+
+    items.push({ sep: true });
+
+    items.push({
+      label: t('重命名…'),
+      shortcut: 'F2',
+      disabled: !isEditable || !single,
+      action: () => openRenameModal(entry)
+    });
+    items.push({
+      label: t('从压缩包删除'),
+      shortcut: 'Del',
+      danger: true,
+      disabled: !isEditable || selIds.length === 0,
+      action: () => openDeleteConfirmModal(selIds)
+    });
+
+    items.push({ sep: true });
+    items.push({
+      label: t('复制路径'),
+      action: () => {
+        const text = (appState.archive.entries || [])
+          .filter((e) => appState.selectedIds.has(e.id))
+          .map((e) => e.path || e.normalizedPath || e.name)
+          .join('\n');
+        invokeHost('copyText', { text }).then(() => showToast(t('复制路径'))).catch(handleHostError);
+      }
+    });
+
+    dom.contextMenu.innerHTML = '';
+    for (const item of items) {
+      if (item.sep) {
+        const sep = document.createElement('div');
+        sep.className = 'ctx-sep';
+        dom.contextMenu.appendChild(sep);
+        continue;
+      }
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'ctx-item' + (item.danger ? ' danger' : '');
+      btn.disabled = !!item.disabled;
+      btn.innerHTML = `<span>${escapeHtml(item.label)}</span>${item.shortcut ? `<span class="ctx-shortcut">${escapeHtml(item.shortcut)}</span>` : ''}`;
+      btn.addEventListener('click', () => {
+        closeContextMenu();
+        item.action();
+      });
+      dom.contextMenu.appendChild(btn);
+    }
+
+    dom.contextMenu.classList.remove('hidden');
+    const rect = dom.contextMenu.getBoundingClientRect();
+    const left = Math.min(x, window.innerWidth - rect.width - 8);
+    const top = Math.min(y, window.innerHeight - rect.height - 8);
+    dom.contextMenu.style.left = `${Math.max(8, left)}px`;
+    dom.contextMenu.style.top = `${Math.max(8, top)}px`;
+  }
+
+  // =========================================================================
+  // 15. Progress Overlay
+  // =========================================================================
+  function handleProgressUpdate(data) {
+    if (!data) {
+      dom.progressBanner.classList.add('hidden');
+      return;
+    }
+    dom.progressBanner.classList.remove('hidden');
+    dom.progressTitle.textContent = data.title || t('正在处理数据…');
+    dom.progressItem.textContent = data.currentItem || '';
+    dom.progressSpeed.textContent = data.speedText || '';
+    dom.progressEta.textContent = data.etaText || '';
+
+    const frac = typeof data.fraction === 'number' ? data.fraction : -1;
+    if (frac >= 0 && frac <= 1) {
+      dom.progressFill.classList.remove('indeterminate');
+      dom.progressFill.style.width = `${Math.round(frac * 100)}%`;
+      dom.progressPct.textContent = `${Math.round(frac * 100)}%`;
+    } else {
+      dom.progressFill.classList.add('indeterminate');
+      dom.progressPct.textContent = '';
+    }
+  }
+
+  // =========================================================================
+  // 16. Modal Infrastructure & All Modals
+  // =========================================================================
+  function showModal(type, sizeClass, html, onClose) {
+    closeContextMenu();
+    closeDropdowns();
+    // Cleanly settle any previously active modal (e.g. pending password TCS) before replacing
+    if (appState.activeModal && typeof appState.activeModal.onClose === 'function') {
+      const prevClose = appState.activeModal.onClose;
+      appState.activeModal = null;
+      try { prevClose(); } catch { }
+    }
+    appState.activeModal = { type, onClose };
+    dom.modalContainer.className = 'modal-dialog' + (sizeClass ? ` ${sizeClass}` : '');
+    dom.modalContainer.innerHTML = html;
+    dom.modalBackdrop.classList.remove('hidden');
+  }
+
+  function closeModal(invokeCancelCallback = true) {
+    const active = appState.activeModal;
+    appState.activeModal = null;
+    dom.modalBackdrop.classList.add('hidden');
+    dom.modalContainer.innerHTML = '';
+    if (invokeCancelCallback && active && typeof active.onClose === 'function') {
+      active.onClose();
+    }
+  }
+
+  // --- 16.1 Password Modal ---
+  function openPasswordModal(payload = {}) {
+    const requestId = payload.requestId || '';
+    const title = payload.title || t('输入压缩包密码');
+    const subtitle = payload.subtitle || t('此压缩包已加密，请输入密码。');
+    const isRetry = !!payload.isRetry;
+    const showReuse = !!payload.showSessionReuseOption;
+    const showSkip = !!payload.showSkipButton;
+    let settled = false;
+
+    const respond = (opts) => {
+      if (settled) return;
+      settled = true;
+      closeModal(false);
+      invokeHost('submitPassword', {
+        requestId,
+        password: opts.password || '',
+        rememberForSession: !!opts.rememberForSession,
+        skipped: !!opts.skipped,
+        cancelled: !!opts.cancelled
+      }).catch(handleHostError);
+    };
+
+    showModal('password', 'modal-sm', `
+      <div class="modal-header">
+        <h2 class="modal-title">${escapeHtml(title)}</h2>
+        <button class="modal-close" type="button" data-close="1">✕</button>
+      </div>
+      <form id="pw-form">
+        <div class="modal-body">
+          <div class="form-hint" style="font-size:13px;color:var(--text-primary)">${escapeHtml(subtitle)}</div>
+          ${isRetry ? `<div class="alert alert-danger">${escapeHtml(t('密码错误，请重新输入。'))}</div>` : ''}
+          <div class="form-group">
+            <label class="form-label" for="pw-input">${escapeHtml(t('输入密码'))}</label>
+            <div class="input-with-btn">
+              <input id="pw-input" class="form-input" type="password" autocomplete="off" placeholder="${escapeHtml(t('请输入密码'))}" />
+              <button id="pw-eye" class="btn btn-secondary btn-sm" type="button">${escapeHtml(t('显示密码'))}</button>
+            </div>
+          </div>
+          ${showReuse ? `
+            <label class="checkbox-row">
+              <input id="pw-reuse" type="checkbox" checked />
+              <span>${escapeHtml(t('本次批量任务会话内复用此密码（不持久化保存）'))}</span>
+            </label>
+          ` : ''}
+          <div class="form-hint">${escapeHtml(t('ParcelZip 不保存密码本，密码仅在当前打开会话的内存中临时使用。'))}</div>
+        </div>
+        <div class="modal-footer">
+          ${showSkip ? `<button id="pw-skip" class="btn btn-ghost" type="button">${escapeHtml(t('跳过此包'))}</button>` : ''}
+          <button class="btn btn-secondary" type="button" data-close="1">${escapeHtml(t('取消'))}</button>
+          <button class="btn btn-primary" type="submit">${escapeHtml(t('确定'))}</button>
+        </div>
+      </form>
+    `, () => respond({ cancelled: true }));
+
+    const pwInput = document.getElementById('pw-input');
+    const pwEye = document.getElementById('pw-eye');
+    const pwReuse = document.getElementById('pw-reuse');
+
+    pwEye.addEventListener('click', () => {
+      const showing = pwInput.type === 'text';
+      pwInput.type = showing ? 'password' : 'text';
+      pwEye.textContent = showing ? t('显示密码') : t('隐藏密码');
+      pwInput.focus();
+    });
+
+    dom.modalContainer.querySelectorAll('[data-close="1"]').forEach((el) => {
+      el.addEventListener('click', () => respond({ cancelled: true }));
+    });
+    document.getElementById('pw-skip')?.addEventListener('click', () => {
+      respond({ skipped: true, cancelled: false });
+    });
+    document.getElementById('pw-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      respond({
+        password: pwInput.value,
+        rememberForSession: pwReuse ? pwReuse.checked : false,
+        skipped: false,
+        cancelled: false
+      });
+    });
+
+    setTimeout(() => pwInput.focus(), 30);
+  }
+
+  // --- 16.2 Create Archive Modal ---
+  function openCreateModal(payload = {}) {
+    let sources = Array.isArray(payload.initialSources) ? [...payload.initialSources] : [];
+    const defaultDir = payload.defaultOutputDir || '';
+    const defaultName = payload.defaultName || (sources.length ? getFileStem(fileBaseName(sources[0])) : 'Archive');
+
+    showModal('create', 'modal-wide', `
+      <div class="modal-header">
+        <h2 class="modal-title">${escapeHtml(t('创建新压缩包'))}</h2>
+        <button class="modal-close" type="button" data-close="1">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+            <span class="form-label" id="create-sources-label">${escapeHtml(t('待打包文件（%d 项）', sources.length))}</span>
+            <div style="display:flex;gap:6px">
+              <button id="create-add-files" class="btn btn-secondary btn-xs" type="button">${escapeHtml(t('添加文件或文件夹…'))}</button>
+              <button id="create-add-folder" class="btn btn-secondary btn-xs" type="button">${escapeHtml(t('选择目录…'))}</button>
+            </div>
+          </div>
+          <div id="create-source-list" class="source-list"></div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label class="form-label" for="create-name">${escapeHtml(t('压缩包名称'))}</label>
+            <input id="create-name" class="form-input" type="text" value="${escapeHtml(defaultName)}" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="create-format">${escapeHtml(t('格式'))}</label>
+            <select id="create-format" class="form-select">
+              <option value="zip">ZIP (.zip)</option>
+              <option value="7z">7-Zip (.7z)</option>
+              <option value="tar">TAR (.tar)</option>
+              <option value="tar.gz">TAR.GZ (.tar.gz)</option>
+              <option value="tar.xz">TAR.XZ (.tar.xz)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="create-outdir">${escapeHtml(t('输出位置与格式'))}</label>
+          <div class="input-with-btn">
+            <input id="create-outdir" class="form-input" type="text" value="${escapeHtml(defaultDir)}" placeholder="${escapeHtml(t('选择目录…'))}" />
+            <button id="create-pick-dir" class="btn btn-secondary btn-sm" type="button">${escapeHtml(t('更改…'))}</button>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label class="form-label" for="create-level">${escapeHtml(t('压缩级别'))}</label>
+            <select id="create-level" class="form-select">
+              <option value="0">${escapeHtml(t('仅存储（无损极速 · 适合图包/视频）'))}</option>
+              <option value="1">${escapeHtml(t('极速压缩 (-mx1)'))}</option>
+              <option value="3">${escapeHtml(t('快速压缩 (-mx3)'))}</option>
+              <option value="5" selected>${escapeHtml(t('标准压缩 (-mx5)'))}</option>
+              <option value="7">${escapeHtml(t('高压缩率 (-mx7)'))}</option>
+              <option value="9">${escapeHtml(t('极限压缩 (-mx9)'))}</option>
+            </select>
+          </div>
+          <div class="form-group" id="create-split-group">
+            <label class="form-label" for="create-split">${escapeHtml(t('每卷大小 (MB)'))}</label>
+            <input id="create-split" class="form-input" type="number" min="0" step="1" placeholder="0 = 不分卷" />
+          </div>
+        </div>
+
+        <div id="create-enc-section" class="card-box" style="display:flex;flex-direction:column;gap:10px">
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label" for="create-pw">${escapeHtml(t('输入密码'))}</label>
+              <input id="create-pw" class="form-input" type="password" autocomplete="off" placeholder="${escapeHtml(t('无密码请留空'))}" />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="create-pw2">${escapeHtml(t('确认密码'))}</label>
+              <input id="create-pw2" class="form-input" type="password" autocomplete="off" placeholder="${escapeHtml(t('无密码请留空'))}" />
+            </div>
+          </div>
+          <label class="checkbox-row" id="create-aes-row">
+            <input id="create-aes" type="checkbox" checked />
+            <span>${escapeHtml(t('使用强加密 AES-256（取消则使用兼容 ZipCrypto）'))}</span>
+          </label>
+          <label class="checkbox-row hidden" id="create-mhe-row">
+            <input id="create-mhe" type="checkbox" />
+            <span>${escapeHtml(t('同时加密文件名（-mhe=on）'))}</span>
+          </label>
+        </div>
+
+        <label class="checkbox-row">
+          <input id="create-macjunk" type="checkbox" checked />
+          <span>${escapeHtml(t('自动排除 macOS 系统垃圾文件（.DS_Store / __MACOSX）'))}</span>
+        </label>
+
+        <div id="create-error" class="alert alert-danger hidden"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" type="button" data-close="1">${escapeHtml(t('取消'))}</button>
+        <button id="create-submit" class="btn btn-primary" type="button">${escapeHtml(t('开始压缩'))}</button>
+      </div>
+    `);
+
+    const listEl = document.getElementById('create-source-list');
+    const countLabel = document.getElementById('create-sources-label');
+    const formatSel = document.getElementById('create-format');
+    const encSection = document.getElementById('create-enc-section');
+    const aesRow = document.getElementById('create-aes-row');
+    const mheRow = document.getElementById('create-mhe-row');
+    const splitGroup = document.getElementById('create-split-group');
+    const errBox = document.getElementById('create-error');
+
+    function renderSources() {
+      countLabel.textContent = t('待打包文件（%d 项）', sources.length);
+      if (!sources.length) {
+        listEl.innerHTML = `<div class="source-item" style="color:var(--text-tertiary)">${escapeHtml(t('点击右上角添加需要压缩的文件或文件夹'))}</div>`;
+        return;
+      }
+      listEl.innerHTML = sources.map((p, idx) => `
+        <div class="source-item">
+          <span class="source-path" title="${escapeHtml(p)}">${escapeHtml(p)}</span>
+          <button class="source-remove" data-rm="${idx}" type="button" aria-label="Remove">×</button>
+        </div>
+      `).join('');
+      listEl.querySelectorAll('[data-rm]').forEach((b) => {
+        b.addEventListener('click', () => {
+          sources.splice(Number(b.dataset.rm), 1);
+          renderSources();
+        });
+      });
+    }
+
+    function syncFormatOptions() {
+      const fmt = formatSel.value;
+      const supportsEnc = fmt === 'zip' || fmt === '7z';
+      const supportsSplit = fmt === 'zip' || fmt === '7z' || fmt === 'tar';
+      encSection.classList.toggle('hidden', !supportsEnc);
+      aesRow.classList.toggle('hidden', fmt !== 'zip');
+      mheRow.classList.toggle('hidden', fmt !== '7z');
+      splitGroup.classList.toggle('hidden', !supportsSplit);
+    }
+
+    renderSources();
+    syncFormatOptions();
+    formatSel.addEventListener('change', syncFormatOptions);
+
+    async function addPicked(folder) {
+      try {
+        const res = await invokeHost('pickFilesForCreate', { folder });
+        const picked = (res && Array.isArray(res.paths)) ? res.paths : [];
+        for (const p of picked) {
+          if (p && !sources.includes(p)) sources.push(p);
+        }
+        if (picked.length) {
+          const outInput = document.getElementById('create-outdir');
+          if (!outInput.value.trim()) {
+            const first = picked[0].replace(/\\/g, '/');
+            const dir = first.slice(0, first.lastIndexOf('/'));
+            if (dir) outInput.value = picked[0].includes('\\') ? dir.replace(/\//g, '\\') : dir;
+          }
+          const nameInput = document.getElementById('create-name');
+          if (!nameInput.value.trim() || nameInput.value === 'Archive') {
+            nameInput.value = getFileStem(fileBaseName(picked[0])) || 'Archive';
+          }
+        }
+        renderSources();
+      } catch (e) {
+        handleHostError(e);
+      }
+    }
+
+    document.getElementById('create-add-files').addEventListener('click', () => addPicked(false));
+    document.getElementById('create-add-folder').addEventListener('click', () => addPicked(true));
+    document.getElementById('create-pick-dir').addEventListener('click', async () => {
+      try {
+        const res = await invokeHost('pickFolder');
+        if (res && res.path) document.getElementById('create-outdir').value = res.path;
+      } catch (e) { handleHostError(e); }
+    });
+
+    dom.modalContainer.querySelectorAll('[data-close="1"]').forEach((b) => b.addEventListener('click', () => closeModal()));
+
+    document.getElementById('create-submit').addEventListener('click', async () => {
+      errBox.classList.add('hidden');
+      const name = document.getElementById('create-name').value.trim();
+      const outputDir = document.getElementById('create-outdir').value.trim();
+      const format = formatSel.value;
+      const rawLevel = parseInt(document.getElementById('create-level').value, 10);
+      const level = Number.isNaN(rawLevel) ? 5 : rawLevel;
+      const pw = document.getElementById('create-pw').value;
+      const pw2 = document.getElementById('create-pw2').value;
+      const splitRaw = parseInt(document.getElementById('create-split').value, 10);
+      const splitVolumeSizeMB = Number.isFinite(splitRaw) && splitRaw > 0 ? splitRaw : null;
+
+      if (!sources.length) {
+        errBox.textContent = t('请选择要压缩的文件。');
+        errBox.classList.remove('hidden');
+        return;
+      }
+      if (!name || !outputDir) {
+        errBox.textContent = t('输出位置与格式');
+        errBox.classList.remove('hidden');
+        return;
+      }
+      if ((format === 'zip' || format === '7z') && pw !== pw2) {
+        errBox.textContent = t('两次输入的密码不一致');
+        errBox.classList.remove('hidden');
+        return;
+      }
+
+      const submitBtn = document.getElementById('create-submit');
+      submitBtn.disabled = true;
+      try {
+        const res = await invokeHost('createArchive', {
+          sources,
+          outputDir,
+          name,
+          format,
+          level,
+          password: pw || null,
+          useAes256: document.getElementById('create-aes').checked,
+          encryptFileNames: document.getElementById('create-mhe').checked,
+          splitVolumeSizeMB,
+          excludeMacJunk: document.getElementById('create-macjunk').checked
+        });
+        closeModal(false);
+        if (res && res.createdPath) {
+          showToast(t('已创建压缩包：%@', fileBaseName(res.createdPath)));
+        }
+      } catch (err) {
+        errBox.textContent = err.message || String(err);
+        errBox.classList.remove('hidden');
+        submitBtn.disabled = false;
+      }
+    });
+  }
+
+  // --- 16.3 Dual-Mode Repair Modal ---
+  async function openRepairModal(payload = {}) {
+    showModal('repair', 'modal-wide', `
+      <div class="modal-header">
+        <h2 class="modal-title">${escapeHtml(t('压缩包修复与伪装剥离'))}</h2>
+        <button class="modal-close" type="button" data-close="1">✕</button>
+      </div>
+      <div class="modal-body" id="repair-body">
+        <div class="preview-loading" style="padding:28px"><div class="spinner"></div><span>${escapeHtml(t('正在解析压缩包结构…'))}</span></div>
+      </div>
+      <div class="modal-footer" id="repair-footer">
+        <button class="btn btn-secondary" type="button" data-close="1">${escapeHtml(t('关闭'))}</button>
+      </div>
+    `);
+    dom.modalContainer.querySelectorAll('[data-close="1"]').forEach((b) => b.addEventListener('click', () => closeModal()));
+
+    let defaults;
+    try {
+      defaults = await invokeHost('getRepairDefaults', { sourcePath: payload.sourcePath || null });
+    } catch (err) {
+      const body = document.getElementById('repair-body');
+      if (body) body.innerHTML = `<div class="alert alert-danger">${escapeHtml(err.message || String(err))}</div>`;
+      return;
+    }
+
+    if (!defaults || !defaults.sourcePath) {
+      closeModal(false);
+      return;
+    }
+
+    let mode = 'strip';
+    let stripOut = defaults.defaultStripOut || '';
+    let salvageDir = defaults.defaultSalvageDir || '';
+    let lastReport = null;
+
+    function buildDetectionBanner(det) {
+      if (!det) {
+        return `<div class="alert">${escapeHtml(t('标准压缩包结构'))}</div>`;
+      }
+      if (det.isDisguised || (det.payloadOffset && det.payloadOffset > 0) || (det.trailingGarbageBytes && det.trailingGarbageBytes > 0)) {
+        const items = [];
+        if (det.archiveType) items.push(t('格式：%@', det.archiveType));
+        if (det.disguiseContainer) items.push(t('伪装外壳：%@', det.disguiseContainer));
+        if (det.payloadOffset > 0) items.push(t('前置偏移：%@', formatBytes(det.payloadOffset)));
+        if (det.trailingGarbageBytes > 0) items.push(t('尾部冗余：%@', formatBytes(det.trailingGarbageBytes)));
+        return `
+          <div class="alert alert-warning">
+            <div style="font-weight:600;margin-bottom:4px">${escapeHtml(t('检测到伪装 / 偏移结构'))}</div>
+            <div>${escapeHtml(items.join(' · '))}</div>
+          </div>
+        `;
+      }
+      return `<div class="alert alert-success">${escapeHtml(t('标准压缩包结构'))}${det.archiveType ? ` · ${escapeHtml(det.archiveType)}` : ''}</div>`;
+    }
+
+    function renderRepairForm() {
+      const body = document.getElementById('repair-body');
+      const footer = document.getElementById('repair-footer');
+      if (!body || !footer) return;
+
+      body.innerHTML = `
+        <div class="card-box">
+          <div class="form-label">${escapeHtml(defaults.displayName || fileBaseName(defaults.sourcePath))}</div>
+          <div class="form-hint" style="word-break:break-all;margin-top:2px">${escapeHtml(defaults.sourcePath)}</div>
+        </div>
+
+        ${buildDetectionBanner(defaults.detection)}
+
+        <div class="form-group">
+          <span class="form-label">${escapeHtml(t('选择修复模式'))}</span>
+          <div class="radio-cards">
+            <label class="radio-card ${mode === 'strip' ? 'selected' : ''}" data-mode="strip">
+              <input type="radio" name="repair-mode" value="strip" ${mode === 'strip' ? 'checked' : ''} />
+              <div>
+                <div class="radio-card-title">${escapeHtml(t('剥离伪装头 / 修复结构偏移'))}</div>
+                <div class="radio-card-desc">${escapeHtml(t('剥离前置 MP4/图片伪装数据与尾部垃圾字节，校正 ZIP 中央目录并另存为干净的标准压缩包'))}</div>
+              </div>
+            </label>
+            <label class="radio-card ${mode === 'salvage' ? 'selected' : ''}" data-mode="salvage">
+              <input type="radio" name="repair-mode" value="salvage" ${mode === 'salvage' ? 'checked' : ''} />
+              <div>
+                <div class="radio-card-title">${escapeHtml(t('残缺或损坏包抢救提取'))}</div>
+                <div class="radio-card-desc">${escapeHtml(t('针对下载不完整或局部 CRC 损坏的压缩包，跳过坏块尽量抢救所有完好文件并生成损坏报告'))}</div>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="repair-out">${escapeHtml(mode === 'strip' ? t('另存为标准压缩包') : t('抢救提取目标文件夹'))}</label>
+          <div class="input-with-btn">
+            <input id="repair-out" class="form-input" type="text" value="${escapeHtml(mode === 'strip' ? stripOut : salvageDir)}" />
+            <button id="repair-pick-out" class="btn btn-secondary btn-sm" type="button">${escapeHtml(t('更改…'))}</button>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="repair-pw">${escapeHtml(t('解压密码（如压缩包已加密，用于抢救或修复后 CRC 校验）'))}</label>
+          <input id="repair-pw" class="form-input" type="password" autocomplete="off" placeholder="${escapeHtml(t('无密码请留空'))}" />
+        </div>
+
+        <div id="repair-error" class="alert alert-danger hidden"></div>
+      `;
+
+      footer.innerHTML = `
+        <span class="form-hint" style="margin-right:auto">${escapeHtml(t('不会修改或破坏原始文件。'))}</span>
+        <button class="btn btn-secondary" type="button" data-close="1">${escapeHtml(t('取消'))}</button>
+        <button id="repair-run-btn" class="btn btn-primary" type="button">${escapeHtml(t('开始修复'))}</button>
+      `;
+
+      body.querySelectorAll('.radio-card').forEach((card) => {
+        card.addEventListener('click', () => {
+          const outInput = document.getElementById('repair-out');
+          if (mode === 'strip') stripOut = outInput.value;
+          else salvageDir = outInput.value;
+          mode = card.dataset.mode;
+          renderRepairForm();
+        });
+      });
+
+      document.getElementById('repair-pick-out').addEventListener('click', async () => {
+        try {
+          if (mode === 'strip') {
+            const res = await invokeHost('pickSaveFile', {
+              suggestedName: fileBaseName(stripOut) || `repaired.${defaults.defaultExt || 'zip'}`,
+              ext: defaults.defaultExt || 'zip'
+            });
+            if (res && res.path) {
+              stripOut = res.path;
+              document.getElementById('repair-out').value = res.path;
+            }
+          } else {
+            const res = await invokeHost('pickFolder');
+            if (res && res.path) {
+              salvageDir = res.path;
+              document.getElementById('repair-out').value = res.path;
+            }
+          }
+        } catch (e) { handleHostError(e); }
+      });
+
+      footer.querySelector('[data-close="1"]').addEventListener('click', () => closeModal());
+      document.getElementById('repair-run-btn').addEventListener('click', async () => {
+        const outputPath = document.getElementById('repair-out').value.trim();
+        const password = document.getElementById('repair-pw').value || null;
+        const errEl = document.getElementById('repair-error');
+        errEl.classList.add('hidden');
+        if (!outputPath) {
+          errEl.textContent = t('请选择不同于原压缩包的保存位置。');
+          errEl.classList.remove('hidden');
+          return;
+        }
+        const runBtn = document.getElementById('repair-run-btn');
+        runBtn.disabled = true;
+        runBtn.textContent = t('正在执行修复…');
+        try {
+          lastReport = await invokeHost('runRepair', {
+            sourcePath: defaults.sourcePath,
+            mode,
+            outputPath,
+            password
+          });
+          renderRepairResult(lastReport, password);
+        } catch (err) {
+          errEl.textContent = err.message || String(err);
+          errEl.classList.remove('hidden');
+          runBtn.disabled = false;
+          runBtn.textContent = t('开始修复');
+        }
+      });
+    }
+
+    function formatRepairReportText(rep) {
+      const lines = [
+        t('ParcelZip 修复报告'),
+        `Source: ${defaults.sourcePath}`,
+        `Output: ${rep.outputPath || ''}`,
+        `Status: ${rep.succeeded ? 'OK' : 'FAILED'}`,
+        `Summary: ${rep.summary || ''}`
+      ];
+      if (rep.strippedPrefixBytes) lines.push(`Stripped Prefix: ${rep.strippedPrefixBytes} bytes`);
+      if (rep.strippedTrailingBytes) lines.push(`Stripped Trailing: ${rep.strippedTrailingBytes} bytes`);
+      if (rep.salvagedFileCount) lines.push(`Salvaged Files: ${rep.salvagedFileCount}`);
+      if (Array.isArray(rep.damagedEntries) && rep.damagedEntries.length) {
+        lines.push('Damaged Entries:');
+        for (const d of rep.damagedEntries) {
+          lines.push(`  - ${d.path}: ${d.reason}`);
+        }
+      }
+      return lines.join('\n');
+    }
+
+    function renderRepairResult(rep, password) {
+      const body = document.getElementById('repair-body');
+      const footer = document.getElementById('repair-footer');
+      if (!body || !footer) return;
+
+      const damaged = Array.isArray(rep.damagedEntries) ? rep.damagedEntries : [];
+      const isStrip = mode === 'strip' || rep.mode === 'strip';
+
+      body.innerHTML = `
+        <div class="alert ${rep.succeeded ? 'alert-success' : 'alert-danger'}">
+          <div style="font-weight:600;margin-bottom:3px">${escapeHtml(rep.succeeded ? t('已修复') : t('结构修复未完成'))}</div>
+          <div>${escapeHtml(rep.summary || '')}</div>
+        </div>
+
+        <div class="stats-grid">
+          ${isStrip ? `
+            <div class="stat-tile">
+              <div class="stat-label">${escapeHtml(t('已剥离前置伪装'))}</div>
+              <div class="stat-value">${escapeHtml(formatBytes(rep.strippedPrefixBytes || 0))}</div>
+            </div>
+            <div class="stat-tile">
+              <div class="stat-label">${escapeHtml(t('已剥离尾部冗余'))}</div>
+              <div class="stat-value">${escapeHtml(formatBytes(rep.strippedTrailingBytes || 0))}</div>
+            </div>
+          ` : `
+            <div class="stat-tile">
+              <div class="stat-label">${escapeHtml(t('成功抢救文件'))}</div>
+              <div class="stat-value">${escapeHtml(String(rep.salvagedFileCount || 0))}</div>
+            </div>
+            <div class="stat-tile">
+              <div class="stat-label">${escapeHtml(t('损坏/跳过条目'))}</div>
+              <div class="stat-value">${escapeHtml(String(damaged.length))}</div>
+            </div>
+          `}
+        </div>
+
+        <div class="card-box">
+          <div class="form-label">${escapeHtml(t('输出路径：%@', ''))}</div>
+          <div class="form-hint" style="word-break:break-all;margin-top:2px;user-select:text">${escapeHtml(rep.outputPath || '')}</div>
+        </div>
+
+        <div id="repair-verify-box" class="hidden"></div>
+
+        ${damaged.length > 0 ? `
+          <div class="form-group">
+            <span class="form-label">${escapeHtml(t('损坏条目（%d）：', damaged.length))}</span>
+            <div class="report-list">
+              ${damaged.map((d) => `
+                <div class="report-row">
+                  <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escapeHtml(d.path)}">${escapeHtml(d.path)}</span>
+                  <span style="color:var(--danger);flex-shrink:0">${escapeHtml(d.reason || '')}</span>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        ` : ''}
+      `;
+
+      footer.innerHTML = `
+        <button id="rep-copy" class="btn btn-ghost" type="button">${escapeHtml(t('复制报告'))}</button>
+        ${rep.outputPath ? `<button id="rep-reveal" class="btn btn-secondary" type="button">${escapeHtml(t('在资源管理器中显示'))}</button>` : ''}
+        ${isStrip && rep.succeeded && rep.outputPath ? `<button id="rep-verify" class="btn btn-secondary" type="button">${escapeHtml(t('校验完整性'))}</button>` : ''}
+        ${isStrip && rep.succeeded && rep.outputPath ? `<button id="rep-open" class="btn btn-primary" type="button">${escapeHtml(t('打开修复包'))}</button>` : ''}
+        <button class="btn btn-secondary" type="button" data-close="1">${escapeHtml(t('关闭'))}</button>
+      `;
+
+      footer.querySelector('[data-close="1"]').addEventListener('click', () => closeModal());
+      document.getElementById('rep-copy')?.addEventListener('click', () => {
+        invokeHost('copyText', { text: formatRepairReportText(rep) })
+          .then(() => showToast(t('已复制报告')))
+          .catch(handleHostError);
+      });
+      document.getElementById('rep-reveal')?.addEventListener('click', () => {
+        invokeHost('revealInExplorer', { path: rep.outputPath }).catch(handleHostError);
+      });
+      document.getElementById('rep-open')?.addEventListener('click', () => {
+        closeModal(false);
+        invokeHost('openArchivePath', { path: rep.outputPath }).catch(handleHostError);
+      });
+      document.getElementById('rep-verify')?.addEventListener('click', async (e) => {
+        const btn = e.currentTarget;
+        const vBox = document.getElementById('repair-verify-box');
+        btn.disabled = true;
+        vBox.className = 'alert';
+        vBox.textContent = t('正在校验修复包完整性…');
+        try {
+          const vRep = await invokeHost('verifyRepairedArchive', { path: rep.outputPath, password });
+          if (vRep && vRep.passed) {
+            vBox.className = 'alert alert-success';
+            vBox.textContent = t('全量 CRC 完整性校验通过：共 %d 个文件（%@），耗时 %.2f 秒',
+              vRep.testedFilesCount || 0,
+              vRep.formattedTotalSize || formatBytes(vRep.totalUncompressedBytes || 0),
+              vRep.durationSeconds || 0);
+          } else {
+            vBox.className = 'alert alert-danger';
+            vBox.textContent = (vRep && vRep.rawSummary) || t('未通过');
+          }
+        } catch (err) {
+          vBox.className = 'alert alert-danger';
+          vBox.textContent = err.message || String(err);
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    }
+
+    renderRepairForm();
+  }
+
+  // --- 16.4 Settings Modal ---
+  async function openSettingsModal() {
+    let activeTab = 'explorer';
+    let settingsData = { ...appState.settings };
+    let shellStatus = { isEnabled: false, statusMessage: '' };
+
+    showModal('settings', 'modal-wide', `
+      <div class="modal-header">
+        <h2 class="modal-title">${escapeHtml(t('资源管理器右键'))} &amp; ${escapeHtml(t('常规与解压'))}</h2>
+        <button class="modal-close" type="button" data-close="1">✕</button>
+      </div>
+      <div class="modal-body" id="settings-body">
+        <div class="preview-loading" style="padding:24px"><div class="spinner"></div></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-primary" type="button" data-close="1">${escapeHtml(t('完成'))}</button>
+      </div>
+    `);
+    dom.modalContainer.querySelectorAll('[data-close="1"]').forEach((b) => b.addEventListener('click', () => closeModal()));
+
+    try {
+      const res = await invokeHost('getSettings');
+      if (res && res.settings) {
+        settingsData = { ...settingsData, ...res.settings };
+        appState.settings = { ...appState.settings, ...res.settings };
+      }
+      if (res && res.shellStatus) shellStatus = res.shellStatus;
+    } catch {}
+
+    async function patchSettings(partial) {
+      settingsData = { ...settingsData, ...partial };
+      appState.settings = { ...appState.settings, ...partial };
+      if (partial.theme) applyTheme(partial.theme);
+      try {
+        const res = await invokeHost('updateSettings', partial);
+        if (res && res.settings) {
+          settingsData = { ...settingsData, ...res.settings };
+          appState.settings = { ...appState.settings, ...res.settings };
+          if (res.settings.theme) applyTheme(res.settings.theme);
+        }
+        if (res && res.i18n && res.i18n.strings) {
+          currentLang = res.i18n.lang || currentLang;
+          i18nStrings = res.i18n.strings;
+          applyStaticI18n();
+          renderSettingsBody();
+        }
+      } catch (e) {
+        handleHostError(e);
+      }
+    }
+
+    function renderSettingsBody() {
+      const body = document.getElementById('settings-body');
+      if (!body) return;
+
+      const pctWidth = Math.round((settingsData.defaultPreviewWidthFraction || 0.40) * 100);
+      const curTheme = settingsData.theme || 'light';
+
+      body.innerHTML = `
+        <div class="modal-tabs">
+          <button class="modal-tab-btn ${activeTab === 'explorer' ? 'active' : ''}" data-tab="explorer" type="button">${escapeHtml(t('资源管理器右键'))}</button>
+          <button class="modal-tab-btn ${activeTab === 'general' ? 'active' : ''}" data-tab="general" type="button">${escapeHtml(t('常规与解压'))}</button>
+        </div>
+
+        ${activeTab === 'explorer' ? `
+          <div class="card-box" style="display:flex;flex-direction:column;gap:10px">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+              <div style="display:flex;align-items:center;gap:8px">
+                <span class="status-dot ${shellStatus.isEnabled ? 'ok' : 'skip'}"></span>
+                <strong>${escapeHtml(shellStatus.isEnabled ? t('Windows 11 资源管理器右键扩展已启用。') : t('尚未注册资源管理器右键扩展。'))}</strong>
+              </div>
+              <button id="set-shell-refresh" class="btn btn-ghost btn-xs" type="button">${escapeHtml(t('刷新状态'))}</button>
+            </div>
+            ${shellStatus.statusMessage ? `<div class="form-hint">${escapeHtml(shellStatus.statusMessage)}</div>` : ''}
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button id="set-shell-enable" class="btn btn-primary btn-sm" type="button">${escapeHtml(t('一键启用右键菜单'))}</button>
+              <button id="set-shell-disable" class="btn btn-secondary btn-sm" type="button">${escapeHtml(t('卸载右键菜单'))}</button>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <span class="form-label">${escapeHtml(t('右键菜单风格'))}</span>
+            <div class="radio-cards">
+              <label class="radio-card ${settingsData.explorerMenuStyle !== 'flat' ? 'selected' : ''}" data-style="submenu">
+                <input type="radio" name="menu-style" value="submenu" ${settingsData.explorerMenuStyle !== 'flat' ? 'checked' : ''} />
+                <div>
+                  <div class="radio-card-title">${escapeHtml(t('方案 B：收进单行子菜单（默认 · 最清爽）'))}</div>
+                </div>
+              </label>
+              <label class="radio-card ${settingsData.explorerMenuStyle === 'flat' ? 'selected' : ''}" data-style="flat">
+                <input type="radio" name="menu-style" value="flat" ${settingsData.explorerMenuStyle === 'flat' ? 'checked' : ''} />
+                <div>
+                  <div class="radio-card-title">${escapeHtml(t('方案 A：平铺高频操作 + 更多子菜单'))}</div>
+                </div>
+              </label>
+            </div>
+          </div>
+
+          <div class="card-box">
+            <label class="checkbox-row">
+              <input id="set-detect-disguised" type="checkbox" ${settingsData.detectDisguisedInExplorerMenu !== false ? 'checked' : ''} />
+              <span><strong>${escapeHtml(t('右键时毫秒级预检视频种 / 图种伪装压缩包'))}</strong></span>
+            </label>
+            <div class="form-hint" style="margin-top:6px;padding-left:23px">
+              ${escapeHtml(t('对 .mp4 / .jpg / .png 等非压缩包后缀的文件读取尾字节（< 0.5 ms），命中隐藏压缩包时直接展示解压与浏览菜单。'))}
+            </div>
+          </div>
+        ` : `
+          <div class="form-row">
+            <div class="form-group">
+              <span class="form-label">${escapeHtml(t('主题模式'))}</span>
+              <div class="segmented-control" id="set-theme-seg" style="width:100%">
+                <button class="seg-btn ${curTheme === 'system' ? 'active' : ''}" style="flex:1" data-theme-val="system" type="button">${escapeHtml(t('跟随系统'))}</button>
+                <button class="seg-btn ${curTheme === 'light' ? 'active' : ''}" style="flex:1" data-theme-val="light" type="button">${escapeHtml(t('浅色'))}</button>
+                <button class="seg-btn ${curTheme === 'dark' ? 'active' : ''}" style="flex:1" data-theme-val="dark" type="button">${escapeHtml(t('深色'))}</button>
+              </div>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="set-lang">${escapeHtml(t('界面语言'))}</label>
+              <select id="set-lang" class="form-select">
+                <option value="system" ${settingsData.appLanguage === 'system' ? 'selected' : ''}>${escapeHtml(t('跟随系统'))}</option>
+                <option value="zh-Hans" ${settingsData.appLanguage === 'zh-Hans' ? 'selected' : ''}>简体中文</option>
+                <option value="zh-Hant" ${settingsData.appLanguage === 'zh-Hant' ? 'selected' : ''}>繁體中文</option>
+                <option value="en" ${settingsData.appLanguage === 'en' ? 'selected' : ''}>English</option>
+                <option value="ja" ${settingsData.appLanguage === 'ja' ? 'selected' : ''}>日本語</option>
+                <option value="ko" ${settingsData.appLanguage === 'ko' ? 'selected' : ''}>한국어</option>
+                <option value="de" ${settingsData.appLanguage === 'de' ? 'selected' : ''}>Deutsch</option>
+                <option value="fr" ${settingsData.appLanguage === 'fr' ? 'selected' : ''}>Français</option>
+                <option value="es" ${settingsData.appLanguage === 'es' ? 'selected' : ''}>Español</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="set-conflict">${escapeHtml(t('遇到同名文件或文件夹时'))}</label>
+            <select id="set-conflict" class="form-select">
+              <option value="keep_both" ${settingsData.extractConflictPolicy === 'keep_both' ? 'selected' : ''}>${escapeHtml(t('保留两者（自动重命名）'))}</option>
+              <option value="skip" ${settingsData.extractConflictPolicy === 'skip' ? 'selected' : ''}>${escapeHtml(t('跳过已存在文件'))}</option>
+              <option value="overwrite" ${settingsData.extractConflictPolicy === 'overwrite' ? 'selected' : ''}>${escapeHtml(t('替换已存在文件'))}</option>
+            </select>
+          </div>
+
+          <div class="card-box" style="display:flex;flex-direction:column;gap:9px">
+            <label class="checkbox-row">
+              <input id="set-skip-junk" type="checkbox" ${settingsData.skipMacJunkOnExtract !== false ? 'checked' : ''} />
+              <span>${escapeHtml(t('解压时自动跳过 __MACOSX 和 .DS_Store'))}</span>
+            </label>
+            <label class="checkbox-row">
+              <input id="set-reveal" type="checkbox" ${settingsData.revealInExplorerAfterExtract !== false ? 'checked' : ''} />
+              <span>${escapeHtml(t('解压完成后在资源管理器中显示结果'))}</span>
+            </label>
+            <label class="checkbox-row">
+              <input id="set-show-sidebar" type="checkbox" ${settingsData.showSidebarByDefault !== false ? 'checked' : ''} />
+              <span>${escapeHtml(t('打开压缩包时默认显示左侧目录树'))}</span>
+            </label>
+            <label class="checkbox-row">
+              <input id="set-show-preview" type="checkbox" ${settingsData.showPreviewInspectorByDefault !== false ? 'checked' : ''} />
+              <span>${escapeHtml(t('打开压缩包时默认显示右侧快速预览面板'))}</span>
+            </label>
+            <div class="form-group" style="margin-top:4px">
+              <span class="form-label">${escapeHtml(t('默认右侧预览宽度'))}</span>
+              <div class="range-row">
+                <input id="set-preview-width" type="range" min="20" max="72" value="${pctWidth}" />
+                <span id="set-preview-width-val" class="range-val">${pctWidth}%</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="card-box" style="display:flex;flex-direction:column;gap:10px">
+            <div class="form-label">${escapeHtml(t('默认打开方式与临时缓存'))}</div>
+            <div style="display:flex;flex-wrap:wrap;gap:8px">
+              <button id="set-assoc-reg" class="btn btn-secondary btn-sm" type="button">${escapeHtml(t('关联常见压缩格式'))}</button>
+              <button id="set-assoc-win" class="btn btn-ghost btn-sm" type="button">${escapeHtml(t('打开 Windows 默认应用设置'))}</button>
+              <button id="set-clear-cache" class="btn btn-secondary btn-sm" type="button">${escapeHtml(t('立即清理'))}</button>
+            </div>
+            <div class="form-hint">${escapeHtml(t('一次性清理包内看图缓存与嵌套压缩包临时解压目录'))}</div>
+          </div>
+        `}
+      `;
+
+      body.querySelectorAll('.modal-tab-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          activeTab = btn.dataset.tab;
+          renderSettingsBody();
+        });
+      });
+
+      if (activeTab === 'explorer') {
+        document.getElementById('set-shell-enable')?.addEventListener('click', async () => {
+          try {
+            const res = await invokeHost('enableShellExt');
+            if (res && res.shellStatus) shellStatus = res.shellStatus;
+            if (res && res.message) showToast(res.message);
+            renderSettingsBody();
+          } catch (e) { handleHostError(e); }
+        });
+        document.getElementById('set-shell-disable')?.addEventListener('click', async () => {
+          try {
+            const res = await invokeHost('disableShellExt');
+            if (res && res.shellStatus) shellStatus = res.shellStatus;
+            if (res && res.message) showToast(res.message);
+            renderSettingsBody();
+          } catch (e) { handleHostError(e); }
+        });
+        document.getElementById('set-shell-refresh')?.addEventListener('click', async () => {
+          try {
+            const res = await invokeHost('refreshShellStatus');
+            if (res) shellStatus = res;
+            renderSettingsBody();
+          } catch (e) { handleHostError(e); }
+        });
+        body.querySelectorAll('.radio-card[data-style]').forEach((card) => {
+          card.addEventListener('click', () => {
+            patchSettings({ explorerMenuStyle: card.dataset.style });
+            renderSettingsBody();
+          });
+        });
+        document.getElementById('set-detect-disguised')?.addEventListener('change', (e) => {
+          patchSettings({ detectDisguisedInExplorerMenu: e.target.checked });
+        });
+      } else {
+        document.getElementById('set-theme-seg')?.querySelectorAll('[data-theme-val]').forEach((b) => {
+          b.addEventListener('click', () => {
+            patchSettings({ theme: b.dataset.themeVal });
+            renderSettingsBody();
+          });
+        });
+        document.getElementById('set-lang')?.addEventListener('change', (e) => {
+          patchSettings({ appLanguage: e.target.value });
+        });
+        document.getElementById('set-conflict')?.addEventListener('change', (e) => {
+          patchSettings({ extractConflictPolicy: e.target.value });
+        });
+        document.getElementById('set-skip-junk')?.addEventListener('change', (e) => {
+          patchSettings({ skipMacJunkOnExtract: e.target.checked });
+        });
+        document.getElementById('set-reveal')?.addEventListener('change', (e) => {
+          patchSettings({ revealInExplorerAfterExtract: e.target.checked });
+        });
+        document.getElementById('set-show-sidebar')?.addEventListener('change', (e) => {
+          patchSettings({ showSidebarByDefault: e.target.checked });
+        });
+        document.getElementById('set-show-preview')?.addEventListener('change', (e) => {
+          patchSettings({ showPreviewInspectorByDefault: e.target.checked });
+        });
+        const range = document.getElementById('set-preview-width');
+        const rangeVal = document.getElementById('set-preview-width-val');
+        range?.addEventListener('input', () => {
+          rangeVal.textContent = `${range.value}%`;
+        });
+        range?.addEventListener('change', () => {
+          const frac = Number(range.value) / 100;
+          patchSettings({ defaultPreviewWidthFraction: frac });
+          appState.previewFraction = frac;
+          updatePaneVisibility();
+        });
+        document.getElementById('set-assoc-reg')?.addEventListener('click', async () => {
+          try {
+            const res = await invokeHost('registerFileAssociations');
+            if (res && res.message) showToast(res.message);
+          } catch (e) { handleHostError(e); }
+        });
+        document.getElementById('set-assoc-win')?.addEventListener('click', () => {
+          invokeHost('openDefaultApps').catch(handleHostError);
+        });
+        document.getElementById('set-clear-cache')?.addEventListener('click', async () => {
+          try {
+            const res = await invokeHost('clearCache');
+            showToast((res && res.message) || t('已全部清理'));
+          } catch (e) { handleHostError(e); }
+        });
+      }
+    }
+
+    renderSettingsBody();
+  }
+
+  // --- 16.5 Integrity Report Modal ---
+  function openIntegrityModal(payload = {}) {
+    const passed = !!payload.passed;
+    const errors = Array.isArray(payload.errors) ? payload.errors : [];
+    const totalSize = payload.formattedTotalSize || formatBytes(payload.totalUncompressedBytes || 0);
+    const dur = typeof payload.durationSeconds === 'number' ? t('%.2f 秒', payload.durationSeconds) : '—';
+
+    showModal('integrity', '', `
+      <div class="modal-header">
+        <h2 class="modal-title">${escapeHtml(t('完整性测试结果'))}</h2>
+        <button class="modal-close" type="button" data-close="1">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="alert ${passed ? 'alert-success' : 'alert-danger'}">
+          <strong>${escapeHtml(passed ? t('完整性校验通过') : t('检测到压缩包错误'))}</strong>
+          ${payload.rawSummary ? `<div style="margin-top:4px">${escapeHtml(payload.rawSummary)}</div>` : ''}
+        </div>
+        ${payload.archivePath ? `<div class="form-hint" style="word-break:break-all">${escapeHtml(payload.archivePath)}</div>` : ''}
+        <div class="stats-grid">
+          <div class="stat-tile">
+            <div class="stat-label">${escapeHtml(t('校验文件数'))}</div>
+            <div class="stat-value">${escapeHtml(String(payload.testedFilesCount ?? 0))}</div>
+          </div>
+          <div class="stat-tile">
+            <div class="stat-label">${escapeHtml(t('校验数据总量'))}</div>
+            <div class="stat-value">${escapeHtml(totalSize)}</div>
+          </div>
+          <div class="stat-tile">
+            <div class="stat-label">${escapeHtml(t('耗时'))}</div>
+            <div class="stat-value">${escapeHtml(dur)}</div>
+          </div>
+          <div class="stat-tile">
+            <div class="stat-label">${escapeHtml(t('错误详情（%d 条）', errors.length))}</div>
+            <div class="stat-value">${escapeHtml(String(errors.length))}</div>
+          </div>
+        </div>
+        ${errors.length > 0 ? `
+          <div class="report-list">
+            ${errors.map((e) => `<div class="report-row" style="color:var(--danger)">${escapeHtml(e)}</div>`).join('')}
+          </div>
+        ` : ''}
+      </div>
+      <div class="modal-footer">
+        <button id="int-copy" class="btn btn-secondary" type="button">${escapeHtml(t('复制报告'))}</button>
+        <button class="btn btn-primary" type="button" data-close="1">${escapeHtml(t('好'))}</button>
+      </div>
+    `);
+
+    dom.modalContainer.querySelectorAll('[data-close="1"]').forEach((b) => b.addEventListener('click', () => closeModal()));
+    document.getElementById('int-copy')?.addEventListener('click', () => {
+      const text = [
+        `ParcelZip Integrity Report`,
+        `Archive: ${payload.archivePath || ''}`,
+        `Result: ${passed ? 'PASSED' : 'FAILED'}`,
+        `Files: ${payload.testedFilesCount ?? 0}`,
+        `Total Size: ${totalSize}`,
+        `Duration: ${dur}`,
+        payload.rawSummary ? `Summary: ${payload.rawSummary}` : '',
+        errors.length ? `Errors:\n${errors.join('\n')}` : ''
+      ].filter(Boolean).join('\n');
+      invokeHost('copyText', { text }).then(() => showToast(t('已复制报告'))).catch(handleHostError);
+    });
+  }
+
+  // --- 16.6 Batch Results Modal ---
+  function openBatchResultsModal(payload = {}) {
+    const items = Array.isArray(payload.items) ? payload.items : (Array.isArray(payload) ? payload : []);
+    const okCount = items.filter((i) => i.succeeded).length;
+    const skipCount = items.filter((i) => i.skipped).length;
+    const failCount = items.filter((i) => !i.succeeded && !i.skipped).length;
+
+    showModal('batchResults', 'modal-wide', `
+      <div class="modal-header">
+        <h2 class="modal-title">${escapeHtml(payload.title || t('批量操作结果'))}</h2>
+        <button class="modal-close" type="button" data-close="1">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="alert ${failCount === 0 ? 'alert-success' : 'alert-warning'}">
+          ${escapeHtml(t('成功 %d 项 · 跳过 %d 项 · 失败 %d 项', okCount, skipCount, failCount))}
+        </div>
+        <div class="report-list">
+          ${items.map((item, idx) => {
+            const dotClass = item.succeeded ? 'ok' : (item.skipped ? 'skip' : 'fail');
+            const msg = item.errorMessage || item.summary || (item.succeeded ? t('完成') : item.skipped ? t('已跳过') : t('失败'));
+            return `
+              <div class="report-row">
+                <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1">
+                  <span class="status-dot ${dotClass}"></span>
+                  <div style="min-width:0;flex:1">
+                    <div style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(fileBaseName(item.archivePath || ''))}</div>
+                    <div class="form-hint" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(msg)}</div>
+                  </div>
+                </div>
+                ${item.outputPath ? `<button class="btn btn-secondary btn-xs" data-reveal="${idx}" type="button">${escapeHtml(t('定位'))}</button>` : ''}
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-primary" type="button" data-close="1">${escapeHtml(t('完成'))}</button>
+      </div>
+    `);
+
+    dom.modalContainer.querySelectorAll('[data-close="1"]').forEach((b) => b.addEventListener('click', () => closeModal()));
+    dom.modalContainer.querySelectorAll('[data-reveal]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const it = items[Number(b.dataset.reveal)];
+        if (it && it.outputPath) invokeHost('revealInExplorer', { path: it.outputPath }).catch(handleHostError);
+      });
+    });
+  }
+
+  // --- 16.7 Rename Modal ---
+  function openRenameModal(entry) {
+    if (!entry || !appState.archive.isEditable) return;
+    showModal('rename', 'modal-sm', `
+      <div class="modal-header">
+        <h2 class="modal-title">${escapeHtml(t('重命名条目'))}</h2>
+        <button class="modal-close" type="button" data-close="1">✕</button>
+      </div>
+      <form id="rename-form">
+        <div class="modal-body">
+          <div class="form-group">
+            <label class="form-label" for="rename-input">${escapeHtml(t('输入新名称'))}</label>
+            <input id="rename-input" class="form-input" type="text" value="${escapeHtml(entry.name)}" />
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button class="btn btn-secondary" type="button" data-close="1">${escapeHtml(t('取消'))}</button>
+          <button class="btn btn-primary" type="submit">${escapeHtml(t('确定'))}</button>
+        </div>
+      </form>
+    `);
+
+    const input = document.getElementById('rename-input');
+    dom.modalContainer.querySelectorAll('[data-close="1"]').forEach((b) => b.addEventListener('click', () => closeModal()));
+    document.getElementById('rename-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const newName = input.value.trim();
+      if (!newName || newName === entry.name) {
+        closeModal(false);
+        return;
+      }
+      closeModal(false);
+      try {
+        await invokeHost('renameEntry', { entryId: entry.id, newName });
+      } catch (err) { handleHostError(err); }
+    });
+
+    setTimeout(() => {
+      input.focus();
+      const dot = entry.isDirectory ? -1 : entry.name.lastIndexOf('.');
+      input.setSelectionRange(0, dot > 0 ? dot : entry.name.length);
+    }, 30);
+  }
+
+  // --- 16.8 Delete Confirmation Modal ---
+  function openDeleteConfirmModal(entryIds) {
+    if (!entryIds.length || !appState.archive.isEditable) return;
+    showModal('delete', 'modal-sm', `
+      <div class="modal-header">
+        <h2 class="modal-title">${escapeHtml(t('删除选中条目'))}</h2>
+        <button class="modal-close" type="button" data-close="1">✕</button>
+      </div>
+      <div class="modal-body">
+        <div>${escapeHtml(t('确定从压缩包中删除选中的 %d 个项目？', entryIds.length))}</div>
+        <div class="form-hint">${escapeHtml(t('此操作将直接修改「%@」，无法撤销。', appState.archive.windowTitle || ''))}</div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" type="button" data-close="1">${escapeHtml(t('取消'))}</button>
+        <button id="del-confirm-btn" class="btn btn-danger" type="button">${escapeHtml(t('删除'))}</button>
+      </div>
+    `);
+
+    dom.modalContainer.querySelectorAll('[data-close="1"]').forEach((b) => b.addEventListener('click', () => closeModal()));
+    document.getElementById('del-confirm-btn').addEventListener('click', async () => {
+      closeModal(false);
+      try {
+        await invokeHost('deleteEntries', { entryIds });
+      } catch (err) { handleHostError(err); }
+    });
+  }
+
+  function handleOpenDialog(data) {
+    if (!data || !data.dialog) return;
+    const payload = data.payload || {};
+    switch (data.dialog) {
+      case 'password': openPasswordModal(payload); break;
+      case 'create': openCreateModal(payload); break;
+      case 'repair': openRepairModal(payload); break;
+      case 'batchResults': openBatchResultsModal(payload); break;
+      case 'integrity': openIntegrityModal(payload); break;
+      case 'settings': openSettingsModal(); break;
+      default: break;
+    }
+  }
+
+  function handleHostError(err) {
+    if (!err) return;
+    const msg = err.message || String(err);
+    if (msg === 'WebView2 bridge unavailable') return;
+    showToast(msg);
+  }
+
+  // =========================================================================
+  // 17. Event Bindings & Keyboard Shortcuts
+  // =========================================================================
+  function closeDropdowns() {
+    dom.extractDropdown.classList.add('hidden');
+    dom.btnExtractMenu.setAttribute('aria-expanded', 'false');
+  }
+
+  function bindEvents() {
+    // Frameless Titlebar Drag & Double-Click Maximize
+    dom.titlebar.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return;
+      if (e.target.closest('button, input, select, a, .crumb-btn')) return;
+      invokeHost('windowStartDrag').catch(() => {});
+    });
+    dom.titlebar.addEventListener('dblclick', (e) => {
+      if (e.target.closest('button, input, select, a, .crumb-btn')) return;
+      invokeHost('windowToggleMaximize').catch(() => {});
+    });
+
+    // Window caption controls
+    dom.winMin.addEventListener('click', () => invokeHost('windowMinimize').catch(() => {}));
+    dom.winMax.addEventListener('click', () => invokeHost('windowToggleMaximize').catch(() => {}));
+    dom.winClose.addEventListener('click', () => invokeHost('windowClose').catch(() => {}));
+
+    // Titlebar badges & buttons
+    dom.polyglotBadgeBtn.addEventListener('click', () => openRepairModal());
+    dom.btnThemeToggle.addEventListener('click', () => {
+      const currentEff = resolveEffectiveTheme(appState.settings.theme);
+      const next = currentEff === 'dark' ? 'light' : 'dark';
+      applyTheme(next);
+      invokeHost('updateSettings', { theme: next }).catch(() => {});
+    });
+    dom.btnSettings.addEventListener('click', () => openSettingsModal());
+
+    // Welcome buttons
+    dom.welcomeOpenBtn.addEventListener('click', () => invokeHost('openArchivePicker', { newWindow: false }).catch(handleHostError));
+    dom.welcomeNewBtn.addEventListener('click', () => openCreateModal());
+    dom.welcomeRepairBtn.addEventListener('click', () => openRepairModal());
+
+    // Toolbar buttons
+    dom.btnToggleSidebar.addEventListener('click', () => {
+      appState.sidebarVisible = !appState.sidebarVisible;
+      if (appState.sidebarVisible && appState.activePreset === 'focus') appState.activePreset = '';
+      updatePaneVisibility();
+    });
+    dom.btnTogglePreview.addEventListener('click', () => {
+      appState.previewVisible = !appState.previewVisible;
+      updatePaneVisibility();
+    });
+    dom.btnNavUp.addEventListener('click', () => invokeHost('navigateUp').catch(handleHostError));
+    dom.btnOpen.addEventListener('click', (e) => {
+      invokeHost('openArchivePicker', { newWindow: e.shiftKey }).catch(handleHostError);
+    });
+    dom.btnNew.addEventListener('click', () => openCreateModal());
+    dom.btnAddFiles.addEventListener('click', () => invokeHost('addFilesToArchive').catch(handleHostError));
+    dom.btnTest.addEventListener('click', () => invokeHost('testIntegrity').catch(handleHostError));
+    dom.btnRepair.addEventListener('click', () => openRepairModal());
+    dom.btnQuickRecursive.addEventListener('click', () => invokeHost('extractArchive', { mode: 'recursive' }).catch(handleHostError));
+
+    // Extract split button
+    dom.btnExtractPrimary.addEventListener('click', () => {
+      closeDropdowns();
+      invokeHost('extractArchive', { mode: 'smart' }).catch(handleHostError);
+    });
+    dom.btnExtractMenu.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = dom.extractDropdown.classList.contains('hidden');
+      closeContextMenu();
+      dom.extractDropdown.classList.toggle('hidden', !willOpen);
+      dom.btnExtractMenu.setAttribute('aria-expanded', String(willOpen));
+    });
+    dom.extractDropdown.querySelectorAll('[data-extract]').forEach((item) => {
+      item.addEventListener('click', () => {
+        const mode = item.dataset.extract;
+        closeDropdowns();
+        if (mode === 'selected') {
+          const ids = Array.from(appState.selectedIds);
+          if (ids.length) invokeHost('extractEntries', { entryIds: ids }).catch(handleHostError);
+        } else {
+          invokeHost('extractArchive', { mode }).catch(handleHostError);
+        }
+      });
+    });
+
+    // Search
+    const sendSearch = debounce((q) => {
+      invokeHost('setSearch', { query: q }).catch(handleHostError);
+    }, 120);
+    dom.searchInput.addEventListener('input', () => {
+      const q = dom.searchInput.value;
+      dom.btnSearchClear.classList.toggle('hidden', !q);
+      sendSearch(q);
+    });
+    dom.btnSearchClear.addEventListener('click', () => {
+      dom.searchInput.value = '';
+      dom.btnSearchClear.classList.add('hidden');
+      invokeHost('setSearch', { query: '' }).catch(handleHostError);
+      dom.searchInput.focus();
+    });
+
+    // Codepage
+    dom.codepageSelect.addEventListener('change', () => {
+      invokeHost('setCodePage', { codePage: dom.codepageSelect.value }).catch(handleHostError);
+    });
+
+    // Layout Presets
+    dom.layoutPresets.querySelectorAll('.seg-btn').forEach((btn) => {
+      btn.addEventListener('click', () => applyLayoutPreset(btn.dataset.preset));
+    });
+
+    // Sortable Column Headers
+    dom.filelistHeader.querySelectorAll('.col-header').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        invokeHost('setSort', { column: btn.dataset.sort }).catch(handleHostError);
+      });
+    });
+
+    // Preview Header Actions
+    dom.btnZoomIn.addEventListener('click', () => inlineZoomCtrl && inlineZoomCtrl.stepZoom(1.25));
+    dom.btnZoomOut.addEventListener('click', () => inlineZoomCtrl && inlineZoomCtrl.stepZoom(1 / 1.25));
+    dom.btnZoomReset.addEventListener('click', () => inlineZoomCtrl && inlineZoomCtrl.toggleFitOneToOne());
+
+    dom.btnPreviewModeToggle.addEventListener('click', () => {
+      if (!appState.previewData) return;
+      appState.previewRawMode = !appState.previewRawMode;
+      renderPreviewContent(appState.previewData, dom.previewStage, false);
+    });
+    dom.btnPreviewCopy.addEventListener('click', () => {
+      if (!appState.previewData || typeof appState.previewData.text !== 'string') return;
+      invokeHost('copyText', { text: appState.previewData.text })
+        .then(() => showToast('已复制文本'))
+        .catch(handleHostError);
+    });
+    dom.btnPreviewLightbox.addEventListener('click', () => openLightbox());
+    dom.btnPreviewExternal.addEventListener('click', () => {
+      if (appState.primarySelectedId) invokeHost('openExternal', { entryId: appState.primarySelectedId }).catch(handleHostError);
+    });
+    dom.btnPreviewExtract.addEventListener('click', () => {
+      if (appState.primarySelectedId) invokeHost('extractEntries', { entryIds: [appState.primarySelectedId] }).catch(handleHostError);
+    });
+
+    // Progress Cancel
+    dom.btnProgressCancel.addEventListener('click', () => invokeHost('cancelTask').catch(() => {}));
+
+    // Lightbox Controls
+    dom.lbClose.addEventListener('click', closeLightbox);
+    dom.lbPrev.addEventListener('click', () => stepLightbox(-1));
+    dom.lbNext.addEventListener('click', () => stepLightbox(1));
+    dom.lbZoomIn.addEventListener('click', () => lightboxZoomCtrl && lightboxZoomCtrl.stepZoom(1.25));
+    dom.lbZoomOut.addEventListener('click', () => lightboxZoomCtrl && lightboxZoomCtrl.stepZoom(1 / 1.25));
+    dom.lbZoomReset.addEventListener('click', () => lightboxZoomCtrl && lightboxZoomCtrl.toggleFitOneToOne());
+    dom.lbExternal.addEventListener('click', () => {
+      if (appState.primarySelectedId) invokeHost('openExternal', { entryId: appState.primarySelectedId }).catch(handleHostError);
+    });
+    dom.lbExtract.addEventListener('click', () => {
+      if (appState.primarySelectedId) invokeHost('extractEntries', { entryIds: [appState.primarySelectedId] }).catch(handleHostError);
+    });
+    dom.lightboxStage.addEventListener('click', (e) => {
+      if (e.target === dom.lightboxStage) closeLightbox();
+    });
+
+    // Global clicks dismiss popovers
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('#extract-split-wrap')) closeDropdowns();
+      if (!e.target.closest('#context-menu')) closeContextMenu();
+    });
+    dom.modalBackdrop.addEventListener('mousedown', (e) => {
+      if (e.target === dom.modalBackdrop) closeModal(true);
+    });
+
+    // Keyboard Shortcuts
+    document.addEventListener('keydown', (e) => {
+      const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : '';
+      const isTyping = tag === 'input' || tag === 'textarea' || tag === 'select' || (e.target && e.target.isContentEditable);
+
+      // Escape closes top-most overlay
+      if (e.key === 'Escape') {
+        if (!dom.contextMenu.classList.contains('hidden')) { closeContextMenu(); return; }
+        if (!dom.extractDropdown.classList.contains('hidden')) { closeDropdowns(); return; }
+        if (appState.activeModal) { closeModal(true); return; }
+        if (appState.lightboxOpen) { closeLightbox(); return; }
+        if (e.target === dom.searchInput && dom.searchInput.value) {
+          dom.searchInput.value = '';
+          dom.btnSearchClear.classList.add('hidden');
+          invokeHost('setSearch', { query: '' }).catch(() => {});
+          dom.searchInput.blur();
+        }
+        return;
+      }
+
+      // Block global Ctrl/Cmd shortcuts while a modal (especially password prompt) is active
+      if (appState.activeModal) return;
+
+      // Ctrl/Cmd shortcuts
+      if (e.ctrlKey || e.metaKey) {
+        const k = e.key.toLowerCase();
+        if (k === 'o' && !e.altKey) {
+          e.preventDefault();
+          invokeHost('openArchivePicker', { newWindow: e.shiftKey }).catch(handleHostError);
+          return;
+        }
+        if (k === 'n' && !e.shiftKey && !e.altKey) {
+          e.preventDefault();
+          openCreateModal();
+          return;
+        }
+        if (k === 'f' && !e.altKey) {
+          e.preventDefault();
+          if (appState.archive.isOpen) {
+            dom.searchInput.focus();
+            dom.searchInput.select();
+          }
+          return;
+        }
+        if (k === ',' && !e.altKey) {
+          e.preventDefault();
+          openSettingsModal();
+          return;
+        }
+        if (e.altKey && k === 's') {
+          e.preventDefault();
+          if (appState.archive.isOpen) {
+            appState.sidebarVisible = !appState.sidebarVisible;
+            updatePaneVisibility();
+          }
+          return;
+        }
+        if (e.altKey && k === 'p') {
+          e.preventDefault();
+          if (appState.archive.isOpen) {
+            appState.previewVisible = !appState.previewVisible;
+            updatePaneVisibility();
+          }
+          return;
+        }
+        if (k === 'a' && !isTyping && appState.archive.isOpen && !appState.activeModal) {
+          e.preventDefault();
+          appState.selectedIds.clear();
+          (appState.archive.entries || []).forEach((ent) => appState.selectedIds.add(ent.id));
+          updateSelectionUI();
+          return;
+        }
+      }
+
+      if (appState.activeModal) return;
+
+      // Lightbox navigation
+      if (appState.lightboxOpen) {
+        if (e.key === ' ' || e.code === 'Space') {
+          e.preventDefault();
+          closeLightbox();
+          return;
+        }
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          stepLightbox(-1);
+          return;
+        }
+        if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+          e.preventDefault();
+          stepLightbox(1);
+          return;
+        }
+        return;
+      }
+
+      if (isTyping || !appState.archive.isOpen) return;
+
+      // Alt+ArrowUp: navigate up
+      if (e.altKey && e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (appState.archive.canNavigateUp) invokeHost('navigateUp').catch(handleHostError);
+        return;
+      }
+
+      // Space: open Lightbox
+      if (e.key === ' ' || e.code === 'Space') {
+        if (appState.primarySelectedId) {
+          e.preventDefault();
+          openLightbox();
+        }
+        return;
+      }
+
+      // ArrowUp / ArrowDown: file list navigation + instant image flip
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const entries = appState.archive.entries || [];
+        if (!entries.length) return;
+        let idx = entries.findIndex((x) => x.id === appState.primarySelectedId);
+        if (idx < 0) {
+          idx = e.key === 'ArrowDown' ? 0 : entries.length - 1;
+        } else {
+          idx = Math.max(0, Math.min(entries.length - 1, idx + (e.key === 'ArrowDown' ? 1 : -1)));
+        }
+        const target = entries[idx];
+        selectSingleEntry(target.id, idx, true);
+        scrollEntryRowIntoView(target.id);
+        return;
+      }
+
+      // Enter
+      if (e.key === 'Enter' && appState.primarySelectedId) {
+        e.preventDefault();
+        const entry = (appState.archive.entries || []).find((x) => x.id === appState.primarySelectedId);
+        if (entry) handleRowDoubleClick(entry);
+        return;
+      }
+
+      // F2 Rename
+      if (e.key === 'F2' && appState.archive.isEditable && appState.selectedIds.size === 1) {
+        e.preventDefault();
+        const entry = (appState.archive.entries || []).find((x) => x.id === appState.primarySelectedId);
+        if (entry) openRenameModal(entry);
+        return;
+      }
+
+      // Delete
+      if (e.key === 'Delete' && appState.archive.isEditable && appState.selectedIds.size > 0) {
+        e.preventDefault();
+        openDeleteConfirmModal(Array.from(appState.selectedIds));
+      }
+    });
+  }
+
+  // =========================================================================
+  // 18. WebView2 Host Message Listener & Boot
+  // =========================================================================
+  function updateMaximizedUI(maximized) {
+    appState.maximized = !!maximized;
+    dom.winMaxIcon.classList.toggle('hidden', appState.maximized);
+    dom.winRestoreIcon.classList.toggle('hidden', !appState.maximized);
+  }
+
+  function setupHostListener() {
+    if (!hasWebViewBridge()) return;
+    window.chrome.webview.addEventListener('message', (e) => {
+      let msg = e.data;
+      if (typeof msg === 'string') {
+        try { msg = JSON.parse(msg); } catch { return; }
+      }
+      if (!msg || typeof msg !== 'object') return;
+
+      if (msg.type === 'response') {
+        const pending = pendingRequests.get(msg.id);
+        if (!pending) return;
+        pendingRequests.delete(msg.id);
+        if (msg.ok) pending.resolve(msg.data);
+        else pending.reject(new Error(msg.error || 'Operation failed'));
+        return;
+      }
+
+      if (msg.type === 'event') {
+        switch (msg.event) {
+          case 'state':
+            handleStateUpdate(msg.data);
+            break;
+          case 'progress':
+            handleProgressUpdate(msg.data);
+            break;
+          case 'toast':
+            if (msg.data && msg.data.message) showToast(msg.data.message);
+            break;
+          case 'openDialog':
+            handleOpenDialog(msg.data);
+            break;
+          case 'windowMaximized':
+            updateMaximizedUI(msg.data && msg.data.maximized);
+            break;
+          case 'i18n':
+            if (msg.data && msg.data.strings) {
+              currentLang = msg.data.lang || currentLang;
+              i18nStrings = msg.data.strings;
+              applyStaticI18n();
+              renderToolbarStates();
+              renderStatusBar();
+              if (appState.primarySelectedId) {
+                const cur = (appState.archive.entries || []).find((e) => e.id === appState.primarySelectedId);
+                if (cur) renderPreviewMetadataFooter(cur, appState.previewImageSize);
+              }
+            }
+            break;
+          default:
+            break;
+        }
+      }
+    });
+  }
+
+  function setupFileDropBridge() {
+    let dragDepth = 0;
+    window.addEventListener('dragenter', (e) => {
+      if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) {
+        e.preventDefault();
+        dragDepth++;
+        document.body.classList.add('is-file-dragover');
+      }
+    });
+    window.addEventListener('dragover', (e) => {
+      if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+      }
+    });
+    window.addEventListener('dragleave', () => {
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0) document.body.classList.remove('is-file-dragover');
+    });
+    window.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dragDepth = 0;
+      document.body.classList.remove('is-file-dragover');
+      const files = e.dataTransfer && e.dataTransfer.files ? Array.from(e.dataTransfer.files) : [];
+      if (files.length > 0 && window.chrome && window.chrome.webview && typeof window.chrome.webview.postMessageWithAdditionalObjects === 'function') {
+        window.chrome.webview.postMessageWithAdditionalObjects({ type: 'dropFiles' }, files);
+      }
+    });
+  }
+
+  async function boot() {
+    applyTheme('light');
+    setupSplitters();
+    bindEvents();
+    setupHostListener();
+    setupFileDropBridge();
+    updatePaneVisibility();
+
+    if (!hasWebViewBridge()) {
+      renderBreadcrumbs();
+      return;
+    }
+
+    try {
+      const initData = await invokeHost('init');
+      if (!initData) return;
+      if (initData.i18n && initData.i18n.strings) {
+        currentLang = initData.i18n.lang || currentLang;
+        i18nStrings = initData.i18n.strings;
+        applyStaticI18n();
+      }
+      if (initData.settings) {
+        appState.settings = { ...appState.settings, ...initData.settings };
+        applyTheme(appState.settings.theme || 'light');
+        appState.sidebarVisible = appState.settings.showSidebarByDefault !== false;
+        appState.previewVisible = appState.settings.showPreviewInspectorByDefault !== false;
+        if (typeof appState.settings.defaultPreviewWidthFraction === 'number') {
+          appState.previewFraction = Math.max(0.20, Math.min(0.75, appState.settings.defaultPreviewWidthFraction));
+        }
+        updatePaneVisibility();
+      }
+      if (typeof initData.maximized === 'boolean') {
+        updateMaximizedUI(initData.maximized);
+      }
+      if (initData.state) {
+        handleStateUpdate(initData.state);
+      }
+    } catch (err) {
+      handleHostError(err);
+    }
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot);
+  } else {
+    boot();
+  }
+})();

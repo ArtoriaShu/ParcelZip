@@ -51,12 +51,12 @@ public struct TaskProgressOverlay: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer()
-                if let speed = progress.bytesPerSecond, speed > 0 {
+                if let speed = progress.bytesPerSecond, speed.isFinite, speed > 0 {
                     Text(formatSpeed(speed))
                         .font(.system(size: 11).monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
-                if let eta = progress.estimatedRemainingSeconds, eta >= 1 {
+                if let eta = progress.estimatedRemainingSeconds, eta.isFinite, eta >= 1 {
                     Text(L10n.f("剩余 %@", formatETA(eta)))
                         .font(.system(size: 11).monospacedDigit())
                         .foregroundStyle(.secondary)
@@ -74,12 +74,15 @@ public struct TaskProgressOverlay: View {
     }
 
     private func formatSpeed(_ bytesPerSec: Double) -> String {
-        let str = ByteCountFormatter.string(fromByteCount: Int64(bytesPerSec), countStyle: .file)
+        guard bytesPerSec.isFinite && bytesPerSec > 0 else { return "0 B/s" }
+        let clamped = Int64(min(bytesPerSec, Double(Int64.max / 2)))
+        let str = ByteCountFormatter.string(fromByteCount: clamped, countStyle: .file)
         return "\(str)/s"
     }
 
     private func formatETA(_ seconds: TimeInterval) -> String {
-        let s = Int(seconds.rounded())
+        guard seconds.isFinite && seconds >= 0 else { return L10n.f("%d 秒", 0) }
+        let s = Int(min(seconds.rounded(), 3600 * 999))
         if s < 60 { return L10n.f("%d 秒", s) }
         let m = s / 60
         let rem = s % 60

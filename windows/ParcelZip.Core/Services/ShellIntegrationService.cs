@@ -1,0 +1,363 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+using Microsoft.Win32;
+using ParcelZip.Core.Constants;
+using ParcelZip.Core.Localization;
+
+namespace ParcelZip.Core.Services;
+
+public sealed record ShellExtensionStatus(bool IsEnabled, string StatusMessage, bool SparsePackageAvailable);
+
+/// <summary>
+/// Manages per-user Windows file associations (HKCU), URL protocol registration (parcelzip://),
+/// and Windows 11 top-level Explorer context menu registration (Sparse Package + C++ COM IExplorerCommand).
+/// </summary>
+[SupportedOSPlatform("windows")]
+public static class ShellIntegrationService
+{
+    private const string ProgId = "ParcelZip.Archive";
+    private const string ShellExtClsid = "{8A4E6F1D-9B2C-4E7A-A1D3-5C8F2E4B7A90}";
+
+    [DllImport("shell32.dll")]
+    private static extern void SHChangeNotify(int wEventId, uint uFlags, IntPtr dwItem1, IntPtr dwItem2);
+
+    private const int ShcneAssocChanged = 0x08000000;
+    private const uint ShcnfIdList = 0x0000;
+
+    public static string? FindSparsePackagePath()
+    {
+        var baseDir = AppContext.BaseDirectory;
+        var candidates = new[]
+        {
+            Path.Combine(baseDir, "ShellExt", "ParcelZip.ShellExt.msix"),
+            Path.Combine(baseDir, "ParcelZip.ShellExt.msix"),
+        };
+        return candidates.FirstOrDefault(File.Exists);
+    }
+
+    public static string? FindShellExtensionDllPath()
+    {
+        var baseDir = AppContext.BaseDirectory;
+        var candidates = new[]
+        {
+            Path.Combine(baseDir, "ShellExt", "ParcelZip.ShellExt.dll"),
+            Path.Combine(baseDir, "ParcelZip.ShellExt.dll"),
+        };
+        return candidates.FirstOrDefault(File.Exists);
+    }
+
+    public static Task<ShellExtensionStatus> GetStatusAsync()
+    {
+        return Task.Run(() =>
+        {
+            bool sparseAvailable = FindSparsePackagePath() is not null;
+            bool comRegistered = CheckComRegistration();
+            bool appxInstalled = CheckSparsePackageInstalled();
+
+            if (appxInstalled || comRegistered)
+            {
+                return new ShellExtensionStatus(
+                    IsEnabled: true,
+                    StatusMessage: L10n.S("Windows 11 资源管理器右键扩展已启用。"),
+                    SparsePackageAvailable: sparseAvailable);
+            }
+
+            return new ShellExtensionStatus(
+                IsEnabled: false,
+                StatusMessage: L10n.S("尚未注册资源管理器右键扩展。"),
+                SparsePackageAvailable: sparseAvailable);
+        });
+    }
+
+    public static Task<(bool Success, string Message)> EnableExplorerContextMenuAsync(string appExePath)
+    {
+        return Task.Run(() =>
+        {
+            try
+            {
+                AppSettingsStore.Shared.EnsureExecutablePathSynced(appExePath);
+                RegisterUrlProtocol(appExePath);
+
+                var dllPath = FindShellExtensionDllPath();
+                if (dllPath is not null)
+                {
+                    RegisterComServerPerUser(dllPath);
+                }
+
+                // Register Win11 Sparse Package if present
+                var msixPath = FindSparsePackagePath();
+                if (msixPath is not null)
+                {
+                    var externalLocation = Path.GetDirectoryName(Path.GetFullPath(appExePath))!;
+                    var (code, output) = RunPowerShell(
+                        $"Add-AppxPackage -Path '{EscapePs(msixPath)}' -ExternalLocation '{EscapePs(externalLocation)}' -ForceApplicationShutdown");
+                    if (code != 0)
+                    {
+                        // Also register classic fallback menu so user still has context menu on Win10 / unsigned machines
+                        RegisterClassicContextMenuPerUser(appExePath);
+                        SHChangeNotify(ShcneAssocChanged, ShcnfIdList, IntPtr.Zero, IntPtr.Zero);
+                        return (true, L10n.S("已成功注册 Windows 资源管理器右键菜单。") + $"\n(Sparse Package: {output.Trim()})");
+                    }
+                }
+                else
+                {
+                    RegisterClassicContextMenuPerUser(appExePath);
+                }
+
+                SHChangeNotify(ShcneAssocChanged, ShcnfIdList, IntPtr.Zero, IntPtr.Zero);
+                return (true, L10n.S("已成功注册 Windows 资源管理器右键菜单。"));
+            }
+            catch (Exception ex)
+            {
+                return (false, ex.Message);
+            }
+        });
+    }
+
+    public static Task<(bool Success, string Message)> DisableExplorerContextMenuAsync()
+    {
+        return Task.Run(() =>
+        {
+            try
+            {
+                RunPowerShell($"Get-AppxPackage -Name '{SharedConstants.SparsePackageFamilyPrefix}*' | Remove-AppxPackage");
+                UnregisterComServerPerUser();
+                UnregisterClassicContextMenuPerUser();
+                SHChangeNotify(ShcneAssocChanged, ShcnfIdList, IntPtr.Zero, IntPtr.Zero);
+                return (true, L10n.S("已移除 Windows 资源管理器右键菜单。"));
+            }
+            catch (Exception ex)
+            {
+                return (false, ex.Message);
+            }
+        });
+    }
+
+    public static string RegisterFileAssociationsPerUser(string appExePath)
+    {
+        var fullExe = Path.GetFullPath(appExePath);
+        var iconSpec = $"\"{fullExe}\",0";
+        var openCommand = $"\"{fullExe}\" \"%1\"";
+
+        RegisterUrlProtocol(fullExe);
+
+        // Register ProgID
+        using (var progKey = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{ProgId}"))
+        {
+            progKey.SetValue(null, "ParcelZip Archive");
+            using var iconKey = progKey.CreateSubKey("DefaultIcon");
+            iconKey.SetValue(null, iconSpec);
+            using var cmdKey = progKey.CreateSubKey(@"shell\open\command");
+            cmdKey.SetValue(null, openCommand);
+        }
+
+        // Register Application entry for "Open With" and Default Apps
+        var exeName = Path.GetFileName(fullExe);
+        using (var appKey = Registry.CurrentUser.CreateSubKey($@"Software\Classes\Applications\{exeName}"))
+        {
+            appKey.SetValue("FriendlyAppName", "ParcelZip");
+            using var cmdKey = appKey.CreateSubKey(@"shell\open\command");
+            cmdKey.SetValue(null, openCommand);
+            using var supportedKey = appKey.CreateSubKey("SupportedTypes");
+            foreach (var ext in SharedConstants.DefaultAssociatedExtensions)
+            {
+                supportedKey.SetValue(ext, string.Empty);
+            }
+        }
+
+        // Register RegisteredApplications capabilities for Windows Default Apps UI
+        const string capPath = @"Software\ParcelZip\Capabilities";
+        using (var capKey = Registry.CurrentUser.CreateSubKey(capPath))
+        {
+            capKey.SetValue("ApplicationName", "ParcelZip");
+            capKey.SetValue("ApplicationDescription", "Fast native archive manager for Windows");
+            using var assocKey = capKey.CreateSubKey("FileAssociations");
+            foreach (var ext in SharedConstants.DefaultAssociatedExtensions)
+            {
+                assocKey.SetValue(ext, ProgId);
+            }
+        }
+        using (var regApps = Registry.CurrentUser.CreateSubKey(@"Software\RegisteredApplications"))
+        {
+            regApps.SetValue("ParcelZip", capPath);
+        }
+
+        // Associate OpenWithProgids for each extension
+        foreach (var ext in SharedConstants.DefaultAssociatedExtensions)
+        {
+            using var extKey = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{ext}\OpenWithProgids");
+            extKey.SetValue(ProgId, Array.Empty<byte>(), RegistryValueKind.None);
+        }
+
+        SHChangeNotify(ShcneAssocChanged, ShcnfIdList, IntPtr.Zero, IntPtr.Zero);
+        return L10n.S("已将 ParcelZip 设为常用压缩格式的默认打开方式。");
+    }
+
+    public static void UnregisterFileAssociationsPerUser()
+    {
+        try { Registry.CurrentUser.DeleteSubKeyTree($@"Software\Classes\{SharedConstants.UrlScheme}", throwOnMissingSubKey: false); } catch { }
+        try { Registry.CurrentUser.DeleteSubKeyTree($@"Software\Classes\{ProgId}", throwOnMissingSubKey: false); } catch { }
+        try { Registry.CurrentUser.DeleteSubKeyTree(@"Software\Classes\Applications\ParcelZip.exe", throwOnMissingSubKey: false); } catch { }
+        try { Registry.CurrentUser.DeleteSubKeyTree(@"Software\ParcelZip", throwOnMissingSubKey: false); } catch { }
+        try
+        {
+            using var regApps = Registry.CurrentUser.OpenSubKey(@"Software\RegisteredApplications", writable: true);
+            regApps?.DeleteValue("ParcelZip", throwOnMissingValue: false);
+        }
+        catch { }
+
+        foreach (var ext in SharedConstants.DefaultAssociatedExtensions)
+        {
+            try
+            {
+                using var extKey = Registry.CurrentUser.OpenSubKey($@"Software\Classes\{ext}\OpenWithProgids", writable: true);
+                extKey?.DeleteValue(ProgId, throwOnMissingValue: false);
+            }
+            catch { }
+        }
+        SHChangeNotify(ShcneAssocChanged, ShcnfIdList, IntPtr.Zero, IntPtr.Zero);
+    }
+
+    public static void OpenWindowsDefaultAppsSettings()
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo("ms-settings:defaultapps") { UseShellExecute = true });
+        }
+        catch { }
+    }
+
+    public static void RevealInExplorer(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+        var full = WindowsPathSanitizer.StripLongPathPrefix(Path.GetFullPath(path));
+        try
+        {
+            if (File.Exists(full) || Directory.Exists(full))
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = "explorer.exe",
+                    Arguments = $"/select,\"{full}\"",
+                    UseShellExecute = true
+                });
+            }
+            else if (Path.GetDirectoryName(full) is { } parent && Directory.Exists(parent))
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = "explorer.exe",
+                    Arguments = $"\"{parent}\"",
+                    UseShellExecute = true
+                });
+            }
+        }
+        catch { }
+    }
+
+    public static void OpenWithDefaultApp(string filePath)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(filePath) { UseShellExecute = true });
+        }
+        catch { }
+    }
+
+    private static void RegisterUrlProtocol(string appExePath)
+    {
+        using var proto = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{SharedConstants.UrlScheme}");
+        proto.SetValue(null, "URL:ParcelZip Protocol");
+        proto.SetValue("URL Protocol", string.Empty);
+        using var cmd = proto.CreateSubKey(@"shell\open\command");
+        cmd.SetValue(null, $"\"{appExePath}\" \"%1\"");
+    }
+
+    private static void RegisterComServerPerUser(string dllPath)
+    {
+        using var clsid = Registry.CurrentUser.CreateSubKey($@"Software\Classes\CLSID\{ShellExtClsid}");
+        clsid.SetValue(null, "ParcelZip Explorer Command");
+        using var inproc = clsid.CreateSubKey("InprocServer32");
+        inproc.SetValue(null, Path.GetFullPath(dllPath));
+        inproc.SetValue("ThreadingModel", "Apartment");
+    }
+
+    private static void UnregisterComServerPerUser()
+    {
+        try { Registry.CurrentUser.DeleteSubKeyTree($@"Software\Classes\CLSID\{ShellExtClsid}", throwOnMissingSubKey: false); } catch { }
+    }
+
+    private static void RegisterClassicContextMenuPerUser(string appExePath)
+    {
+        var iconSpec = $"\"{appExePath}\",0";
+        foreach (var root in new[] { @"Software\Classes\*\shell\ParcelZip", @"Software\Classes\Directory\shell\ParcelZip" })
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(root);
+            key.SetValue("MUIVerb", "ParcelZip");
+            key.SetValue("Icon", iconSpec);
+            key.SetValue("SubCommands", string.Empty);
+
+            AddClassicSubVerb(key, "01_smart_extract", L10n.S("智能解压到此处"), $"\"{appExePath}\" --command smart_extract \"%1\"");
+            AddClassicSubVerb(key, "02_extract_folder", L10n.S("解压到同名文件夹"), $"\"{appExePath}\" --command extract_to_folder \"%1\"");
+            AddClassicSubVerb(key, "03_open", L10n.S("浏览与预览"), $"\"{appExePath}\" --command open \"%1\"");
+            AddClassicSubVerb(key, "04_compress_zip", L10n.S("压缩为 .zip"), $"\"{appExePath}\" --command compress_zip \"%1\"");
+            AddClassicSubVerb(key, "05_compress_7z", L10n.S("压缩为 .7z"), $"\"{appExePath}\" --command compress_7z \"%1\"");
+            AddClassicSubVerb(key, "06_add_archive", L10n.S("添加到压缩包…"), $"\"{appExePath}\" --command add_to_archive \"%1\"");
+        }
+    }
+
+    private static void AddClassicSubVerb(RegistryKey parent, string subName, string label, string command)
+    {
+        using var sub = parent.CreateSubKey($@"shell\{subName}");
+        sub.SetValue("MUIVerb", label);
+        using var cmd = sub.CreateSubKey("command");
+        cmd.SetValue(null, command);
+    }
+
+    private static void UnregisterClassicContextMenuPerUser()
+    {
+        try { Registry.CurrentUser.DeleteSubKeyTree(@"Software\Classes\*\shell\ParcelZip", throwOnMissingSubKey: false); } catch { }
+        try { Registry.CurrentUser.DeleteSubKeyTree(@"Software\Classes\Directory\shell\ParcelZip", throwOnMissingSubKey: false); } catch { }
+    }
+
+    private static bool CheckComRegistration()
+    {
+        using var key = Registry.CurrentUser.OpenSubKey($@"Software\Classes\CLSID\{ShellExtClsid}\InprocServer32");
+        if (key?.GetValue(null) is string path && File.Exists(path)) return true;
+        using var classic = Registry.CurrentUser.OpenSubKey(@"Software\Classes\*\shell\ParcelZip");
+        return classic is not null;
+    }
+
+    private static bool CheckSparsePackageInstalled()
+    {
+        var (code, output) = RunPowerShell($"(Get-AppxPackage -Name '{SharedConstants.SparsePackageFamilyPrefix}*').PackageFullName");
+        return code == 0 && !string.IsNullOrWhiteSpace(output);
+    }
+
+    private static (int ExitCode, string Output) RunPowerShell(string command)
+    {
+        var psi = new ProcessStartInfo
+        {
+            FileName = "powershell.exe",
+            Arguments = $"-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"{command.Replace("\"", "\\\"")}\"",
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+        using var proc = Process.Start(psi);
+        if (proc is null) return (-1, string.Empty);
+        var stderrTask = proc.StandardError.ReadToEndAsync();
+        var stdout = proc.StandardOutput.ReadToEnd();
+        if (!proc.WaitForExit(15000))
+        {
+            try { proc.Kill(entireProcessTree: true); } catch { }
+            return (-1, "PowerShell command timed out.");
+        }
+        var stderr = stderrTask.GetAwaiter().GetResult();
+        return (proc.ExitCode, string.IsNullOrWhiteSpace(stdout) ? stderr : stdout);
+    }
+
+    private static string EscapePs(string path) => path.Replace("'", "''");
+}

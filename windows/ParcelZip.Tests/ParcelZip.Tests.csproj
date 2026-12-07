@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows10.0.22621.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <RootNamespace>ParcelZip.Tests</RootNamespace>
+    <Platforms>x64;AnyCPU</Platforms>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ParcelZip.Core\ParcelZip.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\ParcelZip.App\Bin\7z.exe" CopyToOutputDirectory="PreserveNewest" Link="Bin\7z.exe" />
+    <None Include="..\ParcelZip.App\Bin\7z.dll" CopyToOutputDirectory="PreserveNewest" Link="Bin\7z.dll" />
+    <None Include="..\ParcelZip.App\Assets\Localization\*.json" CopyToOutputDirectory="PreserveNewest" Link="Assets\Localization\%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

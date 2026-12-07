@@ -1,0 +1,507 @@
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <shobjidl_core.h>
+#include <shlwapi.h>
+#include <objbase.h>
+#include <atomic>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "LocalizedMenuStrings.hpp"
+#include "PolyglotQuickDetect.hpp"
+#include "VolumeDeduplicator.hpp"
+#include "SharedPrefsReader.hpp"
+
+#pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "shell32.lib")
+#pragma comment(lib, "shlwapi.lib")
+
+namespace {
+
+// {8A4E6F1D-9B2C-4E7A-A1D3-5C8F2E4B7A90}
+constexpr CLSID CLSID_ParcelZipExplorerCommand =
+    { 0x8A4E6F1D, 0x9B2C, 0x4E7A, { 0xA1, 0xD3, 0x5C, 0x8F, 0x2E, 0x4B, 0x7A, 0x90 } };
+
+HMODULE g_hModule = nullptr;
+std::atomic<long> g_dllRefCount{ 0 };
+
+HRESULT AllocCoTaskMemString(const std::wstring& s, LPWSTR* ppStr) {
+    if (!ppStr) return E_POINTER;
+    size_t bytes = (s.size() + 1) * sizeof(wchar_t);
+    auto* buf = static_cast<wchar_t*>(CoTaskMemAlloc(bytes));
+    if (!buf) return E_OUTOFMEMORY;
+    memcpy(buf, s.c_str(), bytes);
+    *ppStr = buf;
+    return S_OK;
+}
+
+std::vector<std::wstring> ExtractPathsFromItemArray(IShellItemArray* psiItemArray) {
+    std::vector<std::wstring> paths;
+    if (!psiItemArray) return paths;
+    DWORD count = 0;
+    if (FAILED(psiItemArray->GetCount(&count))) return paths;
+    paths.reserve(count);
+    for (DWORD i = 0; i < count; ++i) {
+        IShellItem* item = nullptr;
+        if (SUCCEEDED(psiItemArray->GetItemAt(i, &item)) && item) {
+            PWSTR pszPath = nullptr;
+            if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &pszPath)) && pszPath) {
+                paths.emplace_back(pszPath);
+                CoTaskMemFree(pszPath);
+            }
+            item->Release();
+        }
+    }
+    return paths;
+}
+
+std::string EscapeJsonString(std::string_view s) {
+    std::string out;
+    out.reserve(s.size() + 8);
+    for (char c : s) {
+        if (c == '\\') out += "\\\\";
+        else if (c == '"') out += "\\\"";
+        else if (c == '\n') out += "\\n";
+        else if (c == '\r') out += "\\r";
+        else if (c == '\t') out += "\\t";
+        else out.push_back(c);
+    }
+    return out;
+}
+
+bool TrySendViaNamedPipe(const std::string& action, const std::vector<std::wstring>& paths) {
+    // Use FILE_FLAG_OVERLAPPED + bounded 400ms timeout so a busy ParcelZip.exe can NEVER freeze explorer.exe!
+    HANDLE hPipe = CreateFileW(
+        L"\\\\.\\pipe\\ParcelZip.SingleInstance.CommandPipe.v1",
+        GENERIC_WRITE,
+        0,
+        nullptr,
+        OPEN_EXISTING,
+        FILE_FLAG_OVERLAPPED,
+        nullptr);
+    if (hPipe == INVALID_HANDLE_VALUE) return false;
+
+    std::string json = "{\"action\":\"" + EscapeJsonString(action) + "\",\"paths\":[";
+    for (size_t i = 0; i < paths.size(); ++i) {
+        if (i > 0) json.push_back(',');
+        json.push_back('"');
+        json += EscapeJsonString(parcelzip::shell::WideToUtf8(paths[i]));
+        json.push_back('"');
+    }
+    json += "]}";
+
+    HANDLE hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!hEvent) {
+        CloseHandle(hPipe);
+        return false;
+    }
+
+    OVERLAPPED ov{};
+    ov.hEvent = hEvent;
+    DWORD written = 0;
+    BOOL ok = WriteFile(hPipe, json.data(), static_cast<DWORD>(json.size()), &written, &ov);
+    if (!ok) {
+        if (GetLastError() == ERROR_IO_PENDING) {
+            if (WaitForSingleObject(hEvent, 400) == WAIT_OBJECT_0) {
+                ok = GetOverlappedResult(hPipe, &ov, &written, FALSE);
+            } else {
+                CancelIoEx(hPipe, &ov);
+                ok = FALSE;
+            }
+        }
+    }
+    CloseHandle(hEvent);
+    CloseHandle(hPipe);
+    return ok != FALSE && written == json.size();
+}
+
+void DispatchActionToApp(const std::string& action, const std::vector<std::wstring>& paths, const std::wstring& exePath) {
+    if (paths.empty()) return;
+
+    // Fast path: send directly over Named Pipe if ParcelZip is already running
+    if (TrySendViaNamedPipe(action, paths)) return;
+    if (exePath.empty()) return;
+
+    // Write UTF-8 paths list file so arbitrarily many/long Unicode paths launch safely
+    wchar_t tempDir[MAX_PATH]{};
+    DWORD tempLen = GetTempPathW(MAX_PATH, tempDir);
+    if (tempLen == 0 || tempLen >= MAX_PATH) return;
+
+    GUID guid{};
+    CoCreateGuid(&guid);
+    wchar_t guidStr[64]{};
+    swprintf_s(guidStr, L"%08lX%04X%04X%02X%02X", guid.Data1, guid.Data2, guid.Data3, guid.Data4[0], guid.Data4[1]);
+    std::wstring listFile = std::wstring(tempDir) + L"pz-cmd-" + guidStr + L".txt";
+
+    HANDLE hFile = CreateFileW(listFile.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY, nullptr);
+    if (hFile == INVALID_HANDLE_VALUE) return;
+
+    std::string body;
+    for (const auto& p : paths) {
+        body += parcelzip::shell::WideToUtf8(p);
+        body.push_back('\n');
+    }
+    DWORD written = 0;
+    BOOL writeOk = WriteFile(hFile, body.data(), static_cast<DWORD>(body.size()), &written, nullptr);
+    CloseHandle(hFile);
+    if (!writeOk || written != body.size()) {
+        DeleteFileW(listFile.c_str());
+        return;
+    }
+
+    std::wstring cmdLine = L"\"" + exePath + L"\" --command " + parcelzip::shell::Utf8ToWide(action) +
+                           L" --paths-file \"" + listFile + L"\"";
+    std::vector<wchar_t> cmdBuf(cmdLine.begin(), cmdLine.end());
+    cmdBuf.push_back(L'\0');
+
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    if (CreateProcessW(exePath.c_str(), cmdBuf.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    } else {
+        DeleteFileW(listFile.c_str());
+    }
+}
+
+struct SubCommandSpec {
+    std::wstring title;
+    std::string action; // empty => separator
+    std::vector<std::wstring> paths;
+    std::wstring iconPath;
+};
+
+class LeafExplorerCommand final : public IExplorerCommand {
+public:
+    explicit LeafExplorerCommand(SubCommandSpec spec, std::wstring exePath)
+        : m_spec(std::move(spec)), m_exePath(std::move(exePath)) {
+        g_dllRefCount.fetch_add(1);
+    }
+    ~LeafExplorerCommand() {
+        g_dllRefCount.fetch_sub(1);
+    }
+
+    // IUnknown
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
+        if (!ppv) return E_POINTER;
+        if (riid == IID_IUnknown || riid == __uuidof(IExplorerCommand)) {
+            *ppv = static_cast<IExplorerCommand*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return m_ref.fetch_add(1) + 1; }
+    ULONG STDMETHODCALLTYPE Release() override {
+        ULONG r = m_ref.fetch_sub(1) - 1;
+        if (r == 0) delete this;
+        return r;
+    }
+
+    // IExplorerCommand
+    HRESULT STDMETHODCALLTYPE GetTitle(IShellItemArray*, LPWSTR* ppszName) override {
+        if (!ppszName) return E_POINTER;
+        if (m_spec.action.empty()) {
+            *ppszName = nullptr;
+            return E_NOTIMPL;
+        }
+        return AllocCoTaskMemString(m_spec.title, ppszName);
+    }
+    HRESULT STDMETHODCALLTYPE GetIcon(IShellItemArray*, LPWSTR* ppszIcon) override {
+        if (!ppszIcon) return E_POINTER;
+        if (m_spec.iconPath.empty()) {
+            *ppszIcon = nullptr;
+            return E_NOTIMPL;
+        }
+        return AllocCoTaskMemString(m_spec.iconPath, ppszIcon);
+    }
+    HRESULT STDMETHODCALLTYPE GetToolTip(IShellItemArray*, LPWSTR* ppszInfotip) override {
+        if (!ppszInfotip) return E_POINTER;
+        *ppszInfotip = nullptr;
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE GetCanonicalName(GUID* pguidCommandName) override {
+        if (!pguidCommandName) return E_POINTER;
+        *pguidCommandName = GUID_NULL;
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE GetState(IShellItemArray*, BOOL, EXPCMDSTATE* pCmdState) override {
+        if (!pCmdState) return E_POINTER;
+        *pCmdState = ECS_ENABLED;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE Invoke(IShellItemArray* psiItemArray, IBindCtx*) override {
+        if (m_spec.action.empty()) return S_OK;
+        auto targetPaths = m_spec.paths;
+        if (targetPaths.empty() && psiItemArray) {
+            targetPaths = ExtractPathsFromItemArray(psiItemArray);
+        }
+        DispatchActionToApp(m_spec.action, targetPaths, m_exePath);
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetFlags(EXPCMDFLAGS* pFlags) override {
+        if (!pFlags) return E_POINTER;
+        *pFlags = m_spec.action.empty() ? ECF_ISSEPARATOR : ECF_DEFAULT;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE EnumSubCommands(IEnumExplorerCommand** ppEnum) override {
+        if (ppEnum) *ppEnum = nullptr;
+        return E_NOTIMPL;
+    }
+
+private:
+    std::atomic<ULONG> m_ref{ 1 };
+    SubCommandSpec m_spec;
+    std::wstring m_exePath;
+};
+
+class CommandEnumerator final : public IEnumExplorerCommand {
+public:
+    CommandEnumerator(std::vector<SubCommandSpec> specs, std::wstring exePath)
+        : m_specs(std::move(specs)), m_exePath(std::move(exePath)) {
+        g_dllRefCount.fetch_add(1);
+    }
+    ~CommandEnumerator() {
+        g_dllRefCount.fetch_sub(1);
+    }
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
+        if (!ppv) return E_POINTER;
+        if (riid == IID_IUnknown || riid == __uuidof(IEnumExplorerCommand)) {
+            *ppv = static_cast<IEnumExplorerCommand*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return m_ref.fetch_add(1) + 1; }
+    ULONG STDMETHODCALLTYPE Release() override {
+        ULONG r = m_ref.fetch_sub(1) - 1;
+        if (r == 0) delete this;
+        return r;
+    }
+
+    HRESULT STDMETHODCALLTYPE Next(ULONG celt, IExplorerCommand** pUICommand, ULONG* pceltFetched) override {
+        if (!pUICommand) return E_POINTER;
+        if (celt > 1 && !pceltFetched) return E_INVALIDARG;
+        ULONG fetched = 0;
+        while (fetched < celt && m_index < m_specs.size()) {
+            pUICommand[fetched] = new LeafExplorerCommand(m_specs[m_index], m_exePath);
+            ++m_index;
+            ++fetched;
+        }
+        if (pceltFetched) *pceltFetched = fetched;
+        return fetched == celt ? S_OK : S_FALSE;
+    }
+    HRESULT STDMETHODCALLTYPE Skip(ULONG celt) override {
+        m_index = std::min(m_specs.size(), m_index + static_cast<size_t>(celt));
+        return m_index < m_specs.size() ? S_OK : S_FALSE;
+    }
+    HRESULT STDMETHODCALLTYPE Reset() override {
+        m_index = 0;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE Clone(IEnumExplorerCommand** ppenum) override {
+        if (!ppenum) return E_POINTER;
+        auto* clone = new CommandEnumerator(m_specs, m_exePath);
+        clone->m_index = m_index;
+        *ppenum = clone;
+        return S_OK;
+    }
+
+private:
+    std::atomic<ULONG> m_ref{ 1 };
+    std::vector<SubCommandSpec> m_specs;
+    std::wstring m_exePath;
+    size_t m_index = 0;
+};
+
+class RootParcelZipCommand final : public IExplorerCommand {
+public:
+    RootParcelZipCommand() { g_dllRefCount.fetch_add(1); }
+    ~RootParcelZipCommand() { g_dllRefCount.fetch_sub(1); }
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
+        if (!ppv) return E_POINTER;
+        if (riid == IID_IUnknown || riid == __uuidof(IExplorerCommand)) {
+            *ppv = static_cast<IExplorerCommand*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return m_ref.fetch_add(1) + 1; }
+    ULONG STDMETHODCALLTYPE Release() override {
+        ULONG r = m_ref.fetch_sub(1) - 1;
+        if (r == 0) delete this;
+        return r;
+    }
+
+    HRESULT STDMETHODCALLTYPE GetTitle(IShellItemArray*, LPWSTR* ppszName) override {
+        return AllocCoTaskMemString(L"ParcelZip", ppszName);
+    }
+    HRESULT STDMETHODCALLTYPE GetIcon(IShellItemArray*, LPWSTR* ppszIcon) override {
+        if (!ppszIcon) return E_POINTER;
+        auto prefs = parcelzip::shell::LoadShellPreferences(g_hModule);
+        if (prefs.appExecutablePath.empty()) {
+            *ppszIcon = nullptr;
+            return E_NOTIMPL;
+        }
+        return AllocCoTaskMemString(prefs.appExecutablePath + L",0", ppszIcon);
+    }
+    HRESULT STDMETHODCALLTYPE GetToolTip(IShellItemArray*, LPWSTR* ppszInfotip) override {
+        if (!ppszInfotip) return E_POINTER;
+        *ppszInfotip = nullptr;
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE GetCanonicalName(GUID* pguidCommandName) override {
+        if (!pguidCommandName) return E_POINTER;
+        *pguidCommandName = CLSID_ParcelZipExplorerCommand;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetState(IShellItemArray* psiItemArray, BOOL fOkToBeSlow, EXPCMDSTATE* pCmdState) override {
+        if (!pCmdState) return E_POINTER;
+        m_lastPaths = ExtractPathsFromItemArray(psiItemArray);
+        if (m_lastPaths.empty()) {
+            *pCmdState = ECS_HIDDEN;
+            return S_OK;
+        }
+        // Cache selection for EnumSubCommands
+        (void)fOkToBeSlow;
+        *pCmdState = ECS_ENABLED;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE Invoke(IShellItemArray*, IBindCtx*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetFlags(EXPCMDFLAGS* pFlags) override {
+        if (!pFlags) return E_POINTER;
+        *pFlags = ECF_HASSUBCOMMANDS;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE EnumSubCommands(IEnumExplorerCommand** ppEnum) override {
+        if (!ppEnum) return E_POINTER;
+        auto prefs = parcelzip::shell::LoadShellPreferences(g_hModule);
+        auto langCode = parcelzip::shell::ResolveLanguageCode(prefs.language);
+        const auto& str = parcelzip::l10n::ForLanguage(langCode);
+
+        std::vector<std::wstring> archiveCandidates;
+        bool disguised = false;
+        int probes = 0;
+
+        for (const auto& p : m_lastPaths) {
+            DWORD attrs = GetFileAttributesW(p.c_str());
+            if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0) continue;
+
+            if (parcelzip::shell::IsKnownArchivePath(p)) {
+                archiveCandidates.push_back(p);
+            } else if (prefs.detectDisguised && probes < 5) {
+                ++probes;
+                if (parcelzip::shell::QuickDetectDisguisedArchive(p)) {
+                    archiveCandidates.push_back(p);
+                    disguised = true;
+                }
+            }
+        }
+
+        auto primaryArchives = parcelzip::shell::PrimaryVolumes(archiveCandidates);
+        std::vector<SubCommandSpec> specs;
+
+        if (!primaryArchives.empty()) {
+            if (disguised) {
+                specs.push_back({ str.smart_extract_disguised, "smart_extract", primaryArchives, {} });
+                specs.push_back({ str.open_disguised, "open", primaryArchives, {} });
+                specs.push_back({ str.repair_disguised, "repair_archive", primaryArchives, {} });
+                specs.push_back({ str.test_disguised, "test_integrity", primaryArchives, {} });
+            } else {
+                specs.push_back({ str.smart_extract, "smart_extract", primaryArchives, {} });
+                specs.push_back({ str.extract_here, "extract_here", primaryArchives, {} });
+                specs.push_back({ str.extract_to_folder, "extract_to_folder", primaryArchives, {} });
+                specs.push_back({ str.extract_to_custom, "extract_to_custom", primaryArchives, {} });
+                specs.push_back({ str.open, "open", primaryArchives, {} });
+                specs.push_back({ str.test_integrity, "test_integrity", primaryArchives, {} });
+                specs.push_back({ str.repair_archive, "repair_archive", primaryArchives, {} });
+            }
+        }
+
+        if (disguised || archiveCandidates.size() < m_lastPaths.size()) {
+            if (!specs.empty()) specs.push_back({ {}, {}, {}, {} }); // separator
+            specs.push_back({ str.compress_zip, "compress_zip", m_lastPaths, {} });
+            specs.push_back({ str.compress_7z, "compress_7z", m_lastPaths, {} });
+            specs.push_back({ str.compress_store_zip, "compress_store_zip", m_lastPaths, {} });
+            specs.push_back({ str.add_to_archive, "add_to_archive", m_lastPaths, {} });
+        }
+
+        *ppEnum = new CommandEnumerator(std::move(specs), prefs.appExecutablePath);
+        return S_OK;
+    }
+
+private:
+    std::atomic<ULONG> m_ref{ 1 };
+    std::vector<std::wstring> m_lastPaths;
+};
+
+class ClassFactory final : public IClassFactory {
+public:
+    ClassFactory() { g_dllRefCount.fetch_add(1); }
+    ~ClassFactory() { g_dllRefCount.fetch_sub(1); }
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
+        if (!ppv) return E_POINTER;
+        if (riid == IID_IUnknown || riid == IID_IClassFactory) {
+            *ppv = static_cast<IClassFactory*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return m_ref.fetch_add(1) + 1; }
+    ULONG STDMETHODCALLTYPE Release() override {
+        ULONG r = m_ref.fetch_sub(1) - 1;
+        if (r == 0) delete this;
+        return r;
+    }
+
+    HRESULT STDMETHODCALLTYPE CreateInstance(IUnknown* pUnkOuter, REFIID riid, void** ppv) override {
+        if (pUnkOuter) return CLASS_E_NOAGGREGATION;
+        auto* cmd = new RootParcelZipCommand();
+        HRESULT hr = cmd->QueryInterface(riid, ppv);
+        cmd->Release();
+        return hr;
+    }
+    HRESULT STDMETHODCALLTYPE LockServer(BOOL fLock) override {
+        if (fLock) g_dllRefCount.fetch_add(1);
+        else g_dllRefCount.fetch_sub(1);
+        return S_OK;
+    }
+
+private:
+    std::atomic<ULONG> m_ref{ 1 };
+};
+
+} // namespace
+
+BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID) {
+    if (reason == DLL_PROCESS_ATTACH) {
+        g_hModule = hModule;
+        DisableThreadLibraryCalls(hModule);
+    }
+    return TRUE;
+}
+
+STDAPI DllGetClassObject(REFCLSID rclsid, REFIID riid, LPVOID* ppv) {
+    if (rclsid != CLSID_ParcelZipExplorerCommand) return CLASS_E_CLASSNOTAVAILABLE;
+    auto* factory = new ClassFactory();
+    HRESULT hr = factory->QueryInterface(riid, ppv);
+    factory->Release();
+    return hr;
+}
+
+STDAPI DllCanUnloadNow() {
+    return g_dllRefCount.load() == 0 ? S_OK : S_FALSE;
+}

@@ -323,7 +323,7 @@ public struct ArchiveFileListView: NSViewRepresentable {
         }
 
         public func handleSpacebar() {
-            Task { await viewModel.toggleQuickLookForSelected() }
+            viewModel.toggleLightboxForSelected()
         }
 
         public func handleReturnKey() {
@@ -360,7 +360,8 @@ public struct ArchiveFileListView: NSViewRepresentable {
                 if item.isDirectory {
                     menu.addItem(withTitle: L10n.s("打开文件夹"), action: #selector(contextOpenItem), keyEquivalent: "").target = self
                 } else {
-                    menu.addItem(withTitle: L10n.s("快速查看 (空格)"), action: #selector(contextQuickLook), keyEquivalent: "").target = self
+                    menu.addItem(withTitle: L10n.s("空格灯箱预览 (空格)"), action: #selector(contextLightbox), keyEquivalent: "").target = self
+                    menu.addItem(withTitle: L10n.s("系统 Quick Look"), action: #selector(contextQuickLook), keyEquivalent: "").target = self
                     if item.isPotentiallyNestedArchive {
                         menu.addItem(withTitle: L10n.s("穿透打开嵌套 / 伪装压缩包"), action: #selector(contextDrillNested), keyEquivalent: "").target = self
                     }
@@ -383,6 +384,10 @@ public struct ArchiveFileListView: NSViewRepresentable {
             if let entry = viewModel.primarySelectedEntry {
                 viewModel.handleDoubleClick(on: entry)
             }
+        }
+
+        @objc private func contextLightbox() {
+            viewModel.toggleLightboxForSelected()
         }
 
         @objc private func contextQuickLook() {

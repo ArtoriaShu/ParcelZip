@@ -44,6 +44,12 @@ public struct MainWindowView: View {
                 dropOverlayHighlight
             }
 
+            if viewModel.isLightboxPresented {
+                PreviewLightboxOverlay(viewModel: viewModel, hostedWindow: hostedWindow)
+                    .transition(.opacity)
+                    .zIndex(50)
+            }
+
             if let progress = viewModel.activeTask ?? (isActiveWindowForCoordinator ? coordinator.activeBackgroundTask : nil) {
                 let canCancel = viewModel.activeTask != nil ? viewModel.activeTaskCancellable : true
                 TaskProgressOverlay(progress: progress, showCancel: canCancel) {
@@ -72,6 +78,7 @@ public struct MainWindowView: View {
         .background(WindowHostObserver(window: $hostedWindow))
         .animation(.easeInOut(duration: 0.18), value: viewModel.activeTask != nil)
         .animation(.easeInOut(duration: 0.18), value: viewModel.toastBanner)
+        .animation(.easeInOut(duration: 0.15), value: viewModel.isLightboxPresented)
         .navigationTitle(windowTitle)
         .toolbar {
             mainToolbar

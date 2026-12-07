@@ -20,7 +20,9 @@ public struct PreviewInspectorView: View {
     @State private var imagePixelSize: CGSize?
     @State private var cameraModel: String?
     @State private var loadedText: String?
+    @State private var textIsBinaryFallback: Bool = false
     @State private var parsedMarkdownBlocks: [MarkdownBlock]?
+    @State private var parsedSubtitleDocument: ParsedSubtitleDocument?
     @State private var loadedTextTruncated: Bool = false
     @State private var markdownShowSource: Bool = false
     @State private var avPlayer: AVPlayer?
@@ -28,6 +30,7 @@ public struct PreviewInspectorView: View {
     @State private var mediaUnsupported: Bool = false
     @State private var zoomActualSize: Bool = false
     @State private var decodeTask: Task<Void, Never>?
+    @State private var loadGeneration: UInt64 = 0
 
     public init(
         viewModel: ArchiveDocumentViewModel,
@@ -47,6 +50,10 @@ public struct PreviewInspectorView: View {
             Divider()
             contentArea
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if viewModel.imageEntriesInCurrentView.count >= 2 {
+                Divider()
+                ImageFilmstripBar(viewModel: viewModel, darkAppearance: false)
+            }
             if let entry = viewModel.primarySelectedEntry {
                 Divider()
                 metadataFooter(for: entry)
@@ -57,6 +64,11 @@ public struct PreviewInspectorView: View {
             if loadedImage == nil && animatedImageURL == nil && loadedText == nil && avPlayer == nil && !mediaUnsupported && !imageDecodeFailed,
                let url = viewModel.previewFileURL {
                 loadPreviewContent(from: url, entry: viewModel.primarySelectedEntry)
+            }
+        }
+        .onChange(of: viewModel.previewEntryID) { _, _ in
+            if viewModel.previewFileURL == nil {
+                resetDecodedState()
             }
         }
         .onChange(of: viewModel.previewFileURL) { _, newURL in
@@ -72,6 +84,7 @@ public struct PreviewInspectorView: View {
             }
         }
         .onDisappear {
+            loadGeneration &+= 1
             decodeTask?.cancel()
             avPlayer?.pause()
             avPlayer = nil
@@ -140,7 +153,7 @@ public struct PreviewInspectorView: View {
                 .help(L10n.s("下一项 / 下一张图 (↓)"))
             }
 
-            if let entry = viewModel.primarySelectedEntry, entry.isMarkdownFile, loadedText != nil {
+            if let entry = viewModel.primarySelectedEntry, (entry.isMarkdownFile || entry.isSubtitleFile), loadedText != nil {
                 Button {
                     markdownShowSource.toggle()
                 } label: {
@@ -148,7 +161,7 @@ public struct PreviewInspectorView: View {
                         .frame(width: 22, height: 22)
                 }
                 .buttonStyle(.borderless)
-                .help(markdownShowSource ? L10n.s("切换为 Markdown 渲染视图") : L10n.s("切换为 Markdown 源码视图"))
+                .help(markdownShowSource ? L10n.s("切换为渲染视图") : L10n.s("切换为源码视图"))
             }
 
             if let entry = viewModel.primarySelectedEntry, entry.isImageFile, loadedImage != nil, animatedImageURL == nil {
@@ -163,6 +176,16 @@ public struct PreviewInspectorView: View {
             }
 
             Button {
+                viewModel.toggleLightboxForSelected()
+            } label: {
+                Image(systemName: "viewfinder")
+                    .frame(width: 22, height: 22)
+            }
+            .buttonStyle(.borderless)
+            .disabled(viewModel.primarySelectedEntry == nil || viewModel.primarySelectedEntry?.isDirectory == true)
+            .help(L10n.s("空格灯箱预览 (空格)"))
+
+            Button {
                 Task { await viewModel.toggleQuickLookForSelected() }
             } label: {
                 Image(systemName: "eye")
@@ -170,7 +193,7 @@ public struct PreviewInspectorView: View {
             }
             .buttonStyle(.borderless)
             .disabled(viewModel.primarySelectedEntry == nil || viewModel.primarySelectedEntry?.isDirectory == true)
-            .help(L10n.s("系统 Quick Look (空格)"))
+            .help(L10n.s("系统 Quick Look"))
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -361,7 +384,7 @@ public struct PreviewInspectorView: View {
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if entry.isTextLikeFile {
+        } else if entry.isTextLikeFile && !textIsBinaryFallback {
             if let text = loadedText {
                 VStack(spacing: 0) {
                     if loadedTextTruncated {
@@ -378,6 +401,8 @@ public struct PreviewInspectorView: View {
                     }
                     if entry.isMarkdownFile && !markdownShowSource, let blocks = parsedMarkdownBlocks {
                         MarkdownPreviewView(blocks: blocks)
+                    } else if entry.isSubtitleFile && !markdownShowSource, let doc = parsedSubtitleDocument {
+                        SubtitlePreviewView(document: doc)
                     } else {
                         ScrollView([.vertical, .horizontal]) {
                             Text(text)
@@ -400,7 +425,7 @@ public struct PreviewInspectorView: View {
                     .padding(8)
             } else if mediaUnsupported {
                 unsupportedMediaCard(for: entry, cachedURL: cachedURL)
-            } else if isCheckingMedia {
+            } else {
                 VStack(spacing: 10) {
                     ProgressView().controlSize(.regular)
                     Text(L10n.s("正在加载媒体预览…"))
@@ -408,8 +433,6 @@ public struct PreviewInspectorView: View {
                         .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                unsupportedMediaCard(for: entry, cachedURL: cachedURL)
             }
         } else if entry.isPDFFile {
             PDFKitPreviewView(url: cachedURL)
@@ -666,8 +689,10 @@ public struct PreviewInspectorView: View {
 
     // MARK: - Off-Main-Thread Decoding (Images, RAW, Animated, Text, Media)
 
-    private func loadPreviewContent(from url: URL?, entry: ArchiveEntry?) {
+    private func resetDecodedState() {
+        loadGeneration &+= 1
         decodeTask?.cancel()
+        decodeTask = nil
         avPlayer?.pause()
         avPlayer = nil
         loadedImage = nil
@@ -678,13 +703,19 @@ public struct PreviewInspectorView: View {
         imagePixelSize = nil
         cameraModel = nil
         loadedText = nil
+        textIsBinaryFallback = false
         parsedMarkdownBlocks = nil
+        parsedSubtitleDocument = nil
         loadedTextTruncated = false
         markdownShowSource = false
         isCheckingMedia = false
         mediaUnsupported = false
         zoomActualSize = false
+    }
 
+    private func loadPreviewContent(from url: URL?, entry: ArchiveEntry?) {
+        resetDecodedState()
+        let gen = loadGeneration
         guard let url, let entry else { return }
 
         if entry.isImageFile {
@@ -699,6 +730,7 @@ public struct PreviewInspectorView: View {
                 )
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
+                    guard !Task.isCancelled, self.loadGeneration == gen else { return }
                     switch decoded {
                     case .animated(let size, let frameCount):
                         self.animatedImageURL = url
@@ -723,15 +755,31 @@ public struct PreviewInspectorView: View {
             }
         } else if entry.isTextLikeFile {
             let isMarkdown = entry.isMarkdownFile
+            let isSubtitle = entry.isSubtitleFile
+            let fileExt = entry.fileExtension
+            let preferredCP = viewModel.codePage
             decodeTask = Task.detached(priority: .userInitiated) {
-                let result = Self.readTextPreview(at: url, maxBytes: 512 * 1024)
+                let result = Self.readTextPreview(at: url, maxBytes: 512 * 1024, preferredCodePage: preferredCP)
+                if result.isBinary {
+                    guard !Task.isCancelled else { return }
+                    await MainActor.run {
+                        guard !Task.isCancelled, self.loadGeneration == gen else { return }
+                        self.textIsBinaryFallback = true
+                    }
+                    return
+                }
                 let blocks = (isMarkdown && result.text != nil)
                     ? MarkdownBlockParser.parse(result.text ?? "")
                     : nil
+                let subDoc = (isSubtitle && result.text != nil)
+                    ? SubtitleParser.parse(result.text ?? "", fileExtension: fileExt)
+                    : nil
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
+                    guard !Task.isCancelled, self.loadGeneration == gen else { return }
                     self.loadedText = result.text ?? ""
                     self.parsedMarkdownBlocks = blocks
+                    self.parsedSubtitleDocument = subDoc
                     self.loadedTextTruncated = result.truncated
                 }
             }
@@ -742,6 +790,7 @@ public struct PreviewInspectorView: View {
                 let playable = (try? await asset.load(.isPlayable)) ?? false
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
+                    guard !Task.isCancelled, self.loadGeneration == gen else { return }
                     self.isCheckingMedia = false
                     if playable {
                         self.avPlayer = AVPlayer(playerItem: AVPlayerItem(asset: asset))
@@ -756,11 +805,13 @@ public struct PreviewInspectorView: View {
     }
 
     private func loadFullResolutionImage(from url: URL) {
+        let gen = loadGeneration
         decodeTask?.cancel()
         decodeTask = Task.detached(priority: .userInitiated) {
             let full = Self.decodeFullResolutionImage(at: url)
             guard !Task.isCancelled else { return }
             await MainActor.run {
+                guard !Task.isCancelled, self.loadGeneration == gen else { return }
                 if let full {
                     self.loadedImage = full
                     self.fullResLoaded = true
@@ -769,13 +820,13 @@ public struct PreviewInspectorView: View {
         }
     }
 
-    private enum DecodedImageResult: @unchecked Sendable {
+    enum DecodedImageResult: @unchecked Sendable {
         case animated(originalPixelSize: CGSize?, frameCount: Int)
         case staticImage(cgImage: CGImage, originalPixelSize: CGSize, isFullRes: Bool, cameraModel: String?)
         case failed
     }
 
-    private nonisolated static func decodeDisplayImage(
+    nonisolated static func decodeDisplayImage(
         at url: URL,
         maxPixelSize: Int,
         isRAW: Bool,
@@ -833,7 +884,7 @@ public struct PreviewInspectorView: View {
         return .staticImage(cgImage: cg, originalPixelSize: finalSize, isFullRes: isFull, cameraModel: camera)
     }
 
-    private nonisolated static func decodeFullResolutionImage(at url: URL) -> NSImage? {
+    nonisolated static func decodeFullResolutionImage(at url: URL) -> NSImage? {
         if let src = CGImageSourceCreateWithURL(url as CFURL, nil) {
             let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]
             let (origW, origH) = extractOrientedPixelSize(from: props)
@@ -883,24 +934,201 @@ public struct PreviewInspectorView: View {
         }
     }
 
-    private nonisolated static func readTextPreview(at url: URL, maxBytes: Int) -> (text: String?, truncated: Bool) {
-        guard let fh = try? FileHandle(forReadingFrom: url) else { return (nil, false) }
+    nonisolated static func readTextPreview(
+        at url: URL,
+        maxBytes: Int,
+        preferredCodePage: CodePageOption = .auto
+    ) -> (text: String?, truncated: Bool, isBinary: Bool) {
+        guard let fh = try? FileHandle(forReadingFrom: url) else { return (nil, false, false) }
         defer { try? fh.close() }
         let data = (try? fh.read(upToCount: maxBytes + 1)) ?? Data()
         let truncated = data.count > maxBytes
-        let slice = data.prefix(maxBytes)
-        if let utf8 = String(data: slice, encoding: .utf8) {
-            return (utf8, truncated)
+        let rawSlice = data.prefix(maxBytes)
+        let bytes = [UInt8](rawSlice)
+        if bytes.isEmpty { return ("", false, false) }
+
+        // 1. UTF-32 BOMs first (must precede UTF-16 LE check because FF FE 00 00 starts with FF FE)
+        if bytes.count >= 4 {
+            if bytes[0] == 0xFF && bytes[1] == 0xFE && bytes[2] == 0x00 && bytes[3] == 0x00 {
+                let body = trimTruncatedUTF32(Data(bytes.dropFirst(4)), truncated: truncated)
+                if let str = String(data: body, encoding: .utf32LittleEndian) {
+                    return (str, truncated, false)
+                }
+            }
+            if bytes[0] == 0x00 && bytes[1] == 0x00 && bytes[2] == 0xFE && bytes[3] == 0xFF {
+                let body = trimTruncatedUTF32(Data(bytes.dropFirst(4)), truncated: truncated)
+                if let str = String(data: body, encoding: .utf32BigEndian) {
+                    return (str, truncated, false)
+                }
+            }
         }
-        let gbkEnc = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)))
-        let decoded = String(data: slice, encoding: gbkEnc) ?? String(decoding: slice, as: UTF8.self)
-        return (decoded, truncated)
+
+        // 2. UTF-8 BOM (EF BB BF) — strip BOM so LRC/VTT/SRT parsers see clean line 1
+        if bytes.count >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF {
+            let trimmed = trimTruncatedUTF8(Data(bytes.dropFirst(3)), truncated: truncated)
+            if let utf8 = String(data: trimmed, encoding: .utf8) {
+                return (utf8, truncated, false)
+            }
+        }
+
+        // 3. UTF-16 LE / BE BOM (FF FE / FE FF)
+        if bytes.count >= 2 && ((bytes[0] == 0xFF && bytes[1] == 0xFE) || (bytes[0] == 0xFE && bytes[1] == 0xFF)) {
+            let isLE = bytes[0] == 0xFF
+            let body = trimTruncatedUTF16(Data(bytes.dropFirst(2)), littleEndian: isLE, truncated: truncated)
+            if let utf16 = String(data: body, encoding: isLE ? .utf16LittleEndian : .utf16BigEndian) {
+                return (utf16, truncated, false)
+            }
+        }
+
+        // 4. BOM-less UTF-16 cadence detection (alternating NULs) vs binary file sniffing (e.g. VobSub .sub)
+        let sampleLen = min(bytes.count, 4096)
+        var nulCount = 0
+        var evenNuls = 0
+        var oddNuls = 0
+        for i in 0..<sampleLen {
+            if bytes[i] == 0 {
+                nulCount += 1
+                if i % 2 == 0 { evenNuls += 1 } else { oddNuls += 1 }
+            }
+        }
+        if nulCount > 0 {
+            let ratio = Double(nulCount) / Double(sampleLen)
+            if ratio > 0.15 && (oddNuls > evenNuls * 4 || evenNuls > oddNuls * 4) {
+                let isLE = oddNuls > evenNuls
+                let body = trimTruncatedUTF16(rawSlice, littleEndian: isLE, truncated: truncated)
+                if let utf16 = String(data: body, encoding: isLE ? .utf16LittleEndian : .utf16BigEndian) {
+                    return (utf16, truncated, false)
+                }
+            }
+            // Genuine binary content (e.g. VobSub binary .sub) — fall back to Quick Look
+            if nulCount >= 4 || ratio > 0.01 {
+                return (nil, false, true)
+            }
+        }
+
+        // 5. Strict UTF-8 (after trimming incomplete trailing multi-byte sequence if truncated)
+        let utf8Slice = trimTruncatedUTF8(rawSlice, truncated: truncated)
+        if let utf8 = String(data: utf8Slice, encoding: .utf8) {
+            return (utf8, truncated, false)
+        }
+
+        // 6. Honor explicit user-selected CodePage first, then smart CJK encoding detection
+        let gb18030 = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)))
+        let big5 = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.big5_HKSCS_1999.rawValue)))
+        let eucKR = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.EUC_KR.rawValue)))
+
+        let explicitEnc: String.Encoding? = {
+            switch preferredCodePage {
+            case .gbk: return gb18030
+            case .shiftJIS: return .shiftJIS
+            case .big5: return big5
+            case .eucKR: return eucKR
+            default: return nil
+            }
+        }()
+
+        if let enc = explicitEnc, let decoded = decodeWithTailRetry(rawSlice, encoding: enc, truncated: truncated) {
+            return (decoded, truncated, false)
+        }
+
+        // Let Foundation's statistical detector pick among CJK encodings without GB18030 blindly shadowing Shift-JIS
+        var converted: NSString?
+        var usedLossy: ObjCBool = false
+        let suggested: [UInt] = [
+            String.Encoding.shiftJIS.rawValue,
+            gb18030.rawValue,
+            big5.rawValue,
+            eucKR.rawValue
+        ]
+        let detected = NSString.stringEncoding(
+            for: rawSlice,
+            encodingOptions: [
+                .suggestedEncodingsKey: suggested,
+                .allowLossyKey: false
+            ],
+            convertedString: &converted,
+            usedLossyConversion: &usedLossy
+        )
+        if detected != 0 && !usedLossy.boolValue, let str = converted as String? {
+            return (str, truncated, false)
+        }
+
+        for enc in [gb18030, .shiftJIS, big5, eucKR] {
+            if let decoded = decodeWithTailRetry(rawSlice, encoding: enc, truncated: truncated) {
+                return (decoded, truncated, false)
+            }
+        }
+
+        return (String(decoding: utf8Slice, as: UTF8.self), truncated, false)
+    }
+
+    private nonisolated static func trimTruncatedUTF8(_ data: Data, truncated: Bool) -> Data {
+        guard truncated, !data.isEmpty else { return data }
+        let count = data.count
+        let inspect = min(4, count)
+        var i = count - 1
+        var continuations = 0
+        while i >= count - inspect && (data[data.index(data.startIndex, offsetBy: i)] & 0xC0) == 0x80 {
+            continuations += 1
+            if i == 0 { break }
+            i -= 1
+        }
+        let lead = data[data.index(data.startIndex, offsetBy: i)]
+        let expected: Int
+        if lead < 0x80 {
+            expected = 1
+        } else if (lead & 0xE0) == 0xC0 {
+            expected = 2
+        } else if (lead & 0xF0) == 0xE0 {
+            expected = 3
+        } else if (lead & 0xF8) == 0xF0 {
+            expected = 4
+        } else {
+            return data
+        }
+        let actual = continuations + 1
+        if actual < expected {
+            return data.prefix(i)
+        }
+        return data
+    }
+
+    private nonisolated static func trimTruncatedUTF16(_ data: Data, littleEndian: Bool, truncated: Bool) -> Data {
+        var trimmed = data
+        if trimmed.count % 2 != 0 {
+            trimmed = trimmed.dropLast(1)
+        }
+        if truncated && trimmed.count >= 2 {
+            let b0 = trimmed[trimmed.index(trimmed.endIndex, offsetBy: -2)]
+            let b1 = trimmed[trimmed.index(trimmed.endIndex, offsetBy: -1)]
+            let codeUnit: UInt16 = littleEndian ? (UInt16(b0) | (UInt16(b1) << 8)) : ((UInt16(b0) << 8) | UInt16(b1))
+            if (0xD800...0xDBFF).contains(codeUnit) {
+                trimmed = trimmed.dropLast(2)
+            }
+        }
+        return trimmed
+    }
+
+    private nonisolated static func trimTruncatedUTF32(_ data: Data, truncated: Bool) -> Data {
+        let rem = data.count % 4
+        return (truncated && rem != 0) ? data.dropLast(rem) : data
+    }
+
+    private nonisolated static func decodeWithTailRetry(_ data: Data, encoding: String.Encoding, truncated: Bool) -> String? {
+        if let str = String(data: data, encoding: encoding) { return str }
+        guard truncated else { return nil }
+        for drop in 1...3 where data.count > drop {
+            if let str = String(data: data.dropLast(drop), encoding: encoding) {
+                return str
+            }
+        }
+        return nil
     }
 }
 
 // MARK: - Native AppKit Preview Views (Animated GIF / WebP / APNG, AVPlayer, PDFKit, QuickLook)
 
-private struct AnimatedGIFNSView: NSViewRepresentable {
+struct AnimatedGIFNSView: NSViewRepresentable {
     let url: URL
 
     final class Coordinator {
@@ -935,7 +1163,7 @@ private struct AnimatedGIFNSView: NSViewRepresentable {
     }
 }
 
-private struct AnimatedCGImageView: NSViewRepresentable {
+struct AnimatedCGImageView: NSViewRepresentable {
     let url: URL
 
     @MainActor
@@ -1044,7 +1272,7 @@ private struct AnimatedCGImageView: NSViewRepresentable {
     }
 }
 
-private struct AVPlayerKitView: NSViewRepresentable {
+struct AVPlayerKitView: NSViewRepresentable {
     let player: AVPlayer
 
     func makeNSView(context: Context) -> AVPlayerView {
@@ -1060,9 +1288,14 @@ private struct AVPlayerKitView: NSViewRepresentable {
             nsView.player = player
         }
     }
+
+    static func dismantleNSView(_ nsView: AVPlayerView, coordinator: ()) {
+        nsView.player?.pause()
+        nsView.player = nil
+    }
 }
 
-private struct PDFKitPreviewView: NSViewRepresentable {
+struct PDFKitPreviewView: NSViewRepresentable {
     let url: URL
 
     func makeNSView(context: Context) -> PDFView {

@@ -51,7 +51,12 @@ public final class SevenZipEngine: @unchecked Sendable {
             URL(fileURLWithPath: "Resources/Bin/7zz")
         ]
         #if DEBUG
-        candidates.append(URL(fileURLWithPath: "/Users/shu/Downloads/t3code/ParcelZip/Resources/Bin/7zz"))
+        let sourceRoot7zz = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Resources/Bin/7zz")
+        candidates.append(sourceRoot7zz)
         #endif
         return candidates.compactMap { $0 }.first { FileManager.default.isExecutableFile(atPath: $0.path) }
     }

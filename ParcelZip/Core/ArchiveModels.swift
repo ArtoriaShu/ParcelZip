@@ -93,13 +93,20 @@ public struct ArchiveEntry: Identifiable, Hashable, Sendable {
         ["md", "markdown", "mdown", "mkd"].contains(fileExtension)
     }
 
+    public var isSubtitleFile: Bool {
+        [
+            "lrc", "srt", "ass", "ssa", "vtt", "sub", "sbv",
+            "smi", "sami", "ttml", "dfxp", "trc", "yrc"
+        ].contains(fileExtension)
+    }
+
     public var isTextLikeFile: Bool {
-        if isMarkdownFile { return true }
+        if isMarkdownFile || isSubtitleFile { return true }
         let knownTextExtensions: Set<String> = [
             "txt", "json", "xml", "yaml", "yml", "toml", "ini", "cfg", "conf",
             "swift", "c", "h", "cpp", "hpp", "m", "mm", "py", "js", "ts", "tsx", "jsx", "html", "htm",
             "css", "scss", "less", "sh", "zsh", "bash", "fish", "rb", "go", "rs", "java", "kt", "kts",
-            "sql", "csv", "tsv", "log", "plist", "nfo", "srt", "ass", "vtt", "env", "properties",
+            "sql", "csv", "tsv", "log", "plist", "nfo", "diz", "cue", "m3u", "m3u8", "pls", "opml", "env", "properties",
             "gradle", "lua", "php", "pl", "r", "dart", "vue", "svelte", "tex", "rst", "diff", "patch"
         ]
         if knownTextExtensions.contains(fileExtension) {

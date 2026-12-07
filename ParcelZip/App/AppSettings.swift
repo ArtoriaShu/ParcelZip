@@ -120,7 +120,10 @@ public final class AppSettings: ObservableObject {
         finderSyncStatusMessage = L10n.s("正在启用 Finder 扩展…")
         Task {
             await Task.detached(priority: .utility) {
-                let path = "/Applications/ParcelZip.app/Contents/PlugIns/ParcelZipFinderSync.appex"
+                let bundledPath = Bundle.main.builtInPlugInsURL?
+                    .appendingPathComponent("ParcelZipFinderSync.appex").path
+                let fallbackPath = "/Applications/ParcelZip.app/Contents/PlugIns/ParcelZipFinderSync.appex"
+                let path = (bundledPath.flatMap { FileManager.default.fileExists(atPath: $0) ? $0 : nil }) ?? fallbackPath
                 if FileManager.default.fileExists(atPath: path) { _ = try? Self.pluginKit(["-a", path]) }
                 _ = try? Self.pluginKit(["-e", "use", "-i", SharedConstants.finderSyncBundleID])
             }.value

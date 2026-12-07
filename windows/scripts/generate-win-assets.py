@@ -1,0 +1,720 @@
+#!/usr/bin/env python3
+"""Generate Windows assets for ParcelZip from shared macOS sources:
+1. 8-language JSON localization catalogs (windows/ParcelZip.App/Assets/Localization/*.json)
+2. 8-language C++ wide-string header for native Explorer ShellExt (windows/ParcelZip.ShellExt/LocalizedMenuStrings.hpp)
+3. Multi-resolution AppIcon.ico + WinUI / SparsePackage PNG logos from the shared icon renderer.
+
+Usage:
+    python3 windows/scripts/generate-win-assets.py
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import pathlib
+import struct
+import subprocess
+import sys
+import tempfile
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
+WIN_ROOT = ROOT / "windows"
+APP_ASSETS = WIN_ROOT / "ParcelZip.App" / "Assets"
+L10N_OUT = APP_ASSETS / "Localization"
+SHELLEXT_DIR = WIN_ROOT / "ParcelZip.ShellExt"
+SPARSE_ASSETS = SHELLEXT_DIR / "SparsePackage" / "Assets"
+
+LANGS = ["en", "zh-Hans", "zh-Hant", "ja", "ko", "de", "fr", "es"]
+
+# Windows-specific strings (zh-Hans key -> en, zh-Hant, ja, ko, de, fr, es)
+WINDOWS_EXTRA_TRANSLATIONS: dict[str, tuple[str, str, str, str, str, str, str]] = {
+    "资源管理器右键": (
+        "Explorer Menu",
+        "檔案總管右鍵",
+        "エクスプローラーメニュー",
+        "탐색기 메뉴",
+        "Explorer-Menü",
+        "Menu Explorateur",
+        "Menú del Explorador",
+    ),
+    "在资源管理器中显示": (
+        "Show in Explorer",
+        "在檔案總管中顯示",
+        "エクスプローラーで表示",
+        "탐색기에서 표시",
+        "Im Explorer anzeigen",
+        "Afficher dans l'Explorateur",
+        "Mostrar en el Explorador",
+    ),
+    "解压完成后在资源管理器中显示结果": (
+        "Show extracted files in Explorer when finished",
+        "解壓完成後在檔案總管中顯示結果",
+        "展開後にエクスプローラーで結果を表示",
+        "압축 해제 후 탐색기에서 결과 표시",
+        "Entpackte Dateien danach im Explorer anzeigen",
+        "Afficher le résultat dans l'Explorateur après extraction",
+        "Mostrar los archivos extraídos en el Explorador al finalizar",
+    ),
+    "Windows 11 资源管理器右键扩展已启用。": (
+        "Windows 11 Explorer context menu extension is enabled.",
+        "Windows 11 檔案總管右鍵擴充已啟用。",
+        "Windows 11 エクスプローラー拡張メニューは有効です。",
+        "Windows 11 탐색기 컨텍스트 메뉴 확장이 활성화되었습니다.",
+        "Windows 11 Explorer-Kontextmenü-Erweiterung ist aktiviert.",
+        "L'extension du menu contextuel Windows 11 est activée.",
+        "La extensión del menú contextual de Windows 11 está activada.",
+    ),
+    "尚未注册资源管理器右键扩展。": (
+        "Explorer context menu extension is not registered yet.",
+        "尚未註冊檔案總管右鍵擴充。",
+        "エクスプローラー拡張メニューはまだ登録されていません。",
+        "탐색기 컨텍스트 메뉴 확장이 아직 등록되지 않았습니다.",
+        "Explorer-Kontextmenü-Erweiterung ist noch nicht registriert.",
+        "L'extension du menu contextuel n'est pas encore enregistrée.",
+        "La extensión del menú contextual aún no está registrada.",
+    ),
+    "一键启用右键菜单": (
+        "Enable Context Menu",
+        "一鍵啟用右鍵選單",
+        "右クリックメニューを有効化",
+        "컨텍스트 메뉴 활성화",
+        "Kontextmenü aktivieren",
+        "Activer le menu contextuel",
+        "Activar menú contextual",
+    ),
+    "卸载右键菜单": (
+        "Remove Context Menu",
+        "解除安裝右鍵選單",
+        "右クリックメニューを解除",
+        "컨텍스트 메뉴 제거",
+        "Kontextmenü entfernen",
+        "Supprimer le menu contextuel",
+        "Quitar menú contextual",
+    ),
+    "已成功注册 Windows 资源管理器右键菜单。": (
+        "Successfully registered Windows Explorer context menu.",
+        "已成功註冊 Windows 檔案總管右鍵選單。",
+        "Windows エクスプローラーの右クリックメニューを登録しました。",
+        "Windows 탐색기 컨텍스트 메뉴가 등록되었습니다.",
+        "Windows Explorer-Kontextmenü erfolgreich registriert.",
+        "Menu contextuel Windows enregistré avec succès.",
+        "Menú contextual de Windows registrado correctamente.",
+    ),
+    "已移除 Windows 资源管理器右键菜单。": (
+        "Removed Windows Explorer context menu.",
+        "已移除 Windows 檔案總管右鍵選單。",
+        "Windows エクスプローラーの右クリックメニューを削除しました。",
+        "Windows 탐색기 컨텍스트 메뉴가 제거되었습니다.",
+        "Windows Explorer-Kontextmenü entfernt.",
+        "Menu contextuel Windows supprimé.",
+        "Menú contextual de Windows eliminado.",
+    ),
+    "已将 ParcelZip 设为常用压缩格式的默认打开方式。": (
+        "Registered ParcelZip as the default handler for common archive formats.",
+        "已將 ParcelZip 設為常用壓縮格式的預設開啟方式。",
+        "一般的な書庫形式の既定アプリに ParcelZip を登録しました。",
+        "일반 압축 형식의 기본 앱으로 ParcelZip을 등록했습니다.",
+        "ParcelZip als Standardprogramm für gängige Archivformate registriert.",
+        "ParcelZip a été défini comme application par défaut pour les archives courantes.",
+        "ParcelZip registrado como aplicación predeterminada para archivos comprimidos.",
+    ),
+    "打开 Windows 默认应用设置": (
+        "Open Windows Default Apps",
+        "開啟 Windows 預設應用程式設定",
+        "Windows の既定のアプリ設定を開く",
+        "Windows 기본 앱 설정 열기",
+        "Windows-Standard-Apps öffnen",
+        "Ouvrir les applications par défaut",
+        "Abrir aplicaciones predeterminadas",
+    ),
+    "空格灯箱预览": (
+        "Spacebar Lightbox",
+        "空白鍵燈箱預覽",
+        "スペースキー ライトボックス",
+        "스페이스바 라이트박스",
+        "Leertasten-Lightbox",
+        "Aperçu plein écran (Espace)",
+        "Vista rápida (Espacio)",
+    ),
+    "按空格键或 Esc 关闭预览": (
+        "Press Space or Esc to close",
+        "按空白鍵或 Esc 關閉預覽",
+        "Space または Esc で閉じる",
+        "Space 또는 Esc로 닫기",
+        "Leertaste oder Esc zum Schließen",
+        "Appuyez sur Espace ou Échap pour fermer",
+        "Pulsa Espacio o Esc para cerrar",
+    ),
+    "使用外部应用打开": (
+        "Open with Default App",
+        "使用預設應用程式開啟",
+        "既定のアプリで開く",
+        "기본 앱으로 열기",
+        "Mit Standard-App öffnen",
+        "Ouvrir avec l'application par défaut",
+        "Abrir con la aplicación predeterminada",
+    ),
+    "找不到内置 7z.exe 引擎：%@": (
+        "Bundled 7z.exe engine not found: %@",
+        "找不到內建 7z.exe 引擎：%@",
+        "内蔵 7z.exe エンジンが見つかりません: %@",
+        "내장 7z.exe 엔진을 찾을 수 없습니다: %@",
+        "Eingebettete 7z.exe-Engine nicht gefunden: %@",
+        "Moteur 7z.exe intégré introuvable : %@",
+        "No se encontró el motor 7z.exe integrado: %@",
+    ),
+    "已通过本地文件头扫描重建 ZIP 中央目录并验证修复结果。": (
+        "Rebuilt ZIP Central Directory from local headers and verified the archive.",
+        "已透過本地檔案頭掃描重建 ZIP 中央目錄並驗證修復結果。",
+        "ローカルヘッダーのスキャンにより ZIP 中央ディレクトリを再構築し検証しました。",
+        "로컬 헤더 스캔으로 ZIP 중앙 디렉터리를 재구성하고 검증했습니다.",
+        "ZIP-Zentralverzeichnis aus lokalen Headern neu erstellt und verifiziert.",
+        "Répertoire central ZIP reconstruit depuis les en-têtes locaux et vérifié.",
+        "Directorio central ZIP reconstruido desde cabeceras locales y verificado.",
+    ),
+    "拖出选中项": (
+        "Drag Out Selected",
+        "拖出選取項目",
+        "選択項目をドラッグ抽出",
+        "선택 항목 드래그 추출",
+        "Auswahl herausziehen",
+        "Glisser la sélection",
+        "Arrastrar selección",
+    ),
+    "复制路径": (
+        "Copy Path",
+        "複製路徑",
+        "パスをコピー",
+        "경로 복사",
+        "Pfad kopieren",
+        "Copier le chemin",
+        "Copiar ruta",
+    ),
+    "标准 40%": (
+        "Standard 40%",
+        "標準 40%",
+        "標準 40%",
+        "표준 40%",
+        "Standard 40%",
+        "Standard 40 %",
+        "Estándar 40 %",
+    ),
+    "半屏 55%": (
+        "Half 55%",
+        "半螢幕 55%",
+        "半画面 55%",
+        "반화면 55%",
+        "Halb 55%",
+        "Moitié 55 %",
+        "Mitad 55 %",
+    ),
+    "沉浸大图 72%": (
+        "Large 72%",
+        "沉浸大圖 72%",
+        "大画面 72%",
+        "큰 미리보기 72%",
+        "Groß 72%",
+        "Grand 72 %",
+        "Grande 72 %",
+    ),
+    "专注看图": (
+        "Focus Viewer",
+        "專注看圖",
+        "画像フォーカス",
+        "이미지 집중",
+        "Bildfokus",
+        "Mode image",
+        "Enfoque imagen",
+    ),
+    "主题模式": (
+        "Theme",
+        "主題模式",
+        "テーマ",
+        "테마",
+        "Erscheinungsbild",
+        "Thème",
+        "Tema",
+    ),
+    "浅色": (
+        "Light",
+        "淺色",
+        "ライト",
+        "라이트",
+        "Hell",
+        "Clair",
+        "Claro",
+    ),
+    "深色": (
+        "Dark",
+        "深色",
+        "ダーク",
+        "다크",
+        "Dunkel",
+        "Sombre",
+        "Oscuro",
+    ),
+    "个文件": (
+        "files",
+        "個檔案",
+        "ファイル",
+        "파일",
+        "Dateien",
+        "fichiers",
+        "archivos",
+    ),
+    "个文件夹": (
+        "folders",
+        "個資料夾",
+        "フォルダ",
+        "폴더",
+        "Ordner",
+        "dossiers",
+        "carpetas",
+    ),
+    "已解压至「%@」": (
+        "Extracted to \"%@\"",
+        "已解壓至「%@」",
+        "「%@」に展開しました",
+        "「%@」에 압축 해제됨",
+        "Entpackt nach „%@“",
+        "Extrait vers « %@ »",
+        "Extraído en «%@»",
+    ),
+    "已解压 %d 项到「%@」": (
+        "Extracted %d item(s) to \"%@\"",
+        "已解壓 %d 項到「%@」",
+        "%d 項目を「%@」に展開しました",
+        "%d개 항목을 「%@」에 압축 해제함",
+        "%d Element(e) nach „%@“ entpackt",
+        "%d élément(s) extrait(s) vers « %@ »",
+        "%d elemento(s) extraído(s) en «%@»",
+    ),
+    "已添加 %d 项到压缩包": (
+        "Added %d item(s) to archive",
+        "已新增 %d 項到壓縮包",
+        "%d 項目を書庫に追加しました",
+        "%d개 항목을 압축 파일에 추가함",
+        "%d Element(e) zum Archiv hinzugefügt",
+        "%d élément(s) ajouté(s) à l'archive",
+        "%d elemento(s) añadido(s) al archivo",
+    ),
+    "已删除 %d 项": (
+        "Deleted %d item(s)",
+        "已刪除 %d 項",
+        "%d 項目を削除しました",
+        "%d개 항목 삭제됨",
+        "%d Element(e) gelöscht",
+        "%d élément(s) supprimé(s)",
+        "%d elemento(s) eliminado(s)",
+    ),
+    "已重命名为「%@」": (
+        "Renamed to \"%@\"",
+        "已重新命名為「%@」",
+        "「%@」に名前を変更しました",
+        "「%@」(으)로 이름 변경됨",
+        "Umbenannt in „%@“",
+        "Renommé en « %@ »",
+        "Renombrado a «%@»",
+    ),
+    "无效的名称「%@」。": (
+        "Invalid name \"%@\".",
+        "無效的名稱「%@」。",
+        "無効な名前「%@」です。",
+        "잘못된 이름 「%@」.",
+        "Ungültiger Name „%@“.",
+        "Nom invalide « %@ ».",
+        "Nombre no válido «%@».",
+    ),
+    "没有可提取的条目。": (
+        "No entries to extract.",
+        "沒有可提取的項目。",
+        "展開する項目がありません。",
+        "추출할 항목이 없습니다.",
+        "Keine Einträge zum Entpacken.",
+        "Aucun élément à extraire.",
+        "No hay elementos para extraer.",
+    ),
+    "已穿透 %d 层，解压 %d 个文件至「%@」": (
+        "Unpacked %d layers (%d files) to \"%@\"",
+        "已穿透 %d 層，解壓 %d 個檔案至「%@」",
+        "%d 層を貫通して %d ファイルを「%@」に展開しました",
+        "%d개 계층을 통과하여 %d개 파일을 「%@」에 압축 해제함",
+        "%d Ebenen durchdrungen, %d Dateien nach „%@“ entpackt",
+        "%d niveaux extraits (%d fichiers) vers « %@ »",
+        "%d niveles extraídos (%d archivos) en «%@»",
+    ),
+    "已清理所有临时预览与嵌套缓存。": (
+        "Cleared all temporary preview and nested archive caches.",
+        "已清理所有暫存預覽與巢狀快取。",
+        "一時プレビューと入れ子キャッシュをすべて削除しました。",
+        "모든 임시 미리보기 및 중첩 캐시를 정리했습니다.",
+        "Alle temporären Vorschau- und verschachtelten Caches gelöscht.",
+        "Tous les caches temporaires d'aperçu et d'archives imbriquées ont été vidés.",
+        "Se limpiaron todas las cachés temporales de vista previa y anidamiento.",
+    ),
+    "批量解压结果": (
+        "Batch Extraction Results",
+        "批次解壓結果",
+        "一括展開の結果",
+        "일괄 압축 해제 결과",
+        "Ergebnisse der Stapel-Entpackung",
+        "Résultats de l'extraction par lot",
+        "Resultados de extracción por lotes",
+    ),
+    "完整性校验结果": (
+        "Integrity Test Results",
+        "完整性校驗結果",
+        "整合性テストの結果",
+        "무결성 검사 결과",
+        "Ergebnisse der Integritätsprüfung",
+        "Résultats du test d'intégrité",
+        "Resultados de comprobación de integridad",
+    ),
+    "正在打开「%@」": (
+        "Opening \"%@\"",
+        "正在開啟「%@」",
+        "「%@」を開いています",
+        "「%@」 여는 중",
+        "„%@“ wird geöffnet",
+        "Ouverture de « %@ »",
+        "Abriendo «%@»",
+    ),
+    "正在删除条目": (
+        "Deleting entries",
+        "正在刪除項目",
+        "項目を削除しています",
+        "항목 삭제 중",
+        "Einträge werden gelöscht",
+        "Suppression des éléments",
+        "Eliminando elementos",
+    ),
+    "正在重命名": (
+        "Renaming",
+        "正在重新命名",
+        "名前を変更しています",
+        "이름 변경 중",
+        "Wird umbenannt",
+        "Renommage en cours",
+        "Renombrando",
+    ),
+    "正在进入嵌套压缩包：%@": (
+        "Opening nested archive: %@",
+        "正在進入巢狀壓縮包：%@",
+        "入れ子書庫を開いています: %@",
+        "중첩 압축 파일 여는 중: %@",
+        "Verschachteltes Archiv wird geöffnet: %@",
+        "Ouverture de l'archive imbriquée : %@",
+        "Abriendo archivo anidado: %@",
+    ),
+    "已截断，仅预览前 512 KB": (
+        "Truncated to first 512 KB for preview",
+        "已截斷，僅預覽前 512 KB",
+        "プレビューのため先頭 512 KB のみ表示",
+        "미리보기를 위해 처음 512 KB만 표시됨",
+        "Für Vorschau auf die ersten 512 KB gekürzt",
+        "Tronqué aux 512 premiers Ko pour l'aperçu",
+        "Truncado a los primeros 512 KB para vista previa",
+    ),
+    "文件": (
+        "File",
+        "檔案",
+        "ファイル",
+        "파일",
+        "Datei",
+        "Fichier",
+        "Archivo",
+    ),
+    "抢救结果": (
+        "Salvaged",
+        "搶救結果",
+        "救出結果",
+        "복구 결과",
+        "Gerettet",
+        "Récupéré",
+        "Rescatado",
+    ),
+    "已取消": (
+        "Cancelled",
+        "已取消",
+        "キャンセル済み",
+        "취소됨",
+        "Abgebrochen",
+        "Annulé",
+        "Cancelado",
+    ),
+    "校验失败": (
+        "Verification failed",
+        "校驗失敗",
+        "検証に失敗しました",
+        "검사 실패",
+        "Prüfung fehlgeschlagen",
+        "Échec de la vérification",
+        "Error de verificación",
+    ),
+    "校验通过（%d 个文件，耗时 %.2f 秒）": (
+        "Verified (%d files in %.2fs)",
+        "校驗通過（%d 個檔案，耗時 %.2f 秒）",
+        "検証成功（%d ファイル、%.2f 秒）",
+        "검사 통과 (%d개 파일, %.2f초)",
+        "Bestanden (%d Dateien in %.2f s)",
+        "Réussi (%d fichiers en %.2f s)",
+        "Verificado (%d archivos en %.2f s)",
+    ),
+    "完整性校验通过（%d 个文件，耗时 %.2f 秒）": (
+        "Integrity check passed (%d files in %.2fs)",
+        "完整性校驗通過（%d 個檔案，耗時 %.2f 秒）",
+        "整合性チェック合格（%d ファイル、%.2f 秒）",
+        "무결성 검사 통과 (%d개 파일, %.2f초)",
+        "Integritätsprüfung bestanden (%d Dateien in %.2f s)",
+        "Contrôle d'intégrité réussi (%d fichiers en %.2f s)",
+        "Comprobación de integridad correcta (%d archivos en %.2f s)",
+    ),
+    "完整性校验发现 %d 项错误": (
+        "Integrity check found %d error(s)",
+        "完整性校驗發現 %d 項錯誤",
+        "整合性チェックで %d 件のエラーを検出",
+        "무결성 검사에서 %d개의 오류 발견",
+        "Integritätsprüfung fand %d Fehler",
+        "Le contrôle d'intégrité a trouvé %d erreur(s)",
+        "La comprobación encontró %d error(es)",
+    ),
+    "正在一键穿透解压到底": (
+        "Unpacking all nested layers",
+        "正在一鍵穿透解壓到底",
+        "すべての入れ子層を一括展開中",
+        "모든 중첩 계층 일괄 압축 해제 중",
+        "Alle verschachtelten Ebenen werden entpackt",
+        "Extraction récursive de tous les niveaux",
+        "Descomprimiendo todos los niveles anidados",
+    ),
+    "正在穿透解压「%@」": (
+        "Unpacking nested \"%@\"",
+        "正在穿透解壓「%@」",
+        "「%@」を貫通展開中",
+        "「%@」 중첩 해제 중",
+        "Entpacke verschachtelte Ebene „%@“",
+        "Extraction imbriquée de « %@ »",
+        "Extrayendo nivel anidado «%@»",
+    ),
+    "ZIP 文件过小，无法重建。": (
+        "ZIP file is too small to reconstruct.",
+        "ZIP 檔案過小，無法重建。",
+        "ZIP ファイルが小さすぎて再構築できません。",
+        "ZIP 파일이 너무 작아 재구성할 수 없습니다.",
+        "ZIP-Datei ist zu klein für eine Rekonstruktion.",
+        "Le fichier ZIP est trop petit pour être reconstruit.",
+        "El archivo ZIP es demasiado pequeño para reconstruirlo.",
+    ),
+    "未在文件中找到任何有效的 ZIP 本地文件头。": (
+        "No valid ZIP local file headers found.",
+        "未在檔案中找到任何有效的 ZIP 本地檔案頭。",
+        "有効な ZIP ローカルヘッダーが見つかりません。",
+        "유효한 ZIP 로컬 파일 헤더를 찾을 수 없습니다.",
+        "Keine gültigen lokalen ZIP-Header gefunden.",
+        "Aucun en-tête local ZIP valide trouvé.",
+        "No se encontraron cabeceras locales ZIP válidas.",
+    ),
+    "未能从损坏的 ZIP 中恢复任何完整文件条目。": (
+        "Could not recover any intact entries from the damaged ZIP.",
+        "未能從損毀的 ZIP 中恢復任何完整檔案項目。",
+        "破損した ZIP から完全な項目を復元できませんでした。",
+        "손상된 ZIP에서 완전한 항목을 복구하지 못했습니다.",
+        "Aus dem beschädigten ZIP konnten keine intakten Einträge wiederhergestellt werden.",
+        "Impossible de récupérer des entrées intactes depuis le ZIP endommagé.",
+        "No se pudieron recuperar entradas intactas del ZIP dañado.",
+    ),
+    "加密": (
+        "Encrypted",
+        "已加密",
+        "暗号化",
+        "암호화됨",
+        "Verschlüsselt",
+        "Chiffré",
+        "Cifrado",
+    ),
+}
+
+SHELL_MENU_KEYS = [
+    ("smart_extract_disguised", "智能解压（隐藏压缩包）"),
+    ("open_disguised", "浏览隐藏内容"),
+    ("repair_disguised", "剥离伪装头并修复…"),
+    ("test_disguised", "测试隐藏包完整性"),
+    ("smart_extract", "智能解压到此处"),
+    ("extract_here", "解压到当前文件夹"),
+    ("extract_to_folder", "解压到同名文件夹"),
+    ("extract_to_custom", "解压到…"),
+    ("open", "浏览与预览"),
+    ("test_integrity", "测试完整性"),
+    ("repair_archive", "修复压缩包"),
+    ("compress_zip", "压缩为 .zip"),
+    ("compress_7z", "压缩为 .7z"),
+    ("compress_store_zip", "无损仅存储打包 (.zip)"),
+    ("add_to_archive", "添加到压缩包…"),
+    ("more_actions", "更多 ParcelZip 操作"),
+]
+
+
+def load_macos_translations() -> dict[str, tuple[str, str, str, str, str, str, str]]:
+    spec = importlib.util.spec_from_file_location("generate_lproj", ROOT / "scripts" / "generate-lproj.py")
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    combined = dict(mod.TRANSLATIONS)
+    combined.update(WINDOWS_EXTRA_TRANSLATIONS)
+    return combined
+
+
+def generate_localization_json(translations: dict[str, tuple[str, str, str, str, str, str, str]]) -> None:
+    L10N_OUT.mkdir(parents=True, exist_ok=True)
+    # Build per-language maps
+    lang_idx = {"en": 0, "zh-Hant": 1, "ja": 2, "ko": 3, "de": 4, "fr": 5, "es": 6}
+    for lang in LANGS:
+        table: dict[str, str] = {}
+        for zh_key in sorted(translations.keys()):
+            if lang == "zh-Hans":
+                table[zh_key] = zh_key
+            else:
+                table[zh_key] = translations[zh_key][lang_idx[lang]]
+        out_path = L10N_OUT / f"{lang}.json"
+        out_path.write_text(json.dumps(table, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"Generated {len(LANGS)} localization JSON catalogs ({len(translations)} keys each) in {L10N_OUT}")
+
+
+def cpp_escape_wide(s: str) -> str:
+    out = []
+    for ch in s:
+        code = ord(ch)
+        if ch == "\\":
+            out.append("\\\\")
+        elif ch == '"':
+            out.append('\\"')
+        elif 0x20 <= code <= 0x7E:
+            out.append(ch)
+        else:
+            out.append(f"\\u{code:04x}")
+    return "".join(out)
+
+
+def generate_shellext_header(translations: dict[str, tuple[str, str, str, str, str, str, str]]) -> None:
+    SHELLEXT_DIR.mkdir(parents=True, exist_ok=True)
+    lang_idx = {"en": 0, "zh-Hant": 1, "ja": 2, "ko": 3, "de": 4, "fr": 5, "es": 6}
+
+    lines = [
+        "#pragma once",
+        "// Auto-generated by windows/scripts/generate-win-assets.py from shared 8-language catalog.",
+        "#include <string>",
+        "#include <string_view>",
+        "",
+        "namespace parcelzip::l10n {",
+        "",
+        "struct MenuStrings {",
+    ]
+    for field, _ in SHELL_MENU_KEYS:
+        lines.append(f"    const wchar_t* {field};")
+    lines.append("};")
+    lines.append("")
+
+    for lang in LANGS:
+        ident = lang.replace("-", "_")
+        lines.append(f"inline constexpr MenuStrings kStrings_{ident} = {{")
+        for field, zh_key in SHELL_MENU_KEYS:
+            val = zh_key if lang == "zh-Hans" else translations[zh_key][lang_idx[lang]]
+            lines.append(f'    L"{cpp_escape_wide(val)}",')
+        lines.append("};")
+        lines.append("")
+
+    lines += [
+        "inline const MenuStrings& ForLanguage(std::string_view code) {",
+        '    if (code == "zh-Hans") return kStrings_zh_Hans;',
+        '    if (code == "zh-Hant") return kStrings_zh_Hant;',
+        '    if (code == "ja") return kStrings_ja;',
+        '    if (code == "ko") return kStrings_ko;',
+        '    if (code == "de") return kStrings_de;',
+        '    if (code == "fr") return kStrings_fr;',
+        '    if (code == "es") return kStrings_es;',
+        "    return kStrings_en;",
+        "}",
+        "",
+        "} // namespace parcelzip::l10n",
+        "",
+    ]
+    header_path = SHELLEXT_DIR / "LocalizedMenuStrings.hpp"
+    header_path.write_text("\n".join(lines), encoding="utf-8")
+    print(f"Generated C++ ShellExt 8-language header: {header_path}")
+
+
+def pack_ico(png_entries: list[tuple[int, bytes]]) -> bytes:
+    """Pack PNG buffers into a standard Windows .ico file."""
+    count = len(png_entries)
+    header = struct.pack("<HHH", 0, 1, count)
+    offset = 6 + 16 * count
+    directory = bytearray()
+    payload = bytearray()
+    for size, data in png_entries:
+        dim = 0 if size >= 256 else size
+        directory.extend(struct.pack("<BBBBHHII", dim, dim, 0, 0, 1, 32, len(data), offset))
+        payload.extend(data)
+        offset += len(data)
+    return bytes(header) + bytes(directory) + bytes(payload)
+
+
+def generate_icons() -> None:
+    """Render 1024x1024 master PNG via macOS Swift renderer and slice Windows ICO + WinUI PNG assets."""
+    APP_ASSETS.mkdir(parents=True, exist_ok=True)
+    SPARSE_ASSETS.mkdir(parents=True, exist_ok=True)
+
+    icon_script = ROOT / "scripts" / "generate-icon.py"
+    spec = importlib.util.spec_from_file_location("generate_icon", icon_script)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_dir = pathlib.Path(tmp)
+        swift_file = tmp_dir / "render.swift"
+        swift_file.write_text(mod.SWIFT_RENDERER, encoding="utf-8")
+        master_png = tmp_dir / "icon_1024.png"
+
+        if sys.platform == "darwin":
+            subprocess.run(["swift", str(swift_file), str(master_png)], check=True)
+            def resize(size: int, out_path: pathlib.Path) -> bytes:
+                subprocess.run(
+                    ["sips", "-z", str(size), str(size), str(master_png), "--out", str(out_path)],
+                    check=True,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                return out_path.read_bytes()
+
+            ico_sizes = [16, 24, 32, 48, 64, 128, 256]
+            ico_entries = [(sz, resize(sz, tmp_dir / f"ico_{sz}.png")) for sz in ico_sizes]
+            ico_bytes = pack_ico(ico_entries)
+            (APP_ASSETS / "AppIcon.ico").write_bytes(ico_bytes)
+
+            # WinUI & Sparse Package logos
+            logo_targets = [
+                (256, APP_ASSETS / "AppIcon-256.png"),
+                (44, APP_ASSETS / "Square44x44Logo.png"),
+                (150, APP_ASSETS / "Square150x150Logo.png"),
+                (50, APP_ASSETS / "StoreLogo.png"),
+                (44, SPARSE_ASSETS / "Square44x44Logo.png"),
+                (150, SPARSE_ASSETS / "Square150x150Logo.png"),
+                (50, SPARSE_ASSETS / "StoreLogo.png"),
+            ]
+            for sz, path in logo_targets:
+                resize(sz, path)
+            print(f"Generated Windows ICO ({len(ico_bytes)} bytes) and WinUI/SparsePackage PNG logos.")
+        else:
+            print("Skipping icon re-render on non-macOS host (checked-in ICO/PNG assets used).")
+
+
+def main() -> None:
+    translations = load_macos_translations()
+    generate_localization_json(translations)
+    generate_shellext_header(translations)
+    generate_icons()
+
+
+if __name__ == "__main__":
+    main()

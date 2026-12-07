@@ -3,12 +3,19 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 
-version="${1:-}"
-if [[ -z "$version" ]]; then
-    version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' ParcelZip/Info.plist)"
-    if [[ "$version" =~ ^[0-9]+\.[0-9]+$ ]]; then
-        version="${version}.0"
-    fi
+app_ver="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' ParcelZip/Info.plist)"
+ext_ver="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' ParcelZipFinderSync/Info.plist)"
+if [[ "$app_ver" != "$ext_ver" ]]; then
+    echo "ERROR: Version mismatch between ParcelZip/Info.plist ($app_ver) and ParcelZipFinderSync/Info.plist ($ext_ver)" >&2
+    exit 1
+fi
+version="${1:-$app_ver}"
+if [[ "$version" != "$app_ver" ]]; then
+    echo "ERROR: Requested version ($version) does not match Info.plist ($app_ver)" >&2
+    exit 1
+fi
+if [[ "$version" =~ ^[0-9]+\.[0-9]+$ ]]; then
+    version="${version}.0"
 fi
 
 scripts/fetch-7zz.sh

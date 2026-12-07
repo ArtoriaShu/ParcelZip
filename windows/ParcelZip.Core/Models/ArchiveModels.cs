@@ -1,0 +1,766 @@
+using System.Globalization;
+using System.Runtime.InteropServices;
+using ParcelZip.Core.Constants;
+using ParcelZip.Core.Localization;
+
+namespace ParcelZip.Core.Models;
+
+public enum DetectedArchiveType
+{
+    Zip,
+    SevenZip,
+    Rar,
+    Rar5,
+    Tar,
+    Gzip,
+    Bzip2,
+    Xz,
+    Iso,
+    Dmg
+}
+
+public static class DetectedArchiveTypeExtensions
+{
+    public static string SevenZipTypeFlag(this DetectedArchiveType type) => type switch
+    {
+        DetectedArchiveType.Zip => "zip",
+        DetectedArchiveType.SevenZip => "7z",
+        DetectedArchiveType.Rar => "rar",
+        DetectedArchiveType.Rar5 => "rar5",
+        DetectedArchiveType.Tar => "tar",
+        DetectedArchiveType.Gzip => "gzip",
+        DetectedArchiveType.Bzip2 => "bzip2",
+        DetectedArchiveType.Xz => "xz",
+        DetectedArchiveType.Iso => "iso",
+        DetectedArchiveType.Dmg => "dmg",
+        _ => "zip"
+    };
+
+    public static string DisplayName(this DetectedArchiveType type) => type switch
+    {
+        DetectedArchiveType.Zip => "ZIP",
+        DetectedArchiveType.SevenZip => "7z",
+        DetectedArchiveType.Rar => "RAR",
+        DetectedArchiveType.Rar5 => "RAR5",
+        DetectedArchiveType.Tar => "TAR",
+        DetectedArchiveType.Gzip => "GZIP",
+        DetectedArchiveType.Bzip2 => "BZIP2",
+        DetectedArchiveType.Xz => "XZ",
+        DetectedArchiveType.Iso => "ISO",
+        DetectedArchiveType.Dmg => "DMG",
+        _ => type.ToString().ToUpperInvariant()
+    };
+
+    public static DetectedArchiveType? FromSevenZipType(string? raw) => raw?.Trim().ToLowerInvariant() switch
+    {
+        "zip" => DetectedArchiveType.Zip,
+        "7z" => DetectedArchiveType.SevenZip,
+        "rar" => DetectedArchiveType.Rar,
+        "rar5" => DetectedArchiveType.Rar5,
+        "tar" => DetectedArchiveType.Tar,
+        "gzip" or "gz" => DetectedArchiveType.Gzip,
+        "bzip2" or "bz2" => DetectedArchiveType.Bzip2,
+        "xz" => DetectedArchiveType.Xz,
+        "iso" => DetectedArchiveType.Iso,
+        "dmg" => DetectedArchiveType.Dmg,
+        _ => null
+    };
+}
+
+public sealed record PolyglotDetectionResult(
+    DetectedArchiveType ArchiveType,
+    ulong PayloadOffset,
+    bool IsDisguised,
+    string? DisguiseContainer = null,
+    bool IsZip64 = false,
+    ulong TrailingGarbageBytes = 0,
+    ulong? ArchiveEndOffset = null)
+{
+    public string FormattedOffset => ByteCountFormatter.Format(PayloadOffset);
+
+    public string? StatusBadgeText
+    {
+        get
+        {
+            if (!IsDisguised) return null;
+            if (PayloadOffset > 0)
+            {
+                return !string.IsNullOrEmpty(DisguiseContainer)
+                    ? L10n.F("检测到伪装 %@（%@）· 偏移 %@", ArchiveType.DisplayName(), DisguiseContainer, FormattedOffset)
+                    : L10n.F("检测到伪装 %@ · 偏移 %@", ArchiveType.DisplayName(), FormattedOffset);
+            }
+            return L10n.F("检测到伪装后缀 %@", ArchiveType.DisplayName());
+        }
+    }
+}
+
+public sealed class ArchiveEntry : IEquatable<ArchiveEntry>
+{
+    private static readonly HashSet<string> CameraRawExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "dng", "cr2", "cr3", "crw", "nef", "nrw", "arw", "srf", "sr2",
+        "raf", "orf", "rw2", "pef", "srw", "3fr", "fff", "iiq", "rwl",
+        "x3f", "erf", "mrw", "dcr", "kdc", "gpr", "raw"
+    };
+
+    private static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "jpg", "jpeg", "png", "gif", "webp", "apng", "heic", "heif",
+        "bmp", "tiff", "tif", "avif", "ico", "jp2", "jxl", "tga", "exr"
+    };
+
+    private static readonly HashSet<string> AnimatedExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "gif", "webp", "apng", "png"
+    };
+
+    private static readonly HashSet<string> VideoExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "mp4", "mov", "m4v", "3gp", "webm", "mkv", "avi", "mpg", "mpeg", "flv", "wmv", "ts", "mts", "m2ts"
+    };
+
+    private static readonly HashSet<string> AudioExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "mp3", "m4a", "wav", "aac", "flac", "aiff", "aif", "caf", "alac", "ogg", "opus", "wma"
+    };
+
+    private static readonly HashSet<string> MarkdownExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "md", "markdown", "mdown", "mkd"
+    };
+
+    private static readonly HashSet<string> SubtitleExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "lrc", "srt", "ass", "ssa", "vtt", "sub", "sbv", "smi", "sami", "ttml", "dfxp", "trc", "yrc"
+    };
+
+    private static readonly HashSet<string> TextExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "txt", "json", "xml", "yaml", "yml", "toml", "ini", "cfg", "conf",
+        "cs", "xaml", "csproj", "sln", "props", "targets", "ps1", "bat", "cmd",
+        "swift", "c", "h", "cpp", "hpp", "m", "mm", "py", "js", "ts", "tsx", "jsx", "html", "htm",
+        "css", "scss", "less", "sh", "zsh", "bash", "fish", "rb", "go", "rs", "java", "kt", "kts",
+        "sql", "csv", "tsv", "log", "plist", "nfo", "diz", "cue", "m3u", "m3u8", "pls", "opml",
+        "env", "properties", "gradle", "lua", "php", "pl", "r", "dart", "vue", "svelte", "tex", "rst", "diff", "patch"
+    };
+
+    private static readonly HashSet<string> KnownExtensionlessTextNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "readme", "license", "licence", "makefile", "dockerfile",
+        "changelog", "authors", "contributing", "podfile", "gemfile", "brewfile"
+    };
+
+    private static readonly HashSet<string> DisguisedCandidateExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "mp4", "jpg", "jpeg", "png", "gif", "webp", "bin", ""
+    };
+
+    public string Id { get; }
+    public string NormalizedPath { get; }
+    public string Path { get; }
+    public string Name { get; }
+    public string ParentPath { get; }
+    public bool IsDirectory { get; }
+    public ulong Size { get; }
+    public ulong PackedSize { get; }
+    public DateTime? ModifiedDate { get; }
+    public bool IsEncrypted { get; }
+    public string? Crc { get; }
+    public string? Method { get; }
+    public string? Attributes { get; }
+
+    public ArchiveEntry(
+        string path,
+        bool isDirectory,
+        ulong size,
+        ulong packedSize,
+        DateTime? modifiedDate,
+        bool isEncrypted,
+        string? id = null,
+        string? crc = null,
+        string? method = null,
+        string? attributes = null)
+    {
+        Path = path;
+        var unified = path.Replace('\\', '/').Trim('/');
+        NormalizedPath = unified;
+        Id = id ?? unified;
+        IsDirectory = isDirectory;
+        Size = size;
+        PackedSize = packedSize;
+        ModifiedDate = modifiedDate;
+        IsEncrypted = isEncrypted;
+        Crc = crc;
+        Method = method;
+        Attributes = attributes;
+
+        var parts = unified.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        Name = parts.Length > 0 ? parts[^1] : unified;
+        ParentPath = parts.Length > 1 ? string.Join("/", parts[..^1]) : string.Empty;
+    }
+
+    public string FileExtension => System.IO.Path.GetExtension(Name).TrimStart('.').ToLowerInvariant();
+    public bool IsCameraRawFile => CameraRawExtensions.Contains(FileExtension);
+    public bool IsSvgFile => FileExtension == "svg";
+    public bool IsAnimatedImageCandidate => AnimatedExtensions.Contains(FileExtension);
+    public bool IsImageFile => ImageExtensions.Contains(FileExtension) || IsCameraRawFile;
+    public bool IsVideoFile => VideoExtensions.Contains(FileExtension);
+    public bool IsAudioFile => AudioExtensions.Contains(FileExtension);
+    public bool IsMarkdownFile => MarkdownExtensions.Contains(FileExtension);
+    public bool IsSubtitleFile => SubtitleExtensions.Contains(FileExtension);
+    public bool IsPdfFile => FileExtension == "pdf";
+
+    public bool IsTextLikeFile
+    {
+        get
+        {
+            if (IsMarkdownFile || IsSubtitleFile) return true;
+            if (TextExtensions.Contains(FileExtension)) return true;
+            if (string.IsNullOrEmpty(FileExtension)) return KnownExtensionlessTextNames.Contains(Name);
+            return false;
+        }
+    }
+
+    public bool IsKnownArchiveFile =>
+        !IsDirectory && (SharedConstants.KnownArchiveExtensions.Contains(FileExtension) ||
+                         SharedConstants.IsSplitArchiveFilename(Name));
+
+    public bool IsPotentiallyNestedArchive =>
+        !IsDirectory && (SharedConstants.KnownArchiveExtensions.Contains(FileExtension) ||
+                         SharedConstants.IsSplitArchiveFilename(Name) ||
+                         DisguisedCandidateExtensions.Contains(FileExtension));
+
+    public double? CompressionRatio => !IsDirectory && Size > 0 ? (double)PackedSize / Size : null;
+
+    public string FormattedSize => IsDirectory ? "—" : ByteCountFormatter.Format(Size);
+    public string FormattedPackedSize => IsDirectory ? "—" : ByteCountFormatter.Format(PackedSize);
+    public string FormattedRatio => CompressionRatio is { } r ? $"{Math.Round(r * 100)}%" : "—";
+    public string FormattedModified => ModifiedDate?.ToString("yyyy-MM-dd HH:mm", CultureInfo.CurrentCulture) ?? "—";
+
+    public string KindLabel
+    {
+        get
+        {
+            if (IsDirectory) return L10n.S("文件夹");
+            if (string.IsNullOrEmpty(FileExtension)) return L10n.S("文件");
+            return FileExtension.ToUpperInvariant();
+        }
+    }
+
+    public bool Equals(ArchiveEntry? other) => other is not null && string.Equals(Id, other.Id, StringComparison.Ordinal);
+    public override bool Equals(object? obj) => Equals(obj as ArchiveEntry);
+    public override int GetHashCode() => StringComparer.Ordinal.GetHashCode(Id);
+}
+
+public sealed class ArchiveDirectoryNode
+{
+    public string Id => FullPath;
+    public string Name { get; }
+    public string FullPath { get; }
+    public List<ArchiveDirectoryNode> Children { get; } = new();
+    public int DirectFileCount { get; set; }
+    public int TotalFileCount { get; set; }
+    public ulong TotalSize { get; set; }
+
+    public ArchiveDirectoryNode(string fullPath, string name)
+    {
+        FullPath = fullPath;
+        Name = name;
+    }
+
+    public static ArchiveDirectoryNode BuildTree(IReadOnlyList<ArchiveEntry> entries, string rootName)
+    {
+        var root = new ArchiveDirectoryNode(string.Empty, rootName);
+        var map = new Dictionary<string, ArchiveDirectoryNode>(StringComparer.Ordinal) { [string.Empty] = root };
+
+        ArchiveDirectoryNode EnsureDirectory(string path)
+        {
+            if (map.TryGetValue(path, out var existing)) return existing;
+            var parts = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            var current = string.Empty;
+            var parent = root;
+            foreach (var part in parts)
+            {
+                current = string.IsNullOrEmpty(current) ? part : $"{current}/{part}";
+                if (map.TryGetValue(current, out var node))
+                {
+                    parent = node;
+                }
+                else
+                {
+                    node = new ArchiveDirectoryNode(current, part);
+                    map[current] = node;
+                    parent.Children.Add(node);
+                    parent = node;
+                }
+            }
+            return parent;
+        }
+
+        foreach (var entry in entries)
+        {
+            if (entry.IsDirectory)
+            {
+                if (!string.IsNullOrEmpty(entry.NormalizedPath))
+                {
+                    _ = EnsureDirectory(entry.NormalizedPath);
+                }
+            }
+            else
+            {
+                var parent = string.IsNullOrEmpty(entry.ParentPath) ? root : EnsureDirectory(entry.ParentPath);
+                parent.DirectFileCount++;
+                parent.TotalSize = SaturatingAdd(parent.TotalSize, entry.Size);
+            }
+        }
+
+        (int files, ulong size) SortAndAggregate(ArchiveDirectoryNode node)
+        {
+            node.Children.Sort((a, b) => NaturalStringComparer.Instance.Compare(a.Name, b.Name));
+            int files = node.DirectFileCount;
+            ulong size = node.TotalSize;
+            foreach (var child in node.Children)
+            {
+                var (cf, cs) = SortAndAggregate(child);
+                files += cf;
+                size = SaturatingAdd(size, cs);
+            }
+            node.TotalFileCount = files;
+            node.TotalSize = size;
+            return (files, size);
+        }
+
+        _ = SortAndAggregate(root);
+        return root;
+    }
+
+    private static ulong SaturatingAdd(ulong a, ulong b)
+    {
+        return ulong.MaxValue - a < b ? ulong.MaxValue : a + b;
+    }
+}
+
+public sealed class NaturalStringComparer : IComparer<string?>
+{
+    public static readonly NaturalStringComparer Instance = new();
+
+    [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)]
+    private static extern int StrCmpLogicalW(string psz1, string psz2);
+
+    public int Compare(string? x, string? y)
+    {
+        if (ReferenceEquals(x, y)) return 0;
+        if (x is null) return -1;
+        if (y is null) return 1;
+        if (OperatingSystem.IsWindows())
+        {
+            return StrCmpLogicalW(x, y);
+        }
+        return StringComparer.CurrentCultureIgnoreCase.Compare(x, y);
+    }
+}
+
+public sealed record ArchiveMetadata(
+    string FilePath,
+    string ArchiveType,
+    ulong PhysicalSize,
+    ulong PayloadOffset,
+    bool IsZip64 = false,
+    bool IsSolid = false,
+    bool IsHeaderEncrypted = false,
+    PolyglotDetectionResult? PolyglotDetection = null)
+{
+    public bool IsEditable
+    {
+        get
+        {
+            var lower = ArchiveType.ToLowerInvariant();
+            return (lower is "zip" or "7z" or "tar") && PayloadOffset == 0;
+        }
+    }
+}
+
+public enum CodePageOption
+{
+    Auto,
+    Utf8,
+    Gbk,
+    ShiftJis,
+    Big5,
+    EucKr
+}
+
+public static class CodePageOptionExtensions
+{
+    public static readonly CodePageOption[] All = Enum.GetValues<CodePageOption>();
+
+    public static string WireValue(this CodePageOption cp) => cp switch
+    {
+        CodePageOption.Auto => "auto",
+        CodePageOption.Utf8 => "65001",
+        CodePageOption.Gbk => "936",
+        CodePageOption.ShiftJis => "932",
+        CodePageOption.Big5 => "950",
+        CodePageOption.EucKr => "949",
+        _ => "auto"
+    };
+
+    public static string DisplayName(this CodePageOption cp) => cp switch
+    {
+        CodePageOption.Auto => L10n.S("自动检测"),
+        CodePageOption.Utf8 => "UTF-8",
+        CodePageOption.Gbk => L10n.S("简体中文 (GBK)"),
+        CodePageOption.ShiftJis => L10n.S("日文 (Shift-JIS)"),
+        CodePageOption.Big5 => L10n.S("繁体中文 (Big5)"),
+        CodePageOption.EucKr => L10n.S("韩文 (EUC-KR)"),
+        _ => "Auto"
+    };
+
+    public static string ShortLabel(this CodePageOption cp) => cp switch
+    {
+        CodePageOption.Auto => L10n.S("编码: 自动"),
+        CodePageOption.Utf8 => "UTF-8",
+        CodePageOption.Gbk => "GBK",
+        CodePageOption.ShiftJis => "Shift-JIS",
+        CodePageOption.Big5 => "Big5",
+        CodePageOption.EucKr => "EUC-KR",
+        _ => "Auto"
+    };
+
+    public static string? SevenZipFlag(this CodePageOption cp) =>
+        cp == CodePageOption.Auto ? null : $"-mcp={cp.WireValue()}";
+}
+
+public enum OutputArchiveFormat
+{
+    Zip,
+    SevenZip,
+    Tar,
+    TarGz,
+    TarXz
+}
+
+public static class OutputArchiveFormatExtensions
+{
+    public static readonly OutputArchiveFormat[] All = Enum.GetValues<OutputArchiveFormat>();
+
+    public static string FileExtension(this OutputArchiveFormat format) => format switch
+    {
+        OutputArchiveFormat.Zip => "zip",
+        OutputArchiveFormat.SevenZip => "7z",
+        OutputArchiveFormat.Tar => "tar",
+        OutputArchiveFormat.TarGz => "tar.gz",
+        OutputArchiveFormat.TarXz => "tar.xz",
+        _ => "zip"
+    };
+
+    public static string DisplayName(this OutputArchiveFormat format) => format switch
+    {
+        OutputArchiveFormat.Zip => "ZIP (.zip)",
+        OutputArchiveFormat.SevenZip => "7-Zip (.7z)",
+        OutputArchiveFormat.Tar => "TAR (.tar)",
+        OutputArchiveFormat.TarGz => "TAR.GZ (.tar.gz)",
+        OutputArchiveFormat.TarXz => "TAR.XZ (.tar.xz)",
+        _ => "ZIP"
+    };
+
+    public static bool SupportsEncryption(this OutputArchiveFormat format) =>
+        format is OutputArchiveFormat.Zip or OutputArchiveFormat.SevenZip;
+
+    public static bool SupportsSplitVolumes(this OutputArchiveFormat format) =>
+        format is OutputArchiveFormat.Zip or OutputArchiveFormat.SevenZip or OutputArchiveFormat.Tar;
+}
+
+public enum CompressionLevel
+{
+    Store = 0,
+    Fastest = 1,
+    Fast = 3,
+    Normal = 5,
+    Maximum = 7,
+    Ultra = 9
+}
+
+public static class CompressionLevelExtensions
+{
+    public static readonly CompressionLevel[] All = Enum.GetValues<CompressionLevel>();
+
+    public static string DisplayName(this CompressionLevel level) => level switch
+    {
+        CompressionLevel.Store => L10n.S("仅存储（无损极速 · 适合图包/视频）"),
+        CompressionLevel.Fastest => L10n.S("极速压缩 (-mx1)"),
+        CompressionLevel.Fast => L10n.S("快速压缩 (-mx3)"),
+        CompressionLevel.Normal => L10n.S("标准压缩 (-mx5)"),
+        CompressionLevel.Maximum => L10n.S("高压缩率 (-mx7)"),
+        CompressionLevel.Ultra => L10n.S("极限压缩 (-mx9)"),
+        _ => level.ToString()
+    };
+}
+
+public sealed class CompressionOptions
+{
+    public required string OutputPath { get; set; }
+    public OutputArchiveFormat Format { get; set; } = OutputArchiveFormat.Zip;
+    public CompressionLevel Level { get; set; } = CompressionLevel.Normal;
+    public string? Password { get; set; }
+    public bool EncryptFileNames { get; set; }
+    public bool UseAes256 { get; set; } = true;
+    public int? SplitVolumeSizeMB { get; set; }
+    public bool ExcludeMacJunk { get; set; } = true;
+}
+
+public enum ExtractConflictPolicy
+{
+    KeepBoth,
+    Skip,
+    Overwrite
+}
+
+public static class ExtractConflictPolicyExtensions
+{
+    public static readonly ExtractConflictPolicy[] All = Enum.GetValues<ExtractConflictPolicy>();
+
+    public static string WireValue(this ExtractConflictPolicy policy) => policy switch
+    {
+        ExtractConflictPolicy.KeepBoth => "keep_both",
+        ExtractConflictPolicy.Skip => "skip",
+        ExtractConflictPolicy.Overwrite => "overwrite",
+        _ => "keep_both"
+    };
+
+    public static ExtractConflictPolicy Parse(string? raw) => raw?.Trim().ToLowerInvariant() switch
+    {
+        "skip" => ExtractConflictPolicy.Skip,
+        "overwrite" => ExtractConflictPolicy.Overwrite,
+        _ => ExtractConflictPolicy.KeepBoth
+    };
+
+    public static string DisplayName(this ExtractConflictPolicy policy) => policy switch
+    {
+        ExtractConflictPolicy.KeepBoth => L10n.S("保留两者（自动重命名）"),
+        ExtractConflictPolicy.Skip => L10n.S("跳过已存在文件"),
+        ExtractConflictPolicy.Overwrite => L10n.S("替换已存在文件"),
+        _ => policy.ToString()
+    };
+}
+
+public enum ExtractModeKind
+{
+    Smart,
+    Here,
+    ToNamedFolder,
+    ToCustom
+}
+
+public sealed record ExtractMode(ExtractModeKind Kind, string? CustomDirectory = null)
+{
+    public static ExtractMode Smart => new(ExtractModeKind.Smart);
+    public static ExtractMode Here => new(ExtractModeKind.Here);
+    public static ExtractMode ToNamedFolder => new(ExtractModeKind.ToNamedFolder);
+    public static ExtractMode ToCustom(string directory) => new(ExtractModeKind.ToCustom, directory);
+}
+
+public sealed record DiskSpaceInfo(ulong RequiredBytes, ulong AvailableBytes, string TargetVolumePath)
+{
+    private const ulong SafetyBuffer = 100UL * 1024 * 1024;
+    public bool IsSufficient =>
+        ulong.MaxValue - RequiredBytes >= SafetyBuffer && AvailableBytes >= RequiredBytes + SafetyBuffer;
+}
+
+public sealed record RecursiveExtractReport(
+    IReadOnlyList<string> LayersTraversed,
+    string OutputPath,
+    int ExtractedFileCount);
+
+public sealed record BatchItemResult(
+    string ArchivePath,
+    bool Succeeded,
+    string Summary,
+    bool Skipped = false,
+    string? OutputPath = null,
+    string? ErrorMessage = null);
+
+public sealed record ArchiveTaskProgress(
+    string Title,
+    double FractionCompleted,
+    string CurrentItem = "",
+    double? BytesPerSecond = null,
+    double? EstimatedRemainingSeconds = null);
+
+public sealed record IntegrityTestReport(
+    string ArchivePath,
+    bool Passed,
+    int TestedFilesCount,
+    ulong TotalUncompressedBytes,
+    double DurationSeconds,
+    IReadOnlyList<string> Errors,
+    string RawSummary);
+
+public enum RepairMode
+{
+    StripDisguiseAndFixStructure,
+    SalvageDamagedArchive
+}
+
+public static class RepairModeExtensions
+{
+    public static string Title(this RepairMode mode) => mode switch
+    {
+        RepairMode.StripDisguiseAndFixStructure => L10n.S("剥离伪装头 / 修复结构偏移"),
+        RepairMode.SalvageDamagedArchive => L10n.S("残缺或损坏包抢救提取"),
+        _ => mode.ToString()
+    };
+
+    public static string Subtitle(this RepairMode mode) => mode switch
+    {
+        RepairMode.StripDisguiseAndFixStructure => L10n.S("剥离前置 MP4/图片伪装数据与尾部垃圾字节，校正 ZIP 中央目录并另存为干净的标准压缩包"),
+        RepairMode.SalvageDamagedArchive => L10n.S("针对下载不完整或局部 CRC 损坏的压缩包，跳过坏块尽量抢救所有完好文件并生成损坏报告"),
+        _ => string.Empty
+    };
+}
+
+public sealed record DamagedEntryInfo(string Path, string Reason);
+
+public sealed record RepairReport(
+    RepairMode Mode,
+    bool Succeeded,
+    string OutputPath,
+    string Summary,
+    ulong StrippedPrefixBytes = 0,
+    ulong StrippedTrailingBytes = 0,
+    bool AdjustedOffsets = false,
+    int SalvagedFileCount = 0,
+    IReadOnlyList<DamagedEntryInfo>? DamagedEntries = null)
+{
+    public IReadOnlyList<DamagedEntryInfo> DamagedEntries { get; init; } = DamagedEntries ?? Array.Empty<DamagedEntryInfo>();
+}
+
+public enum ArchiveEngineErrorKind
+{
+    BinaryNotFound,
+    PasswordRequired,
+    WrongPassword,
+    Cancelled,
+    NotAnArchive,
+    UnsupportedOperation,
+    CommandFailed,
+    RepairFailed,
+    InsufficientDiskSpace
+}
+
+public sealed class ArchiveEngineException : Exception
+{
+    public ArchiveEngineErrorKind Kind { get; }
+    public int ExitCode { get; }
+    public ulong RequiredBytes { get; }
+    public ulong AvailableBytes { get; }
+
+    public ArchiveEngineException(ArchiveEngineErrorKind kind, string message, int exitCode = 0, ulong requiredBytes = 0, ulong availableBytes = 0)
+        : base(message)
+    {
+        Kind = kind;
+        ExitCode = exitCode;
+        RequiredBytes = requiredBytes;
+        AvailableBytes = availableBytes;
+    }
+
+    public static ArchiveEngineException BinaryNotFound(string detail) =>
+        new(ArchiveEngineErrorKind.BinaryNotFound, L10n.F("找不到内置 7z.exe 引擎：%@", detail));
+
+    public static ArchiveEngineException PasswordRequired() =>
+        new(ArchiveEngineErrorKind.PasswordRequired, L10n.S("此压缩包已加密，请输入密码。"));
+
+    public static ArchiveEngineException WrongPassword() =>
+        new(ArchiveEngineErrorKind.WrongPassword, L10n.S("密码错误，请重新输入。"));
+
+    public static ArchiveEngineException Cancelled() =>
+        new(ArchiveEngineErrorKind.Cancelled, L10n.S("操作已取消。"));
+
+    public static ArchiveEngineException NotAnArchive(string name) =>
+        new(ArchiveEngineErrorKind.NotAnArchive, L10n.F("无法将「%@」识别为有效的压缩包或伪装压缩包。", name));
+
+    public static ArchiveEngineException UnsupportedOperation(string reason) =>
+        new(ArchiveEngineErrorKind.UnsupportedOperation, reason);
+
+    public static ArchiveEngineException CommandFailed(int exitCode, string stderr)
+    {
+        var trimmed = stderr.Trim();
+        var msg = string.IsNullOrEmpty(trimmed) ? L10n.F("压缩引擎返回错误（退出码 %d）。", exitCode) : trimmed;
+        return new(ArchiveEngineErrorKind.CommandFailed, msg, exitCode: exitCode);
+    }
+
+    public static ArchiveEngineException RepairFailed(string reason) =>
+        new(ArchiveEngineErrorKind.RepairFailed, L10n.F("修复失败：%@", reason));
+
+    public static ArchiveEngineException InsufficientDiskSpace(ulong required, ulong available) =>
+        new(ArchiveEngineErrorKind.InsufficientDiskSpace,
+            L10n.F("磁盘可用空间不足：需要约 %@，当前仅剩余 %@。", ByteCountFormatter.Format(required), ByteCountFormatter.Format(available)),
+            requiredBytes: required,
+            availableBytes: available);
+}
+
+public sealed class NestedArchiveFrame
+{
+    public Guid Id { get; } = Guid.NewGuid();
+    public string DisplayName { get; }
+    public string ArchivePath { get; }
+    public string? SourceEntryPath { get; }
+    public string? Password { get; set; }
+    public string SavedDirectoryPath { get; set; } = string.Empty;
+    public HashSet<string> SavedSelectedIds { get; set; } = new(StringComparer.Ordinal);
+    public string? OwnedScratchDirectory { get; }
+    public bool IsDisguised { get; }
+    public bool IsZip64 { get; }
+    public string FormatLabel { get; }
+
+    public NestedArchiveFrame(
+        string displayName,
+        string archivePath,
+        string? sourceEntryPath = null,
+        string? password = null,
+        string? ownedScratchDirectory = null,
+        bool isDisguised = false,
+        bool isZip64 = false,
+        string formatLabel = "")
+    {
+        DisplayName = displayName;
+        ArchivePath = archivePath;
+        SourceEntryPath = sourceEntryPath;
+        Password = password;
+        OwnedScratchDirectory = ownedScratchDirectory;
+        IsDisguised = isDisguised;
+        IsZip64 = isZip64;
+        FormatLabel = formatLabel;
+    }
+}
+
+public static class ByteCountFormatter
+{
+    private static readonly string[] Units = { "B", "KB", "MB", "GB", "TB", "PB" };
+
+    public static string Format(ulong bytes)
+    {
+        if (bytes < 1024) return $"{bytes} B";
+        double value = bytes;
+        int unit = 0;
+        while (value >= 1024 && unit < Units.Length - 1)
+        {
+            value /= 1024.0;
+            unit++;
+        }
+        return value >= 100
+            ? $"{value:F0} {Units[unit]}"
+            : value >= 10
+                ? $"{value:F1} {Units[unit]}"
+                : $"{value:F2} {Units[unit]}";
+    }
+
+    public static string FormatDuration(double seconds)
+    {
+        if (seconds < 60) return L10n.F("%d 秒", Math.Max(1, (int)Math.Round(seconds)));
+        var totalMinutes = (int)(seconds / 60);
+        var remSec = (int)(seconds % 60);
+        if (totalMinutes < 60) return L10n.F("%d 分 %d 秒", totalMinutes, remSec);
+        return L10n.F("%d 小时 %d 分", totalMinutes / 60, totalMinutes % 60);
+    }
+}

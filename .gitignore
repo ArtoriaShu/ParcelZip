@@ -5,3 +5,9 @@ DerivedData/
 *.xcworkspace/xcuserdata/
 ParcelZip.xcodeproj/xcuserdata/
 ParcelZip.xcodeproj/project.xcworkspace/xcuserdata/
+windows/*/bin/
+windows/*/obj/
+windows/dist/
+windows/.vs/
+windows/x64/
+*.user

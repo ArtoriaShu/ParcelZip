@@ -5,18 +5,17 @@
 <h1 align="center">ParcelZip</h1>
 
 <p align="center">
-  <strong>一款免费、极速的原生 macOS 压缩与解压软件（Swift + SwiftUI + 7-Zip）。</strong><br/>
-  免改后缀识别伪装包 · 多层套娃穿透浏览与一键解压到底 · 5 GB+ 加密大包内极速看图预览。
+  <strong>一款免费、极速的原生 macOS &amp; Windows 跨平台压缩与解压软件（Swift / .NET 10 + 7-Zip）。</strong><br/>
+  免改后缀识别伪装包 · 多层套娃穿透浏览与一键解压到底 · 5 GB+ 加密大包内极速看图、胶片条、空格灯箱与歌词字幕预览。
 </p>
 
 <p align="center">
-  <a href="README.md">English</a> · <strong>简体中文</strong>
+  <a href="README.md">English</a> · <strong>简体中文</strong> · <a href="windows/README.md">Windows 版说明</a>
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/macOS-14.0%2B-000000?style=flat-square&logo=apple" alt="macOS 14+" />
-  <img src="https://img.shields.io/badge/架构-Apple%20Silicon%20(arm64)-1D1D1F?style=flat-square" alt="Apple Silicon" />
-  <img src="https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift 6" />
+  <img src="https://img.shields.io/badge/macOS-14.0%2B%20(arm64)-000000?style=flat-square&logo=apple" alt="macOS 14+" />
+  <img src="https://img.shields.io/badge/Windows-10%2F11%20(x64)-0078D4?style=flat-square&logo=windows" alt="Windows 10/11" />
   <img src="https://img.shields.io/badge/内核-7--Zip%2026.02-2563EB?style=flat-square" alt="7-Zip 26.02" />
   <img src="https://img.shields.io/badge/多语言-8%20种主流语言-7C3AED?style=flat-square" alt="8 种语言" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/协议-GPL--3.0-16A34A?style=flat-square" alt="GPL-3.0 License" /></a>
@@ -62,11 +61,10 @@ ParcelZip 专为 Apple Silicon 原生打造，既追求日常解压打包的清�
   <img src="docs/images/polyglot-repair-zh.svg" width="100%" alt="视频种与图种伪装压缩包免改后缀探测与流式剥离修复原理" />
 </p>
 
-### 包内极速看图与原生三栏工作台
-- **右侧可开关预览面板**：按需流式提取单个文件（5 GB+ 加密大包提取单张图片约 10 ms），支持后台 `ImageIO` 下采样解码、预加载相邻图片、双击切换 **适应窗口 / `1:1` 原图**、文本/代码预览（UTF-8 & GBK 自动回退）、原生 AppKit `AVPlayerView` 视频/音频播放与 `PDFKit` 浏览。
-- **系统原生 Quick Look**：选中包内任意文件按 **空格键** 立即呼出 Quick Look（保留原始文件名），并对超大文件提供防误触二次确认保护。
-- **丝滑自由分栏**：两条分栏线均可自由拖动占比，支持快捷键一键隐藏/展开目录树（`⌥⌘S`）与预览面板（`⌥⌘P`），以及预设占比切换（标准 40% / 半屏 55% / 沉浸大图 72% / 专注看图）。
-- **原生拖拽提取**：在文件列表中选中任意文件或子目录，直接拖到访达或桌面即可只提取选中项。
+### 包内极速看图、胶片条、空格灯箱与字幕预览（macOS & Windows 双端一致）
+- **右侧预览面板 + 文件属性面板 + 底部胶片条**：按需流式提取单个文件（5 GB+ 加密大包提取单张图片约 10 ms），支持图片自适应窗口与双击 `1:1` 缩放、底部缩略图胶片条（Filmstrip）、底部文件属性面板（分辨率、原始大小、压缩后体积与压缩率、压缩方式、CRC32）、**Markdown 与歌词/字幕渲染预览**（支持 `.lrc` / `.srt` / `.vtt` / `.ass` / `.ssa` / `.sbv` 等格式及源码切换、UTF-8/UTF-16/GB18030/Shift-JIS 自动识别）、视频/音频播放与 PDF 浏览。
+- **全窗空格键灯箱（Spacebar Lightbox）**：macOS 与 Windows 双端均支持按 **空格键** 进入全窗沉浸灯箱，使用 `←` / `→` 丝滑翻图、双击/滚轮缩放、底部胶片条点选、`Esc` / `Space` 关闭（macOS 同时保留一键呼出系统 Quick Look）。
+- **原生 Windows 10/11 版（`windows/`）**：基于 .NET 10 + WebView2 打造纯白浅色 / 石墨深色双主题三栏工作台，提供 Inno Setup 多语言安装包与绿色便携版、纯原生 C++20 Win11 资源管理器右键扩展，以及零外部依赖的纯 C# ZIP/ZIP64 中央目录重建引擎。详见 [windows/README.md](windows/README.md)。
 
 ### 全格式支持、智能解压与乱码一键切换
 - **内置官方 7-Zip 26.02 (`7zz` arm64) 引擎**：支持浏览与解压 `ZIP`、`ZIP64`、`7z`、`RAR`、`RAR5`、`TAR`、`GZ`、`BZ2`、`XZ`、`ISO`、`DMG` 及各类分卷压缩包。
