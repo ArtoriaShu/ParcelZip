@@ -5,8 +5,8 @@
 <h1 align="center">ParcelZip</h1>
 
 <p align="center">
-  <strong>A fast, native macOS archive manager built with Swift, SwiftUI, and 7-Zip.</strong><br/>
-  Bandizip-style workflow with automatic detection, browsing, and repair for disguised video/image-seed archives.
+  <strong>A fast, free, native macOS archive manager built with Swift, SwiftUI, and 7-Zip.</strong><br/>
+  Zero-rename disguised archive detection · Multi-layer nested browsing &amp; one-click deep unpack · Instant in-archive image &amp; media preview.
 </p>
 
 <p align="center">
@@ -28,63 +28,68 @@
 
 ---
 
-## Overview
+## What Makes ParcelZip Different
 
-ParcelZip is a free, lightweight, native macOS archive utility designed for Apple Silicon. It combines a familiar three-pane Bandizip-inspired interface with first-class support for **disguised (polyglot) archives**—such as `.mp4`, `.jpg`, `.png`, or `.gif` files with an appended ZIP / ZIP64 / 7z / RAR payload—so you never need to manually rename extensions or fight broken headers again.
+ParcelZip is crafted natively for Apple Silicon to handle both everyday compression and the trickiest real-world archives without friction:
+
+| Standout Capability | What It Does for You |
+| --- | --- |
+| **One-Click Nested Unpack** | Drill seamlessly into multi-layer nested archives (e.g. `.7z` → disguised `.mp4` → encrypted `ZIP64`) and unwrap straight through all layers directly to the final payload—zero leftover temp files. |
+| **Zero-Rename Disguised Archives** | Automatically detects hidden `ZIP / ZIP64 / 7z / RAR` payloads appended to `.mp4`, `.jpg`, `.png`, `.gif`, `.bin`, or extensionless files in `< 0.5 ms`—browse, extract, or strip back to a clean archive without renaming extensions. |
+| **Instant In-Archive Preview** | Preview high-res photos, videos, audio, PDFs, and code inside 5 GB+ encrypted archives without extracting the whole archive (~10 ms single-file stream extraction + `Space` Quick Look + drag-out extraction). |
+| **Smart & Clean Extraction** | Automatically prevents both nested duplicate folders and desktop clutter, strips `__MACOSX` / `.DS_Store`, switches garbled encodings (`UTF-8 / GBK / Shift-JIS / Big5 / EUC-KR`) in one click, and applies safe conflict policies. |
+| **Native Finder Integration & 8 Languages** | Right-click directly in Finder (including millisecond disguise detection and split-volume deduplication) with 8 mainstream languages switchable live across the app and Finder menu. |
+
+---
 
 ## Features
 
-### Full Archive Format Support
-- Powered by the bundled official **7-Zip 26.02 (`7zz` arm64)** engine.
-- Browse and extract `ZIP`, `ZIP64`, `7z`, `RAR`, `RAR5`, `TAR`, `GZ`, `BZ2`, `XZ`, `ISO`, `DMG`, and multi-volume split archives.
-- Create `.zip`, `.7z`, `.tar`, `.tar.gz`, and `.tar.xz` archives with configurable compression levels (including **Store / zero-compression mode** for photo packs & media), AES-256 encryption, optional filename encryption (`-mhe=on`), split volumes, and automatic exclusion of `.DS_Store` and `__MACOSX`.
-- Edit standard `.zip`, `.7z`, and `.tar` archives in place: add files/folders, rename entries, and delete items.
-
-### Zero-Rename Polyglot & Nested Archive Handling
-- **Automatic disguise detection**: Instantly opens disguised `.mp4`, `.jpg`, `.png`, `.gif`, `.webp`, `.bin`, or extensionless files by locating ZIP/ZIP64 EOCD offsets in `< 0.5 ms` and scanning embedded `7z` / `RAR4` / `RAR5` signatures.
-- **Multi-layer nested browsing**: Drill straight through nested archives (e.g. `.7z` → disguised `.mp4` → encrypted `ZIP64`) with a unified top breadcrumb bar, automatic disk-space pre-checks, and automatic cleanup of temporary scratch directories.
-- **One-click Recursive Unpack**: Automatically unwrap single-branch nested archives straight to the final payload in the original archive's folder, discarding all intermediate temporary files.
-
-<p align="center">
-  <img src="docs/images/polyglot-repair-en.svg" width="100%" alt="Zero-Rename Polyglot Detection & Streaming Strip Repair" />
-</p>
+### Multi-Layer Nested Archives & One-Click Deep Unpack
+- **Seamless layer-by-layer browsing**: Double-click an archive inside another archive (even encrypted or disguised layers like `.7z` → disguised `.mp4` → encrypted `ZIP64`) to step straight in with a unified top breadcrumb bar.
+- **One-click Recursive Unpack**: Automatically unwraps nested archives all the way down to the final content directly in the original archive's folder, discarding every intermediate temporary file automatically.
+- **Safe managed workspace**: Checks available disk space before opening large nested layers and automatically cleans up temporary scratch directories when stepping back or closing the window.
 
 <p align="center">
   <img src="docs/images/nested-unpack-en.svg" width="100%" alt="Multi-Layer Nested Archives & Recursive Unpack Flow" />
 </p>
 
-### Instant In-Archive Preview & Quick Look
-- **Built-in right preview inspector**: Stream-extracts individual entries on demand (opening single images inside 5 GB+ encrypted archives in ~10 ms) with off-main-thread `ImageIO` thumbnail decoding, adjacent-image prefetching, double-click `1:1` / Fit zoom toggle, text/code preview (UTF-8 & GBK fallback), native AppKit `AVPlayerView` video/audio playback, and `PDFKit` viewing.
-- **Native Quick Look**: Press `Space` on any entry to open macOS Quick Look with its original filename.
-- **Smooth three-pane layout**: Freely drag both split dividers to any width, toggle the sidebar (`⌥⌘S`) or preview inspector (`⌥⌘P`), or pick instant preview proportion presets (`40%`, `55%`, `72%`, Focus Mode).
-- **Drag-out extraction**: Drag any file or folder straight from the archive table onto Finder or Desktop to extract only those items.
+### Zero-Rename Polyglot Detection & Dual-Mode Repair
+- **Millisecond disguise detection**: Opens disguised `.mp4`, `.jpg`, `.png`, `.gif`, `.webp`, `.bin`, or extensionless files by locating ZIP/ZIP64 EOCD offsets in `< 0.5 ms` (independent of prepended video size) and scanning embedded `7z` / `RAR4` / `RAR5` signatures.
+- **Mode 1 — Strip Disguise & Fix Structure**: Streams off prepended video/image bytes and trailing garbage, normalizes ZIP/ZIP64 central directory offsets (with `/usr/bin/zip -FF` fallback), and offers one-click CRC integrity verification on the repaired output.
+- **Mode 2 — Salvage Damaged Archives**: Recovers intact files from incomplete downloads or CRC-corrupted archives and generates a copyable per-entry damage report.
 
-### Smart Extract, Encoding & Repair
-- **Smart Extract**: Automatically extracts single-root archives cleanly into the current folder and multi-item archives into a newly created named folder, skipping `__MACOSX` and `.DS_Store` by default.
-- **Safe conflict policies**: Extracts to a private staging directory first with path validation, then publishes using your chosen collision policy (**Keep Both**, **Skip**, or **Overwrite**).
-- **One-click code page switcher**: Switch between `Auto`, `UTF-8`, `GBK`, `Shift-JIS`, `Big5`, and `EUC-KR` from the toolbar to fix garbled filenames immediately.
-- **Two-mode Archive Repair**:
-  1. **Strip Disguise & Fix Structure**: Streams off prepended MP4/image bytes and trailing garbage, normalizes ZIP/ZIP64 central directory offsets (with `/usr/bin/zip -FF` fallback), and lets you verify CRC integrity on the repaired output.
-  2. **Salvage Damaged Archives**: Recovers intact files from truncated or CRC-corrupted archives and generates a copyable per-entry damage report.
+<p align="center">
+  <img src="docs/images/polyglot-repair-en.svg" width="100%" alt="Zero-Rename Polyglot Detection & Streaming Strip Repair" />
+</p>
+
+### Instant In-Archive Preview & Smooth Three-Pane Workspace
+- **Built-in right preview inspector**: Stream-extracts individual entries on demand (opening a single photo inside a 5 GB+ encrypted archive in ~10 ms) with off-main-thread `ImageIO` downsampling, adjacent-image prefetching, double-click `1:1` / Fit zoom toggle, text/code preview (UTF-8 & GBK fallback), native AppKit `AVPlayerView` video/audio playback, and `PDFKit` viewing.
+- **Native Quick Look**: Press `Space` on any entry to open macOS Quick Look with its original filename, with built-in large-file confirmation guards to prevent accidental multi-GB extraction.
+- **Freely resizable three-pane layout**: Drag both split dividers smoothly to any width, toggle the directory sidebar (`⌥⌘S`) or preview inspector (`⌥⌘P`), or switch instant preview proportion presets (`40%`, `55%`, `72%`, Focus Mode).
+- **Direct drag-out extraction**: Drag any file or folder straight from the archive table onto Finder or Desktop to extract only the selected items.
+
+### Full Format Support, Smart Extract & Encoding Switcher
+- **Official 7-Zip 26.02 (`7zz` arm64) engine**: Browse and extract `ZIP`, `ZIP64`, `7z`, `RAR`, `RAR5`, `TAR`, `GZ`, `BZ2`, `XZ`, `ISO`, `DMG`, and multi-volume split archives.
+- **Create & edit archives**: Create `.zip`, `.7z`, `.tar`, `.tar.gz`, and `.tar.xz` archives with configurable compression levels (including **Store / zero-compression `-mx=0`** for photo packs & media), AES-256 encryption, 7z filename encryption (`-mhe=on`), split volumes, and automatic exclusion of `.DS_Store` and `__MACOSX`. Add, rename, or delete entries in place inside standard `.zip`, `.7z`, and `.tar` archives.
+- **Smart Extract & conflict policies**: Automatically extracts single-root archives cleanly into the current folder and multi-item archives into a newly created named folder, staging privately with path-traversal validation before applying your chosen collision policy (**Keep Both**, **Skip**, or **Overwrite**).
+- **One-click code page switcher**: Switch between `Auto`, `UTF-8`, `GBK`, `Shift-JIS`, `Big5`, and `EUC-KR` from the toolbar to fix cross-platform garbled filenames instantly.
 
 ### Finder Context Menu Extension (`ParcelZipFinderSync`)
 - Lightweight sandboxed Finder Sync extension monitoring your Home directory and `/Volumes` (external drives).
-- **Two menu styles** configurable in Settings (`⌘,`):
-  - **Compact Submenu (default)**: Keeps Finder clean with a single `ParcelZip ▸` submenu.
+- **Two menu layouts** configurable in Settings (`⌘,`):
+  - **Compact Submenu (default)**: Keeps Finder tidy with a single `ParcelZip ▸` submenu.
   - **Flat Frequent Actions**: Surfaces common actions directly at the top level with a `More ParcelZip Actions ▸` submenu.
-- **Millisecond polyglot pre-check**: Automatically exposes hidden-archive actions when right-clicking disguised `.mp4` / `.jpg` / `.png` files or symlinks, and automatically collapses multi-volume split selections.
+- **Millisecond polyglot pre-check & split-volume grouping**: Automatically exposes hidden-archive actions when right-clicking disguised `.mp4` / `.jpg` / `.png` files or symlinks, and collapses multi-volume selections into a single action.
 
 <p align="center">
   <img src="docs/images/finder-menus-en.svg" width="100%" alt="Finder Context Menu Modes" />
 </p>
 
-### Multi-Language Support (8 Languages)
-- Automatically follows macOS system language, or switch live in **Settings (`⌘,`) → General → Language** (applies instantaneously to both the main app and Finder context menus):
+### Multi-Language Support & Privacy-First Design
+- **8 mainstream languages built in**: Automatically follows macOS system language, or switches live in **Settings (`⌘,`) → General → Language** (takes effect immediately in both the main app and Finder menus):
   - **English** · **简体中文** · **繁體中文** · **日本語** · **한국어** · **Deutsch** · **Français** · **Español**
-
-### Clean & Privacy-First
-- **No password manager**: Passwords are never saved to disk or Keychain—only held transiently in memory for the active window or current batch operation.
-- **Independent multi-window support**: Open multiple archives side-by-side in separate windows.
+- **No stored passwords**: Passwords are never saved to disk or Keychain—only held transiently in memory for the active window or current batch operation.
+- **Independent multi-window support**: Open and work on multiple archives side by side in separate windows.
 
 ---
 
@@ -110,10 +115,10 @@ What `scripts/build-and-install.sh` does automatically:
 3. Generates `ParcelZip.xcodeproj` and builds Release arm64 targets (`ParcelZip.app` + `ParcelZipFinderSync.appex`).
 4. Signs the app and extension, installs `/Applications/ParcelZip.app`, cleans temporary build products from LaunchServices so Spotlight shows only one copy, and activates the Finder Sync extension via `pluginkit`.
 
-### Enabling Finder Integration & Default File Associations
-- Open **ParcelZip → Settings (`⌘,`)**:
-  - Under **Finder Context Menu**, check live extension status, click **Enable Finder Extension** (or open System Settings), and switch between Compact Submenu and Flat modes.
-  - Under **General & Extract**, click **Set as Default App** to associate `.zip`, `.7z`, `.rar`, `.tar`, `.gz`, `.bz2`, and `.xz` with ParcelZip, and configure your preferred conflict policy.
+### First-Time Setup
+Open **ParcelZip → Settings (`⌘,`)**:
+- **Finder Context Menu**: Check live extension status, click **Enable Finder Extension** (or open System Settings), and switch between Compact Submenu and Flat modes.
+- **General & Extract**: Click **Set as Default App** to associate `.zip`, `.7z`, `.rar`, `.tar`, `.gz`, `.bz2`, and `.xz` with ParcelZip, pick your language, and configure your preferred conflict policy.
 
 ---
 
@@ -141,16 +146,17 @@ What `scripts/build-and-install.sh` does automatically:
 
 ```text
 ParcelZip/
-├── Shared/                  # Shared between main app & FinderSync (polyglot detector, IPC bridge, constants)
+├── Shared/                  # Shared between main app & FinderSync (polyglot detector, IPC, localization)
 ├── ParcelZip/
 │   ├── App/                 # App entry, multi-window AppCoordinator, AppDelegate, AppSettings
 │   ├── Core/                # 7zz engine, SmartExtract, ArchiveRepair, NestedWorkspaceManager, PreviewCache
 │   ├── ViewModels/          # ArchiveDocumentViewModel
 │   └── UI/                  # SwiftUI + AppKit views (NSTableView, QuickLook, SplitView, Preview, Sheets)
 ├── ParcelZipFinderSync/     # Sandboxed Finder Sync context menu extension
-├── Resources/               # AppIcon.svg, AppIcon.icns, bundled 7zz binary
+├── Resources/               # AppIcon.svg, AppIcon.icns, bundled 7zz binary, 8 .lproj localization bundles
+├── docs/images/             # Bilingual SVG visual guides for READMEs
 ├── Tests/                   # End-to-end Swift verification suite
-└── scripts/                 # 7zz fetcher, icon generator, xcodeproj generator, build-and-install script
+└── scripts/                 # 7zz fetcher, icon generator, lproj generator, xcodeproj & build scripts
 ```
 
 ---
