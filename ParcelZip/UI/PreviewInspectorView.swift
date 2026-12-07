@@ -7,6 +7,9 @@ import SwiftUI
 
 public struct PreviewInspectorView: View {
     @ObservedObject public var viewModel: ArchiveDocumentViewModel
+    public let isExpandedLayout: Bool
+    public let onToggleExpandedLayout: () -> Void
+    public let onSelectProportion: (CGFloat) -> Void
 
     @State private var loadedImage: NSImage?
     @State private var fullResLoaded: Bool = false
@@ -17,8 +20,16 @@ public struct PreviewInspectorView: View {
     @State private var zoomActualSize: Bool = false
     @State private var decodeTask: Task<Void, Never>?
 
-    public init(viewModel: ArchiveDocumentViewModel) {
+    public init(
+        viewModel: ArchiveDocumentViewModel,
+        isExpandedLayout: Bool = false,
+        onToggleExpandedLayout: @escaping () -> Void = {},
+        onSelectProportion: @escaping (CGFloat) -> Void = { _ in }
+    ) {
         self.viewModel = viewModel
+        self.isExpandedLayout = isExpandedLayout
+        self.onToggleExpandedLayout = onToggleExpandedLayout
+        self.onSelectProportion = onSelectProportion
     }
 
     public var body: some View {
@@ -26,10 +37,7 @@ public struct PreviewInspectorView: View {
             headerBar
             Divider()
             contentArea
-            if showImageFilmstrip {
-                Divider()
-                imageFilmstripBar
-            }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             if let entry = viewModel.primarySelectedEntry {
                 Divider()
                 metadataFooter(for: entry)
@@ -51,11 +59,6 @@ public struct PreviewInspectorView: View {
         }
     }
 
-    private var showImageFilmstrip: Bool {
-        let images = viewModel.imageEntriesInCurrentView
-        return images.count >= 2 && (viewModel.primarySelectedEntry?.isImageFile == true)
-    }
-
     private var currentImageIndex: Int? {
         guard let current = viewModel.primarySelectedEntry, current.isImageFile else { return nil }
         return viewModel.imageEntriesInCurrentView.firstIndex(where: { $0.id == current.id })
@@ -75,6 +78,24 @@ public struct PreviewInspectorView: View {
                     .foregroundStyle(Color.accentColor)
             }
             Spacer()
+
+            // Quick proportion switcher + drag divider hint
+            Menu {
+                Button("标准预览（40% 宽）") { onSelectProportion(0.40) }
+                Button("半屏预览（55% 宽）") { onSelectProportion(0.55) }
+                Button("沉浸大图（72% 宽）") { onSelectProportion(0.72) }
+                Divider()
+                Button(isExpandedLayout ? "恢复三栏布局" : "隐藏侧边栏 · 专注看图") {
+                    onToggleExpandedLayout()
+                }
+            } label: {
+                Image(systemName: isExpandedLayout ? "rectangle.inset.filled.and.person.filled" : "rectangle.split.2x1")
+                    .frame(width: 22, height: 22)
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("调整预览区占比（也可直接拖动分栏线自由缩放）")
+
             HStack(spacing: 2) {
                 Button {
                     viewModel.selectPreviousPreviewItem()
@@ -94,6 +115,7 @@ public struct PreviewInspectorView: View {
                 .buttonStyle(.borderless)
                 .help("下一项 / 下一张图 (↓)")
             }
+
             if let entry = viewModel.primarySelectedEntry, entry.isImageFile, loadedImage != nil {
                 Button {
                     zoomActualSize.toggle()
@@ -102,8 +124,9 @@ public struct PreviewInspectorView: View {
                         .frame(width: 22, height: 22)
                 }
                 .buttonStyle(.borderless)
-                .help(zoomActualSize ? "适应窗口" : "查看原图尺寸 (1:1)")
+                .help(zoomActualSize ? "适应窗口（双击图片也可切换）" : "查看原图尺寸 1:1（双击图片也可切换）")
             }
+
             Button {
                 Task { await viewModel.toggleQuickLookForSelected() }
             } label: {
@@ -205,7 +228,7 @@ public struct PreviewInspectorView: View {
                 Text("选中任意文件即可预览")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(.secondary)
-                Text("支持方向键 ↑↓ 快速翻图 · 按空格键触发系统 Quick Look")
+                Text("支持方向键 ↑↓ 快速翻图 · 拖动分栏线自由调整占比 · 空格 Quick Look")
                     .font(.system(size: 11))
                     .foregroundStyle(.tertiary)
                     .multilineTextAlignment(.center)
@@ -287,50 +310,6 @@ public struct PreviewInspectorView: View {
         .padding(20)
     }
 
-    private var imageFilmstripBar: some View {
-        let images = viewModel.imageEntriesInCurrentView
-        let selectedID = viewModel.primarySelectedEntry?.id
-        return ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 6) {
-                    ForEach(Array(images.enumerated()), id: \.element.id) { idx, item in
-                        let isSelected = item.id == selectedID
-                        Button {
-                            viewModel.updateSelection([item.id])
-                        } label: {
-                            VStack(spacing: 2) {
-                                Image(systemName: isSelected ? "photo.fill" : "photo")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(isSelected ? Color.white : Color.secondary)
-                                Text("\(idx + 1)")
-                                    .font(.system(size: 9.5, weight: .medium).monospacedDigit())
-                                    .foregroundStyle(isSelected ? Color.white.opacity(0.92) : Color.secondary)
-                            }
-                            .frame(width: 36, height: 34)
-                            .background(
-                                isSelected ? Color.accentColor : Color.primary.opacity(0.06),
-                                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .id(item.id)
-                        .help(item.name)
-                    }
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-            }
-            .background(Color(nsColor: .controlBackgroundColor).opacity(0.5))
-            .onChange(of: selectedID) { _, newID in
-                if let newID {
-                    withAnimation(.easeInOut(duration: 0.15)) {
-                        proxy.scrollTo(newID, anchor: .center)
-                    }
-                }
-            }
-        }
-    }
-
     @ViewBuilder
     private func previewContentBody(for entry: ArchiveEntry, cachedURL: URL) -> some View {
         if entry.isImageFile, let img = loadedImage {
@@ -344,13 +323,20 @@ public struct PreviewInspectorView: View {
                                 height: imagePixelSize?.height ?? img.size.height
                             )
                             .padding(12)
+                            .onTapGesture(count: 2) {
+                                zoomActualSize.toggle()
+                            }
                     }
                 } else {
                     Image(nsImage: img)
                         .resizable()
                         .aspectRatio(contentMode: .fit)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .padding(12)
+                        .padding(10)
+                        .contentShape(Rectangle())
+                        .onTapGesture(count: 2) {
+                            zoomActualSize.toggle()
+                        }
                 }
 
                 if let px = imagePixelSize {
@@ -362,7 +348,8 @@ public struct PreviewInspectorView: View {
                         .padding(10)
                 }
             }
-            .background(Color.black.opacity(0.04))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.black.opacity(0.035))
         } else if entry.isTextLikeFile, let text = loadedText {
             VStack(spacing: 0) {
                 if loadedTextTruncated {
@@ -426,10 +413,10 @@ public struct PreviewInspectorView: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(entry.name)
                 .font(.system(size: 12.5, weight: .semibold))
-                .lineLimit(2)
+                .lineLimit(1)
                 .truncationMode(.middle)
 
-            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 3) {
                 if let px = imagePixelSize, entry.isImageFile {
                     GridRow {
                         Text("分辨率").foregroundStyle(.secondary)
@@ -468,7 +455,8 @@ public struct PreviewInspectorView: View {
             }
             .font(.system(size: 11))
         }
-        .padding(12)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.ultraThinMaterial)
     }
@@ -490,7 +478,7 @@ public struct PreviewInspectorView: View {
 
         if entry.isImageFile {
             decodeTask = Task.detached(priority: .userInitiated) {
-                let decoded = Self.decodeDisplayThumbnail(at: url, maxPixelSize: 1800)
+                let decoded = Self.decodeDisplayThumbnail(at: url, maxPixelSize: 2200)
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
                     if let decoded {

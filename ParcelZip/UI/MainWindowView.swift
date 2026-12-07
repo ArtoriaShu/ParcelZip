@@ -12,6 +12,8 @@ public struct MainWindowView: View {
     @State private var isDropTargeted: Bool = false
     @State private var didApplyLaunchPayload: Bool = false
     @State private var hostedWindow: NSWindow?
+    @State private var isSidebarVisible: Bool = true
+    @State private var splitProportionRequest: SplitProportionRequest?
     @FocusState private var isSearchFocused: Bool
 
     public init(launchPayload: WindowLaunchPayload = WindowLaunchPayload()) {
@@ -282,10 +284,13 @@ public struct MainWindowView: View {
                 Divider()
             }
 
-            HSplitView {
+            ParcelThreePaneSplitView(
+                showLeft: isSidebarVisible,
+                showRight: viewModel.isPreviewVisible,
+                proportionRequest: splitProportionRequest
+            ) {
                 SidebarTreeView(viewModel: viewModel)
-                    .frame(minWidth: 195, idealWidth: 225, maxWidth: 320)
-
+            } center: {
                 VStack(spacing: 0) {
                     unifiedBreadcrumbAndFilterBar
                     Divider()
@@ -298,12 +303,25 @@ public struct MainWindowView: View {
                     ArchiveFileListView(viewModel: viewModel)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .frame(minWidth: 420, maxWidth: .infinity)
-
-                if viewModel.isPreviewVisible {
-                    PreviewInspectorView(viewModel: viewModel)
-                        .frame(minWidth: 280, idealWidth: 340, maxWidth: 520)
-                }
+            } right: {
+                PreviewInspectorView(
+                    viewModel: viewModel,
+                    isExpandedLayout: !isSidebarVisible,
+                    onToggleExpandedLayout: {
+                        isSidebarVisible.toggle()
+                        if !isSidebarVisible {
+                            splitProportionRequest = SplitProportionRequest(rightFraction: 0.65)
+                        } else {
+                            splitProportionRequest = SplitProportionRequest(rightFraction: 0.42)
+                        }
+                    },
+                    onSelectProportion: { fraction in
+                        if fraction >= 0.65 {
+                            isSidebarVisible = false
+                        }
+                        splitProportionRequest = SplitProportionRequest(rightFraction: fraction)
+                    }
+                )
             }
             Divider()
             statusBar
@@ -679,6 +697,16 @@ public struct MainWindowView: View {
     @ToolbarContentBuilder
     private var mainToolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .navigation) {
+            if viewModel.isArchiveOpen {
+                Button {
+                    isSidebarVisible.toggle()
+                } label: {
+                    Label("侧边栏", systemImage: "sidebar.left")
+                }
+                .keyboardShortcut("s", modifiers: [.command, .option])
+                .help("显示或隐藏左侧目录树 (⌥⌘S)")
+            }
+
             Button {
                 viewModel.openArchiveViaPanel()
             } label: {
