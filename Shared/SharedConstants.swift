@@ -1,0 +1,119 @@
+import Foundation
+
+public enum SharedConstants {
+    public static let appBundleID = "com.parcelzip.app"
+    public static let finderSyncBundleID = "com.parcelzip.app.FinderSync"
+    public static let urlScheme = "parcelzip"
+    public static let distributedNotificationName = Notification.Name("com.parcelzip.app.finderCommand")
+
+    /// Shared preference file written by the main app and readable by FinderSync extension.
+    public static var sharedConfigDirectoryURL: URL {
+        let home = realUserHomeDirectoryURL()
+        return home
+            .appendingPathComponent("Library", isDirectory: true)
+            .appendingPathComponent("Application Support", isDirectory: true)
+            .appendingPathComponent("ParcelZip", isDirectory: true)
+    }
+
+    public static var sharedPrefsFileURL: URL {
+        sharedConfigDirectoryURL.appendingPathComponent("finder_prefs.json", isDirectory: false)
+    }
+
+    /// Returns the real user's home directory even when called inside a sandboxed extension.
+    public static func realUserHomeDirectoryURL() -> URL {
+        if let pw = getpwuid(getuid()), let homeDir = pw.pointee.pw_dir {
+            return URL(fileURLWithPath: String(cString: homeDir), isDirectory: true)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
+    }
+
+    /// Standard archive file extensions recognized directly without polyglot scanning.
+    public static let knownArchiveExtensions: Set<String> = [
+        "zip", "zipx", "cbz", "jar", "war", "ear", "apk", "ipa", "epub", "xpi",
+        "7z", "cb7",
+        "rar", "cbr",
+        "tar", "tgz", "tbz", "tbz2", "txz", "tlz", "taz", "tzst",
+        "gz", "gzip", "bz2", "bzip2", "xz", "lzma", "zst", "lz4",
+        "iso", "dmg", "cab", "arj", "lzh", "lha", "cpio", "rpm", "deb", "xar", "pkg", "wim"
+    ]
+
+    /// Multi-volume archive suffixes like .001, .z01, .r00, .part1.rar
+    public static func isSplitArchiveFilename(_ filename: String) -> Bool {
+        let lower = filename.lowercased()
+        if lower.range(of: #"\.part\d+\.rar$"#, options: .regularExpression) != nil {
+            return true
+        }
+        if lower.range(of: #"\.(7z|zip|rar)\.\d{3}$"#, options: .regularExpression) != nil {
+            return true
+        }
+        if lower.range(of: #"\.z\d{2}$"#, options: .regularExpression) != nil {
+            return true
+        }
+        if lower.range(of: #"\.r\d{2}$"#, options: .regularExpression) != nil {
+            return true
+        }
+        if lower.range(of: #"\.\d{3}$"#, options: .regularExpression) != nil {
+            return true
+        }
+        return false
+    }
+
+    public static func isKnownArchiveURL(_ url: URL) -> Bool {
+        let ext = url.pathExtension.lowercased()
+        if knownArchiveExtensions.contains(ext) {
+            return true
+        }
+        return isSplitArchiveFilename(url.lastPathComponent)
+    }
+}
+
+public enum FinderMenuStyle: String, Codable, CaseIterable, Sendable {
+    /// Default: clean single submenu "ParcelZip ▸"
+    case submenu = "submenu"
+    /// Flat frequent actions + "More ParcelZip ▸" submenu
+    case flat = "flat"
+
+    public var displayName: String {
+        switch self {
+        case .submenu: return "方案 B：收进单行子菜单（默认 · 最清爽）"
+        case .flat: return "方案 A：平铺高频操作 + 更多子菜单"
+        }
+    }
+}
+
+public struct SharedFinderPreferences: Codable, Equatable, Sendable {
+    public var menuStyle: FinderMenuStyle
+    public var detectDisguisedArchivesInMenu: Bool
+
+    public init(menuStyle: FinderMenuStyle = .submenu, detectDisguisedArchivesInMenu: Bool = true) {
+        self.menuStyle = menuStyle
+        self.detectDisguisedArchivesInMenu = detectDisguisedArchivesInMenu
+    }
+
+    public static func load() -> SharedFinderPreferences {
+        if let data = try? Data(contentsOf: SharedConstants.sharedPrefsFileURL),
+           let decoded = try? JSONDecoder().decode(SharedFinderPreferences.self, from: data) {
+            return decoded
+        }
+        if let defaults = UserDefaults(suiteName: SharedConstants.appBundleID),
+           let raw = defaults.string(forKey: "finderMenuStyle"),
+           let style = FinderMenuStyle(rawValue: raw) {
+            let detect = defaults.object(forKey: "detectDisguisedArchivesInMenu") as? Bool ?? true
+            return SharedFinderPreferences(menuStyle: style, detectDisguisedArchivesInMenu: detect)
+        }
+        return SharedFinderPreferences()
+    }
+
+    public func save() {
+        let fm = FileManager.default
+        let dir = SharedConstants.sharedConfigDirectoryURL
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        if let data = try? JSONEncoder().encode(self) {
+            try? data.write(to: SharedConstants.sharedPrefsFileURL, options: .atomic)
+        }
+        if let defaults = UserDefaults(suiteName: SharedConstants.appBundleID) {
+            defaults.set(menuStyle.rawValue, forKey: "finderMenuStyle")
+            defaults.set(detectDisguisedArchivesInMenu, forKey: "detectDisguisedArchivesInMenu")
+        }
+    }
+}

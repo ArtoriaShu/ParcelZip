@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="a1-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FCFCFA"/>
+      <stop offset="100%" stop-color="#F0EFE9"/>
+    </linearGradient>
+    <filter id="a1-shadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="18" stdDeviation="20" flood-color="#1C1C1E" flood-opacity="0.14"/>
+    </filter>
+  </defs>
+  <!-- macOS Squircle Base -->
+  <rect x="88" y="88" width="848" height="848" rx="192" fill="url(#a1-bg)" stroke="#E3E1D8" stroke-width="4" filter="url(#a1-shadow)"/>
+  <!-- Minimalist Monoline Isometric Parcel -->
+  <g fill="none" stroke="#1D1D1F" stroke-width="34" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M512 248 L742 374 L742 644 L512 770 L282 644 L282 374 Z"/>
+    <path d="M282 374 L512 500 L742 374"/>
+    <path d="M512 500 L512 770"/>
+  </g>
+  <!-- Crisp Minimalist Zipper Teeth across Top Face -->
+  <g fill="none" stroke="#E85D3F" stroke-width="26" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M397 311 L627 437" stroke-dasharray="1 46"/>
+    <path d="M417 299 L647 425" stroke-dasharray="1 46"/>
+    <path d="M627 437 L627 520"/>
+    <rect x="601" y="518" width="52" height="72" rx="18" fill="#FCFCFA" stroke="#E85D3F" stroke-width="26"/>
+    <circle cx="627" cy="560" r="8" fill="#E85D3F" stroke="none"/>
+  </g>
+</svg>

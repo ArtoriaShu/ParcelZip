@@ -1,0 +1,107 @@
+import AppKit
+import Combine
+import CoreServices
+
+@MainActor
+public final class AppSettings: ObservableObject {
+    public static let shared = AppSettings()
+
+    @Published public var finderMenuStyle: FinderMenuStyle { didSet { saveFinderPreferences() } }
+    @Published public var detectDisguisedInFinderMenu: Bool { didSet { saveFinderPreferences() } }
+    @Published public var skipMacJunkOnExtract: Bool {
+        didSet { UserDefaults.standard.set(skipMacJunkOnExtract, forKey: "skipMacJunkOnExtract") }
+    }
+    @Published public var revealInFinderAfterExtract: Bool {
+        didSet { UserDefaults.standard.set(revealInFinderAfterExtract, forKey: "revealInFinderAfterExtract") }
+    }
+    @Published public var showPreviewInspectorByDefault: Bool {
+        didSet { UserDefaults.standard.set(showPreviewInspectorByDefault, forKey: "showPreviewInspectorByDefault") }
+    }
+    @Published public var finderSyncEnabled = false
+    @Published public var finderSyncStatusMessage = "正在检查 Finder 扩展…"
+
+    private var statusRequest = UUID()
+
+    private init() {
+        let preferences = SharedFinderPreferences.load()
+        finderMenuStyle = preferences.menuStyle
+        detectDisguisedInFinderMenu = preferences.detectDisguisedArchivesInMenu
+        let defaults = UserDefaults.standard
+        defaults.register(defaults: ["skipMacJunkOnExtract": true, "revealInFinderAfterExtract": true,
+                                    "showPreviewInspectorByDefault": true])
+        skipMacJunkOnExtract = defaults.bool(forKey: "skipMacJunkOnExtract")
+        revealInFinderAfterExtract = defaults.bool(forKey: "revealInFinderAfterExtract")
+        showPreviewInspectorByDefault = defaults.bool(forKey: "showPreviewInspectorByDefault")
+    }
+
+    private func saveFinderPreferences() {
+        SharedFinderPreferences(menuStyle: finderMenuStyle,
+                               detectDisguisedArchivesInMenu: detectDisguisedInFinderMenu).save()
+    }
+
+    private nonisolated static func pluginKit(_ arguments: [String]) throws -> (Int32, String) {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/pluginkit")
+        process.arguments = arguments
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        try process.run()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return (process.terminationStatus, String(decoding: data, as: UTF8.self))
+    }
+
+    public func refreshFinderSyncStatus() {
+        let request = UUID()
+        statusRequest = request
+        Task {
+            let (enabled, message) = await Task.detached(priority: .utility) {
+                do {
+                    let (code, output) = try Self.pluginKit(["-m", "-v", "-i", SharedConstants.finderSyncBundleID])
+                    let lines = output.components(separatedBy: .newlines).filter {
+                        $0.contains(SharedConstants.finderSyncBundleID)
+                    }.map { $0.trimmingCharacters(in: .whitespaces) }
+                    if lines.contains(where: { $0.hasPrefix("+") }) { return (true, "Finder 扩展已启用。") }
+                    if lines.contains(where: { $0.hasPrefix("-") }) { return (false, "Finder 扩展已停用。") }
+                    if !lines.isEmpty { return (false, "Finder 扩展已注册，请在系统设置中确认已启用。") }
+                    return (false, code == 0 ? "尚未注册 Finder 扩展。" : "无法查询 Finder 扩展状态：\(output)")
+                } catch {
+                    return (false, "无法检查 Finder 扩展：\(error.localizedDescription)")
+                }
+            }.value
+            guard statusRequest == request else { return }
+            finderSyncEnabled = enabled
+            finderSyncStatusMessage = message
+        }
+    }
+
+    public func enableFinderSyncExtension() {
+        statusRequest = UUID()
+        finderSyncStatusMessage = "正在启用 Finder 扩展…"
+        Task {
+            await Task.detached(priority: .utility) {
+                let path = "/Applications/ParcelZip.app/Contents/PlugIns/ParcelZipFinderSync.appex"
+                if FileManager.default.fileExists(atPath: path) { _ = try? Self.pluginKit(["-a", path]) }
+                _ = try? Self.pluginKit(["-e", "use", "-i", SharedConstants.finderSyncBundleID])
+            }.value
+            refreshFinderSyncStatus()
+        }
+    }
+
+    public func openFinderExtensionsSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.LoginItems-Settings.extension") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    public func registerAsDefaultArchiveHandler() -> String {
+        let types = ["public.zip-archive", "org.7-zip.7-zip-archive", "com.rarlab.rar-archive",
+                     "public.tar-archive", "org.gnu.gnu-zip-archive", "public.bzip2-archive", "org.tukaani.xz-archive"]
+        let failed = types.filter {
+            LSSetDefaultRoleHandlerForContentType($0 as CFString, .all, SharedConstants.appBundleID as CFString) != noErr
+        }
+        if failed.isEmpty { return "已将 ParcelZip 设为这 7 种常用压缩格式的默认打开方式。" }
+        return "已设置 \(types.count - failed.count) 种格式。以下格式设置失败：\(failed.joined(separator: "、"))。"
+    }
+}

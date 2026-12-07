@@ -1,0 +1,514 @@
+import Foundation
+
+// MARK: - Archive Entry & Tree Models
+
+public struct ArchiveEntry: Identifiable, Hashable, Sendable {
+    public let id: String               // Normalized internal archive path (e.g. "mitsu008/amitsu.jpg")
+    public let path: String             // Exact path reported by 7zz (used when passing target paths back to 7zz)
+    public let name: String             // File or folder basename
+    public let parentPath: String       // Parent directory path inside archive ("" for root)
+    public let isDirectory: Bool
+    public let size: UInt64
+    public let packedSize: UInt64
+    public let modifiedDate: Date?
+    public let isEncrypted: Bool
+    public let crc: String?
+    public let method: String?
+    public let attributes: String?
+
+    public init(
+        path: String,
+        isDirectory: Bool,
+        size: UInt64,
+        packedSize: UInt64,
+        modifiedDate: Date?,
+        isEncrypted: Bool,
+        crc: String? = nil,
+        method: String? = nil,
+        attributes: String? = nil
+    ) {
+        let trimmed = path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        self.id = trimmed
+        self.path = path
+        self.isDirectory = isDirectory
+        self.size = size
+        self.packedSize = packedSize
+        self.modifiedDate = modifiedDate
+        self.isEncrypted = isEncrypted
+        self.crc = crc
+        self.method = method
+        self.attributes = attributes
+
+        let parts = trimmed.split(separator: "/", omittingEmptySubsequences: true)
+        self.name = parts.last.map(String.init) ?? trimmed
+        if parts.count > 1 {
+            self.parentPath = parts.dropLast().joined(separator: "/")
+        } else {
+            self.parentPath = ""
+        }
+    }
+
+    public var fileExtension: String {
+        (name as NSString).pathExtension.lowercased()
+    }
+
+    public var isImageFile: Bool {
+        ["jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "bmp", "tiff", "tif", "avif", "svg", "ico"].contains(fileExtension)
+    }
+
+    public var isVideoFile: Bool {
+        ["mp4", "mov", "m4v", "webm", "mkv", "avi", "mpg", "mpeg"].contains(fileExtension)
+    }
+
+    public var isAudioFile: Bool {
+        ["mp3", "m4a", "wav", "aac", "flac", "ogg"].contains(fileExtension)
+    }
+
+    public var isTextLikeFile: Bool {
+        [
+            "txt", "md", "markdown", "json", "xml", "yaml", "yml", "toml", "ini", "cfg", "conf",
+            "swift", "c", "h", "cpp", "hpp", "m", "mm", "py", "js", "ts", "tsx", "jsx", "html", "htm",
+            "css", "scss", "sh", "zsh", "bash", "rb", "go", "rs", "java", "kt", "sql", "csv", "log", "plist", "nfo", "srt", "ass", "vtt"
+        ].contains(fileExtension)
+    }
+
+    public var isPDFFile: Bool {
+        fileExtension == "pdf"
+    }
+
+    public var isPotentiallyNestedArchive: Bool {
+        !isDirectory && (SharedConstants.knownArchiveExtensions.contains(fileExtension) ||
+                         SharedConstants.isSplitArchiveFilename(name) ||
+                         ["mp4", "jpg", "jpeg", "png", "gif", "webp", "bin", ""].contains(fileExtension))
+    }
+
+    public var compressionRatio: Double? {
+        guard !isDirectory, size > 0 else { return nil }
+        return Double(packedSize) / Double(size)
+    }
+}
+
+public final class ArchiveDirectoryNode: Identifiable, Hashable, @unchecked Sendable {
+    public let id: String               // "" for root, or "a/b"
+    public let name: String
+    public let fullPath: String
+    public var children: [ArchiveDirectoryNode] = []
+    public var directFileCount: Int = 0
+    public var totalFileCount: Int = 0
+    public var totalSize: UInt64 = 0
+
+    public init(fullPath: String, name: String) {
+        self.id = fullPath
+        self.fullPath = fullPath
+        self.name = name
+    }
+
+    public static func == (lhs: ArchiveDirectoryNode, rhs: ArchiveDirectoryNode) -> Bool {
+        lhs.id == rhs.id
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+    }
+
+    /// Builds a hierarchical directory tree from a flat list of `ArchiveEntry`.
+    public static func buildTree(from entries: [ArchiveEntry], rootName: String) -> ArchiveDirectoryNode {
+        let root = ArchiveDirectoryNode(fullPath: "", name: rootName)
+        var nodeMap: [String: ArchiveDirectoryNode] = ["": root]
+
+        func ensureDirectory(_ path: String) -> ArchiveDirectoryNode {
+            if let existing = nodeMap[path] { return existing }
+            let parts = path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+            var currentPath = ""
+            var parent = root
+            for part in parts {
+                currentPath = currentPath.isEmpty ? part : "\(currentPath)/\(part)"
+                if let existing = nodeMap[currentPath] {
+                    parent = existing
+                } else {
+                    let node = ArchiveDirectoryNode(fullPath: currentPath, name: part)
+                    nodeMap[currentPath] = node
+                    parent.children.append(node)
+                    parent = node
+                }
+            }
+            return parent
+        }
+
+        for entry in entries {
+            if entry.isDirectory {
+                if !entry.id.isEmpty {
+                    _ = ensureDirectory(entry.id)
+                }
+            } else {
+                let parent = entry.parentPath.isEmpty ? root : ensureDirectory(entry.parentPath)
+                parent.directFileCount += 1
+                parent.totalSize += entry.size
+            }
+        }
+
+        func sortAndAggregate(_ node: ArchiveDirectoryNode) -> (Int, UInt64) {
+            node.children.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            var files = node.directFileCount
+            var size = node.totalSize
+            for child in node.children {
+                let (cf, cs) = sortAndAggregate(child)
+                files += cf
+                size += cs
+            }
+            node.totalFileCount = files
+            node.totalSize = size
+            return (files, size)
+        }
+
+        _ = sortAndAggregate(root)
+        return root
+    }
+}
+
+// MARK: - Archive Metadata & Formats
+
+public struct ArchiveMetadata: Equatable, Sendable {
+    public let url: URL
+    public let archiveType: String
+    public let physicalSize: UInt64
+    public let payloadOffset: UInt64
+    public let isZip64: Bool
+    public let isSolid: Bool
+    public let isHeaderEncrypted: Bool
+    public let polyglotDetection: PolyglotDetectionResult?
+
+    public var isEditable: Bool {
+        let lower = archiveType.lowercased()
+        let supported = (lower == "zip" || lower == "7z" || lower == "tar")
+        // Do not directly mutate polyglot files in-place without repairing first
+        return supported && payloadOffset == 0
+    }
+
+    public init(
+        url: URL,
+        archiveType: String,
+        physicalSize: UInt64,
+        payloadOffset: UInt64,
+        isZip64: Bool = false,
+        isSolid: Bool = false,
+        isHeaderEncrypted: Bool = false,
+        polyglotDetection: PolyglotDetectionResult? = nil
+    ) {
+        self.url = url
+        self.archiveType = archiveType
+        self.physicalSize = physicalSize
+        self.payloadOffset = payloadOffset
+        self.isZip64 = isZip64
+        self.isSolid = isSolid
+        self.isHeaderEncrypted = isHeaderEncrypted
+        self.polyglotDetection = polyglotDetection
+    }
+}
+
+public enum CodePageOption: String, CaseIterable, Identifiable, Sendable {
+    case auto = "auto"
+    case utf8 = "65001"
+    case gbk = "936"
+    case shiftJIS = "932"
+    case big5 = "950"
+    case eucKR = "949"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .auto: return "自动检测"
+        case .utf8: return "UTF-8"
+        case .gbk: return "简体中文 (GBK)"
+        case .shiftJIS: return "日文 (Shift-JIS)"
+        case .big5: return "繁体中文 (Big5)"
+        case .eucKR: return "韩文 (EUC-KR)"
+        }
+    }
+
+    public var shortLabel: String {
+        switch self {
+        case .auto: return "编码: 自动"
+        case .utf8: return "UTF-8"
+        case .gbk: return "GBK"
+        case .shiftJIS: return "Shift-JIS"
+        case .big5: return "Big5"
+        case .eucKR: return "EUC-KR"
+        }
+    }
+
+    /// Returns the `-mcp=<id>` argument for 7zz, or nil for `.auto`.
+    public var sevenZipFlag: String? {
+        switch self {
+        case .auto: return nil
+        default: return "-mcp=\(rawValue)"
+        }
+    }
+}
+
+// MARK: - Compression & Extraction Options
+
+public enum OutputArchiveFormat: String, CaseIterable, Identifiable, Sendable {
+    case zip = "zip"
+    case sevenZip = "7z"
+    case tar = "tar"
+    case tarGz = "tar.gz"
+    case tarXz = "tar.xz"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .zip: return "ZIP (.zip)"
+        case .sevenZip: return "7-Zip (.7z)"
+        case .tar: return "TAR (.tar)"
+        case .tarGz: return "TAR.GZ (.tar.gz)"
+        case .tarXz: return "TAR.XZ (.tar.xz)"
+        }
+    }
+
+    public var fileExtension: String { rawValue }
+
+    public var supportsEncryption: Bool {
+        self == .zip || self == .sevenZip
+    }
+
+    public var supportsSplitVolumes: Bool {
+        self == .zip || self == .sevenZip || self == .tar
+    }
+}
+
+public enum CompressionLevel: Int, CaseIterable, Identifiable, Sendable {
+    case store = 0
+    case fastest = 1
+    case fast = 3
+    case normal = 5
+    case maximum = 7
+    case ultra = 9
+
+    public var id: Int { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .store: return "仅存储（无损极速 · 适合图包/视频）"
+        case .fastest: return "极速压缩 (-mx1)"
+        case .fast: return "快速压缩 (-mx3)"
+        case .normal: return "标准压缩 (-mx5)"
+        case .maximum: return "高压缩率 (-mx7)"
+        case .ultra: return "极限压缩 (-mx9)"
+        }
+    }
+}
+
+public struct CompressionOptions: Sendable {
+    public var outputURL: URL
+    public var format: OutputArchiveFormat
+    public var level: CompressionLevel
+    public var password: String?
+    public var encryptFileNames: Bool       // 7z only (-mhe=on)
+    public var useAES256: Bool              // zip: -mem=AES256
+    public var splitVolumeSizeMB: Int?      // nil = no split, e.g. 100 -> -v100m
+    public var excludeMacJunk: Bool         // skip .DS_Store & __MACOSX
+
+    public init(
+        outputURL: URL,
+        format: OutputArchiveFormat = .zip,
+        level: CompressionLevel = .normal,
+        password: String? = nil,
+        encryptFileNames: Bool = false,
+        useAES256: Bool = true,
+        splitVolumeSizeMB: Int? = nil,
+        excludeMacJunk: Bool = true
+    ) {
+        self.outputURL = outputURL
+        self.format = format
+        self.level = level
+        self.password = password
+        self.encryptFileNames = encryptFileNames
+        self.useAES256 = useAES256
+        self.splitVolumeSizeMB = splitVolumeSizeMB
+        self.excludeMacJunk = excludeMacJunk
+    }
+}
+
+public enum ExtractMode: Sendable {
+    case smart              // Single root folder -> extract here; multiple top-level items -> create folder
+    case here               // Extract directly into destination folder
+    case toNamedFolder      // Always create subfolder named after archive stem
+    case toCustom(URL)      // Extract into explicit user-chosen folder
+}
+
+// MARK: - Progress, Integrity Test & Repair Models
+
+public struct ArchiveTaskProgress: Sendable {
+    public let title: String
+    public let fractionCompleted: Double    // 0.0 ... 1.0 (negative means indeterminate)
+    public let currentItem: String
+    public let bytesPerSecond: Double?
+    public let estimatedRemainingSeconds: TimeInterval?
+
+    public init(
+        title: String,
+        fractionCompleted: Double,
+        currentItem: String = "",
+        bytesPerSecond: Double? = nil,
+        estimatedRemainingSeconds: TimeInterval? = nil
+    ) {
+        self.title = title
+        self.fractionCompleted = fractionCompleted
+        self.currentItem = currentItem
+        self.bytesPerSecond = bytesPerSecond
+        self.estimatedRemainingSeconds = estimatedRemainingSeconds
+    }
+}
+
+public struct IntegrityTestReport: Sendable {
+    public let archiveURL: URL
+    public let passed: Bool
+    public let testedFilesCount: Int
+    public let totalUncompressedBytes: UInt64
+    public let durationSeconds: TimeInterval
+    public let errors: [String]
+    public let rawSummary: String
+
+    public init(
+        archiveURL: URL,
+        passed: Bool,
+        testedFilesCount: Int,
+        totalUncompressedBytes: UInt64,
+        durationSeconds: TimeInterval,
+        errors: [String],
+        rawSummary: String
+    ) {
+        self.archiveURL = archiveURL
+        self.passed = passed
+        self.testedFilesCount = testedFilesCount
+        self.totalUncompressedBytes = totalUncompressedBytes
+        self.durationSeconds = durationSeconds
+        self.errors = errors
+        self.rawSummary = rawSummary
+    }
+}
+
+public enum RepairMode: String, CaseIterable, Identifiable, Sendable {
+    case stripDisguiseAndFixStructure
+    case salvageDamagedArchive
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .stripDisguiseAndFixStructure:
+            return "剥离伪装头 / 修复结构偏移"
+        case .salvageDamagedArchive:
+            return "残缺或损坏包抢救提取"
+        }
+    }
+
+    public var subtitle: String {
+        switch self {
+        case .stripDisguiseAndFixStructure:
+            return "剥离前置 MP4/图片伪装数据与尾部垃圾字节，校正 ZIP 中央目录并另存为干净的标准压缩包"
+        case .salvageDamagedArchive:
+            return "针对下载不完整或局部 CRC 损坏的压缩包，跳过坏块尽量抢救所有完好文件并生成损坏报告"
+        }
+    }
+}
+
+public struct DamagedEntryInfo: Identifiable, Sendable {
+    public let id = UUID()
+    public let path: String
+    public let reason: String
+
+    public init(path: String, reason: String) {
+        self.path = path
+        self.reason = reason
+    }
+}
+
+public struct RepairReport: Sendable {
+    public let mode: RepairMode
+    public let succeeded: Bool
+    public let outputURL: URL
+    public let strippedPrefixBytes: UInt64
+    public let strippedTrailingBytes: UInt64
+    public let adjustedOffsets: Bool
+    public let salvagedFileCount: Int
+    public let damagedEntries: [DamagedEntryInfo]
+    public let summary: String
+
+    public init(
+        mode: RepairMode,
+        succeeded: Bool,
+        outputURL: URL,
+        strippedPrefixBytes: UInt64 = 0,
+        strippedTrailingBytes: UInt64 = 0,
+        adjustedOffsets: Bool = false,
+        salvagedFileCount: Int = 0,
+        damagedEntries: [DamagedEntryInfo] = [],
+        summary: String
+    ) {
+        self.mode = mode
+        self.succeeded = succeeded
+        self.outputURL = outputURL
+        self.strippedPrefixBytes = strippedPrefixBytes
+        self.strippedTrailingBytes = strippedTrailingBytes
+        self.adjustedOffsets = adjustedOffsets
+        self.salvagedFileCount = salvagedFileCount
+        self.damagedEntries = damagedEntries
+        self.summary = summary
+    }
+}
+
+// MARK: - Engine Errors
+
+public enum ArchiveEngineError: LocalizedError, Sendable {
+    case binaryNotFound(String)
+    case passwordRequired
+    case wrongPassword
+    case cancelled
+    case notAnArchive(String)
+    case unsupportedOperation(String)
+    case commandFailed(exitCode: Int32, stderr: String)
+    case repairFailed(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .binaryNotFound(let detail):
+            return "找不到内置 7zz 引擎：\(detail)"
+        case .passwordRequired:
+            return "此压缩包已加密，请输入密码。"
+        case .wrongPassword:
+            return "密码错误，请重新输入。"
+        case .cancelled:
+            return "操作已取消。"
+        case .notAnArchive(let name):
+            return "无法将「\(name)」识别为有效的压缩包或伪装压缩包。"
+        case .unsupportedOperation(let reason):
+            return reason
+        case .commandFailed(let code, let stderr):
+            let trimmed = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? "压缩引擎返回错误（退出码 \(code)）。" : trimmed
+        case .repairFailed(let reason):
+            return "修复失败：\(reason)"
+        }
+    }
+}
+
+// MARK: - Nested Archive Stack Frame
+
+public struct NestedArchiveFrame: Identifiable, Sendable {
+    public let id = UUID()
+    public let displayName: String
+    public let archiveURL: URL
+    public let sourceEntryPath: String? // nil for root archive
+    public let password: String?
+
+    public init(displayName: String, archiveURL: URL, sourceEntryPath: String? = nil, password: String? = nil) {
+        self.displayName = displayName
+        self.archiveURL = archiveURL
+        self.sourceEntryPath = sourceEntryPath
+        self.password = password
+    }
+}

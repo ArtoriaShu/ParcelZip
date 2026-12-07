@@ -1,0 +1,463 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+public struct ArchiveFileListView: NSViewRepresentable {
+    @ObservedObject public var viewModel: ArchiveDocumentViewModel
+
+    public init(viewModel: ArchiveDocumentViewModel) {
+        self.viewModel = viewModel
+    }
+
+    public func makeCoordinator() -> Coordinator {
+        Coordinator(viewModel: viewModel)
+    }
+
+    public func makeNSView(context: Context) -> NSScrollView {
+        let scrollView = NSScrollView()
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = false
+        scrollView.autohidesScrollers = true
+        scrollView.borderType = .noBorder
+        scrollView.drawsBackground = false
+
+        let tableView = ParcelTableView()
+        tableView.style = .inset
+        tableView.usesAlternatingRowBackgroundColors = true
+        tableView.allowsMultipleSelection = true
+        tableView.allowsColumnReordering = false
+        tableView.allowsColumnResizing = true
+        tableView.allowsColumnSelection = false
+        tableView.rowHeight = 26
+        tableView.intercellSpacing = NSSize(width: 8, height: 2)
+        tableView.gridStyleMask = []
+        tableView.setDraggingSourceOperationMask(.copy, forLocal: false)
+
+        let columns: [(id: String, title: String, width: CGFloat, minWidth: CGFloat, maxWidth: CGFloat, sortKey: ArchiveSortColumn)] = [
+            ("name", "名称", 320, 160, 900, .name),
+            ("size", "原始大小", 96, 72, 160, .size),
+            ("packed", "压缩后", 96, 72, 160, .packedSize),
+            ("modified", "修改时间", 148, 110, 220, .modifiedDate),
+            ("method", "加密 / 方式", 124, 90, 220, .method)
+        ]
+
+        for col in columns {
+            let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(col.id))
+            column.title = col.title
+            column.width = col.width
+            column.minWidth = col.minWidth
+            column.maxWidth = col.maxWidth
+            column.sortDescriptorPrototype = NSSortDescriptor(key: col.sortKey.rawValue, ascending: true)
+            if col.id == "size" || col.id == "packed" {
+                column.headerCell.alignment = .right
+            }
+            tableView.addTableColumn(column)
+        }
+
+        tableView.delegate = context.coordinator
+        tableView.dataSource = context.coordinator
+        tableView.target = context.coordinator
+        tableView.doubleAction = #selector(Coordinator.handleDoubleClick(_:))
+        tableView.onSpacebar = { [weak coordinator = context.coordinator] in
+            coordinator?.handleSpacebar()
+        }
+        tableView.onReturnKey = { [weak coordinator = context.coordinator] in
+            coordinator?.handleReturnKey()
+        }
+        tableView.onDeleteKey = { [weak coordinator = context.coordinator] in
+            coordinator?.handleDeleteKey()
+        }
+
+        let contextMenu = NSMenu()
+        contextMenu.delegate = context.coordinator
+        tableView.menu = contextMenu
+
+        context.coordinator.tableView = tableView
+        scrollView.documentView = tableView
+        return scrollView
+    }
+
+    public func updateNSView(_ nsView: NSScrollView, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.viewModel = viewModel
+
+        let newEntries = viewModel.displayedEntries
+        let entriesChanged = coordinator.entries != newEntries
+        if entriesChanged {
+            coordinator.entries = newEntries
+            coordinator.tableView?.reloadData()
+        }
+
+        // Synchronize selection from ViewModel (e.g. Preview Next/Prev buttons) without feedback loops
+        if let tableView = coordinator.tableView, !coordinator.isUpdatingSelectionFromTable {
+            let desiredRows = IndexSet(newEntries.enumerated().compactMap { idx, entry in
+                viewModel.selectedEntryIDs.contains(entry.id) ? idx : nil
+            })
+            if tableView.selectedRowIndexes != desiredRows {
+                coordinator.isSyncingSelectionFromSwiftUI = true
+                tableView.selectRowIndexes(desiredRows, byExtendingSelection: false)
+                if let first = desiredRows.first {
+                    tableView.scrollRowToVisible(first)
+                }
+                coordinator.isSyncingSelectionFromSwiftUI = false
+            }
+        }
+    }
+
+    // MARK: - Coordinator
+
+    @MainActor
+    public final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate, NSFilePromiseProviderDelegate {
+        public var viewModel: ArchiveDocumentViewModel
+        public var entries: [ArchiveEntry] = []
+        public weak var tableView: NSTableView?
+        public var isUpdatingSelectionFromTable = false
+        public var isSyncingSelectionFromSwiftUI = false
+
+        private let promiseQueue: OperationQueue = {
+            let q = OperationQueue()
+            q.name = "com.parcelzip.dragPromiseQueue"
+            q.maxConcurrentOperationCount = 2
+            q.qualityOfService = .userInitiated
+            return q
+        }()
+
+        private static let dateFormatter: DateFormatter = {
+            let df = DateFormatter()
+            df.dateFormat = "yyyy-MM-dd HH:mm"
+            return df
+        }()
+
+        public init(viewModel: ArchiveDocumentViewModel) {
+            self.viewModel = viewModel
+        }
+
+        // MARK: - NSTableViewDataSource
+
+        public func numberOfRows(in tableView: NSTableView) -> Int {
+            entries.count
+        }
+
+        public func tableView(_ tableView: NSTableView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) {
+            guard let first = tableView.sortDescriptors.first,
+                  let key = first.key,
+                  let col = ArchiveSortColumn(rawValue: key) else { return }
+            viewModel.sortColumn = col
+            viewModel.sortAscending = first.ascending
+        }
+
+        /// Native drag-out single-file / folder extraction via NSFilePromiseProvider!
+        public func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> (any NSPasteboardWriting)? {
+            guard row >= 0 && row < entries.count else { return nil }
+            let entry = entries[row]
+            let fileType: String
+            if entry.isDirectory {
+                fileType = UTType.folder.identifier
+            } else if let ut = UTType(filenameExtension: entry.fileExtension) {
+                fileType = ut.identifier
+            } else {
+                fileType = UTType.data.identifier
+            }
+            let provider = NSFilePromiseProvider(fileType: fileType, delegate: self)
+            provider.userInfo = entry
+            return provider
+        }
+
+        // MARK: - NSFilePromiseProviderDelegate
+
+        public nonisolated func filePromiseProvider(_ filePromiseProvider: NSFilePromiseProvider, fileNameForType fileType: String) -> String {
+            if let entry = filePromiseProvider.userInfo as? ArchiveEntry {
+                return entry.name
+            }
+            return "ExtractedItem"
+        }
+
+        public nonisolated func operationQueue(for filePromiseProvider: NSFilePromiseProvider) -> OperationQueue {
+            MainActor.assumeIsolated { promiseQueue }
+        }
+
+        public nonisolated func filePromiseProvider(
+            _ filePromiseProvider: NSFilePromiseProvider,
+            writePromiseTo url: URL,
+            completionHandler: @escaping @Sendable ((any Error)?) -> Void
+        ) {
+            guard let entry = filePromiseProvider.userInfo as? ArchiveEntry else {
+                completionHandler(nil)
+                return
+            }
+            Task { @MainActor in
+                do {
+                    try await self.viewModel.extractPromisedEntry(entry, to: url)
+                    self.viewModel.showToast("已拖出提取：\(entry.name)")
+                    completionHandler(nil)
+                } catch {
+                    self.viewModel.showToast("拖出提取失败：\(error.localizedDescription)")
+                    completionHandler(error)
+                }
+            }
+        }
+
+        // MARK: - NSTableViewDelegate
+
+        public func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+            guard row >= 0 && row < entries.count, let colID = tableColumn?.identifier.rawValue else { return nil }
+            let entry = entries[row]
+
+            switch colID {
+            case "name":
+                let id = NSUserInterfaceItemIdentifier("NameCell")
+                let cell = (tableView.makeView(withIdentifier: id, owner: self) as? NameTableCellView) ?? NameTableCellView(identifier: id)
+                cell.configure(with: entry)
+                return cell
+
+            case "size":
+                let text = entry.isDirectory ? "—" : ByteCountFormatter.string(fromByteCount: Int64(entry.size), countStyle: .file)
+                return makeTextCell(tableView: tableView, id: "SizeCell", text: text, alignment: .right, secondary: entry.isDirectory, monospacedDigits: true)
+
+            case "packed":
+                let text = entry.isDirectory ? "—" : ByteCountFormatter.string(fromByteCount: Int64(entry.packedSize), countStyle: .file)
+                return makeTextCell(tableView: tableView, id: "PackedCell", text: text, alignment: .right, secondary: true, monospacedDigits: true)
+
+            case "modified":
+                let text = entry.modifiedDate.map { Self.dateFormatter.string(from: $0) } ?? "—"
+                return makeTextCell(tableView: tableView, id: "DateCell", text: text, alignment: .left, secondary: true, monospacedDigits: true)
+
+            case "method":
+                var parts: [String] = []
+                if entry.isEncrypted { parts.append("🔒") }
+                if let method = entry.method, !method.isEmpty {
+                    parts.append(method)
+                } else if entry.isDirectory {
+                    parts.append("文件夹")
+                }
+                return makeTextCell(tableView: tableView, id: "MethodCell", text: parts.isEmpty ? "—" : parts.joined(separator: " "), alignment: .left, secondary: true, monospacedDigits: false)
+
+            default:
+                return nil
+            }
+        }
+
+        private func makeTextCell(
+            tableView: NSTableView,
+            id: String,
+            text: String,
+            alignment: NSTextAlignment,
+            secondary: Bool,
+            monospacedDigits: Bool
+        ) -> NSTableCellView {
+            let identifier = NSUserInterfaceItemIdentifier(id)
+            let cell: NSTableCellView
+            if let reused = tableView.makeView(withIdentifier: identifier, owner: self) as? NSTableCellView {
+                cell = reused
+            } else {
+                cell = NSTableCellView()
+                cell.identifier = identifier
+                let tf = NSTextField(labelWithString: "")
+                tf.translatesAutoresizingMaskIntoConstraints = false
+                tf.lineBreakMode = .byTruncatingTail
+                cell.addSubview(tf)
+                cell.textField = tf
+                NSLayoutConstraint.activate([
+                    tf.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 2),
+                    tf.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -2),
+                    tf.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
+                ])
+            }
+            if let tf = cell.textField {
+                tf.stringValue = text
+                tf.alignment = alignment
+                tf.textColor = secondary ? .secondaryLabelColor : .labelColor
+                tf.font = monospacedDigits
+                    ? NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+                    : NSFont.systemFont(ofSize: 12)
+            }
+            return cell
+        }
+
+        public func tableViewSelectionDidChange(_ notification: Notification) {
+            guard !isSyncingSelectionFromSwiftUI, let tableView else { return }
+            isUpdatingSelectionFromTable = true
+            let selected = Set(tableView.selectedRowIndexes.compactMap { idx -> String? in
+                guard idx >= 0 && idx < entries.count else { return nil }
+                return entries[idx].id
+            })
+            viewModel.updateSelection(selected)
+            isUpdatingSelectionFromTable = false
+        }
+
+        // MARK: - User Actions
+
+        @objc public func handleDoubleClick(_ sender: Any?) {
+            guard let tableView else { return }
+            let row = tableView.clickedRow >= 0 ? tableView.clickedRow : tableView.selectedRow
+            guard row >= 0 && row < entries.count else { return }
+            viewModel.handleDoubleClick(on: entries[row])
+        }
+
+        public func handleSpacebar() {
+            Task { await viewModel.toggleQuickLookForSelected() }
+        }
+
+        public func handleReturnKey() {
+            guard let tableView else { return }
+            let row = tableView.selectedRow
+            guard row >= 0 && row < entries.count else { return }
+            viewModel.handleDoubleClick(on: entries[row])
+        }
+
+        public func handleDeleteKey() {
+            if viewModel.isEditableArchive && !viewModel.selectedEntries.isEmpty {
+                viewModel.deleteSelectedEntries()
+            }
+        }
+
+        // MARK: - Context Menu
+
+        public func menuNeedsUpdate(_ menu: NSMenu) {
+            menu.removeAllItems()
+            guard let tableView else { return }
+            let clicked = tableView.clickedRow
+            if clicked >= 0 && clicked < entries.count && !tableView.selectedRowIndexes.contains(clicked) {
+                tableView.selectRowIndexes(IndexSet(integer: clicked), byExtendingSelection: false)
+            }
+
+            let selected = viewModel.selectedEntries
+            guard !selected.isEmpty else { return }
+
+            if selected.count == 1, let item = selected.first {
+                if item.isDirectory {
+                    menu.addItem(withTitle: "打开文件夹", action: #selector(contextOpenItem), keyEquivalent: "").target = self
+                } else {
+                    menu.addItem(withTitle: "快速查看 (空格)", action: #selector(contextQuickLook), keyEquivalent: "").target = self
+                    if item.isPotentiallyNestedArchive {
+                        menu.addItem(withTitle: "穿透打开嵌套压缩包", action: #selector(contextDrillNested), keyEquivalent: "").target = self
+                    }
+                }
+                menu.addItem(.separator())
+            }
+
+            menu.addItem(withTitle: "提取选中项到…", action: #selector(contextExtractSelected), keyEquivalent: "").target = self
+
+            if viewModel.isEditableArchive {
+                menu.addItem(.separator())
+                if selected.count == 1 {
+                    menu.addItem(withTitle: "重命名…", action: #selector(contextRename), keyEquivalent: "").target = self
+                }
+                menu.addItem(withTitle: "从压缩包删除", action: #selector(contextDelete), keyEquivalent: "").target = self
+            }
+        }
+
+        @objc private func contextOpenItem() {
+            if let entry = viewModel.primarySelectedEntry {
+                viewModel.handleDoubleClick(on: entry)
+            }
+        }
+
+        @objc private func contextQuickLook() {
+            Task { await viewModel.toggleQuickLookForSelected() }
+        }
+
+        @objc private func contextDrillNested() {
+            if let entry = viewModel.primarySelectedEntry {
+                Task { await viewModel.drillIntoNestedArchive(entry) }
+            }
+        }
+
+        @objc private func contextExtractSelected() {
+            viewModel.extractToChosenFolder(selectedOnly: true)
+        }
+
+        @objc private func contextRename() {
+            viewModel.beginRenameSelectedEntry()
+        }
+
+        @objc private func contextDelete() {
+            viewModel.deleteSelectedEntries()
+        }
+    }
+}
+
+// MARK: - Custom NSTableView & Name Cell
+
+private final class ParcelTableView: NSTableView {
+    var onSpacebar: (() -> Void)?
+    var onReturnKey: (() -> Void)?
+    var onDeleteKey: (() -> Void)?
+
+    override func keyDown(with event: NSEvent) {
+        switch event.keyCode {
+        case 49: // Spacebar
+            onSpacebar?()
+        case 36, 76: // Return / Enter
+            onReturnKey?()
+        case 51, 117: // Delete / Forward Delete
+            if event.modifierFlags.contains(.command) {
+                onDeleteKey?()
+            } else {
+                super.keyDown(with: event)
+            }
+        default:
+            super.keyDown(with: event)
+        }
+    }
+}
+
+private final class NameTableCellView: NSTableCellView {
+    private let iconView = NSImageView()
+    private let titleLabel = NSTextField(labelWithString: "")
+    private let lockBadge = NSImageView()
+
+    init(identifier: NSUserInterfaceItemIdentifier) {
+        super.init(frame: .zero)
+        self.identifier = identifier
+
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        iconView.imageScaling = .scaleProportionallyDown
+
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        titleLabel.lineBreakMode = .byTruncatingMiddle
+        titleLabel.font = NSFont.systemFont(ofSize: 12.5)
+
+        lockBadge.translatesAutoresizingMaskIntoConstraints = false
+        lockBadge.image = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: "已加密")
+        lockBadge.contentTintColor = .systemOrange
+        lockBadge.isHidden = true
+
+        addSubview(iconView)
+        addSubview(titleLabel)
+        addSubview(lockBadge)
+
+        NSLayoutConstraint.activate([
+            iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
+            iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
+            iconView.widthAnchor.constraint(equalToConstant: 18),
+            iconView.heightAnchor.constraint(equalToConstant: 18),
+
+            titleLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 7),
+            titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: lockBadge.leadingAnchor, constant: -6),
+
+            lockBadge.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            lockBadge.centerYAnchor.constraint(equalTo: centerYAnchor),
+            lockBadge.widthAnchor.constraint(equalToConstant: 12),
+            lockBadge.heightAnchor.constraint(equalToConstant: 12)
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func configure(with entry: ArchiveEntry) {
+        titleLabel.stringValue = entry.name
+        lockBadge.isHidden = !entry.isEncrypted
+
+        if entry.isDirectory {
+            iconView.image = NSWorkspace.shared.icon(for: .folder)
+        } else if let ut = UTType(filenameExtension: entry.fileExtension) {
+            iconView.image = NSWorkspace.shared.icon(for: ut)
+        } else {
+            iconView.image = NSWorkspace.shared.icon(for: .data)
+        }
+    }
+}

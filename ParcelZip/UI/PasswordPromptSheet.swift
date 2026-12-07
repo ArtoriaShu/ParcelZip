@@ -1,0 +1,127 @@
+import SwiftUI
+
+public struct PasswordPromptSheet: View {
+    public let title: String
+    public let subtitle: String
+    public let isRetry: Bool
+    public let showSessionReuseOption: Bool
+    public let onSubmit: (String, Bool) -> Void
+    public let onCancel: () -> Void
+
+    @State private var password: String = ""
+    @State private var revealPassword: Bool = false
+    @State private var rememberForSession: Bool = true
+    @FocusState private var isFocused: Bool
+
+    public init(
+        title: String,
+        subtitle: String,
+        isRetry: Bool = false,
+        showSessionReuseOption: Bool = false,
+        onSubmit: @escaping (String, Bool) -> Void,
+        onCancel: @escaping () -> Void
+    ) {
+        self.title = title
+        self.subtitle = subtitle
+        self.isRetry = isRetry
+        self.showSessionReuseOption = showSessionReuseOption
+        self.onSubmit = onSubmit
+        self.onCancel = onCancel
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.accentColor.opacity(0.14))
+                        .frame(width: 40, height: 40)
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(Color.accentColor)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title)
+                        .font(.system(size: 15, weight: .semibold))
+                    Text(subtitle)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            if isRetry {
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red)
+                    Text("密码验证未通过，请检查大小写后重试。")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.red)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+            }
+
+            HStack(spacing: 8) {
+                Group {
+                    if revealPassword {
+                        TextField("请输入密码", text: $password)
+                    } else {
+                        SecureField("请输入密码", text: $password)
+                    }
+                }
+                .textFieldStyle(.roundedBorder)
+                .focused($isFocused)
+                .onSubmit {
+                    submitIfValid()
+                }
+
+                Button {
+                    revealPassword.toggle()
+                } label: {
+                    Image(systemName: revealPassword ? "eye.slash" : "eye")
+                        .frame(width: 24)
+                }
+                .buttonStyle(.borderless)
+                .help(revealPassword ? "隐藏密码" : "显示密码")
+            }
+
+            if showSessionReuseOption {
+                Toggle("本次批量任务会话内复用此密码（不持久化保存）", isOn: $rememberForSession)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("ParcelZip 不保存密码本，密码仅在当前打开会话的内存中临时使用。")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
+            }
+
+            HStack {
+                Spacer()
+                Button("取消", role: .cancel) {
+                    onCancel()
+                }
+                .keyboardShortcut(.cancelAction)
+
+                Button("确定") {
+                    submitIfValid()
+                }
+                .keyboardShortcut(.defaultAction)
+                .buttonStyle(.borderedProminent)
+                .disabled(password.isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 400)
+        .onAppear {
+            isFocused = true
+        }
+    }
+
+    private func submitIfValid() {
+        guard !password.isEmpty else { return }
+        onSubmit(password, rememberForSession)
+    }
+}
