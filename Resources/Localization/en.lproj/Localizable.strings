@@ -73,6 +73,7 @@
 "分卷压缩" = "Split into Volumes";
 "分辨率" = "Dimensions";
 "切换文件名编码以消除乱码" = "Switch filename text encoding to fix garbled names";
+"列表更宽" = "Wider file list";
 "创建新压缩包" = "Create New Archive";
 "创建新压缩包 (⌘N)" = "Create New Archive (⌘N)";
 "删除" = "Delete";
@@ -209,6 +210,7 @@
 "打开压缩包…" = "Open Archive…";
 "打开压缩包或伪装包 (⌘O)" = "Open Archive or Disguised Archive (⌘O)";
 "打开压缩包时默认显示右侧快速预览面板" = "Show Quick Preview inspector by default when opening archives";
+"打开压缩包时默认显示左侧目录树" = "Show left folder sidebar by default when opening archives";
 "打开文件夹" = "Open Folder";
 "打开系统设置…" = "Open System Settings…";
 "批处理已取消" = "Batch cancelled";
@@ -371,6 +373,7 @@
 "筛选文件名… (⌘F)" = "Filter filenames… (⌘F)";
 "简体中文 (GBK)" = "Simplified Chinese (GBK)";
 "系统 Quick Look (空格)" = "System Quick Look (Space)";
+"紧凑预览（26% 宽）" = "Compact Preview (26% Width)";
 "繁体中文 (Big5)" = "Traditional Chinese (Big5)";
 "结构修复未完成" = "Structure repair incomplete";
 "结构剥离与修复完成（可正常打开目录）" = "Disguise stripped & structure repaired (directory verified)";
@@ -453,5 +456,7 @@
 "韩文 (EUC-KR)" = "Korean (EUC-KR)";
 "预览" = "Preview";
 "预览与嵌套临时缓存" = "Preview & Nested Temp Cache";
+"预览更宽" = "Larger preview";
 "高压缩率 (-mx7)" = "Maximum (-mx7)";
+"默认右侧预览宽度" = "Default Quick Preview width";
 "默认打开方式与临时缓存" = "Default App & Temporary Cache";

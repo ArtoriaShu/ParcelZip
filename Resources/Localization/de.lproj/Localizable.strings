@@ -73,6 +73,7 @@
 "分卷压缩" = "In Teilarchive aufteilen";
 "分辨率" = "Abmessungen";
 "切换文件名编码以消除乱码" = "Textcodierung für Dateinamen wechseln";
+"列表更宽" = "Breitere Liste";
 "创建新压缩包" = "Neues Archiv erstellen";
 "创建新压缩包 (⌘N)" = "Neues Archiv erstellen (⌘N)";
 "删除" = "Löschen";
@@ -209,6 +210,7 @@
 "打开压缩包…" = "Archiv öffnen…";
 "打开压缩包或伪装包 (⌘O)" = "Archiv oder getarntes Archiv öffnen (⌘O)";
 "打开压缩包时默认显示右侧快速预览面板" = "Vorschau-Inspektor beim Öffnen von Archiven standardmäßig anzeigen";
+"打开压缩包时默认显示左侧目录树" = "Linke Ordner-Seitenleiste beim Öffnen von Archiven standardmäßig anzeigen";
 "打开文件夹" = "Ordner öffnen";
 "打开系统设置…" = "Systemeinstellungen öffnen…";
 "批处理已取消" = "Stapelverarbeitung abgebrochen";
@@ -371,6 +373,7 @@
 "筛选文件名… (⌘F)" = "Dateinamen filtern… (⌘F)";
 "简体中文 (GBK)" = "Chinesisch vereinfacht (GBK)";
 "系统 Quick Look (空格)" = "System-Übersicht (Leertaste)";
+"紧凑预览（26% 宽）" = "Kompakte Vorschau (26 % Breite)";
 "繁体中文 (Big5)" = "Chinesisch traditionell (Big5)";
 "结构修复未完成" = "Strukturreparatur nicht abgeschlossen";
 "结构剥离与修复完成（可正常打开目录）" = "Tarnung entfernt & Struktur repariert (Verzeichnis geprüft)";
@@ -453,5 +456,7 @@
 "韩文 (EUC-KR)" = "Koreanisch (EUC-KR)";
 "预览" = "Vorschau";
 "预览与嵌套临时缓存" = "Vorschau- & Zwischenspeicher-Cache";
+"预览更宽" = "Größere Vorschau";
 "高压缩率 (-mx7)" = "Maximal (-mx7)";
+"默认右侧预览宽度" = "Standardbreite der Schnellvorschau";
 "默认打开方式与临时缓存" = "Standard-App & Temporärer Cache";

@@ -20,20 +20,21 @@ public struct ParcelThreePaneSplitView<Left: View, Center: View, Right: View>: V
     public let center: Center
     public let right: Right
 
-    @State private var leftWidth: CGFloat = 215
-    @State private var rightFraction: CGFloat = 0.42
+    @State private var leftWidth: CGFloat = 195
+    @State private var rightFraction: CGFloat
     @State private var dragStartLeftWidth: CGFloat?
     @State private var dragStartRightWidth: CGFloat?
     @State private var lastProportionID: UUID?
 
     private let minLeftWidth: CGFloat = 150
-    private let maxLeftWidth: CGFloat = 360
-    private let minCenterWidth: CGFloat = 240
-    private let minRightWidth: CGFloat = 280
+    private let maxLeftWidth: CGFloat = 340
+    private let minCenterWidth: CGFloat = 260
+    private let minRightWidth: CGFloat = 240
 
     public init(
         showLeft: Bool,
         showRight: Bool,
+        initialRightFraction: CGFloat = 0.26,
         proportionRequest: SplitProportionRequest? = nil,
         @ViewBuilder left: () -> Left,
         @ViewBuilder center: () -> Center,
@@ -45,6 +46,7 @@ public struct ParcelThreePaneSplitView<Left: View, Center: View, Right: View>: V
         self.left = left()
         self.center = center()
         self.right = right()
+        self._rightFraction = State(initialValue: min(max(initialRightFraction, 0.18), 0.78))
     }
 
     public var body: some View {
@@ -98,7 +100,7 @@ public struct ParcelThreePaneSplitView<Left: View, Center: View, Right: View>: V
             guard let req, req.id != lastProportionID else { return }
             lastProportionID = req.id
             withAnimation(.easeInOut(duration: 0.16)) {
-                rightFraction = min(max(req.rightFraction, 0.22), 0.78)
+                rightFraction = min(max(req.rightFraction, 0.18), 0.78)
             }
         }
     }

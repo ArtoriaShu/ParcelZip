@@ -73,6 +73,7 @@
 "分卷压缩" = "Scinder en volumes";
 "分辨率" = "Dimensions";
 "切换文件名编码以消除乱码" = "Changer l’encodage des noms de fichiers";
+"列表更宽" = "Liste plus large";
 "创建新压缩包" = "Créer une archive";
 "创建新压缩包 (⌘N)" = "Créer une archive (⌘N)";
 "删除" = "Supprimer";
@@ -209,6 +210,7 @@
 "打开压缩包…" = "Ouvrir une archive…";
 "打开压缩包或伪装包 (⌘O)" = "Ouvrir une archive ou archive déguisée (⌘O)";
 "打开压缩包时默认显示右侧快速预览面板" = "Afficher l’aperçu rapide par défaut à l’ouverture d’une archive";
+"打开压缩包时默认显示左侧目录树" = "Afficher l’arborescence des dossiers par défaut à l’ouverture d’une archive";
 "打开文件夹" = "Ouvrir le dossier";
 "打开系统设置…" = "Ouvrir Réglages Système…";
 "批处理已取消" = "Traitement par lots annulé";
@@ -371,6 +373,7 @@
 "筛选文件名… (⌘F)" = "Filtrer les noms… (⌘F)";
 "简体中文 (GBK)" = "Chinois simplifié (GBK)";
 "系统 Quick Look (空格)" = "Coup d’œil système (Espace)";
+"紧凑预览（26% 宽）" = "Aperçu compact (26 %)";
 "繁体中文 (Big5)" = "Chinois traditionnel (Big5)";
 "结构修复未完成" = "Réparation de la structure incomplète";
 "结构剥离与修复完成（可正常打开目录）" = "Déguisement retiré et structure réparée (répertoire vérifié)";
@@ -453,5 +456,7 @@
 "韩文 (EUC-KR)" = "Coréen (EUC-KR)";
 "预览" = "Aperçu";
 "预览与嵌套临时缓存" = "Cache d’aperçu et d’archives imbriquées";
+"预览更宽" = "Aperçu plus large";
 "高压缩率 (-mx7)" = "Maximale (-mx7)";
+"默认右侧预览宽度" = "Largeur par défaut de l’aperçu rapide";
 "默认打开方式与临时缓存" = "App par défaut et cache temporaire";

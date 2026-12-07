@@ -1,0 +1,66 @@
+#!/bin/bash
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root"
+
+version="${1:-}"
+if [[ -z "$version" ]]; then
+    version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' ParcelZip/Info.plist)"
+    if [[ "$version" =~ ^[0-9]+\.[0-9]+$ ]]; then
+        version="${version}.0"
+    fi
+fi
+
+scripts/fetch-7zz.sh
+[[ -f Resources/AppIcon.icns ]] || python3 scripts/generate-icon.py
+python3 scripts/generate-xcodeproj.py
+
+identity="${CODE_SIGN_IDENTITY:--}"
+xcodebuild -project ParcelZip.xcodeproj -scheme ParcelZip -configuration Release \
+    -derivedDataPath build/DerivedData ARCHS=arm64 "CODE_SIGN_IDENTITY=$identity" CODE_SIGNING_ALLOWED=YES build
+
+product="$root/build/DerivedData/Build/Products/Release/ParcelZip.app"
+extension="Contents/PlugIns/ParcelZipFinderSync.appex"
+binary="$product/Contents/Resources/Bin/7zz"
+chmod +x "$binary"
+/usr/bin/codesign --force --sign "$identity" --timestamp=none "$binary"
+/usr/bin/codesign --force --sign "$identity" --timestamp=none \
+    --entitlements ParcelZipFinderSync/ParcelZipFinderSync.entitlements "$product/$extension"
+/usr/bin/codesign --force --sign "$identity" --timestamp=none \
+    --entitlements ParcelZip/ParcelZip.entitlements "$product"
+/usr/bin/codesign --verify --strict --deep "$product"
+/usr/bin/codesign --verify --strict "$binary"
+
+out_dir="$root/build/release"
+mkdir -p "$out_dir"
+dmg_name="ParcelZip-${version}-arm64.dmg"
+dmg_path="$out_dir/$dmg_name"
+sha_path="$dmg_path.sha256"
+
+stage="$(mktemp -d "${TMPDIR:-/tmp}/ParcelZip-dmg.XXXXXX")"
+cleanup() {
+    rm -rf "$stage"
+}
+trap cleanup EXIT
+
+ditto "$product" "$stage/ParcelZip.app"
+ln -s /Applications "$stage/Applications"
+/usr/bin/codesign --verify --strict --deep "$stage/ParcelZip.app"
+
+rm -f "$dmg_path" "$sha_path"
+/usr/bin/hdiutil create \
+    -volname "ParcelZip ${version}" \
+    -srcfolder "$stage" \
+    -ov \
+    -format UDZO \
+    -imagekey zlib-level=9 \
+    "$dmg_path"
+
+/usr/bin/hdiutil verify "$dmg_path"
+(cd "$out_dir" && /usr/bin/shasum -a 256 "$dmg_name" > "$sha_path")
+
+# Remove temporary DerivedData app bundle from LaunchServices so Spotlight won't index a duplicate copy
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$product" >/dev/null 2>&1 || true
+
+echo "Created $dmg_path"
+cat "$sha_path"

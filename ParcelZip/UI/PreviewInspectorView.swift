@@ -90,6 +90,7 @@ public struct PreviewInspectorView: View {
 
             // Quick proportion switcher + drag divider hint
             Menu {
+                Button(L10n.s("紧凑预览（26% 宽）")) { onSelectProportion(0.26) }
                 Button(L10n.s("标准预览（40% 宽）")) { onSelectProportion(0.40) }
                 Button(L10n.s("半屏预览（55% 宽）")) { onSelectProportion(0.55) }
                 Button(L10n.s("沉浸大图（72% 宽）")) { onSelectProportion(0.72) }

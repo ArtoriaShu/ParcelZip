@@ -12,7 +12,7 @@ public struct MainWindowView: View {
     @State private var isDropTargeted: Bool = false
     @State private var didApplyLaunchPayload: Bool = false
     @State private var hostedWindow: NSWindow?
-    @State private var isSidebarVisible: Bool = true
+    @State private var isSidebarVisible: Bool = AppSettings.shared.showSidebarByDefault
     @State private var splitProportionRequest: SplitProportionRequest?
     @FocusState private var isSearchFocused: Bool
 
@@ -217,6 +217,22 @@ public struct MainWindowView: View {
         .onChange(of: viewModel.isArchiveOpen) { _, _ in
             registerEmptyWindowClaimIfNeeded()
         }
+        .onChange(of: settings.showSidebarByDefault) { _, newValue in
+            withAnimation(.easeInOut(duration: 0.16)) {
+                isSidebarVisible = newValue
+            }
+        }
+        .onChange(of: settings.showPreviewInspectorByDefault) { _, newValue in
+            withAnimation(.easeInOut(duration: 0.16)) {
+                viewModel.isPreviewVisible = newValue
+            }
+            if newValue {
+                viewModel.refreshPreviewForSelection()
+            }
+        }
+        .onChange(of: settings.defaultPreviewWidthFraction) { _, newFraction in
+            splitProportionRequest = SplitProportionRequest(rightFraction: CGFloat(newFraction))
+        }
         .onDisappear {
             viewModel.cleanupAllOwnedScratchDirectories()
         }
@@ -290,6 +306,7 @@ public struct MainWindowView: View {
             ParcelThreePaneSplitView(
                 showLeft: isSidebarVisible,
                 showRight: viewModel.isPreviewVisible,
+                initialRightFraction: CGFloat(settings.defaultPreviewWidthFraction),
                 proportionRequest: splitProportionRequest
             ) {
                 SidebarTreeView(viewModel: viewModel)
@@ -315,7 +332,7 @@ public struct MainWindowView: View {
                         if !isSidebarVisible {
                             splitProportionRequest = SplitProportionRequest(rightFraction: 0.65)
                         } else {
-                            splitProportionRequest = SplitProportionRequest(rightFraction: 0.42)
+                            splitProportionRequest = SplitProportionRequest(rightFraction: CGFloat(settings.defaultPreviewWidthFraction))
                         }
                     },
                     onSelectProportion: { fraction in
@@ -492,31 +509,70 @@ public struct MainWindowView: View {
     }
 
     private func singleNestedBanner(for candidate: ArchiveEntry) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: "square.stack.3d.down.right.fill")
-                .font(.system(size: 14))
-                .foregroundStyle(.orange)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(L10n.f("检测到单层嵌套 / 潜在伪装压缩包：%@（%@）", candidate.name, formatByteCount(candidate.size)))
-                    .font(.system(size: 12, weight: .semibold))
-                    .lineLimit(1)
-                Text(L10n.s("可直接穿透预览下一层，或一键剥开全部嵌套直接解压到原目录"))
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
+        let titleText = L10n.f("检测到单层嵌套 / 潜在伪装压缩包：%@（%@）", candidate.name, formatByteCount(candidate.size))
+        let subtitleText = L10n.s("可直接穿透预览下一层，或一键剥开全部嵌套直接解压到原目录")
+
+        let actionButtons = HStack(spacing: 8) {
             Button(L10n.s("穿透浏览下一层")) {
                 Task { await viewModel.drillIntoNestedArchive(candidate) }
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
+            .fixedSize()
 
             Button(L10n.s("一键穿透解压到底")) {
                 viewModel.recursiveExtractCurrentArchive()
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
+            .fixedSize()
         }
+
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                Image(systemName: "square.stack.3d.down.right.fill")
+                    .font(.system(size: 14))
+                    .foregroundStyle(.orange)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(titleText)
+                        .font(.system(size: 12, weight: .semibold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                    Text(subtitleText)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                Spacer(minLength: 12)
+                actionButtons
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "square.stack.3d.down.right.fill")
+                        .font(.system(size: 14))
+                        .foregroundStyle(.orange)
+                        .padding(.top, 2)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(titleText)
+                            .font(.system(size: 12, weight: .semibold))
+                            .lineLimit(2)
+                            .truncationMode(.middle)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(subtitleText)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                HStack {
+                    Spacer(minLength: 0)
+                    actionButtons
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .background(Color.orange.opacity(0.08))

@@ -21,7 +21,7 @@ struct ParcelZipApp: App {
         }
         .windowStyle(.titleBar)
         .windowToolbarStyle(.unified)
-        .defaultSize(width: 1120, height: 700)
+        .defaultSize(width: 1280, height: 740)
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button(L10n.s("打开压缩包…")) {

@@ -15,7 +15,7 @@ public struct ArchiveFileListView: NSViewRepresentable {
     }
 
     public func makeNSView(context: Context) -> NSScrollView {
-        let scrollView = NSScrollView()
+        let scrollView = AutoFittingTableScrollView()
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = true
         scrollView.autohidesScrollers = true
@@ -36,11 +36,11 @@ public struct ArchiveFileListView: NSViewRepresentable {
         tableView.setDraggingSourceOperationMask(.copy, forLocal: false)
 
         let columns: [(id: String, title: String, width: CGFloat, minWidth: CGFloat, maxWidth: CGFloat, sortKey: ArchiveSortColumn)] = [
-            ("name", L10n.s("名称"), 220, 140, 900, .name),
-            ("size", L10n.s("原始大小"), 84, 68, 140, .size),
-            ("packed", L10n.s("压缩后"), 84, 68, 140, .packedSize),
-            ("modified", L10n.s("修改时间"), 132, 108, 180, .modifiedDate),
-            ("method", L10n.s("方式"), 104, 72, 180, .method)
+            ("name", L10n.s("名称"), 240, 140, 1200, .name),
+            ("size", L10n.s("原始大小"), 80, 66, 130, .size),
+            ("packed", L10n.s("压缩后"), 80, 66, 130, .packedSize),
+            ("modified", L10n.s("修改时间"), 128, 112, 170, .modifiedDate),
+            ("method", L10n.s("方式"), 96, 76, 180, .method)
         ]
 
         for col in columns {
@@ -409,7 +409,24 @@ public struct ArchiveFileListView: NSViewRepresentable {
     }
 }
 
-// MARK: - Custom NSTableView & Name Cell
+// MARK: - Auto-Fitting ScrollView, Custom NSTableView & Name Cell
+
+private final class AutoFittingTableScrollView: NSScrollView {
+    private var lastFittedContentWidth: CGFloat = 0
+
+    override func layout() {
+        super.layout()
+        fitColumnsToViewportIfNeeded()
+    }
+
+    private func fitColumnsToViewportIfNeeded() {
+        guard let tableView = documentView as? NSTableView else { return }
+        let width = contentSize.width
+        guard width > 100, abs(width - lastFittedContentWidth) > 0.5 else { return }
+        lastFittedContentWidth = width
+        tableView.sizeToFit()
+    }
+}
 
 private final class ParcelTableView: NSTableView {
     var onSpacebar: (() -> Void)?

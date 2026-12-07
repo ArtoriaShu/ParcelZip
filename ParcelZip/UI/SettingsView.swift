@@ -20,7 +20,7 @@ public struct SettingsView: View {
                 }
         }
         .id(settings.appLanguage)
-        .frame(width: 540, height: 480)
+        .frame(width: 540, height: 550)
         .onAppear {
             settings.refreshFinderSyncStatus()
         }
@@ -96,7 +96,28 @@ public struct SettingsView: View {
                 }
                 Toggle(L10n.s("解压时自动跳过 __MACOSX 和 .DS_Store"), isOn: $settings.skipMacJunkOnExtract)
                 Toggle(L10n.s("解压完成后自动在访达中定位结果"), isOn: $settings.revealInFinderAfterExtract)
+                Toggle(L10n.s("打开压缩包时默认显示左侧目录树"), isOn: $settings.showSidebarByDefault)
                 Toggle(L10n.s("打开压缩包时默认显示右侧快速预览面板"), isOn: $settings.showPreviewInspectorByDefault)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text(L10n.s("默认右侧预览宽度"))
+                        Spacer()
+                        Text("\(Int((settings.defaultPreviewWidthFraction * 100).rounded()))%")
+                            .font(.system(size: 12, weight: .medium).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    Slider(value: $settings.defaultPreviewWidthFraction, in: 0.20...0.60, step: 0.02)
+                        .labelsHidden()
+                    HStack {
+                        Text(L10n.s("列表更宽"))
+                        Spacer()
+                        Text(L10n.s("预览更宽"))
+                    }
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.tertiary)
+                }
+                .padding(.vertical, 2)
             }
 
             Section(L10n.s("默认打开方式与临时缓存")) {

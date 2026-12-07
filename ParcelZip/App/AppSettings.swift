@@ -24,8 +24,21 @@ public final class AppSettings: ObservableObject {
     @Published public var revealInFinderAfterExtract: Bool {
         didSet { UserDefaults.standard.set(revealInFinderAfterExtract, forKey: "revealInFinderAfterExtract") }
     }
+    @Published public var showSidebarByDefault: Bool {
+        didSet { UserDefaults.standard.set(showSidebarByDefault, forKey: "showSidebarByDefault") }
+    }
     @Published public var showPreviewInspectorByDefault: Bool {
         didSet { UserDefaults.standard.set(showPreviewInspectorByDefault, forKey: "showPreviewInspectorByDefault") }
+    }
+    @Published public var defaultPreviewWidthFraction: Double {
+        didSet {
+            let clamped = min(max(defaultPreviewWidthFraction, 0.20), 0.60)
+            if clamped != defaultPreviewWidthFraction {
+                defaultPreviewWidthFraction = clamped
+                return
+            }
+            UserDefaults.standard.set(clamped, forKey: "defaultPreviewWidthFraction")
+        }
     }
     @Published public var finderSyncEnabled = false
     @Published public var finderSyncStatusMessage = ""
@@ -40,13 +53,21 @@ public final class AppSettings: ObservableObject {
         detectDisguisedInFinderMenu = preferences.detectDisguisedArchivesInMenu
         finderSyncStatusMessage = L10n.s("正在检查 Finder 扩展…")
         let defaults = UserDefaults.standard
-        defaults.register(defaults: ["skipMacJunkOnExtract": true, "revealInFinderAfterExtract": true,
-                                    "showPreviewInspectorByDefault": true])
+        defaults.register(defaults: [
+            "skipMacJunkOnExtract": true,
+            "revealInFinderAfterExtract": true,
+            "showSidebarByDefault": true,
+            "showPreviewInspectorByDefault": true,
+            "defaultPreviewWidthFraction": 0.26
+        ])
         skipMacJunkOnExtract = defaults.bool(forKey: "skipMacJunkOnExtract")
         extractConflictPolicy = defaults.string(forKey: "extractConflictPolicy")
             .flatMap(ExtractConflictPolicy.init(rawValue:)) ?? .keepBoth
         revealInFinderAfterExtract = defaults.bool(forKey: "revealInFinderAfterExtract")
+        showSidebarByDefault = defaults.bool(forKey: "showSidebarByDefault")
         showPreviewInspectorByDefault = defaults.bool(forKey: "showPreviewInspectorByDefault")
+        let savedFraction = defaults.double(forKey: "defaultPreviewWidthFraction")
+        defaultPreviewWidthFraction = min(max(savedFraction > 0 ? savedFraction : 0.26, 0.20), 0.60)
     }
 
     private func saveFinderPreferences() {
