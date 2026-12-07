@@ -18,6 +18,22 @@ public enum AppThemeMode: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+public enum DoubleClickArchiveAction: String, CaseIterable, Identifiable, Sendable {
+    case openUI = "open_ui"
+    case smartExtract = "smart_extract"
+    case extractToFolder = "extract_to_folder"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .openUI: return L10n.s("打开软件界面浏览")
+        case .smartExtract: return L10n.s("直接智能解压")
+        case .extractToFolder: return L10n.s("直接解压到同名文件夹")
+        }
+    }
+}
+
 @MainActor
 public final class AppSettings: ObservableObject {
     public static let shared = AppSettings()
@@ -39,6 +55,9 @@ public final class AppSettings: ObservableObject {
     @Published public var detectDisguisedInFinderMenu: Bool { didSet { saveFinderPreferences() } }
     @Published public var skipMacJunkOnExtract: Bool {
         didSet { UserDefaults.standard.set(skipMacJunkOnExtract, forKey: "skipMacJunkOnExtract") }
+    }
+    @Published public var doubleClickArchiveAction: DoubleClickArchiveAction {
+        didSet { UserDefaults.standard.set(doubleClickArchiveAction.rawValue, forKey: "doubleClickArchiveAction") }
     }
     @Published public var extractConflictPolicy: ExtractConflictPolicy {
         didSet { UserDefaults.standard.set(extractConflictPolicy.rawValue, forKey: "extractConflictPolicy") }
@@ -77,6 +96,7 @@ public final class AppSettings: ObservableObject {
         let defaults = UserDefaults.standard
         defaults.register(defaults: [
             "appTheme": "system",
+            "doubleClickArchiveAction": DoubleClickArchiveAction.openUI.rawValue,
             "skipMacJunkOnExtract": true,
             "revealInFinderAfterExtract": true,
             "showSidebarByDefault": true,
@@ -84,6 +104,8 @@ public final class AppSettings: ObservableObject {
             "defaultPreviewWidthFraction": 0.26
         ])
         appTheme = defaults.string(forKey: "appTheme").flatMap(AppThemeMode.init(rawValue:)) ?? .system
+        doubleClickArchiveAction = defaults.string(forKey: "doubleClickArchiveAction")
+            .flatMap(DoubleClickArchiveAction.init(rawValue:)) ?? .openUI
         skipMacJunkOnExtract = defaults.bool(forKey: "skipMacJunkOnExtract")
         extractConflictPolicy = defaults.string(forKey: "extractConflictPolicy")
             .flatMap(ExtractConflictPolicy.init(rawValue:)) ?? .keepBoth

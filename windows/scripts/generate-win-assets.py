@@ -254,6 +254,15 @@ WINDOWS_EXTRA_TRANSLATIONS: dict[str, tuple[str, str, str, str, str, str, str]] 
         "Sombre",
         "Oscuro",
     ),
+    "控制从资源管理器双击压缩包时的默认行为；右键菜单中的「浏览与预览」始终会打开软件界面。": (
+        "Controls the default action when double-clicking an archive in File Explorer. “Browse & Preview” in the context menu always opens the app window.",
+        "控制從檔案總管雙擊壓縮檔時的預設行為；右鍵選單中的「瀏覽與預覽」始終會開啟軟體介面。",
+        "エクスプローラーでアーカイブをダブルクリックしたときの既定動作を設定します。右クリックメニューの「閲覧とプレビュー」は常にウィンドウを開きます。",
+        "파일 탐색기에서 압축 파일을 더블 클릭할 때의 기본 동작을 설정합니다. 우클릭 메뉴의 ‘탐색 및 미리보기’는 항상 앱 창을 엽니다.",
+        "Legt die Standardaktion beim Doppelklick im Datei-Explorer fest. „Durchsuchen & Vorschau“ im Kontextmenü öffnet immer das Programmfenster.",
+        "Définit l’action par défaut au double-clic dans l’Explorateur de fichiers. « Parcourir et prévisualiser » dans le menu contextuel ouvre toujours la fenêtre.",
+        "Controla la acción predeterminada al hacer doble clic en el Explorador de archivos. «Explorar y previsualizar» en el menú contextual siempre abre la ventana.",
+    ),
     "个文件": (
         "files",
         "個檔案",

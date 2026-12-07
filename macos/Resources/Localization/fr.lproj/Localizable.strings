@@ -118,6 +118,7 @@
 "原始大小" = "Taille";
 "原生极速 macOS 压缩管理器 · 免改后缀直开视频种 / 图种伪装压缩包" = "Gestionnaire d’archives natif pour macOS · Ouvrez les archives déguisées en vidéo/image sans renommer";
 "原路径：%@" = "Chemin d’origine : %@";
+"双击压缩包时" = "Au double-clic sur une archive";
 "发布失败，已保留暂存目录以便恢复。\n%@" = "Échec de la finalisation ; le dossier temporaire a été conservé pour récupération.\n%@";
 "取消" = "Annuler";
 "取消全部" = "Tout annuler";
@@ -230,6 +231,7 @@
 "打开压缩包时默认显示左侧目录树" = "Afficher l’arborescence des dossiers par défaut à l’ouverture d’une archive";
 "打开文件夹" = "Ouvrir le dossier";
 "打开系统设置…" = "Ouvrir Réglages Système…";
+"打开软件界面浏览" = "Ouvrir dans ParcelZip";
 "批处理已取消" = "Traitement par lots annulé";
 "批量操作结果" = "Résultats du traitement par lots";
 "找不到 ZIP 中央目录结束记录。" = "Enregistrement de fin du répertoire central ZIP introuvable.";
@@ -241,6 +243,7 @@
 "损坏/跳过条目" = "Endommagés / Ignorés";
 "损坏条目报告" = "Rapport des éléments endommagés";
 "损坏条目（%d）：" = "Éléments endommagés (%d) :";
+"控制从访达双击压缩包时的默认行为；右键菜单中的「浏览与预览」始终会打开软件界面。" = "Définit l’action par défaut au double-clic dans le Finder. « Parcourir et prévisualiser » dans le menu contextuel ouvre toujours la fenêtre.";
 "提取「%@」需要密码（仅本次会话有效）。" = "Mot de passe requis pour extraire « %@ » (valable uniquement pour cette session).";
 "提取到…" = "Extraire vers…";
 "提取失败：%@" = "Échec de l’extraction : %@";
@@ -385,6 +388,8 @@
 "用默认应用打开" = "Ouvrir avec l’app par défaut";
 "界面语言" = "Langue de l’interface";
 "直接拖入 .mp4 / .jpg 伪装包" = "Glissez directement vos archives déguisées .mp4 / .jpg";
+"直接智能解压" = "Extraction intelligente directe";
+"直接解压到同名文件夹" = "Extraire directement dans un dossier du même nom";
 "相机" = "Appareil photo";
 "硬链接" = "lien physique";
 "确定" = "OK";

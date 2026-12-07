@@ -23,7 +23,7 @@ public struct SettingsView: View {
                 .tag(1)
         }
         .id(settings.appLanguage)
-        .frame(width: 540, height: 550)
+        .frame(width: 540, height: 590)
         .onAppear {
             settings.refreshFinderSyncStatus()
         }
@@ -99,6 +99,13 @@ public struct SettingsView: View {
             }
 
             Section(L10n.s("解压与浏览体验")) {
+                Picker(L10n.s("双击压缩包时"), selection: $settings.doubleClickArchiveAction) {
+                    ForEach(DoubleClickArchiveAction.allCases) { action in
+                        Text(action.displayName).tag(action)
+                    }
+                }
+                .help(L10n.s("控制从访达双击压缩包时的默认行为；右键菜单中的「浏览与预览」始终会打开软件界面。"))
+
                 Picker(L10n.s("遇到同名文件或文件夹时"), selection: $settings.extractConflictPolicy) {
                     ForEach(ExtractConflictPolicy.allCases) { policy in
                         Text(policy.displayName).tag(policy)

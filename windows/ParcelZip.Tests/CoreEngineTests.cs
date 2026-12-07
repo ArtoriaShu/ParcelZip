@@ -463,4 +463,36 @@ public sealed class CoreEngineTests : IDisposable
         Assert.Contains("Hello ParcelZip", rtfRes.PlainText);
         Assert.Contains("Second Line", rtfRes.PlainText);
     }
+
+    [Fact]
+    public void DoubleClickArchiveAction_AndCliDirectOpenParsing_DistinguishDoubleClickFromContextMenu()
+    {
+        // Enum wire round-trip & default fallback
+        Assert.Equal(DoubleClickArchiveAction.OpenUI, DoubleClickArchiveActionExtensions.Parse(null));
+        Assert.Equal(DoubleClickArchiveAction.OpenUI, DoubleClickArchiveActionExtensions.Parse("open_ui"));
+        Assert.Equal(DoubleClickArchiveAction.OpenUI, DoubleClickArchiveActionExtensions.Parse("unknown_mode"));
+        Assert.Equal(DoubleClickArchiveAction.SmartExtract, DoubleClickArchiveActionExtensions.Parse("smart_extract"));
+        Assert.Equal(DoubleClickArchiveAction.ExtractToFolder, DoubleClickArchiveActionExtensions.Parse("extract_to_folder"));
+        Assert.Equal("open_ui", DoubleClickArchiveAction.OpenUI.WireValue());
+        Assert.Equal("smart_extract", DoubleClickArchiveAction.SmartExtract.WireValue());
+        Assert.Equal("extract_to_folder", DoubleClickArchiveAction.ExtractToFolder.WireValue());
+
+        // Bare file path (Explorer double-click) -> IsDirectFileOpen == true
+        var direct = ExplorerCommandPayload.FromCommandLineArgs([@"C:\temp\sample.zip"]);
+        Assert.NotNull(direct);
+        Assert.Equal(ExplorerCommandAction.Open, direct!.Action);
+        Assert.True(direct.IsDirectFileOpen);
+        var roundTripped = ExplorerCommandPayload.FromJson(direct.ToJson());
+        Assert.NotNull(roundTripped);
+        Assert.True(roundTripped!.IsDirectFileOpen);
+
+        // Explicit context menu "--command open" -> IsDirectFileOpen == false (always opens UI)
+        var explicitOpen = ExplorerCommandPayload.FromCommandLineArgs(["--command", "open", @"C:\temp\sample.zip"]);
+        Assert.NotNull(explicitOpen);
+        Assert.Equal(ExplorerCommandAction.Open, explicitOpen!.Action);
+        Assert.False(explicitOpen.IsDirectFileOpen);
+        var explicitRoundTripped = ExplorerCommandPayload.FromJson(explicitOpen.ToJson());
+        Assert.NotNull(explicitRoundTripped);
+        Assert.False(explicitRoundTripped!.IsDirectFileOpen);
+    }
 }

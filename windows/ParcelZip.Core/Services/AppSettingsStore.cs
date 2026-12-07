@@ -6,10 +6,35 @@ using ParcelZip.Core.Models;
 
 namespace ParcelZip.Core.Services;
 
+public enum DoubleClickArchiveAction
+{
+    OpenUI,
+    SmartExtract,
+    ExtractToFolder
+}
+
+public static class DoubleClickArchiveActionExtensions
+{
+    public static string WireValue(this DoubleClickArchiveAction action) => action switch
+    {
+        DoubleClickArchiveAction.SmartExtract => "smart_extract",
+        DoubleClickArchiveAction.ExtractToFolder => "extract_to_folder",
+        _ => "open_ui"
+    };
+
+    public static DoubleClickArchiveAction Parse(string? raw) => raw?.Trim().ToLowerInvariant() switch
+    {
+        "smart_extract" => DoubleClickArchiveAction.SmartExtract,
+        "extract_to_folder" => DoubleClickArchiveAction.ExtractToFolder,
+        _ => DoubleClickArchiveAction.OpenUI
+    };
+}
+
 public sealed class AppSettingsData
 {
     public string AppLanguage { get; set; } = "system";
     public string AppTheme { get; set; } = "light";
+    public string DoubleClickArchiveAction { get; set; } = "open_ui";
     public string ExplorerMenuStyle { get; set; } = "submenu";
     public bool DetectDisguisedInExplorerMenu { get; set; } = true;
     public bool SkipMacJunkOnExtract { get; set; } = true;
@@ -86,6 +111,12 @@ public sealed class AppSettingsStore
         set { lock (_lock) _data.SkipMacJunkOnExtract = value; SaveAll(); }
     }
 
+    public DoubleClickArchiveAction DoubleClickArchiveAction
+    {
+        get { lock (_lock) return DoubleClickArchiveActionExtensions.Parse(_data.DoubleClickArchiveAction); }
+        set { lock (_lock) _data.DoubleClickArchiveAction = value.WireValue(); SaveAll(); }
+    }
+
     public ExtractConflictPolicy ExtractConflictPolicy
     {
         get { lock (_lock) return ExtractConflictPolicyExtensions.Parse(_data.ExtractConflictPolicy); }
@@ -152,6 +183,7 @@ public sealed class AppSettingsStore
             {
                 AppLanguage = _data.AppLanguage,
                 AppTheme = _data.AppTheme,
+                DoubleClickArchiveAction = _data.DoubleClickArchiveAction,
                 ExplorerMenuStyle = _data.ExplorerMenuStyle,
                 DetectDisguisedInExplorerMenu = _data.DetectDisguisedInExplorerMenu,
                 SkipMacJunkOnExtract = _data.SkipMacJunkOnExtract,

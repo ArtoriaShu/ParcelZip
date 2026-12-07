@@ -146,6 +146,7 @@
     settings: {
       theme: 'light',
       appLanguage: 'system',
+      doubleClickArchiveAction: 'open_ui',
       explorerMenuStyle: 'submenu',
       detectDisguisedInExplorerMenu: true,
       skipMacJunkOnExtract: true,
@@ -3138,6 +3139,16 @@
           </div>
 
           <div class="form-group">
+            <label class="form-label" for="set-double-click">${escapeHtml(t('双击压缩包时'))}</label>
+            <select id="set-double-click" class="form-select">
+              <option value="open_ui" ${(settingsData.doubleClickArchiveAction || 'open_ui') === 'open_ui' ? 'selected' : ''}>${escapeHtml(t('打开软件界面浏览'))}</option>
+              <option value="smart_extract" ${settingsData.doubleClickArchiveAction === 'smart_extract' ? 'selected' : ''}>${escapeHtml(t('直接智能解压'))}</option>
+              <option value="extract_to_folder" ${settingsData.doubleClickArchiveAction === 'extract_to_folder' ? 'selected' : ''}>${escapeHtml(t('直接解压到同名文件夹'))}</option>
+            </select>
+            <div class="form-hint" style="margin-top:4px">${escapeHtml(t('控制从资源管理器双击压缩包时的默认行为；右键菜单中的「浏览与预览」始终会打开软件界面。'))}</div>
+          </div>
+
+          <div class="form-group">
             <label class="form-label" for="set-conflict">${escapeHtml(t('遇到同名文件或文件夹时'))}</label>
             <select id="set-conflict" class="form-select">
               <option value="keep_both" ${settingsData.extractConflictPolicy === 'keep_both' ? 'selected' : ''}>${escapeHtml(t('保留两者（自动重命名）'))}</option>
@@ -3233,6 +3244,9 @@
         });
         document.getElementById('set-lang')?.addEventListener('change', (e) => {
           patchSettings({ appLanguage: e.target.value });
+        });
+        document.getElementById('set-double-click')?.addEventListener('change', (e) => {
+          patchSettings({ doubleClickArchiveAction: e.target.value });
         });
         document.getElementById('set-conflict')?.addEventListener('change', (e) => {
           patchSettings({ extractConflictPolicy: e.target.value });

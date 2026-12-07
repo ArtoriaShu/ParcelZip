@@ -3,15 +3,26 @@ import AppKit
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let mainWindows = NSHashTable<NSWindow>.weakObjects()
+    private weak var hiddenLaunchWindow: NSWindow?
     private var sceneOpener: ((WindowLaunchPayload) -> Void)?
     private var finishedLaunching = false
     private var needsMainWindow = false
+    private let launchedAt = Date()
+    private var suppressEmptyLaunchWindow = false
+    private var userRequestedMainWindow = false
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         DistributedNotificationCenter.default().addObserver(
             self, selector: #selector(receiveFinderCommand(_:)),
             name: SharedConstants.distributedNotificationName, object: nil)
-        AppCoordinator.shared.showMainWindow = { [weak self] in self?.presentMainWindow() }
+        AppCoordinator.shared.showMainWindow = { [weak self] in self?.presentMainWindow(userInitiated: false) }
+        AppCoordinator.shared.prepareMainWindowForWorkspace = { [weak self] in self?.prepareMainWindowForWorkspace() }
+        AppCoordinator.shared.enterHeadlessDirectExtractIfEligible = { [weak self] in
+            self?.enterHeadlessDirectExtractIfEligible() ?? false
+        }
+        AppCoordinator.shared.finishHeadlessDirectExtract = { [weak self] in
+            self?.finishHeadlessDirectExtract()
+        }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -50,26 +61,78 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppCoordinator.shared.openWindowWithPayload = { [weak self] payload in self?.sceneOpener?(payload) }
         if needsMainWindow {
             needsMainWindow = false
-            presentMainWindow()
+            presentMainWindow(userInitiated: false)
         }
     }
 
-    func registerMainWindow(_ window: NSWindow) { mainWindows.add(window) }
+    func registerMainWindow(_ window: NSWindow) {
+        mainWindows.add(window)
+        if suppressEmptyLaunchWindow && !userRequestedMainWindow && hiddenLaunchWindow == nil {
+            hiddenLaunchWindow = window
+            window.orderOut(nil)
+        }
+    }
 
     var hasFocusedMainWindow: Bool {
         guard let key = NSApp.keyWindow else { return false }
         return mainWindows.contains(key)
     }
 
-    private func presentMainWindow() {
+    private func enterHeadlessDirectExtractIfEligible() -> Bool {
+        guard !userRequestedMainWindow else { return false }
+        let isColdLaunchWindow = !finishedLaunching || Date().timeIntervalSince(launchedAt) < 3.0
+        guard isColdLaunchWindow else { return false }
+        let existingWindows = mainWindows.allObjects
+        let hasOnlyEmptyOrNoWindow = existingWindows.isEmpty || AppCoordinator.shared.claimEmptyWindowHandler != nil
+        guard hasOnlyEmptyOrNoWindow else { return false }
+
+        suppressEmptyLaunchWindow = true
+        for window in existingWindows where window.isVisible {
+            if hiddenLaunchWindow == nil { hiddenLaunchWindow = window }
+            window.orderOut(nil)
+        }
+        return true
+    }
+
+    private func prepareMainWindowForWorkspace() {
+        userRequestedMainWindow = true
+        suppressEmptyLaunchWindow = false
+        if let hidden = hiddenLaunchWindow, NSApp.windows.contains(hidden) {
+            hiddenLaunchWindow = nil
+            hidden.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    private func finishHeadlessDirectExtract() {
+        guard !userRequestedMainWindow else { return }
+        let hasEmptyOnly = AppCoordinator.shared.claimEmptyWindowHandler != nil || mainWindows.allObjects.isEmpty
+        guard hasEmptyOnly else { return }
+        NSApp.terminate(nil)
+    }
+
+    private func presentMainWindow(userInitiated: Bool) {
+        if userInitiated { userRequestedMainWindow = true }
+        suppressEmptyLaunchWindow = false
         if let window = NSApp.orderedWindows.first(where: { mainWindows.contains($0) && ($0.isVisible || $0.isMiniaturized) }) {
             window.deminiaturize(nil)
             window.makeKeyAndOrderFront(nil)
+        } else if let hidden = hiddenLaunchWindow, NSApp.windows.contains(hidden) {
+            hiddenLaunchWindow = nil
+            hidden.makeKeyAndOrderFront(nil)
         } else if finishedLaunching, let sceneOpener {
             sceneOpener(WindowLaunchPayload())
         } else {
             needsMainWindow = true
         }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        userRequestedMainWindow = true
+        if !flag {
+            presentMainWindow(userInitiated: true)
+            return false
+        }
+        return true
     }
 
     @objc private func receiveFinderCommand(_ notification: Notification) {
@@ -86,6 +149,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 AppCoordinator.shared.handleFinderCommand(payload)
             }
         }
-        if !files.isEmpty { AppCoordinator.shared.handleOpenFiles(files) }
+        if !files.isEmpty {
+            if AppSettings.shared.doubleClickArchiveAction != .openUI,
+               files.allSatisfy({ SharedConstants.isKnownArchiveURL($0) }) {
+                _ = enterHeadlessDirectExtractIfEligible()
+            }
+            AppCoordinator.shared.handleOpenFiles(files)
+        }
     }
 }

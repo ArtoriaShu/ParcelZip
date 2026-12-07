@@ -57,6 +57,9 @@ public final class AppCoordinator: ObservableObject {
         }
     }
     var showMainWindow: (() -> Void)?
+    var prepareMainWindowForWorkspace: (() -> Void)?
+    var enterHeadlessDirectExtractIfEligible: (() -> Bool)?
+    var finishHeadlessDirectExtract: (() -> Void)?
     private var pendingWindows: [WindowLaunchPayload] = []
     private var recentCommands: [(received: Date, payload: FinderCommandPayload)] = []
 
@@ -69,6 +72,7 @@ public final class AppCoordinator: ObservableObject {
     private struct QueuedCommand {
         let payload: FinderCommandPayload
         var retry: (batch: CompletedBatch, index: Int)?
+        var autoRevealOnDelay: Bool = false
     }
 
     private enum PasswordError: Error { case skipped }
@@ -79,6 +83,8 @@ public final class AppCoordinator: ObservableObject {
     private var progressID: UUID?
     private var passwordContinuation: CheckedContinuation<BatchPasswordResponse, Never>?
     private var toastDismissTask: Task<Void, Never>?
+    private var headlessFinishTask: Task<Void, Never>?
+    private var headlessSessionActive = false
 
     private func showToast(_ message: String) {
         toastDismissTask?.cancel()
@@ -91,6 +97,9 @@ public final class AppCoordinator: ObservableObject {
     }
 
     private func routeWindow(_ payload: WindowLaunchPayload) {
+        headlessFinishTask?.cancel()
+        headlessSessionActive = false
+        prepareMainWindowForWorkspace?()
         if claimEmptyWindowHandler?(payload) == true {
             claimEmptyWindowHandler = nil
         } else if let openWindowWithPayload {
@@ -115,6 +124,7 @@ public final class AppCoordinator: ObservableObject {
 
     public func handleOpenFiles(_ urls: [URL]) {
         guard !urls.isEmpty else { return }
+        headlessFinishTask?.cancel()
         Task {
             let (archives, sources) = await Task.detached(priority: .userInitiated) {
                 var archives: [URL] = []
@@ -129,15 +139,33 @@ public final class AppCoordinator: ObservableObject {
                         sources.append(url)
                     }
                 }
-                return (archives, sources)
+                return (SharedConstants.primaryVolumes(in: archives), sources)
             }.value
-            for url in archives { openArchiveInNewWindow(url) }
+
+            let doubleClickAction = AppSettings.shared.doubleClickArchiveAction
+            if !archives.isEmpty {
+                switch doubleClickAction {
+                case .openUI:
+                    for url in archives { openArchiveInNewWindow(url) }
+                case .smartExtract, .extractToFolder:
+                    let action: FinderCommandAction = doubleClickAction == .extractToFolder ? .extractToFolder : .smartExtract
+                    let headless = sources.isEmpty && (headlessSessionActive || (enterHeadlessDirectExtractIfEligible?() ?? false))
+                    if headless { headlessSessionActive = true }
+                    queue.append(QueuedCommand(
+                        payload: FinderCommandPayload(action: action, paths: archives.map(\.path)),
+                        autoRevealOnDelay: true
+                    ))
+                    startNextCommand()
+                }
+            }
             if !sources.isEmpty { openCreateSheetInNewWindow(sources) }
         }
     }
 
     public func handleFinderCommand(_ payload: FinderCommandPayload) {
         guard !payload.paths.isEmpty, payload.paths.allSatisfy({ $0.hasPrefix("/") }) else { return }
+        headlessFinishTask?.cancel()
+        headlessSessionActive = false
         let now = Date()
         recentCommands.removeAll { now.timeIntervalSince($0.received) > 60 }
         guard !recentCommands.contains(where: { $0.payload == payload }) else { return }
@@ -159,9 +187,15 @@ public final class AppCoordinator: ObservableObject {
 
     private func startNextCommand() {
         guard worker == nil, batchResults == nil, !queue.isEmpty else { return }
+        headlessFinishTask?.cancel()
         let command = queue.removeFirst()
         let taskHandle = ArchiveTaskHandle()
         handle = taskHandle
+        let slowRevealTask: Task<Void, Never>? = command.autoRevealOnDelay ? Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 900_000_000)
+            guard !Task.isCancelled else { return }
+            self?.revealWindowForBackgroundTask()
+        } : nil
         worker = Task {
             do {
                 try await perform(command, handle: taskHandle)
@@ -170,14 +204,38 @@ public final class AppCoordinator: ObservableObject {
             } catch ArchiveEngineError.cancelled {
                 showToast(L10n.s("操作已取消。"))
             } catch {
+                headlessSessionActive = false
+                revealWindowForBackgroundTask()
                 alertTitle = L10n.s("操作失败")
                 alertMessage = error.localizedDescription
             }
+            slowRevealTask?.cancel()
             progressID = nil
             activeBackgroundTask = nil
             handle = nil
             worker = nil
-            startNextCommand()
+            if !queue.isEmpty {
+                startNextCommand()
+            } else if headlessSessionActive && batchResults == nil && alertMessage == nil {
+                scheduleHeadlessFinishIfIdle()
+            }
+        }
+    }
+
+    private func revealWindowForBackgroundTask() {
+        showMainWindow?()
+        NSApp?.activate()
+    }
+
+    private func scheduleHeadlessFinishIfIdle() {
+        headlessFinishTask?.cancel()
+        headlessFinishTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            guard !Task.isCancelled, let self else { return }
+            if self.headlessSessionActive && self.worker == nil && self.queue.isEmpty &&
+                self.batchResults == nil && self.alertMessage == nil {
+                self.finishHeadlessDirectExtract?()
+            }
         }
     }
 
@@ -247,6 +305,7 @@ public final class AppCoordinator: ObservableObject {
                 default: throw error
                 }
                 try Task.checkCancellation()
+                revealWindowForBackgroundTask()
                 let response = await withCheckedContinuation { continuation in
                     passwordContinuation = continuation
                     batchPasswordPromptState = BatchPasswordPromptState(archiveURL: url, isRetry: retry,
@@ -348,6 +407,8 @@ public final class AppCoordinator: ObservableObject {
         }
         let title = testing ? L10n.s("完整性测试结果") : L10n.s("解压结果")
         if batch.items.count > 1 || batch.items.contains(where: { !$0.succeeded }) {
+            headlessSessionActive = false
+            revealWindowForBackgroundTask()
             lastBatch = batch
             batchResultsTitle = title
             batchResults = batch.items

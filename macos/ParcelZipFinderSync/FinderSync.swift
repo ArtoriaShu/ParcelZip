@@ -113,44 +113,7 @@ final class FinderSync: FIFinderSync {
 
     /// Preserve Finder's selection order, with one command path for each volume set.
     static func primaryVolumes(in urls: [URL]) -> [URL] {
-        let selected = Set(urls)
-        var seen: Set<URL> = []
-        return urls.compactMap { url in
-            let candidates = primaryCandidates(for: url)
-            let primary = candidates.first(where: selected.contains)
-                ?? candidates.first { (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true }
-                ?? candidates.first ?? url
-            return seen.insert(primary).inserted ? primary : nil
-        }
-    }
-
-    private static func primaryCandidates(for url: URL) -> [URL] {
-        let ext = url.pathExtension
-        let lower = ext.lowercased()
-        let base = url.deletingPathExtension()
-        func decimal(_ digits: Substring) -> Bool {
-            !digits.isEmpty && digits.utf8.allSatisfy { (48...57).contains($0) }
-        }
-        if ext.count == 3, decimal(ext[...]) {
-            return [base.appendingPathExtension("001")]
-        }
-        if ext.count == 3, decimal(ext.dropFirst()), lower.first == "z" || lower.first == "r" {
-            let primary = lower.first == "z" ? "zip" : "rar"
-            let variants = ext == lower ? [primary, primary.uppercased()] : [primary.uppercased(), primary]
-            return variants.map { base.appendingPathExtension($0) }
-        }
-        let part = base.pathExtension
-        if lower == "rar", part.lowercased().hasPrefix("part"), decimal(part.dropFirst(4)) {
-            let digits = part.dropFirst(4)
-            if digits.drop(while: { $0 == "0" }) == "1" { return [url] }
-            // RAR may number its volumes part1/part10 or part01/part10.
-            let stem = base.deletingPathExtension()
-            return (1...digits.count).reversed().map { width in
-                let first = part.prefix(4) + String(repeating: "0", count: width - 1) + "1"
-                return stem.appendingPathExtension(String(first)).appendingPathExtension(ext)
-            }
-        }
-        return [url]
+        SharedConstants.primaryVolumes(in: urls)
     }
 
     @objc private func sendCommand(_ sender: NSMenuItem) {

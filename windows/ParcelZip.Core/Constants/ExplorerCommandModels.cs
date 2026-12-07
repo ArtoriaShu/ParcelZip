@@ -70,6 +70,13 @@ public sealed class ExplorerCommandPayload
     [JsonPropertyName("timestamp")]
     public double Timestamp { get; set; } = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0;
 
+    /// <summary>
+    /// True when invoked via direct file path arguments (e.g. Explorer double-click or "Open With"),
+    /// false when invoked explicitly via context menu ("--command open") or URL protocol.
+    /// </summary>
+    [JsonPropertyName("isDirectFileOpen")]
+    public bool IsDirectFileOpen { get; set; }
+
     [JsonIgnore]
     public ExplorerCommandAction Action
     {
@@ -147,7 +154,9 @@ public sealed class ExplorerCommandPayload
 
         // Form 3: Direct file paths (double-click or "Open With")
         var directPaths = args.Where(a => !a.StartsWith('-') && !string.IsNullOrWhiteSpace(a)).ToList();
-        return directPaths.Count > 0 ? new ExplorerCommandPayload(ExplorerCommandAction.Open, directPaths) : null;
+        return directPaths.Count > 0
+            ? new ExplorerCommandPayload(ExplorerCommandAction.Open, directPaths) { IsDirectFileOpen = true }
+            : null;
     }
 
     public static ExplorerCommandPayload? FromUri(string uriString)

@@ -973,6 +973,8 @@ public sealed class WebBridge : IDisposable
         if (TryGetString(p, "explorerMenuStyle", out var style))
             s.ExplorerMenuStyle = style == "flat" ? ExplorerMenuStyle.Flat : ExplorerMenuStyle.Submenu;
         if (TryGetBool(p, "detectDisguisedInExplorerMenu", out var det)) s.DetectDisguisedInExplorerMenu = det;
+        if (TryGetString(p, "doubleClickArchiveAction", out var dcAction))
+            s.DoubleClickArchiveAction = DoubleClickArchiveActionExtensions.Parse(dcAction);
         if (TryGetBool(p, "skipMacJunkOnExtract", out var junk)) s.SkipMacJunkOnExtract = junk;
         if (TryGetString(p, "extractConflictPolicy", out var policy)) s.ExtractConflictPolicy = ExtractConflictPolicyExtensions.Parse(policy);
         if (TryGetBool(p, "revealInExplorerAfterExtract", out var rev)) s.RevealInExplorerAfterExtract = rev;
@@ -998,6 +1000,7 @@ public sealed class WebBridge : IDisposable
             appTheme = s.AppTheme,
             explorerMenuStyle = s.ExplorerMenuStyle == ExplorerMenuStyle.Flat ? "flat" : "submenu",
             detectDisguisedInExplorerMenu = s.DetectDisguisedInExplorerMenu,
+            doubleClickArchiveAction = s.DoubleClickArchiveAction.WireValue(),
             skipMacJunkOnExtract = s.SkipMacJunkOnExtract,
             extractConflictPolicy = s.ExtractConflictPolicy.WireValue(),
             revealInExplorerAfterExtract = s.RevealInExplorerAfterExtract,
@@ -1095,7 +1098,7 @@ public sealed class WebBridge : IDisposable
         errors = r.Errors
     };
 
-    private void PushProgress(ArchiveTaskProgress? p)
+    public void PushProgress(ArchiveTaskProgress? p)
     {
         if (p is null)
         {
