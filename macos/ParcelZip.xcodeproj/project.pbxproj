@@ -78,6 +78,12 @@
 			path = ParcelZip/App/ParcelZipApp.swift;
 			sourceTree = SOURCE_ROOT;
 		};
+		73B901CC73388231D4372E60 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = ParcelZip/Core/ArchiveCommentService.swift;
+			sourceTree = SOURCE_ROOT;
+		};
 		CD5CE9570B44E1B873F4D05B = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
@@ -88,6 +94,12 @@
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
 			path = ParcelZip/Core/ArchiveRepairService.swift;
+			sourceTree = SOURCE_ROOT;
+		};
+		BBDAAA0356682F48E7DB734A = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = ParcelZip/Core/DownloadProvenance.swift;
 			sourceTree = SOURCE_ROOT;
 		};
 		5D95F307B4C7C1E888D703EC = {
@@ -118,6 +130,12 @@
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
 			path = ParcelZip/Core/SmartExtractService.swift;
+			sourceTree = SOURCE_ROOT;
+		};
+		9C63A0000A8419C00031AAA8 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = ParcelZip/UI/ArchiveCommentSheet.swift;
 			sourceTree = SOURCE_ROOT;
 		};
 		251E35A8C028013E70EF21D8 = {
@@ -260,13 +278,16 @@
 				35C5DCA869A6C9DC07BEEFD7,
 				06A2DB8937094F4AC835F2AD,
 				4C65A216ABB3906CA959E6C2,
+				73B901CC73388231D4372E60,
 				CD5CE9570B44E1B873F4D05B,
 				1E8C219D6BE63942DF00A55B,
+				BBDAAA0356682F48E7DB734A,
 				5D95F307B4C7C1E888D703EC,
 				F8B202CED5C39EB69C0B26CF,
 				745B9241DC9D7BB07B98C401,
 				2CE4C6D0D00BCB9C4A7B722B,
 				4CC024D3887EEA1AA729CDA7,
+				9C63A0000A8419C00031AAA8,
 				251E35A8C028013E70EF21D8,
 				2A65452E8FCB74DBCF70E7AB,
 				03094BA19367718F8740A478,
@@ -324,6 +345,12 @@
 			isa = PBXFileReference;
 			lastKnownFileType = "compiled.mach-o.executable";
 			path = Resources/Bin/7zz;
+			sourceTree = SOURCE_ROOT;
+		};
+		1951CD73CC7525B1082A834E = {
+			isa = PBXFileReference;
+			lastKnownFileType = file;
+			path = Resources/Bin/7z.sfx;
 			sourceTree = SOURCE_ROOT;
 		};
 		5362F564584CED45A5B13EC8 = {
@@ -385,6 +412,7 @@
 			name = Resources;
 			children = (
 				82F98CD7126B4546C09A494F,
+				1951CD73CC7525B1082A834E,
 				5362F564584CED45A5B13EC8,
 				B8A6AA4D8CB1B0E73F84B724,
 				7D91EE23F1677D5E4DBAFB66,
@@ -576,6 +604,10 @@
 			isa = PBXBuildFile;
 			fileRef = 4C65A216ABB3906CA959E6C2;
 		};
+		2C615E3323AB769150CC6816 = {
+			isa = PBXBuildFile;
+			fileRef = 73B901CC73388231D4372E60;
+		};
 		165945E2BA2B59063D5BD647 = {
 			isa = PBXBuildFile;
 			fileRef = CD5CE9570B44E1B873F4D05B;
@@ -583,6 +615,10 @@
 		39017E78FBF25C309EC4FB88 = {
 			isa = PBXBuildFile;
 			fileRef = 1E8C219D6BE63942DF00A55B;
+		};
+		F065D2BBA313C5AF92AF31ED = {
+			isa = PBXBuildFile;
+			fileRef = BBDAAA0356682F48E7DB734A;
 		};
 		F59334F02C34E2B4D22B32F1 = {
 			isa = PBXBuildFile;
@@ -603,6 +639,10 @@
 		EEBF61E92DA5E5602DD1C149 = {
 			isa = PBXBuildFile;
 			fileRef = 4CC024D3887EEA1AA729CDA7;
+		};
+		A43F85206446BC13345E1369 = {
+			isa = PBXBuildFile;
+			fileRef = 9C63A0000A8419C00031AAA8;
 		};
 		19D8257541CE3883A994AAAF = {
 			isa = PBXBuildFile;
@@ -720,13 +760,16 @@
 				6923FCD8820A75C52A462D94,
 				22298A5AF128BF074FE85EC3,
 				C6AC3A065C0375946172FB79,
+				2C615E3323AB769150CC6816,
 				165945E2BA2B59063D5BD647,
 				39017E78FBF25C309EC4FB88,
+				F065D2BBA313C5AF92AF31ED,
 				F59334F02C34E2B4D22B32F1,
 				016205159D00B8454A60D81A,
 				2AB77302469418521150D3DD,
 				A4D69731925148866F16E188,
 				EEBF61E92DA5E5602DD1C149,
+				A43F85206446BC13345E1369,
 				19D8257541CE3883A994AAAF,
 				081486F01F11EEAF7C80A1D5,
 				C59A47DC9B92CBD1B619B2E0,
@@ -819,11 +862,16 @@
 			isa = PBXBuildFile;
 			fileRef = 82F98CD7126B4546C09A494F;
 		};
+		41EF75975B6566E2359D096B = {
+			isa = PBXBuildFile;
+			fileRef = 1951CD73CC7525B1082A834E;
+		};
 		67774CAD5367DAA01AE7ABD1 = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
 				352BD7E668BDB3AF581F13AF,
+				41EF75975B6566E2359D096B,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			dstPath = Bin;

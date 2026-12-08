@@ -439,6 +439,8 @@ public sealed partial class SmartExtractService
     private static List<Publication> Publish(
         List<PublicationItem> items, string parent, ExtractConflictPolicy policy, string? protectedSourcePath, ref bool removeStaging)
     {
+        // Extracted items inherit the downloaded archive's Mark-of-the-Web so SmartScreen / Protected View still apply.
+        DownloadProvenance.Propagate(protectedSourcePath, items.Select(i => i.Source));
         var published = new List<Publication>();
         try
         {

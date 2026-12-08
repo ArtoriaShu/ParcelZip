@@ -453,6 +453,12 @@ public sealed class WebBridge : IDisposable
                 return null;
             }
 
+            case "saveArchiveComment":
+            {
+                await _vm.SaveArchiveCommentAsync(GetString(p, "comment") ?? string.Empty);
+                return null;
+            }
+
             case "deleteEntries":
             {
                 var entries = FindVisibleEntries(GetStringArray(p, "entryIds"));
@@ -1102,7 +1108,9 @@ public sealed class WebBridge : IDisposable
         var pwd = GetString(p, "password");
         int split = GetInt(p, "splitVolumeSizeMB", 0);
 
-        var extSuffix = "." + fmt.FileExtension();
+        bool selfExtracting = fmt.SupportsSelfExtracting() && GetBool(p, "selfExtracting", false);
+        var comment = fmt.SupportsComment() ? GetString(p, "comment") : null;
+        var extSuffix = "." + (selfExtracting ? "exe" : fmt.FileExtension());
         var fileName = name.EndsWith(extSuffix, StringComparison.OrdinalIgnoreCase) ? name : $"{name}{extSuffix}";
         var outPath = Path.Combine(outputDir, fileName);
         _modalTaskHandle = new ArchiveTaskHandle();
@@ -1119,7 +1127,9 @@ public sealed class WebBridge : IDisposable
                     UseAes256 = GetBool(p, "useAes256", true),
                     EncryptFileNames = GetBool(p, "encryptFileNames", true),
                     SplitVolumeSizeMB = split > 0 ? split : null,
-                    ExcludeMacJunk = GetBool(p, "excludeMacJunk", true)
+                    ExcludeMacJunk = GetBool(p, "excludeMacJunk", true),
+                    SelfExtracting = selfExtracting,
+                    Comment = string.IsNullOrWhiteSpace(comment) ? null : comment
                 },
                 taskHandle: _modalTaskHandle,
                 onProgress: prog => PushProgress(prog));
@@ -1279,6 +1289,8 @@ public sealed class WebBridge : IDisposable
             ["currentDirectoryPath"] = _vm.CurrentDirectoryPath,
             ["searchQuery"] = _vm.SearchQuery,
             ["polyglotBadge"] = _vm.PolyglotBadgeText,
+            ["archiveComment"] = _vm.ArchiveComment,
+            ["canEditComment"] = _vm.CanEditArchiveComment,
             ["statusSummary"] = _vm.StatusSummary,
             ["breadcrumbs"] = _vm.Breadcrumbs.Select(b => new
             {

@@ -577,6 +577,8 @@ public final class SmartExtractService: @unchecked Sendable {
         _ items: [PublicationItem], in parent: URL, policy: ExtractConflictPolicy,
         sourceArchiveURL: URL? = nil, removeStaging: inout Bool
     ) throws -> [Publication] {
+        // Extracted items inherit the downloaded archive's quarantine flag so Gatekeeper still inspects them.
+        try DownloadProvenance.propagate(from: sourceArchiveURL, to: items.map(\.source))
         var published: [Publication] = []
         do {
             for item in items {

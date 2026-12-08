@@ -37,7 +37,13 @@ jobs:
           bash -n macos/scripts/run-perf-benchmark.sh
           bash -n macos/scripts/fetch-7zz.sh
 
-      - name: Verify bundled 7zz binary
+      - name: Verify 8-language localization catalogs are complete and committed
+        run: |
+          python3 shared/tools/generate-lproj.py
+          python3 windows/scripts/generate-win-assets.py --l10n-only
+          git diff --exit-code -- macos/Resources/Localization windows/ParcelZip.App/Assets/Localization windows/ParcelZip.ShellExt/LocalizedMenuStrings.hpp
+
+      - name: Verify bundled 7zz binary and 7z.sfx module
         run: ./macos/scripts/fetch-7zz.sh
 
       - name: Run macOS verification and shared corpus suite
@@ -67,7 +73,7 @@ jobs:
           dotnet --version
           python --version
 
-      - name: Verify bundled 7-Zip x64 binaries
+      - name: Verify bundled 7-Zip x64 binaries and 7z.sfx module
         run: powershell -ExecutionPolicy Bypass -File windows\scripts\fetch-7z-win.ps1
 
       - name: Run Windows xUnit and shared corpus test suite

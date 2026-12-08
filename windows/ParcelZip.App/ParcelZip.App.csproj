@@ -31,6 +31,7 @@
   <ItemGroup>
     <Content Include="Bin\7z.exe" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Bin\7z.dll" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Bin\7z.sfx" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\AppIcon.ico" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\AppIcon-256.png" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\Localization\*.json" CopyToOutputDirectory="PreserveNewest" />

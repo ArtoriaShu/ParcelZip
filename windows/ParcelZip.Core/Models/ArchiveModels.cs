@@ -442,7 +442,8 @@ public sealed record ArchiveMetadata(
     bool IsSolid = false,
     bool IsHeaderEncrypted = false,
     PolyglotDetectionResult? PolyglotDetection = null,
-    bool IsSplitVolume = false)
+    bool IsSplitVolume = false,
+    string? Comment = null)
 {
     public bool IsEditable
     {
@@ -452,6 +453,10 @@ public sealed record ArchiveMetadata(
             return (lower is "zip" or "7z" or "tar") && PayloadOffset == 0 && !IsSplitVolume;
         }
     }
+
+    /// <summary>Only plain (non-polyglot, single-volume) ZIP archives can have their comment rewritten in place.</summary>
+    public bool SupportsCommentEditing =>
+        IsEditable && ArchiveType.Equals("zip", StringComparison.OrdinalIgnoreCase);
 }
 
 public enum CodePageOption
@@ -546,6 +551,14 @@ public static class OutputArchiveFormatExtensions
 
     public static bool SupportsSplitVolumes(this OutputArchiveFormat format) =>
         format is OutputArchiveFormat.Zip or OutputArchiveFormat.SevenZip or OutputArchiveFormat.Tar;
+
+    /// <summary>Only 7z archives can be wrapped in the 7-Zip GUI self-extractor module.</summary>
+    public static bool SupportsSelfExtracting(this OutputArchiveFormat format) =>
+        format == OutputArchiveFormat.SevenZip;
+
+    /// <summary>Archive-level comments can only be written for ZIP output.</summary>
+    public static bool SupportsComment(this OutputArchiveFormat format) =>
+        format == OutputArchiveFormat.Zip;
 }
 
 public enum CompressionLevel
@@ -584,6 +597,13 @@ public sealed class CompressionOptions
     public bool UseAes256 { get; set; } = true;
     public int? SplitVolumeSizeMB { get; set; }
     public bool ExcludeMacJunk { get; set; } = true;
+    /// <summary>7z only: prepend the official Windows GUI <c>7z.sfx</c> module and publish an <c>.exe</c>.</summary>
+    public bool SelfExtracting { get; set; }
+    /// <summary>ZIP only: archive comment written after creation.</summary>
+    public string? Comment { get; set; }
+
+    public string OutputFileExtension =>
+        Format == OutputArchiveFormat.SevenZip && SelfExtracting ? "exe" : Format.FileExtension();
 }
 
 public enum ExtractConflictPolicy

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import pathlib
 import struct
 import subprocess
@@ -253,15 +254,6 @@ WINDOWS_EXTRA_TRANSLATIONS: dict[str, tuple[str, str, str, str, str, str, str]] 
         "Dunkel",
         "Sombre",
         "Oscuro",
-    ),
-    "用 ParcelZip 打开": (
-        "Open in ParcelZip",
-        "以 ParcelZip 開啟",
-        "ParcelZip で開く",
-        "ParcelZip으로 열기",
-        "In ParcelZip öffnen",
-        "Ouvrir dans ParcelZip",
-        "Abrir en ParcelZip",
     ),
     "控制从资源管理器双击压缩包时的默认行为；右键菜单中的「浏览与预览」始终会打开软件界面。": (
         "Controls the default action when double-clicking an archive in File Explorer. “Browse & Preview” in the context menu always opens the app window.",
@@ -587,6 +579,97 @@ WINDOWS_EXTRA_TRANSLATIONS: dict[str, tuple[str, str, str, str, str, str, str]] 
         "Menu contextuel classique activé (Maj+Clic droit sous Win11 ; activez le mode développeur pour le menu principal Win11).",
         "Menú contextual clásico activado (Shift+Clic derecho en Win11; activa el Modo de desarrollador para el menú principal de Win11).",
     ),
+    # Windows-only UI strings and previously untranslated messages (v1.3.8)
+    "请填写压缩包名称并选择输出位置。": (
+        "Enter an archive name and choose an output folder.",
+        "請填寫壓縮檔名稱並選擇輸出位置。",
+        "アーカイブ名を入力し、出力先フォルダーを選択してください。",
+        "압축 파일 이름을 입력하고 출력 폴더를 선택하세요.",
+        "Archivnamen eingeben und Zielordner wählen.",
+        "Saisissez un nom d’archive et choisissez un dossier de sortie.",
+        "Introduzca un nombre de archivo y elija una carpeta de salida.",
+    ),
+    "0 = 不分卷": (
+        "0 = no split",
+        "0 = 不分卷",
+        "0 = 分割しない",
+        "0 = 분할 안 함",
+        "0 = nicht teilen",
+        "0 = pas de fractionnement",
+        "0 = sin dividir",
+    ),
+    "卡片": (
+        "Cards",
+        "卡片",
+        "カード",
+        "카드",
+        "Karten",
+        "Cartes",
+        "Tarjetas",
+    ),
+    "渲染": (
+        "Rendered",
+        "渲染",
+        "表示",
+        "렌더링",
+        "Gerendert",
+        "Rendu",
+        "Renderizado",
+    ),
+    "源码": (
+        "Source",
+        "原始碼",
+        "ソース",
+        "소스",
+        "Quelltext",
+        "Source",
+        "Código",
+    ),
+    "状态": (
+        "Status",
+        "狀態",
+        "状態",
+        "상태",
+        "Status",
+        "État",
+        "Estado",
+    ),
+    "「%@」需要密码。": (
+        "“%@” requires a password.",
+        "「%@」需要密碼。",
+        "「%@」にはパスワードが必要です。",
+        "‘%@’에 암호가 필요합니다.",
+        "„%@“ erfordert ein Passwort.",
+        "« %@ » nécessite un mot de passe.",
+        "«%@» requiere una contraseña.",
+    ),
+    "此文件超过 %@ 的预览大小上限。": (
+        "This file exceeds the %@ preview size limit.",
+        "此檔案超過 %@ 的預覽大小上限。",
+        "このファイルはプレビューの上限サイズ（%@）を超えています。",
+        "이 파일은 미리보기 크기 제한(%@)을 초과합니다.",
+        "Diese Datei überschreitet die Vorschaugrenze von %@.",
+        "Ce fichier dépasse la limite d’aperçu de %@.",
+        "Este archivo supera el límite de vista previa de %@.",
+    ),
+    "文件列表不能包含空路径、引号或换行符。": (
+        "The file list cannot contain empty paths, quotes or line breaks.",
+        "檔案清單不能包含空路徑、引號或換行符號。",
+        "ファイルリストに空のパス、引用符、改行を含めることはできません。",
+        "파일 목록에는 빈 경로, 따옴표 또는 줄바꿈을 포함할 수 없습니다.",
+        "Die Dateiliste darf keine leeren Pfade, Anführungszeichen oder Zeilenumbrüche enthalten.",
+        "La liste de fichiers ne peut pas contenir de chemins vides, de guillemets ni de sauts de ligne.",
+        "La lista de archivos no puede contener rutas vacías, comillas ni saltos de línea.",
+    ),
+    "发布失败，已保留暂存目录以便恢复。\n%@": (
+        "Publishing failed; the staging folder was kept so the files can be recovered.\n%@",
+        "發布失敗，已保留暫存目錄以便復原。\n%@",
+        "公開に失敗しました。復元できるようステージングフォルダーを保持しています。\n%@",
+        "게시에 실패했습니다. 복구할 수 있도록 임시 폴더를 보존했습니다.\n%@",
+        "Veröffentlichen fehlgeschlagen; der Staging-Ordner wurde zur Wiederherstellung behalten.\n%@",
+        "Échec de la publication ; le dossier de préparation a été conservé pour permettre la récupération.\n%@",
+        "Error al publicar; se conservó la carpeta temporal para poder recuperar los archivos.\n%@",
+    ),
 }
 
 SHELL_MENU_KEYS = [
@@ -607,6 +690,33 @@ SHELL_MENU_KEYS = [
     ("add_to_archive", "添加到压缩包…"),
     ("more_actions", "更多 ParcelZip 操作"),
 ]
+
+
+CJK_RE = re.compile(r"[㐀-鿿豈-﫿]")
+
+
+def unescape_literal(raw: str) -> str:
+    return raw.encode("utf-8").decode("unicode_escape").encode("latin-1").decode("utf-8") if "\\" in raw else raw
+
+
+def verify_windows_localization(translations: dict[str, tuple[str, str, str, str, str, str, str]]) -> None:
+    """Fails the build when C# / WebUI code uses a CJK key that has no 8-language translation."""
+    used: dict[str, str] = {}
+    for cs in sorted(WIN_ROOT.glob("ParcelZip.*/**/*.cs")):
+        if any(part in ("bin", "obj", "Bin") for part in cs.parts):
+            continue
+        text = cs.read_text(encoding="utf-8")
+        for match in re.finditer(r'L10n\.[SF]\(\s*"((?:[^"\\]|\\.)*)"', text):
+            used.setdefault(unescape_literal(match.group(1)), cs.name)
+    for js in sorted((WIN_ROOT / "ParcelZip.App" / "WebUI").glob("*.js")):
+        text = js.read_text(encoding="utf-8")
+        for match in re.finditer(r"\bt\(\s*'((?:[^'\\]|\\.)*)'", text):
+            used.setdefault(unescape_literal(match.group(1)), js.name)
+    missing = sorted((k, f) for k, f in used.items() if CJK_RE.search(k) and k not in translations)
+    if missing:
+        lines = "\n".join(f"  - {f}: {k!r}" for k, f in missing)
+        raise SystemExit(f"Windows localization check FAILED: {len(missing)} key(s) without translations:\n{lines}")
+    print(f"Verified Windows localization: {len(used)} keys referenced by C# / WebUI, 100% covered across {len(LANGS)} languages.")
 
 
 def load_macos_translations() -> dict[str, tuple[str, str, str, str, str, str, str]]:
@@ -765,9 +875,11 @@ def generate_icons() -> None:
 
 def main() -> None:
     translations = load_macos_translations()
+    verify_windows_localization(translations)
     generate_localization_json(translations)
     generate_shellext_header(translations)
-    generate_icons()
+    if "--l10n-only" not in sys.argv[1:]:
+        generate_icons()
 
 
 if __name__ == "__main__":

@@ -1858,6 +1858,72 @@ body.is-file-dragover::after {
   color: var(--text-secondary);
 }
 
+.status-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 8px;
+  padding: 1px 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--accent);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.status-link-btn:hover {
+  background: var(--accent-tint);
+}
+.status-link-btn.has-comment {
+  font-weight: 600;
+}
+
+.form-textarea {
+  width: 100%;
+  min-height: 64px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-main);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  line-height: 1.45;
+  resize: vertical;
+  outline: none;
+}
+.form-textarea:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-tint);
+}
+.form-textarea.mono,
+.comment-view {
+  font-family: "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace;
+}
+.comment-view {
+  margin: 0;
+  max-height: 320px;
+  min-height: 160px;
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-pill);
+  font-size: 12.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
+.comment-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.comment-meta-row .is-over {
+  color: var(--danger, #d93025);
+}
+
 .status-pill.editable {
   background: var(--success-bg);
   border-color: var(--success-border);

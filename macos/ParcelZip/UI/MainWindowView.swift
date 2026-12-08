@@ -183,6 +183,16 @@ public struct MainWindowView: View {
                 viewModel.renamePrompt = nil
             }
         }
+        // Archive Comment Sheet
+        .sheet(isPresented: $viewModel.showCommentSheet) {
+            ArchiveCommentSheet(
+                archiveName: viewModel.currentDisplayName,
+                initialComment: viewModel.archiveComment ?? "",
+                isEditable: viewModel.canEditArchiveComment,
+                onSave: { comment in viewModel.saveArchiveComment(comment) },
+                onClose: { viewModel.showCommentSheet = false }
+            )
+        }
         // Integrity Test Report Sheet
         .sheet(item: $viewModel.integrityReport) { report in
             IntegrityReportSheet(report: report) {
@@ -640,6 +650,18 @@ public struct MainWindowView: View {
                 Text(L10n.f("共 %d 个文件 · %@", viewModel.totalFileCount, formatByteCount(viewModel.totalUncompressedSize)))
                     .font(.system(size: 11.5).monospacedDigit())
                     .foregroundStyle(.secondary)
+            }
+
+            if !viewModel.isLoadingArchive, viewModel.archiveComment != nil || viewModel.canEditArchiveComment {
+                Button {
+                    viewModel.openCommentSheet()
+                } label: {
+                    Label(viewModel.archiveComment != nil ? L10n.s("注释") : L10n.s("添加注释"),
+                          systemImage: viewModel.archiveComment != nil ? "text.bubble.fill" : "text.bubble")
+                        .font(.system(size: 11, weight: viewModel.archiveComment != nil ? .semibold : .regular))
+                }
+                .buttonStyle(.link)
+                .help(viewModel.archiveComment != nil ? L10n.s("查看压缩包注释") : L10n.s("为当前 ZIP 添加注释"))
             }
 
             if !viewModel.selectedEntries.isEmpty {

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using ParcelZip.Core.Localization;
 using ParcelZip.Core.Models;
 
@@ -74,6 +75,39 @@ public sealed class ArchiveTaskHandle
     }
 }
 
+/// <summary>
+/// Decides how a password reaches 7-Zip. Passwords are written to 7-Zip's interactive prompt over stdin so they never
+/// appear on the command line, where any local process (and process-creation auditing such as Sysmon / event 4688)
+/// can read them. Read commands omit <c>-p</c> to make 7-Zip prompt; write commands pass an empty <c>-p</c>, which
+/// makes 7-Zip prompt for the new password. Without a password, read commands keep <c>-p</c> with an empty value so
+/// 7-Zip fails fast instead of waiting for input. Passwords that cannot be sent as a single line fall back to argv.
+/// </summary>
+internal readonly record struct PasswordTransport(string? Flag, string? Stdin)
+{
+    private const int MaxStdinBytes = 2048; // stays far below the OS pipe buffer, so writing never blocks
+    private const int PromptRepeats = 4;    // update commands may prompt more than once (open + write)
+
+    public static PasswordTransport ForRead(string? password) =>
+        string.IsNullOrEmpty(password) ? new("-p", null) : Create(password, flag: null);
+
+    public static PasswordTransport ForWrite(string? password) =>
+        string.IsNullOrEmpty(password) ? new(null, null) : Create(password, flag: "-p");
+
+    private static PasswordTransport Create(string password, string? flag)
+    {
+        var stdin = string.Concat(Enumerable.Repeat(password + "\n", PromptRepeats));
+        bool singleLine = password.IndexOfAny(['\r', '\n']) < 0;
+        return singleLine && Encoding.UTF8.GetByteCount(stdin) <= MaxStdinBytes
+            ? new(flag, stdin)
+            : new($"-p{password}", null);
+    }
+
+    public void AddFlag(List<string> arguments)
+    {
+        if (Flag is not null) arguments.Add(Flag);
+    }
+}
+
 internal sealed class ArchiveProcessResult
 {
     public int ExitCode { get; init; }
@@ -83,6 +117,37 @@ internal sealed class ArchiveProcessResult
 
     public bool Succeeded => ExitCode == 0;
     public string CombinedOutput => string.Join("\n", new[] { Stdout, Stderr }.Where(s => !string.IsNullOrEmpty(s)));
+
+    private static readonly Regex PasswordPromptRegex = new(
+        @"^[ \t]*(?:enter|verify) password[^:\n]*:[ \t]*", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    /// <summary>Removes 7-Zip's interactive password prompts so they are not mistaken for password failures.</summary>
+    public ArchiveProcessResult WithoutPasswordPrompts() => new()
+    {
+        ExitCode = ExitCode,
+        Stdout = StripPrompts(Stdout),
+        Stderr = StripPrompts(Stderr),
+        TypeArguments = TypeArguments
+    };
+
+    // Only lines that carried a prompt are touched; blank lines are record separators in `l -slt` output.
+    private static string StripPrompts(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return text;
+        var kept = new List<string>();
+        foreach (var line in text.Split('\n'))
+        {
+            var match = PasswordPromptRegex.Match(line);
+            if (!match.Success)
+            {
+                kept.Add(line);
+                continue;
+            }
+            var rest = line[match.Length..];
+            if (rest.Length > 0) kept.Add(rest);
+        }
+        return string.Join("\n", kept);
+    }
     public ArchiveEngineException Failure => ArchiveEngineException.CommandFailed(ExitCode, FailureMessage);
 
     public string FailureMessage
@@ -289,7 +354,8 @@ public sealed class SevenZipEngine
 
     private static readonly string[] MacJunkExclusions =
     {
-        "-xr!__MACOSX", "-xr!.DS_Store", "-xr!*/__MACOSX", "-xr!*/.DS_Store"
+        "-xr!__MACOSX", "-xr!.DS_Store", "-xr!*/__MACOSX", "-xr!*/.DS_Store",
+        "-xr!._*", "-xr!*/._*"
     };
 
     public string? BinaryPath
@@ -400,7 +466,8 @@ public sealed class SevenZipEngine
             IsSolid: props.GetValueOrDefault("Solid") == "+",
             IsHeaderEncrypted: headerEncrypted,
             PolyglotDetection: detection,
-            IsSplitVolume: isSplitVolume);
+            IsSplitVolume: isSplitVolume,
+            Comment: ArchiveCommentService.ResolveComment(fullPath, type, props.GetValueOrDefault("Comment"), codePage));
 
         if (stamp is { } observed && !isSplitVolume && type.Equals("zip", StringComparison.OrdinalIgnoreCase) &&
             payloadOffset == 0 && entries.Count <= 200_000 && FastZipExtractor.GetArchiveStamp(fullPath) == observed)
@@ -429,6 +496,9 @@ public sealed class SevenZipEngine
             var listFile = MakeListFile(entries);
             try
             {
+                // Only mark trees this call created, never pre-existing unrelated files in the destination.
+                var longDestination = WindowsPathSanitizer.ToLongPath(destinationDirectory);
+                bool destinationWasEmpty = !Directory.Exists(longDestination) || !Directory.EnumerateFileSystemEntries(longDestination).Any();
                 var progress = new ArchiveProgressReporter(L10n.S("正在解压"), totalExpectedBytes, 0, 1, onProgress);
                 var result = ExtractSync(
                     archivePath, destinationDirectory, password, codePage, explicitType,
@@ -439,6 +509,10 @@ public sealed class SevenZipEngine
                     handle: handle,
                     progress: progress);
                 result.CheckSuccess(password);
+                if (destinationWasEmpty)
+                {
+                    DownloadProvenance.Propagate(archivePath, Directory.EnumerateFileSystemEntries(longDestination).ToList(), handle);
+                }
                 progress.Finish();
                 return true;
             }
@@ -526,7 +600,7 @@ public sealed class SevenZipEngine
                 fullArchive, entryPath, WindowsPathSanitizer.ToLongPath(fullDest), password,
                 codePage, explicitType, maxBytes, handle))
             {
-                if (OperatingSystem.IsWindows()) TryPropagateZoneIdentifier(fullArchive, fullDest);
+                DownloadProvenance.Propagate(fullArchive, [fullDest], handle);
                 return fullDest;
             }
             handle.CheckCancellation();
@@ -554,10 +628,7 @@ public sealed class SevenZipEngine
                         throw ArchiveEngineException.UnsupportedOperation(L10n.F("压缩包中找不到文件「%@」。", entryPath));
                     }
                 }
-                if (OperatingSystem.IsWindows())
-                {
-                    TryPropagateZoneIdentifier(fullArchive, fullDest);
-                }
+                DownloadProvenance.Propagate(fullArchive, [fullDest], handle);
                 extracted = true;
                 return fullDest;
             }
@@ -668,18 +739,56 @@ public sealed class SevenZipEngine
                 throw ArchiveEngineException.UnsupportedOperation(L10n.S("请选择要压缩的文件。"));
             }
 
-            var output = Path.GetFullPath(options.OutputPath);
-            Directory.CreateDirectory(Path.GetDirectoryName(output)!);
+            bool selfExtracting = options.SelfExtracting && options.Format.SupportsSelfExtracting();
+            var requested = Path.GetFullPath(options.OutputPath);
+            if (selfExtracting && !requested.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            {
+                requested = Path.ChangeExtension(requested, ".exe");
+            }
+            var outputDir = Path.GetDirectoryName(requested)!;
+            Directory.CreateDirectory(WindowsPathSanitizer.ToLongPath(outputDir));
             var progress = new ArchiveProgressReporter(L10n.S("正在压缩"), 0, 0, 1, onProgress);
 
-            if (options.Format is OutputArchiveFormat.TarGz or OutputArchiveFormat.TarBz2 or OutputArchiveFormat.TarXz)
+            var password = string.IsNullOrEmpty(options.Password) ? null : options.Password;
+            if (options.Format == OutputArchiveFormat.Zip && password is not null && !password.All(char.IsAscii))
             {
-                var tempDir = MakeTempDirectory();
-                try
+                throw ArchiveEngineException.UnsupportedOperation(
+                    L10n.S("ZIP 格式仅支持 ASCII 字符密码（英文、数字和常用符号）；如需使用中文或表情密码，请改用 7z 格式。"));
+            }
+            var comment = options.Format.SupportsComment() && !string.IsNullOrWhiteSpace(options.Comment) ? options.Comment : null;
+            int? splitMb = options.SplitVolumeSizeMB is > 0 && options.Format.SupportsSplitVolumes()
+                ? options.SplitVolumeSizeMB
+                : null;
+            if (splitMb is not null && selfExtracting)
+            {
+                throw ArchiveEngineException.UnsupportedOperation(L10n.S("自解压包不支持分卷压缩。"));
+            }
+            if (splitMb is not null && comment is not null)
+            {
+                throw ArchiveEngineException.UnsupportedOperation(L10n.S("分卷压缩包暂不支持写入注释。"));
+            }
+            if (comment is not null) ArchiveCommentService.EncodeZipComment(comment);
+            string? sfxModule = null;
+            if (selfExtracting)
+            {
+                sfxModule = SfxModulePath ?? throw ArchiveEngineException.BinaryNotFound("Bin\\7z.sfx");
+            }
+
+            // Build inside a hidden staging directory on the destination volume, then publish under a
+            // collision-free name so an existing archive with the same name is never overwritten or appended to.
+            var staging = Path.Combine(outputDir, $".parcelzip-staging-{Guid.NewGuid():N}");
+            var stagingInfo = Directory.CreateDirectory(WindowsPathSanitizer.ToLongPath(staging));
+            try { stagingInfo.Attributes |= FileAttributes.Hidden; } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            try
+            {
+                var stagedOutput = Path.Combine(staging, "output." + options.OutputFileExtension);
+                if (options.Format is OutputArchiveFormat.TarGz or OutputArchiveFormat.TarBz2 or OutputArchiveFormat.TarXz)
                 {
-                    var innerTarName = Path.GetFileNameWithoutExtension(output);
+                    var innerTarName = Path.GetFileNameWithoutExtension(requested);
                     if (!innerTarName.EndsWith(".tar", StringComparison.OrdinalIgnoreCase)) innerTarName += ".tar";
-                    var tarPath = Path.Combine(tempDir, innerTarName);
+                    var tarDir = Path.Combine(staging, "tar");
+                    Directory.CreateDirectory(WindowsPathSanitizer.ToLongPath(tarDir));
+                    var tarPath = Path.Combine(tarDir, innerTarName);
 
                     var tarSwitches = new List<string> { "-ttar", "-mx=0" };
                     if (options.ExcludeMacJunk) tarSwitches.AddRange(MacJunkExclusions);
@@ -693,67 +802,143 @@ public sealed class SevenZipEngine
                         OutputArchiveFormat.TarBz2 => "bzip2",
                         _ => "xz"
                     };
-                    var tempCompressed = Path.Combine(tempDir, Path.GetFileName(output));
                     var second = new ArchiveProgressReporter(progress.Title, 0, 0.5, 1.0, onProgress);
                     int outerLevel = Math.Max(1, (int)options.Level);
-                    AddSourcesSync([tarPath], tempCompressed, [$"-t{compressType}", $"-mx={outerLevel}"], null, handle, second);
+                    AddSourcesSync([tarPath], stagedOutput, [$"-t{compressType}", $"-mx={outerLevel}"], null, handle, second);
                     second.Finish();
-                    File.Move(WindowsPathSanitizer.ToLongPath(tempCompressed), WindowsPathSanitizer.ToLongPath(output), overwrite: true);
-                    return output;
+                    return PublishCreatedArchive(stagedOutput, requested, options.OutputFileExtension, isSplit: false, handle);
                 }
-                finally
-                {
-                    WindowsPathSanitizer.SafeDeleteDirectory(tempDir);
-                }
-            }
 
-            var password = string.IsNullOrEmpty(options.Password) ? null : options.Password;
-            if (options.Format == OutputArchiveFormat.Zip && password is not null && !password.All(char.IsAscii))
-            {
-                throw ArchiveEngineException.UnsupportedOperation(
-                    L10n.S("ZIP 格式仅支持 ASCII 字符密码（英文、数字和常用符号）；如需中文或表情密码，请改用 7z 格式。"));
-            }
-            var switches = new List<string>
-            {
-                $"-t{options.Format.FileExtension()}",
-                $"-mx={(int)options.Level}"
-            };
-            if (password is not null)
-            {
-                if (options.Format == OutputArchiveFormat.Zip && options.UseAes256)
-                    switches.Add("-mem=AES256");
-                if (options.Format == OutputArchiveFormat.SevenZip && options.EncryptFileNames)
-                    switches.Add("-mhe=on");
-            }
-
-            int? splitMb = options.SplitVolumeSizeMB is > 0 && options.Format.SupportsSplitVolumes()
-                ? options.SplitVolumeSizeMB
-                : null;
-            if (splitMb is { } mb) switches.Add($"-v{mb}m");
-            if (options.ExcludeMacJunk) switches.AddRange(MacJunkExclusions);
-
-            // Prevent 7z from appending to a pre-existing archive when creating a brand-new archive
-            if (splitMb is null)
-            {
-                var tempOut = Path.Combine(Path.GetDirectoryName(output)!, $".pz-new-{Guid.NewGuid():N}.{options.Format.FileExtension()}");
-                try
+                var switches = new List<string>
                 {
-                    AddSourcesSync(sources, tempOut, switches, password, handle, progress);
-                    File.Move(WindowsPathSanitizer.ToLongPath(tempOut), WindowsPathSanitizer.ToLongPath(output), overwrite: true);
-                }
-                catch
+                    $"-t{options.Format.FileExtension()}",
+                    $"-mx={(int)options.Level}"
+                };
+                if (password is not null)
                 {
-                    WindowsPathSanitizer.SafeDeleteFile(tempOut);
-                    throw;
+                    if (options.Format == OutputArchiveFormat.Zip && options.UseAes256)
+                        switches.Add("-mem=AES256");
+                    if (options.Format == OutputArchiveFormat.SevenZip && options.EncryptFileNames)
+                        switches.Add("-mhe=on");
                 }
+                if (splitMb is { } mb) switches.Add($"-v{mb}m");
+                if (options.ExcludeMacJunk) switches.AddRange(MacJunkExclusions);
+
+                var archiveOutput = sfxModule is null ? stagedOutput : Path.Combine(staging, "payload.7z");
+                AddSourcesSync(sources, archiveOutput, switches, password, handle, progress);
+                if (sfxModule is not null)
+                {
+                    AssembleSelfExtractor(sfxModule, archiveOutput, stagedOutput, handle);
+                }
+                if (comment is not null)
+                {
+                    ArchiveCommentService.WriteZipComment(stagedOutput, comment);
+                }
+                var published = PublishCreatedArchive(stagedOutput, requested, options.OutputFileExtension, splitMb is not null, handle);
+                progress.Finish();
+                return published;
             }
-            else
+            finally
             {
-                AddSourcesSync(sources, output, switches, password, handle, progress);
+                WindowsPathSanitizer.SafeDeleteDirectory(staging);
             }
-            progress.Finish();
-            return splitMb is null ? output : output + ".001";
         });
+    }
+
+    /// <summary>Official 7-Zip Windows GUI self-extractor module (<c>7z.sfx</c>) bundled next to <c>7z.exe</c>.</summary>
+    public string? SfxModulePath
+    {
+        get
+        {
+            var binary = BinaryPath;
+            if (binary is null) return null;
+            var candidate = Path.Combine(Path.GetDirectoryName(binary)!, "7z.sfx");
+            return File.Exists(candidate) ? candidate : null;
+        }
+    }
+
+    /// <summary>Writes <c>module + payload</c> (the documented <c>copy /b 7z.sfx + archive.7z archive.exe</c> layout).</summary>
+    private static void AssembleSelfExtractor(string module, string payload, string output, ArchiveTaskHandle handle)
+    {
+        using var writer = new FileStream(WindowsPathSanitizer.ToLongPath(output), FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        var buffer = new byte[4 << 20];
+        foreach (var source in new[] { module, payload })
+        {
+            using var reader = new FileStream(WindowsPathSanitizer.ToLongPath(source), FileMode.Open, FileAccess.Read, FileShare.Read);
+            int read;
+            while ((read = reader.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                handle.CheckCancellation();
+                writer.Write(buffer, 0, read);
+            }
+        }
+        writer.Flush(flushToDisk: true);
+    }
+
+    /// <summary>
+    /// Moves a staged archive (or every staged split volume) next to the requested path, picking the first free
+    /// "name (n).ext" so existing files are never replaced. The primary .001 volume is published last.
+    /// </summary>
+    private static string PublishCreatedArchive(string staged, string requested, string fileExtension, bool isSplit, ArchiveTaskHandle handle)
+    {
+        var stagedDir = Path.GetDirectoryName(staged)!;
+        var stagedName = Path.GetFileName(staged);
+        List<string> volumeSuffixes;
+        if (isSplit)
+        {
+            var prefix = stagedName + ".";
+            var volumes = Directory.EnumerateFiles(WindowsPathSanitizer.ToLongPath(stagedDir))
+                .Select(Path.GetFileName)
+                .Where(n => n is not null && n.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                .Select(n => n![stagedName.Length..])
+                .ToList();
+            if (!volumes.Contains(".001")) throw new FileNotFoundException(staged + ".001");
+            volumeSuffixes = volumes.Where(v => v != ".001").Order(StringComparer.Ordinal).Append(".001").ToList();
+        }
+        else
+        {
+            volumeSuffixes = [""];
+        }
+
+        var parent = Path.GetDirectoryName(requested)!;
+        var name = Path.GetFileName(requested);
+        var formatExtension = "." + fileExtension;
+        var ext = name.EndsWith(formatExtension, StringComparison.OrdinalIgnoreCase)
+            ? name[^formatExtension.Length..]
+            : Path.GetExtension(name);
+        var stem = name[..^ext.Length];
+        var reserved = isSplit ? volumeSuffixes.Prepend("").ToList() : ["", ".001"];
+
+        for (int suffix = 1; suffix < 10_000; suffix++)
+        {
+            handle.CheckCancellation();
+            var candidate = suffix == 1 ? name : $"{stem} ({suffix}){ext}";
+            if (reserved.Any(v => Path.Exists(WindowsPathSanitizer.ToLongPath(Path.Combine(parent, candidate + v))))) continue;
+            var published = new List<string>();
+            try
+            {
+                foreach (var volume in volumeSuffixes)
+                {
+                    handle.CheckCancellation();
+                    var target = Path.Combine(parent, candidate + volume);
+                    File.Move(WindowsPathSanitizer.ToLongPath(Path.Combine(stagedDir, stagedName + volume)),
+                        WindowsPathSanitizer.ToLongPath(target), overwrite: false);
+                    published.Add(target);
+                }
+                return Path.Combine(parent, candidate + (isSplit ? ".001" : ""));
+            }
+            catch (IOException) when (published.Count == 0 && reserved.Any(v => Path.Exists(Path.Combine(parent, candidate + v))))
+            {
+                // Lost a race with another writer for this name; try the next suffix.
+            }
+            catch
+            {
+                // Only files this call just created under a fresh name are removed.
+                foreach (var target in published) WindowsPathSanitizer.SafeDeleteFile(target);
+                throw;
+            }
+        }
+        throw ArchiveEngineException.UnsupportedOperation(L10n.F("无法写入「%@」：%@", name, "too many name collisions"));
     }
 
     public Task AddFilesAsync(
@@ -807,10 +992,11 @@ public sealed class SevenZipEngine
 
                     listFile = MakeListFile(stagedRelative);
                     var args = new List<string> { "a", "-y", "-bsp1", "-spd", "-scsUTF-8" };
-                    AddWritePassword(args, password);
+                    var transport = PasswordTransport.ForWrite(password);
+                    transport.AddFlag(args);
                     args.Add(fullArchive);
                     args.Add($"@{listFile}");
-                    var result = RunSevenZip(args, handle, currentDirectory: staging, progress: progress);
+                    var result = RunSevenZip(args, handle, currentDirectory: staging, progress: progress, stdinPassword: transport.Stdin);
                     result.CheckSuccess(password);
                 }
                 finally
@@ -838,10 +1024,11 @@ public sealed class SevenZipEngine
             try
             {
                 var args = new List<string> { "d", "-y", "-spd", "-ssc", "-scsUTF-8" };
-                AddWritePassword(args, password);
+                var transport = PasswordTransport.ForWrite(password);
+                transport.AddFlag(args);
                 args.Add(Path.GetFullPath(archivePath));
                 args.Add($"@{listFile}");
-                var result = RunSevenZip(args, handle);
+                var result = RunSevenZip(args, handle, stdinPassword: transport.Stdin);
                 result.CheckSuccess(password);
                 return true;
             }
@@ -863,12 +1050,13 @@ public sealed class SevenZipEngine
         return RunAsync(taskHandle, cancellationToken, handle =>
         {
             var args = new List<string> { "rn", "-y", "-spd", "-ssc" };
-            AddWritePassword(args, password);
+            var transport = PasswordTransport.ForWrite(password);
+            transport.AddFlag(args);
             args.Add("--");
             args.Add(Path.GetFullPath(archivePath));
             args.Add(oldPath);
             args.Add(newPath);
-            var result = RunSevenZip(args, handle);
+            var result = RunSevenZip(args, handle, stdinPassword: transport.Stdin);
             result.CheckSuccess(password);
             return true;
         });
@@ -896,11 +1084,13 @@ public sealed class SevenZipEngine
         {
             var args = new List<string> { "a", "-y", "-bsp1", "-spd", "-scsUTF-8" };
             args.AddRange(switches);
-            AddWritePassword(args, password);
+            var transport = PasswordTransport.ForWrite(password);
+            transport.AddFlag(args);
             args.Add(outputPath);
             args.Add($"@{listFile}");
 
-            var result = RunSevenZip(args, handle, currentDirectory: shareParent ? firstParent : null, progress: progress);
+            var result = RunSevenZip(args, handle, currentDirectory: shareParent ? firstParent : null, progress: progress,
+                stdinPassword: transport.Stdin);
             result.CheckSuccess(password);
         }
         finally
@@ -958,14 +1148,16 @@ public sealed class SevenZipEngine
         var detectedType = detection?.ArchiveType;
         bool forceDetected = detection is not null && (detection.PayloadOffset > 0 || detection.IsDisguised);
         var type = explicitType ?? (forceDetected ? detectedType : null);
-        var passwordArg = $"-p{password ?? string.Empty}";
+        var transport = PasswordTransport.ForRead(password);
 
         ArchiveProcessResult RunWith(DetectedArchiveType? t)
         {
             var flags = new List<string>();
             if (t is { } dt) flags.Add($"-t{dt.SevenZipTypeFlag()}");
-            var runFlags = new List<string>(flags) { passwordArg };
-            var res = RunSevenZip(buildArgs(runFlags), handle, binaryStdout: binaryStdout, progress: progress, maxOutputBytes: maxOutputBytes);
+            var runFlags = new List<string>(flags);
+            transport.AddFlag(runFlags);
+            var res = RunSevenZip(buildArgs(runFlags), handle, binaryStdout: binaryStdout, progress: progress,
+                maxOutputBytes: maxOutputBytes, stdinPassword: transport.Stdin);
             res.TypeArguments = flags;
             return res;
         }
@@ -997,13 +1189,15 @@ public sealed class SevenZipEngine
         string? currentDirectory = null,
         Stream? binaryStdout = null,
         ArchiveProgressReporter? progress = null,
-        ulong? maxOutputBytes = null)
+        ulong? maxOutputBytes = null,
+        string? stdinPassword = null)
     {
         var binary = BinaryPath ?? throw ArchiveEngineException.BinaryNotFound("Bin\\7z.exe");
         var finalArgs = new List<string>(arguments);
         finalArgs.Insert(1, "-sccUTF-8");
         progress?.Start();
-        return RunProcess(binary, finalArgs, handle, currentDirectory, binaryStdout, progress, maxOutputBytes);
+        var result = RunProcess(binary, finalArgs, handle, currentDirectory, binaryStdout, progress, maxOutputBytes, stdinPassword);
+        return stdinPassword is null ? result : result.WithoutPasswordPrompts();
     }
 
     internal static ArchiveProcessResult RunProcess(
@@ -1013,7 +1207,8 @@ public sealed class SevenZipEngine
         string? currentDirectory = null,
         Stream? binaryStdout = null,
         ArchiveProgressReporter? progress = null,
-        ulong? maxOutputBytes = null)
+        ulong? maxOutputBytes = null,
+        string? stdinText = null)
     {
         handle.CheckCancellation();
 
@@ -1027,7 +1222,8 @@ public sealed class SevenZipEngine
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             StandardOutputEncoding = binaryStdout is null ? Encoding.UTF8 : null,
-            StandardErrorEncoding = Encoding.UTF8
+            StandardErrorEncoding = Encoding.UTF8,
+            StandardInputEncoding = new UTF8Encoding(false)
         };
         foreach (var arg in arguments)
         {
@@ -1040,6 +1236,9 @@ public sealed class SevenZipEngine
         Task<string>? stderrTask = null;
         try
         {
+            // Secrets travel over stdin (7-Zip's interactive prompt), never the command line that other
+            // processes and process-auditing logs can read.
+            if (stdinText is not null) process.StandardInput.Write(stdinText);
             process.StandardInput.Close();
 
             stderrTask = Task.Run(() =>
@@ -1100,25 +1299,6 @@ public sealed class SevenZipEngine
         }
     }
 
-    private static void TryPropagateZoneIdentifier(string sourceFile, string destinationFile)
-    {
-        try
-        {
-            var srcAds = WindowsPathSanitizer.ToLongPath(sourceFile) + ":Zone.Identifier";
-            if (!File.Exists(srcAds)) return;
-            using var reader = new FileStream(srcAds, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            var buf = new byte[(int)Math.Min(reader.Length, 4096)];
-            int read = reader.Read(buf, 0, buf.Length);
-            if (read <= 0) return;
-            using var writer = new FileStream(WindowsPathSanitizer.ToLongPath(destinationFile) + ":Zone.Identifier", FileMode.Create, FileAccess.Write, FileShare.None);
-            writer.Write(buf, 0, read);
-        }
-        catch
-        {
-            // Non-NTFS volumes or missing Zone.Identifier stream — safely ignore
-        }
-    }
-
     private static string ReadProgressStream(Stream stream, ArchiveProgressReporter progress)
     {
         var captured = new MemoryStream();
@@ -1163,10 +1343,6 @@ public sealed class SevenZipEngine
         if (codePage.SevenZipFlag() is { } flag) switches.Add(flag);
     }
 
-    private static void AddWritePassword(List<string> switches, string? password)
-    {
-        if (!string.IsNullOrEmpty(password)) switches.Add($"-p{password}");
-    }
 
     private static string? MakeListFile(IReadOnlyList<string>? paths)
     {
@@ -1253,7 +1429,9 @@ public sealed class SevenZipEngine
         var seenCounts = new Dictionary<string, int>(StringComparer.Ordinal);
         string? previousDateText = null;
         DateTime? previousDate = null;
-        var lines = output.Split('\n');
+        // Multi-line values (archive / entry comments) are printed as a `{ … }` block and may contain
+        // separator-looking lines such as `--`, so they are folded into single logical lines first.
+        var lines = CoalesceBlockValues(output.Split('\n'));
 
         var naturalIds = new HashSet<string>(StringComparer.Ordinal);
         bool afterSep = false;
@@ -1406,6 +1584,45 @@ public sealed class SevenZipEngine
         RecordSplitState();
         FinishEntry();
         return (properties, entries, isSplitVolume, hasZip64Entry);
+    }
+
+    /// <summary>
+    /// 7-Zip prints multi-line property values as <c>Key = </c> followed by a <c>{</c> … <c>}</c> block.
+    /// Folds each block into one logical <c>Key = value</c> line whose value keeps <c>\n</c> separators.
+    /// </summary>
+    internal static List<string> CoalesceBlockValues(string[] rawLines)
+    {
+        var result = new List<string>(rawLines.Length);
+        for (int i = 0; i < rawLines.Length; i++)
+        {
+            var line = rawLines[i].TrimEnd('\r');
+            if (line.EndsWith(" = ", StringComparison.Ordinal) && i + 1 < rawLines.Length && rawLines[i + 1].TrimEnd('\r') == "{")
+            {
+                int end = i + 2;
+                while (end < rawLines.Length &&
+                       !(rawLines[end].TrimEnd('\r') == "}" &&
+                         IsBlockTerminator(end + 1 < rawLines.Length ? rawLines[end + 1].TrimEnd('\r') : null)))
+                {
+                    end++;
+                }
+                if (end < rawLines.Length)
+                {
+                    result.Add(line + string.Join('\n', rawLines[(i + 2)..end].Select(l => l.TrimEnd('\r'))));
+                    i = end;
+                    continue;
+                }
+            }
+            result.Add(line);
+        }
+        return result;
+    }
+
+    private static bool IsBlockTerminator(string? next)
+    {
+        if (next is null || next.Length == 0 || next == "--" || next == "----------") return true;
+        int sep = next.IndexOf(" = ", StringComparison.Ordinal);
+        if (sep <= 0 || sep > 48 || !char.IsAsciiLetterUpper(next[0])) return false;
+        return next.AsSpan(0, sep).IndexOfAnyExcept("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 -") < 0;
     }
 
     private static ulong? ParseSummaryNumber(string prefix, string[] lines)

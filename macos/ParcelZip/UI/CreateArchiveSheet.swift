@@ -19,6 +19,8 @@ public struct CreateArchiveSheet: View {
     @State private var enableSplit: Bool = false
     @State private var splitSizeMB: Int = 500
     @State private var excludeMacJunk: Bool = true
+    @State private var selfExtracting: Bool = false
+    @State private var comment: String = ""
 
     @State private var isCreating: Bool = false
     @State private var progress: ArchiveTaskProgress?
@@ -117,7 +119,7 @@ public struct CreateArchiveSheet: View {
                         HStack(spacing: 8) {
                             TextField(L10n.s("压缩包名称"), text: $archiveName)
                                 .textFieldStyle(.roundedBorder)
-                            Text(".\(format.fileExtension)")
+                            Text(".\(outputExtension)")
                                 .font(.system(size: 12.5, weight: .medium).monospaced())
                                 .foregroundStyle(.secondary)
                         }
@@ -200,8 +202,22 @@ public struct CreateArchiveSheet: View {
                         }
                     }
 
+                    // Self-extracting archive (Windows .exe)
+                    if format.supportsSelfExtracting {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Toggle(L10n.s("创建自解压程序（.exe，适用于 Windows）"), isOn: $selfExtracting)
+                                .font(.system(size: 12.5, weight: .medium))
+                            if selfExtracting {
+                                Text(L10n.s("接收方无需安装解压软件，双击即可选择位置解压。自解压包不支持分卷，且未签名的 .exe 可能触发 Windows SmartScreen 提示。"))
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+
                     // Split volumes
-                    if format.supportsSplitVolumes {
+                    if format.supportsSplitVolumes && !isSelfExtracting {
                         VStack(alignment: .leading, spacing: 8) {
                             Toggle(L10n.s("分卷压缩"), isOn: $enableSplit)
                                 .font(.system(size: 12.5, weight: .medium))
@@ -221,6 +237,31 @@ public struct CreateArchiveSheet: View {
                                         .buttonStyle(.bordered)
                                         .controlSize(.mini)
                                     }
+                                }
+                            }
+                        }
+                    }
+
+                    // ZIP archive comment
+                    if format.supportsComment {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(L10n.s("压缩包注释（可选）"))
+                                .font(.system(size: 12.5, weight: .medium))
+                            if isSplitEnabled {
+                                Text(L10n.s("分卷压缩包暂不支持写入注释。"))
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
+                            } else {
+                                TextEditor(text: $comment)
+                                    .font(.system(size: 12))
+                                    .scrollContentBackground(.hidden)
+                                    .padding(4)
+                                    .frame(height: 64)
+                                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+                                if isCommentTooLong {
+                                    Text(L10n.f("注释过长：ZIP 注释最多 %d 字节（UTF-8 编码后）。", ArchiveCommentService.maxZipCommentBytes))
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(.red)
                                 }
                             }
                         }
@@ -285,7 +326,7 @@ public struct CreateArchiveSheet: View {
             .padding(.horizontal, 20)
             .padding(.vertical, 12)
         }
-        .frame(width: 520, height: 560)
+        .frame(width: 520, height: 620)
         .onDisappear {
             taskHandle?.cancel()
             taskHandle = nil
@@ -317,13 +358,33 @@ public struct CreateArchiveSheet: View {
               !trimmed.contains("\0") else {
             return false
         }
-        if enableSplit && format.supportsSplitVolumes && splitSizeMB <= 0 {
+        if isSplitEnabled && splitSizeMB <= 0 {
+            return false
+        }
+        if effectiveComment != nil && isCommentTooLong {
             return false
         }
         if useEncryption && format.supportsEncryption {
             return !password.isEmpty && password == confirmPassword
         }
         return true
+    }
+
+    private var isSelfExtracting: Bool { selfExtracting && format.supportsSelfExtracting }
+
+    private var isSplitEnabled: Bool { enableSplit && format.supportsSplitVolumes && !isSelfExtracting }
+
+    private var outputExtension: String { isSelfExtracting ? "exe" : format.fileExtension }
+
+    private var effectiveComment: String? {
+        guard format.supportsComment, !isSplitEnabled,
+              !comment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return comment
+    }
+
+    private var isCommentTooLong: Bool {
+        let lineBreaks = comment.reduce(0) { $1 == "\n" ? $0 + 1 : $0 }
+        return comment.utf8.count + lineBreaks > ArchiveCommentService.maxZipCommentBytes
     }
 
     private func pickSourceFiles() {
@@ -362,7 +423,7 @@ public struct CreateArchiveSheet: View {
         errorMessage = nil
         isCreating = true
         let cleanName = archiveName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let outputURL = destinationDirectory.appendingPathComponent("\(cleanName).\(format.fileExtension)")
+        let outputURL = destinationDirectory.appendingPathComponent("\(cleanName).\(outputExtension)")
         let options = CompressionOptions(
             outputURL: outputURL,
             format: format,
@@ -370,8 +431,10 @@ public struct CreateArchiveSheet: View {
             password: (useEncryption && format.supportsEncryption && !password.isEmpty) ? password : nil,
             encryptFileNames: encryptFileNames,
             useAES256: useAES256,
-            splitVolumeSizeMB: (enableSplit && format.supportsSplitVolumes && splitSizeMB > 0) ? splitSizeMB : nil,
-            excludeMacJunk: excludeMacJunk
+            splitVolumeSizeMB: (isSplitEnabled && splitSizeMB > 0) ? splitSizeMB : nil,
+            excludeMacJunk: excludeMacJunk,
+            selfExtracting: isSelfExtracting,
+            comment: effectiveComment
         )
         let handle = ArchiveTaskHandle()
         taskHandle = handle

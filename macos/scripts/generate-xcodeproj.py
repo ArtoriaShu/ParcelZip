@@ -73,13 +73,14 @@ def generate():
             children += [file(f"{directory}/Info.plist", "text.plist.xml"),
                          file(f"{directory}/{directory}.entitlements", "text.plist.entitlements")]
         groups.append(group(directory, children))
-    bin_path, icon_path = "Resources/Bin/7zz", "Resources/AppIcon.icns"
+    bin_path, sfx_path, icon_path = "Resources/Bin/7zz", "Resources/Bin/7z.sfx", "Resources/AppIcon.icns"
     lproj_dirs = sorted(
         p.relative_to(ROOT).as_posix()
         for p in (ROOT / "Resources" / "Localization").glob("*.lproj")
         if p.is_dir()
     )
-    resource_children = [file(bin_path, "compiled.mach-o.executable"), file(icon_path, "image.icns")]
+    resource_children = [file(bin_path, "compiled.mach-o.executable"), file(sfx_path, "file"),
+                         file(icon_path, "image.icns")]
     for lproj in lproj_dirs:
         resource_children.append(file(lproj, "folder"))
     groups.append(group("Resources", resource_children))
@@ -136,7 +137,8 @@ def generate():
         lproj_build_files = [build_file(name, lproj, files[lproj]) for lproj in lproj_dirs]
         if is_app:
             phases.append(phase(name, "PBXResourcesBuildPhase", "Resources", [build_file(name, icon_path, files[icon_path])] + lproj_build_files))
-            phases.append(phase(name, "PBXCopyFilesBuildPhase", "Engine", [build_file(name, bin_path, files[bin_path])],
+            phases.append(phase(name, "PBXCopyFilesBuildPhase", "Engine",
+                                [build_file(name, bin_path, files[bin_path]), build_file(name, sfx_path, files[sfx_path])],
                                 dstPath="Bin", dstSubfolderSpec=7, name="Copy 7zz"))
             embed = build_file(name, EXT, products[EXT], settings=dict(ATTRIBUTES=["CodeSignOnCopy", "RemoveHeadersOnCopy"]))
             phases.append(phase(name, "PBXCopyFilesBuildPhase", "Extensions", [embed],

@@ -66,6 +66,13 @@ public final class SevenZipEngine: @unchecked Sendable {
         return candidates.compactMap { $0 }.first { FileManager.default.isExecutableFile(atPath: $0.path) }
     }
 
+    /// Official 7-Zip Windows GUI self-extractor module (`7z.sfx`, x64) bundled next to `7zz`.
+    public var sfxModuleURL: URL? {
+        guard let binaryURL else { return nil }
+        let candidate = binaryURL.deletingLastPathComponent().appendingPathComponent("7z.sfx")
+        return FileManager.default.isReadableFile(atPath: candidate.path) ? candidate : nil
+    }
+
     public func listArchive(
         at url: URL, password: String? = nil, codePage: CodePageOption = .auto,
         explicitType: DetectedArchiveType? = nil
@@ -127,7 +134,10 @@ public final class SevenZipEngine: @unchecked Sendable {
             isSolid: listing.properties["Solid"] == "+",
             isHeaderEncrypted: headerEncrypted,
             isSplitVolume: listing.isSplitVolume,
-            polyglotDetection: detection
+            polyglotDetection: detection,
+            comment: ArchiveCommentService.resolveComment(
+                archiveURL: url, archiveType: type, listedComment: listing.properties["Comment"], codePage: codePage
+            )
         )
         if let identity, !metadata.isSplitVolume, let file = try? FileHandle(forReadingFrom: url) {
             defer { try? file.close() }
@@ -152,6 +162,8 @@ public final class SevenZipEngine: @unchecked Sendable {
             guard entries?.isEmpty != true else { return }
             let list = try Self.makeListFile(entries ?? [])
             defer { if let list { try? FileManager.default.removeItem(at: list) } }
+            // Only mark trees this call created, never pre-existing unrelated files in the destination.
+            let destinationWasEmpty = ((try? FileManager.default.contentsOfDirectory(atPath: destination.path)) ?? []).isEmpty
             let progress = ArchiveProgressReporter(title: L10n.s("正在解压"), totalBytes: totalExpectedBytes, callback: onProgress)
             let result = try self.extraction(
                 from: url, destination: destination, password: password, codePage: codePage,
@@ -159,6 +171,10 @@ public final class SevenZipEngine: @unchecked Sendable {
                 skipMacJunk: skipMacJunk, list: list, handle: handle, progress: progress
             )
             try result.checkSuccess(password: password)
+            if destinationWasEmpty {
+                let extracted = (try? FileManager.default.contentsOfDirectory(at: destination, includingPropertiesForKeys: nil)) ?? []
+                try DownloadProvenance.propagate(from: url, to: extracted, taskHandle: handle)
+            }
             progress.finish()
         }
     }
@@ -221,6 +237,7 @@ public final class SevenZipEngine: @unchecked Sendable {
                 archiveURL: url, entryPath: entryPath, destination: destinationFile, password: password,
                 codePage: codePage, explicitType: explicitType, maxBytes: maxBytes, taskHandle: handle
             ) {
+                try DownloadProvenance.propagate(from: url, to: [destinationFile])
                 return destinationFile
             }
             try handle.checkCancellation()
@@ -242,6 +259,7 @@ public final class SevenZipEngine: @unchecked Sendable {
                 throw ArchiveEngineError.unsupportedOperation(L10n.f("压缩包中找不到文件「%@」。", entryPath))
             }
             try output.close()
+            try DownloadProvenance.propagate(from: url, to: [destinationFile])
             extracted = true
             return destinationFile
         }
@@ -285,7 +303,11 @@ public final class SevenZipEngine: @unchecked Sendable {
                 throw ArchiveEngineError.unsupportedOperation(L10n.s("请选择要压缩的文件。"))
             }
             let fileManager = FileManager.default
-            let requestedOutput = options.outputURL.standardizedFileURL
+            var requestedOutput = options.outputURL.standardizedFileURL
+            if options.selfExtracting, options.format.supportsSelfExtracting,
+               requestedOutput.pathExtension.lowercased() != "exe" {
+                requestedOutput = requestedOutput.deletingPathExtension().appendingPathExtension("exe")
+            }
             let temporary = try fileManager.url(for: .itemReplacementDirectory, in: .userDomainMask,
                                                 appropriateFor: requestedOutput.deletingLastPathComponent(), create: true)
             defer { try? fileManager.removeItem(at: temporary) }
@@ -306,7 +328,8 @@ public final class SevenZipEngine: @unchecked Sendable {
                 let second = ArchiveProgressReporter(title: progress.title, range: 0.5...1, callback: onProgress)
                 try self.addSources([tar], to: output, switches: ["-t\(type)", "-mx=\(outerLevel)"],
                                     password: nil, handle: handle, progress: second)
-                let published = try Self.publishCreatedArchive(output, to: requestedOutput, format: options.format,
+                let published = try Self.publishCreatedArchive(output, to: requestedOutput,
+                                                               fileExtension: options.outputFileExtension,
                                                                isSplit: false, handle: handle)
                 second.finish()
                 return published
@@ -323,18 +346,65 @@ public final class SevenZipEngine: @unchecked Sendable {
                 if options.format == .zip, options.useAES256 { switches.append("-mem=AES256") }
                 if options.format == .sevenZip, options.encryptFileNames { switches.append("-mhe=on") }
             }
+            let selfExtracting = options.selfExtracting && options.format.supportsSelfExtracting
+            let comment = options.format.supportsComment
+                ? options.comment.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 } : nil
             let split = options.splitVolumeSizeMB.flatMap { $0 > 0 && options.format.supportsSplitVolumes ? $0 : nil }
+            if split != nil, selfExtracting {
+                throw ArchiveEngineError.unsupportedOperation(L10n.s("自解压包不支持分卷压缩。"))
+            }
+            if split != nil, comment != nil {
+                throw ArchiveEngineError.unsupportedOperation(L10n.s("分卷压缩包暂不支持写入注释。"))
+            }
             if let split { switches.append("-v\(split)m") }
             if options.excludeMacJunk { switches += Self.macJunkExclusions }
-            try self.addSources(sources, to: output, switches: switches, password: password, handle: handle, progress: progress)
-            let published = try Self.publishCreatedArchive(output, to: requestedOutput, format: options.format,
+            if let comment { _ = try ArchiveCommentService.encodeZipComment(comment) }
+            let sfxModule: URL?
+            if selfExtracting {
+                guard let module = self.sfxModuleURL else {
+                    throw ArchiveEngineError.binaryNotFound("Resources/Bin/7z.sfx")
+                }
+                sfxModule = module
+            } else {
+                sfxModule = nil
+            }
+            // Self-extractors are assembled from a staged .7z so the published name always ends in .exe.
+            let archiveOutput = sfxModule == nil ? output : temporary.appendingPathComponent("payload.7z")
+            try self.addSources(sources, to: archiveOutput, switches: switches, password: password, handle: handle, progress: progress)
+            if let sfxModule {
+                try Self.assembleSelfExtractor(module: sfxModule, payload: archiveOutput, output: output, handle: handle)
+            }
+            if let comment {
+                try ArchiveCommentService.writeZipComment(comment, to: output)
+            }
+            let published = try Self.publishCreatedArchive(output, to: requestedOutput,
+                                                           fileExtension: options.outputFileExtension,
                                                            isSplit: split != nil, handle: handle)
             progress.finish()
             return published
         }
     }
 
-    private static func publishCreatedArchive(_ staged: URL, to requested: URL, format: OutputArchiveFormat,
+    /// Writes `module + payload` (the documented `copy /b 7z.sfx + archive.7z archive.exe` layout).
+    private static func assembleSelfExtractor(module: URL, payload: URL, output: URL, handle: ArchiveTaskHandle) throws {
+        guard FileManager.default.createFile(atPath: output.path, contents: nil) else {
+            throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: output.path])
+        }
+        let writer = try FileHandle(forWritingTo: output)
+        defer { try? writer.close() }
+        for source in [module, payload] {
+            let reader = try FileHandle(forReadingFrom: source)
+            defer { try? reader.close() }
+            while true {
+                try handle.checkCancellation()
+                guard let chunk = try reader.read(upToCount: 4 << 20), !chunk.isEmpty else { break }
+                try writer.write(contentsOf: chunk)
+            }
+        }
+        try writer.synchronize()
+    }
+
+    private static func publishCreatedArchive(_ staged: URL, to requested: URL, fileExtension: String,
                                               isSplit: Bool, handle: ArchiveTaskHandle) throws -> URL {
         let fileManager = FileManager.default
         let stagedParent = staged.deletingLastPathComponent()
@@ -351,7 +421,7 @@ public final class SevenZipEngine: @unchecked Sendable {
         }
         let parent = requested.deletingLastPathComponent()
         let name = requested.lastPathComponent
-        let formatExtension = ".\(format.fileExtension)"
+        let formatExtension = ".\(fileExtension)"
         let ext = name.lowercased().hasSuffix(formatExtension) ? String(name.suffix(formatExtension.count)) :
             (requested.pathExtension.isEmpty ? "" : ".\(requested.pathExtension)")
         let stem = String(name.dropLast(ext.count))
@@ -429,9 +499,10 @@ public final class SevenZipEngine: @unchecked Sendable {
                     try FileManager.default.createSymbolicLink(at: target.appendingPathComponent(name), withDestinationURL: file)
                     stagedPaths.append("\(folder)/\(name)")
                 }
-                let arguments = ["a", "-y", "-bsp1", "-spd"] + Self.writePasswordArguments(password)
+                let transport = PasswordTransport.forWrite(password)
+                let arguments = ["a", "-y", "-bsp1", "-spd"] + transport.flags
                 let result = try self.run(arguments + ["--", archiveURL.standardizedFileURL.path] + stagedPaths, handle: handle,
-                                          currentDirectory: staging, progress: progress)
+                                          currentDirectory: staging, progress: progress, stdinPassword: transport.stdin)
                 try result.checkSuccess(password: password)
             }
             progress.finish()
@@ -442,17 +513,20 @@ public final class SevenZipEngine: @unchecked Sendable {
         try await ArchiveProcess.perform { handle in
             guard let list = try Self.makeListFile(entryPaths) else { return }
             defer { try? FileManager.default.removeItem(at: list) }
-            let switches = ["d", "-y", "-spd", "-ssc", "-scsUTF-8"] + Self.writePasswordArguments(password)
+            let transport = PasswordTransport.forWrite(password)
+            let switches = ["d", "-y", "-spd", "-ssc", "-scsUTF-8"] + transport.flags
             let result = try self.run(switches + [archiveURL.standardizedFileURL.path, "@\(list.standardizedFileURL.path)"],
-                                      handle: handle)
+                                      handle: handle, stdinPassword: transport.stdin)
             try result.checkSuccess(password: password)
         }
     }
 
     public func renameEntry(in archiveURL: URL, oldPath: String, newPath: String, password: String? = nil) async throws {
         try await ArchiveProcess.perform { handle in
-            let switches = ["rn", "-y", "-spd", "-ssc"] + Self.writePasswordArguments(password)
-            let result = try self.run(switches + ["--", archiveURL.standardizedFileURL.path, oldPath, newPath], handle: handle)
+            let transport = PasswordTransport.forWrite(password)
+            let switches = ["rn", "-y", "-spd", "-ssc"] + transport.flags
+            let result = try self.run(switches + ["--", archiveURL.standardizedFileURL.path, oldPath, newPath], handle: handle,
+                                      stdinPassword: transport.stdin)
             try result.checkSuccess(password: password)
         }
     }
@@ -468,10 +542,6 @@ public final class SevenZipEngine: @unchecked Sendable {
         codePage.sevenZipFlag.map { [$0] } ?? []
     }
 
-    private static func writePasswordArguments(_ password: String?) -> [String] {
-        guard let password, !password.isEmpty else { return [] }
-        return ["-p\(password)"]
-    }
 
     private static func makeListFile(_ paths: [String]) throws -> URL? {
         guard !paths.isEmpty else { return nil }
@@ -492,9 +562,10 @@ public final class SevenZipEngine: @unchecked Sendable {
         let parent = sources.first?.deletingLastPathComponent().standardizedFileURL
         let sharedParent = sources.allSatisfy { $0.deletingLastPathComponent().standardizedFileURL == parent } ? parent : nil
         let paths = sources.map { sharedParent == nil ? $0.standardizedFileURL.path : $0.lastPathComponent }
-        let arguments = ["a", "-y", "-bsp1", "-spd"] + switches + Self.writePasswordArguments(password)
+        let transport = PasswordTransport.forWrite(password)
+        let arguments = ["a", "-y", "-bsp1", "-spd"] + switches + transport.flags
         let result = try run(arguments + ["--", output.standardizedFileURL.path] + paths, handle: handle,
-                             currentDirectory: sharedParent, progress: progress)
+                             currentDirectory: sharedParent, progress: progress, stdinPassword: transport.stdin)
         try result.checkSuccess(password: password)
     }
 
@@ -507,12 +578,12 @@ public final class SevenZipEngine: @unchecked Sendable {
         let detectedType = detection?.archiveType
         let forceDetectedType = detection.map { $0.payloadOffset > 0 || $0.isDisguised } ?? false
         let type = explicitType ?? (forceDetectedType ? detectedType : nil)
-        let passwordArgument = "-p\(password ?? "")"
+        let transport = PasswordTransport.forRead(password)
 
         func run(with type: DetectedArchiveType?) throws -> ArchiveProcessResult {
             let flags = type.map { ["-t\($0.sevenZipTypeFlag)"] } ?? []
-            var result = try self.run(arguments(flags + [passwordArgument]), handle: handle, output: output,
-                                      maxOutputBytes: maxOutputBytes, progress: progress)
+            var result = try self.run(arguments(flags + transport.flags), handle: handle, output: output,
+                                      maxOutputBytes: maxOutputBytes, progress: progress, stdinPassword: transport.stdin)
             result.typeArguments = flags
             return result
         }
@@ -540,14 +611,27 @@ public final class SevenZipEngine: @unchecked Sendable {
 
     func run(
         _ arguments: [String], handle: ArchiveTaskHandle, currentDirectory: URL? = nil,
-        output: FileHandle? = nil, maxOutputBytes: UInt64? = nil, progress: ArchiveProgressReporter? = nil
+        output: FileHandle? = nil, maxOutputBytes: UInt64? = nil, progress: ArchiveProgressReporter? = nil,
+        stdinPassword: String? = nil
     ) throws -> ArchiveProcessResult {
         guard let binaryURL else { throw ArchiveEngineError.binaryNotFound("Resources/Bin/7zz") }
         var arguments = arguments
         arguments.insert("-sccUTF-8", at: 1)
+        guard let stdinPassword else {
+            return try ArchiveProcess.run(binaryURL, arguments: arguments, handle: handle,
+                                          currentDirectory: currentDirectory, output: output,
+                                          maxOutputBytes: maxOutputBytes, progress: progress)
+        }
+        // Secrets travel over stdin (7-Zip's interactive prompt), never the command line that `ps` and other local
+        // processes can read. The payload is tiny, so it fits in the pipe buffer before the process starts.
+        let input = Pipe()
+        defer { try? input.fileHandleForReading.close() }
+        try input.fileHandleForWriting.write(contentsOf: Data(stdinPassword.utf8))
+        try input.fileHandleForWriting.close()
         return try ArchiveProcess.run(binaryURL, arguments: arguments, handle: handle,
-                                      currentDirectory: currentDirectory, output: output,
-                                      maxOutputBytes: maxOutputBytes, progress: progress)
+                                      currentDirectory: currentDirectory, input: input.fileHandleForReading,
+                                      output: output, maxOutputBytes: maxOutputBytes, progress: progress)
+            .withoutPasswordPrompts()
     }
 
     // MARK: - Technical listing
@@ -625,7 +709,21 @@ public final class SevenZipEngine: @unchecked Sendable {
             rawRecords.append((fields: fields, path: path, isUTF8Declared: isUTF8Declared))
         }
 
-        for line in lines {
+        var lineIndex = 0
+        while lineIndex < lines.count {
+            let line = lines[lineIndex]
+            lineIndex += 1
+            // Multi-line values (archive / entry comments) are printed as a `{ … }` block and may contain
+            // separator-looking lines such as `--`, so they must be consumed before section handling.
+            if let block = readBlockValue(in: lines, at: lineIndex - 1) {
+                lineIndex = block.next
+                if section == .metadata {
+                    properties[block.key] = block.value
+                } else if section == .entries {
+                    fields[block.key] = block.value
+                }
+                continue
+            }
             if section != .entries {
                 switch line {
                 case "--":
@@ -727,6 +825,30 @@ public final class SevenZipEngine: @unchecked Sendable {
         return (properties, entries, isSplitVolume, hasZip64Entry)
     }
 
+    /// 7-Zip prints multi-line property values as `Key = ` followed by a `{` … `}` block. Returns the joined value
+    /// and the index of the first line after the block, or nil when `index` does not start such a block.
+    static func readBlockValue(in lines: [Substring], at index: Int) -> (key: String, value: String, next: Int)? {
+        let line = lines[index]
+        guard line.hasSuffix(" = "), index + 1 < lines.count, lines[index + 1] == "{" else { return nil }
+        var end = index + 2
+        while end < lines.count {
+            if lines[end] == "}", isBlockTerminator(end + 1 < lines.count ? lines[end + 1] : nil) {
+                return (String(line.dropLast(3)), lines[(index + 2)..<end].joined(separator: "\n"), end + 1)
+            }
+            end += 1
+        }
+        return nil
+    }
+
+    private static func isBlockTerminator(_ next: Substring?) -> Bool {
+        guard let next else { return true }
+        if next.isEmpty || next == "--" || next == "----------" { return true }
+        guard let delimiter = next.range(of: " = ") else { return false }
+        let key = next[..<delimiter.lowerBound]
+        return !key.isEmpty && key.count <= 48 && key.first?.isUppercase == true &&
+            key.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == " " || $0 == "-") }
+    }
+
     private static func summaryNumber(_ prefix: String, in lines: [Substring]) -> UInt64? {
         guard let line = lines.last(where: { $0.hasPrefix(prefix) }) else { return nil }
         return UInt64(line.dropFirst(prefix.count).trimmingCharacters(in: .whitespaces))
@@ -735,11 +857,67 @@ public final class SevenZipEngine: @unchecked Sendable {
 
 // MARK: - Subprocess and progress shared by extraction and repair
 
+/// Decides how a password reaches 7-Zip. Passwords are written to 7-Zip's interactive prompt over stdin so they never
+/// appear on the command line, where any local process (`ps`, Activity Monitor, endpoint auditing) can read them.
+/// Read commands omit `-p` to make 7-Zip prompt; write commands pass an empty `-p`, which makes 7-Zip prompt for the
+/// new password. Without a password, read commands keep an empty `-p` so 7-Zip fails fast instead of waiting for
+/// input. Passwords that cannot be sent as a single line fall back to the command line.
+struct PasswordTransport: Equatable {
+    let flags: [String]
+    let stdin: String?
+
+    private static let maxStdinBytes = 2_048 // stays far below the pipe buffer, so writing never blocks
+    private static let promptRepeats = 4     // update commands may prompt more than once (open + write)
+
+    static func forRead(_ password: String?) -> PasswordTransport {
+        guard let password, !password.isEmpty else { return PasswordTransport(flags: ["-p"], stdin: nil) }
+        return make(password, flags: [])
+    }
+
+    static func forWrite(_ password: String?) -> PasswordTransport {
+        guard let password, !password.isEmpty else { return PasswordTransport(flags: [], stdin: nil) }
+        return make(password, flags: ["-p"])
+    }
+
+    private static func make(_ password: String, flags: [String]) -> PasswordTransport {
+        let stdin = String(repeating: password + "\n", count: promptRepeats)
+        let singleLine = !password.contains("\n") && !password.contains("\r")
+        guard singleLine, stdin.utf8.count <= maxStdinBytes else {
+            return PasswordTransport(flags: ["-p\(password)"], stdin: nil)
+        }
+        return PasswordTransport(flags: flags, stdin: stdin)
+    }
+}
+
 struct ArchiveProcessResult: Sendable {
     let exitCode: Int32
     let stdout: String
     let stderr: String
     var typeArguments: [String] = []
+
+    /// Removes 7-Zip's interactive password prompts so they are not mistaken for password failures. Only lines that
+    /// carried a prompt are touched: blank lines are record separators in `l -slt` output.
+    func withoutPasswordPrompts() -> ArchiveProcessResult {
+        func strip(_ text: String) -> String {
+            guard !text.isEmpty else { return text }
+            var kept: [Substring] = []
+            for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+                let trimmed = line.drop { $0 == " " || $0 == "\t" }
+                let lower = trimmed.lowercased()
+                guard lower.hasPrefix("enter password") || lower.hasPrefix("verify password"),
+                      let colon = trimmed.firstIndex(of: ":") else {
+                    kept.append(line)
+                    continue
+                }
+                let rest = trimmed[trimmed.index(after: colon)...].drop { $0 == " " || $0 == "\t" }
+                if !rest.isEmpty { kept.append(rest) }
+            }
+            return kept.joined(separator: "\n")
+        }
+        var result = ArchiveProcessResult(exitCode: exitCode, stdout: strip(stdout), stderr: strip(stderr))
+        result.typeArguments = typeArguments
+        return result
+    }
 
     var succeeded: Bool { exitCode == 0 }
     var combinedOutput: String { [stdout, stderr].filter { !$0.isEmpty }.joined(separator: "\n") }

@@ -196,6 +196,7 @@
     breadcrumbs: document.getElementById('breadcrumbs'),
     polyglotBadgeBtn: document.getElementById('polyglot-badge-btn'),
     polyglotBadgeText: document.getElementById('polyglot-badge-text'),
+    statusCommentBtn: document.getElementById('status-comment-btn'),
     btnThemeToggle: document.getElementById('btn-theme-toggle'),
     iconThemeSun: document.getElementById('icon-theme-sun'),
     iconThemeMoon: document.getElementById('icon-theme-moon'),
@@ -525,6 +526,7 @@
 
     renderBreadcrumbs();
     renderPolyglotBadge();
+    renderCommentButton();
     renderToolbarStates();
 
     // Directory change detection -> refresh filmstrip & prune stale selection
@@ -620,6 +622,94 @@
     } else {
       dom.polyglotBadgeBtn.classList.add('hidden');
     }
+  }
+
+  function renderCommentButton() {
+    const st = appState.archive;
+    const hasComment = !!(st.isOpen && st.archiveComment);
+    const canEdit = !!(st.isOpen && st.canEditComment);
+    const btn = dom.statusCommentBtn;
+    if (!btn) return;
+    btn.classList.toggle('hidden', !hasComment && !canEdit);
+    btn.classList.toggle('has-comment', hasComment);
+    btn.textContent = hasComment ? `💬 ${t('注释')}` : `＋ ${t('添加注释')}`;
+    btn.title = hasComment ? t('查看压缩包注释') : t('为当前 ZIP 添加注释');
+  }
+
+  // ZIP comments are stored as UTF-8 with CRLF line endings.
+  function zipCommentByteLength(text) {
+    const lineBreaks = (text.match(/\n/g) || []).length;
+    return new TextEncoder().encode(text).length + lineBreaks;
+  }
+
+  const ZIP_COMMENT_MAX_BYTES = 65535;
+
+  function openCommentModal() {
+    const st = appState.archive;
+    if (!st.isOpen || (!st.archiveComment && !st.canEditComment)) return;
+    const original = st.archiveComment || '';
+    const editable = !!st.canEditComment;
+    const title = editable ? t('编辑压缩包注释') : t('压缩包注释');
+    const body = editable
+      ? `<textarea id="comment-text" class="form-textarea mono" rows="12" spellcheck="false"></textarea>
+         <div class="comment-meta-row">
+           <span class="form-hint">${escapeHtml(t('以 UTF-8 编码保存，留空则删除注释。'))}</span>
+           <span id="comment-bytes" class="form-hint"></span>
+         </div>`
+      : `<pre id="comment-view" class="comment-view"></pre>
+         <div class="form-hint">${escapeHtml(t('注释内容来自压缩包作者，其中的链接不会自动打开，请谨慎访问。'))}</div>`;
+    showModal('comment', 'modal-wide', `
+      <div class="modal-header">
+        <h2 class="modal-title">${escapeHtml(title)}</h2>
+        <button class="modal-close" type="button" data-close="1">✕</button>
+      </div>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:10px">
+        <div class="form-hint" title="${escapeHtml(st.archivePath || '')}">${escapeHtml(fileBaseName(st.archivePath || ''))}</div>
+        ${body}
+      </div>
+      <div class="modal-footer">
+        <button id="comment-copy" class="btn btn-secondary" type="button" style="margin-right:auto">${escapeHtml(t('复制注释'))}</button>
+        ${editable
+          ? `<button class="btn btn-secondary" type="button" data-close="1">${escapeHtml(t('取消'))}</button>
+             <button id="comment-save" class="btn btn-primary" type="button">${escapeHtml(t('保存'))}</button>`
+          : `<button class="btn btn-primary" type="button" data-close="1">${escapeHtml(t('完成'))}</button>`}
+      </div>
+    `);
+    dom.modalContainer.querySelectorAll('[data-close="1"]').forEach((b) => b.addEventListener('click', () => closeModal()));
+    const currentText = () => (editable ? document.getElementById('comment-text').value : original);
+    document.getElementById('comment-copy').addEventListener('click', () => {
+      invokeHost('copyText', { text: currentText() }).then(() => showToast(t('已复制文本'))).catch(handleHostError);
+    });
+    if (!editable) {
+      // Plain text only: comments often carry advertising links, which must never become clickable.
+      document.getElementById('comment-view').textContent = original;
+      return;
+    }
+    const textEl = document.getElementById('comment-text');
+    const bytesEl = document.getElementById('comment-bytes');
+    const saveBtn = document.getElementById('comment-save');
+    textEl.value = original;
+    const sync = () => {
+      const bytes = zipCommentByteLength(textEl.value);
+      const over = bytes > ZIP_COMMENT_MAX_BYTES;
+      bytesEl.textContent = t('%d / %d 字节', bytes, ZIP_COMMENT_MAX_BYTES);
+      bytesEl.classList.toggle('is-over', over);
+      saveBtn.disabled = over || textEl.value === original;
+    };
+    textEl.addEventListener('input', sync);
+    sync();
+    setTimeout(() => textEl.focus(), 30);
+    saveBtn.addEventListener('click', async () => {
+      saveBtn.disabled = true;
+      const modalRef = appState.activeModal;
+      try {
+        await invokeHost('saveArchiveComment', { comment: textEl.value });
+        if (appState.activeModal === modalRef) closeModal(false);
+      } catch (e) {
+        handleHostError(e);
+        sync();
+      }
+    });
   }
 
   function renderToolbarStates() {
@@ -1012,7 +1102,7 @@
       if (this.mode === 'fit') {
         this.viewport.classList.remove('zoomed', 'panning');
         this.img.style.transform = '';
-        if (this.labelEl) this.labelEl.textContent = '适应';
+        if (this.labelEl) this.labelEl.textContent = t('适应');
       } else {
         this.viewport.classList.add('zoomed');
         this.img.style.transform = `translate3d(${this.panX}px, ${this.panY}px, 0) scale(${this.scale})`;
@@ -1103,7 +1193,7 @@
     const cues = [];
 
     if (ext === 'lrc' || ext === 'krc' || ext === 'trc' || ext === 'yrc') {
-      const metaLabelMap = { ti: '标题', ar: '歌手', al: '专辑', by: '制作', offset: '偏移' };
+      const metaLabelMap = { ti: t('标题'), ar: t('艺术家'), al: t('专辑'), by: t('制作'), offset: t('偏移') };
       const metaRe = /^\[([a-zA-Z]+):([^\]]*)\]$/;
       const tsRe = /\[(\d{1,3}:\d{2}(?:[.:]\d{1,3})?)\]/g;
 
@@ -1846,8 +1936,8 @@
       dom.btnPreviewModeToggle.classList.toggle('hidden', !hasToggle);
       if (hasToggle) {
         dom.btnPreviewModeToggle.textContent = kind === 'binary'
-          ? (appState.previewRawMode ? '卡片' : 'HEX')
-          : (appState.previewRawMode ? '渲染' : '源码');
+          ? (appState.previewRawMode ? t('卡片') : 'HEX')
+          : (appState.previewRawMode ? t('渲染') : t('源码'));
         dom.btnPreviewModeToggle.title = toggleLabel;
       }
       const isTextBased = kind === 'text' || kind === 'markdown' || kind === 'subtitle' || kind === 'tabular' || kind === 'html' || kind === 'office' || (kind === 'binary' && !!data.hexText);
@@ -1868,8 +1958,8 @@
         dom.lbModeToggle.classList.toggle('hidden', !hasToggle);
         if (hasToggle) {
           dom.lbModeToggle.textContent = kind === 'binary'
-            ? (appState.previewRawMode ? '卡片' : 'HEX')
-            : (appState.previewRawMode ? '渲染' : '源码');
+            ? (appState.previewRawMode ? t('卡片') : 'HEX')
+            : (appState.previewRawMode ? t('渲染') : t('源码'));
         }
       }
     }
@@ -3083,7 +3173,7 @@
           </div>
           <div class="form-group" id="create-split-group">
             <label class="form-label" for="create-split">${escapeHtml(t('每卷大小 (MB)'))}</label>
-            <input id="create-split" class="form-input" type="number" min="0" step="1" placeholder="0 = 不分卷" />
+            <input id="create-split" class="form-input" type="number" min="0" step="1" placeholder="${escapeHtml(t('0 = 不分卷'))}" />
           </div>
         </div>
 
@@ -3108,6 +3198,20 @@
           </label>
         </div>
 
+        <div id="create-sfx-section" class="hidden" style="display:flex;flex-direction:column;gap:4px">
+          <label class="checkbox-row">
+            <input id="create-sfx" type="checkbox" />
+            <span>${escapeHtml(t('创建自解压程序（.exe，适用于 Windows）'))}</span>
+          </label>
+          <div id="create-sfx-hint" class="form-hint hidden">${escapeHtml(t('接收方无需安装解压软件，双击即可选择位置解压。自解压包不支持分卷，且未签名的 .exe 可能触发 Windows SmartScreen 提示。'))}</div>
+        </div>
+
+        <div id="create-comment-section" class="form-group hidden">
+          <label class="form-label" for="create-comment">${escapeHtml(t('压缩包注释（可选）'))}</label>
+          <textarea id="create-comment" class="form-textarea" rows="3" spellcheck="false"></textarea>
+          <div id="create-comment-split-hint" class="form-hint hidden">${escapeHtml(t('分卷压缩包暂不支持写入注释。'))}</div>
+        </div>
+
         <label class="checkbox-row">
           <input id="create-macjunk" type="checkbox" checked />
           <span>${escapeHtml(t('自动排除 macOS 系统垃圾文件（.DS_Store / __MACOSX）'))}</span>
@@ -3129,6 +3233,13 @@
     const mheRow = document.getElementById('create-mhe-row');
     const splitGroup = document.getElementById('create-split-group');
     const errBox = document.getElementById('create-error');
+    const sfxSection = document.getElementById('create-sfx-section');
+    const sfxCheck = document.getElementById('create-sfx');
+    const sfxHint = document.getElementById('create-sfx-hint');
+    const commentSection = document.getElementById('create-comment-section');
+    const commentInput = document.getElementById('create-comment');
+    const commentSplitHint = document.getElementById('create-comment-split-hint');
+    const splitInput = document.getElementById('create-split');
 
     function renderSources() {
       countLabel.textContent = t('待打包文件（%d 项）', sources.length);
@@ -3154,15 +3265,24 @@
       const fmt = formatSel.value;
       const supportsEnc = fmt === 'zip' || fmt === '7z';
       const supportsSplit = fmt === 'zip' || fmt === '7z' || fmt === 'tar';
+      const sfx = fmt === '7z' && sfxCheck.checked;
+      const splitOn = (parseInt(splitInput.value, 10) || 0) > 0;
       encSection.classList.toggle('hidden', !supportsEnc);
       aesRow.classList.toggle('hidden', fmt !== 'zip');
       mheRow.classList.toggle('hidden', fmt !== '7z');
-      splitGroup.classList.toggle('hidden', !supportsSplit);
+      splitGroup.classList.toggle('hidden', !supportsSplit || sfx);
+      sfxSection.classList.toggle('hidden', fmt !== '7z');
+      sfxHint.classList.toggle('hidden', !sfx);
+      commentSection.classList.toggle('hidden', fmt !== 'zip');
+      commentInput.classList.toggle('hidden', splitOn);
+      commentSplitHint.classList.toggle('hidden', !splitOn);
     }
 
     renderSources();
     syncFormatOptions();
     formatSel.addEventListener('change', syncFormatOptions);
+    sfxCheck.addEventListener('change', syncFormatOptions);
+    splitInput.addEventListener('input', syncFormatOptions);
 
     async function addPicked(folder) {
       try {
@@ -3209,16 +3329,23 @@
       const level = Number.isNaN(rawLevel) ? 5 : rawLevel;
       const pw = document.getElementById('create-pw').value;
       const pw2 = document.getElementById('create-pw2').value;
-      const splitRaw = parseInt(document.getElementById('create-split').value, 10);
-      const splitVolumeSizeMB = Number.isFinite(splitRaw) && splitRaw > 0 ? splitRaw : null;
+      const selfExtracting = format === '7z' && sfxCheck.checked;
+      const splitRaw = parseInt(splitInput.value, 10);
+      const splitVolumeSizeMB = !selfExtracting && Number.isFinite(splitRaw) && splitRaw > 0 ? splitRaw : null;
+      const comment = format === 'zip' && !splitVolumeSizeMB && commentInput.value.trim() ? commentInput.value : null;
 
       if (!sources.length) {
         errBox.textContent = t('请选择要压缩的文件。');
         errBox.classList.remove('hidden');
         return;
       }
+      if (comment && zipCommentByteLength(comment) > ZIP_COMMENT_MAX_BYTES) {
+        errBox.textContent = t('注释过长：ZIP 注释最多 %d 字节（UTF-8 编码后）。', ZIP_COMMENT_MAX_BYTES);
+        errBox.classList.remove('hidden');
+        return;
+      }
       if (!name || !outputDir) {
-        errBox.textContent = t('输出位置与格式');
+        errBox.textContent = t('请填写压缩包名称并选择输出位置。');
         errBox.classList.remove('hidden');
         return;
       }
@@ -3242,7 +3369,9 @@
           useAes256: document.getElementById('create-aes').checked,
           encryptFileNames: document.getElementById('create-mhe').checked,
           splitVolumeSizeMB,
-          excludeMacJunk: document.getElementById('create-macjunk').checked
+          excludeMacJunk: document.getElementById('create-macjunk').checked,
+          selfExtracting,
+          comment
         });
         if (appState.activeModal === modalRef) closeModal(false);
         if (res && res.createdPath) {
@@ -4113,6 +4242,7 @@
 
     // Titlebar badges & buttons
     dom.polyglotBadgeBtn.addEventListener('click', () => openRepairModal());
+    if (dom.statusCommentBtn) dom.statusCommentBtn.addEventListener('click', () => openCommentModal());
     dom.btnThemeToggle.addEventListener('click', () => {
       const currentEff = resolveEffectiveTheme(appState.settings.theme);
       const next = currentEff === 'dark' ? 'light' : 'dark';

@@ -149,6 +149,12 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
 
     public string? PolyglotBadgeText => _metadata?.PolyglotDetection?.StatusBadgeText;
 
+    /// <summary>Archive comment of the current layer (ZIP / RAR), if any.</summary>
+    public string? ArchiveComment => _metadata?.Comment;
+
+    /// <summary>Only plain ZIP archives outside nested scratch layers can have their comment rewritten.</summary>
+    public bool CanEditArchiveComment => _metadata?.SupportsCommentEditing == true && _archiveStack.Count == 1;
+
     public void ShowToast(string message, int durationMs = 3000)
     {
         CancellationToken token;
@@ -745,6 +751,29 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
         }
     }
 
+    public async Task SaveArchiveCommentAsync(string comment)
+    {
+        if (!CanEditArchiveComment || CurrentFrame is null) return;
+        if (!TryBeginTask(L10n.S("正在保存注释"), -1, string.Empty, out _, out var taskId)) return;
+        var archivePath = CurrentFrame.ArchivePath;
+        var normalized = string.IsNullOrWhiteSpace(comment) ? string.Empty : comment;
+        try
+        {
+            await Task.Run(() => ArchiveCommentService.WriteZipComment(archivePath, normalized));
+            EndTask(taskId);
+            await ReloadCurrentArchiveAsync();
+            ShowToast(normalized.Length == 0 ? L10n.S("已删除压缩包注释") : L10n.S("已保存压缩包注释"));
+        }
+        catch (Exception ex)
+        {
+            ShowToast(L10n.F("保存注释失败：%@", ex.Message));
+        }
+        finally
+        {
+            EndTask(taskId);
+        }
+    }
+
     public async Task DeleteEntriesAsync(IReadOnlyList<ArchiveEntry> entries)
     {
         if (!IsEditable || CurrentFrame is null || entries.Count == 0) return;
@@ -1077,6 +1106,8 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
         OnPropertyChanged(nameof(WindowTitle));
         OnPropertyChanged(nameof(StatusSummary));
         OnPropertyChanged(nameof(PolyglotBadgeText));
+        OnPropertyChanged(nameof(ArchiveComment));
+        OnPropertyChanged(nameof(CanEditArchiveComment));
     }
 
     private void ReleaseAllNestedScratch()

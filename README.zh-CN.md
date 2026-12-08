@@ -95,6 +95,7 @@ ParcelZip 分别为 **macOS（Apple Silicon）** 与 **Windows 10/11（x64）** 
 ### 全格式支持、智能解压、双击直解与乱码一键切换
 - **内置官方 7-Zip 26.02 引擎 + 双端原生多线程 ZIP/ZIP64 高速通道**：支持浏览与解压 60+ 压缩与镜像格式——`ZIP`、`ZIPX`、`ZIP64`、`7z`、`RAR`、`RAR5`、`TAR`、`GZ`、`BZ2`、`XZ`、`ZST`、`LZ4`、`LZMA`、`BR`、`CAB`、`ARJ`、`LZH/LHA`、`CPIO`、`RPM`、`DEB`、`XAR`、`PKG`、`ISO`、`IMG`、`UDF`、`DMG`、`WIM/SWM/ESD`、`MSI`、`CHM`、`NSIS`、`VHD/VHDX`、`VMDK`、`VDI`、`QCOW2`、`CBZ/CBR/CB7/CBT`、`APK/IPA/JAR/EPUB` 及各类分卷压缩包。常规 `ZIP/ZIP64`（Store / Deflate / ZipCrypto / WinZip AES-256）直接走纯原生多线程高速解压与毫秒级密码预检通道，遇到 Deflate64 / LZMA / BZip2 等格式自动回退 7-Zip。
 - **打包与包内原地编辑**：支持创建 `.zip`、`.7z`、`.tar`、`.tar.gz`、`.tar.bz2`、`.tar.xz`，提供多档压缩级别（含适合图包/视频极速打包的**无损仅存储模式 `-mx=0`**）、AES-256 加密、7z 文件名加密（`-mhe=on`）、自定义分卷大小，默认自动排除 `.DS_Store` 和 `__MACOSX`；并支持在标准 `.zip` / `.7z` / `.tar` 中直接添加、重命名或删除条目。
+- **自解压包与压缩包注释**：双端均可把 `.7z` 一键生成 **Windows 自解压 `.exe`**（官方 7-Zip 图形界面 SFX 模块，接收方无需安装解压软件）；可查看 ZIP / RAR **压缩包注释**（自动识别 GBK / Shift-JIS / Big5 / EUC-KR 旧编码，仅以纯文本显示、链接不会被自动打开），并支持在创建时或对已有标准 `.zip` 原地添加、编辑或删除注释。
 - **智能解压与双击压缩包行为可配**：
   - 自动判断顶层结构（单一根目录直接解到当前目录；多散落条目自动新建同名文件夹），先在私有暂存区完成路径与链接安全校验，再按偏好原子发布（**保留两者 / 跳过 / 替换**，且绝不误覆盖源压缩包自身）。
   - 双端 **设置 → 常规与解压 → 双击压缩包时** 支持自由切换 **打开软件界面浏览**（默认）、**直接智能解压** 或 **直接解压到同名文件夹**——冷启动直解全程无空窗闪烁，大包耗时超过 0.9 秒或需输入密码时才自动呈现进度与交互窗口。
@@ -157,7 +158,7 @@ NOTARY_KEYCHAIN_PROFILE="parcelzip-notary" \
 ```powershell
 git clone https://github.com/ArtoriaShu/ParcelZip.git
 cd ParcelZip
-powershell -ExecutionPolicy Bypass -File windows\scripts\build-release.ps1 -Version 1.3.7 -IncludeFrameworkDependent
+powershell -ExecutionPolicy Bypass -File windows\scripts\build-release.ps1 -Version 1.3.8 -IncludeFrameworkDependent
 ```
 脚本会自动校验官方 `7z.exe` / `7z.dll` 26.02 x64 哈希、运行全量 xUnit 测试、编译纯 C++20 `ParcelZip.ShellExt.dll` 与 Win11 Sparse Package、发布独立版与轻量版，并打包 Inno Setup 8 语言安装包与便携版 ZIP（附 `.sha256` 校验文件）。
 

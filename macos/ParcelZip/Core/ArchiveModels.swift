@@ -300,12 +300,19 @@ public struct ArchiveMetadata: Equatable, Sendable {
     public let isHeaderEncrypted: Bool
     public let isSplitVolume: Bool
     public let polyglotDetection: PolyglotDetectionResult?
+    /// Archive-level comment (ZIP / RAR), normalised to `\n` line endings; nil when absent.
+    public let comment: String?
 
     public var isEditable: Bool {
         let lower = archiveType.lowercased()
         let supported = (lower == "zip" || lower == "7z" || lower == "tar")
         // Do not directly mutate polyglot or split-volume files in-place
         return supported && payloadOffset == 0 && !isSplitVolume
+    }
+
+    /// Only plain (non-polyglot, single-volume) ZIP archives can have their comment rewritten in place.
+    public var supportsCommentEditing: Bool {
+        isEditable && archiveType.caseInsensitiveCompare("zip") == .orderedSame
     }
 
     public init(
@@ -317,7 +324,8 @@ public struct ArchiveMetadata: Equatable, Sendable {
         isSolid: Bool = false,
         isHeaderEncrypted: Bool = false,
         isSplitVolume: Bool = false,
-        polyglotDetection: PolyglotDetectionResult? = nil
+        polyglotDetection: PolyglotDetectionResult? = nil,
+        comment: String? = nil
     ) {
         self.url = url
         self.archiveType = archiveType
@@ -328,6 +336,7 @@ public struct ArchiveMetadata: Equatable, Sendable {
         self.isHeaderEncrypted = isHeaderEncrypted
         self.isSplitVolume = isSplitVolume
         self.polyglotDetection = polyglotDetection
+        self.comment = comment
     }
 }
 
@@ -544,6 +553,12 @@ public enum OutputArchiveFormat: String, CaseIterable, Identifiable, Sendable {
     public var supportsSplitVolumes: Bool {
         self == .zip || self == .sevenZip || self == .tar
     }
+
+    /// Only 7z archives can be wrapped in the 7-Zip GUI self-extractor module.
+    public var supportsSelfExtracting: Bool { self == .sevenZip }
+
+    /// Archive-level comments can only be written for ZIP output.
+    public var supportsComment: Bool { self == .zip }
 }
 
 public enum CompressionLevel: Int, CaseIterable, Identifiable, Sendable {
@@ -577,6 +592,8 @@ public struct CompressionOptions: Sendable {
     public var useAES256: Bool              // zip: -mem=AES256
     public var splitVolumeSizeMB: Int?      // nil = no split, e.g. 100 -> -v100m
     public var excludeMacJunk: Bool         // skip .DS_Store & __MACOSX
+    public var selfExtracting: Bool         // 7z only: prepend the Windows GUI 7z.sfx module -> .exe
+    public var comment: String?             // zip only: archive comment written after creation
 
     public init(
         outputURL: URL,
@@ -586,7 +603,9 @@ public struct CompressionOptions: Sendable {
         encryptFileNames: Bool = false,
         useAES256: Bool = true,
         splitVolumeSizeMB: Int? = nil,
-        excludeMacJunk: Bool = true
+        excludeMacJunk: Bool = true,
+        selfExtracting: Bool = false,
+        comment: String? = nil
     ) {
         self.outputURL = outputURL
         self.format = format
@@ -596,6 +615,13 @@ public struct CompressionOptions: Sendable {
         self.useAES256 = useAES256
         self.splitVolumeSizeMB = splitVolumeSizeMB
         self.excludeMacJunk = excludeMacJunk
+        self.selfExtracting = selfExtracting
+        self.comment = comment
+    }
+
+    /// File extension of the produced archive (`exe` for self-extracting 7z archives).
+    public var outputFileExtension: String {
+        format == .sevenZip && selfExtracting ? "exe" : format.fileExtension
     }
 }
 

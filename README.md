@@ -95,6 +95,7 @@ ParcelZip is engineered natively for both **macOS (Apple Silicon)** and **Window
 ### Full Format Support, Smart Extract, Double-Click Actions & Encoding Switcher
 - **Official 7-Zip 26.02 engine + native multi-threaded ZIP/ZIP64 fast path**: Browse and extract 60+ archive & disk image formats—`ZIP`, `ZIPX`, `ZIP64`, `7z`, `RAR`, `RAR5`, `TAR`, `GZ`, `BZ2`, `XZ`, `ZST`, `LZ4`, `LZMA`, `BR`, `CAB`, `ARJ`, `LZH/LHA`, `CPIO`, `RPM`, `DEB`, `XAR`, `PKG`, `ISO`, `IMG`, `UDF`, `DMG`, `WIM/SWM/ESD`, `MSI`, `CHM`, `NSIS`, `VHD/VHDX`, `VMDK`, `VDI`, `QCOW2`, `CBZ/CBR/CB7/CBT`, `APK/IPA/JAR/EPUB`, and multi-volume split archives. Standard `ZIP/ZIP64` archives (Store, Deflate, ZipCrypto, and WinZip AES-256) take a pure-native multi-threaded extraction & instant password pre-check fast path, falling back seamlessly to 7-Zip for methods like Deflate64, LZMA, or BZip2.
 - **Create & edit archives**: Create `.zip`, `.7z`, `.tar`, `.tar.gz`, `.tar.bz2`, and `.tar.xz` archives with configurable compression levels (including **Store / zero-compression `-mx=0`** for photo packs & media), AES-256 encryption, 7z filename encryption (`-mhe=on`), split volumes, and automatic exclusion of `.DS_Store` and `__MACOSX`. Add, rename, or delete entries in place inside standard `.zip`, `.7z`, and `.tar` archives.
+- **Self-extracting archives & archive comments**: Turn a `.7z` into a **self-extracting Windows `.exe`** (official 7-Zip GUI SFX module; recipients need no archiver) from either platform. View ZIP / RAR **archive comments** (legacy GBK / Shift-JIS / Big5 / EUC-KR comments are auto-decoded and shown as plain text, never as clickable links), and add, edit or remove comments on plain `.zip` archives in place or while creating them.
 - **Smart Extract & configurable double-click behavior**:
   - Automatically extracts single-root archives cleanly into the current folder and multi-item archives into a newly created named folder, validating every path & symlink/reparse point before applying **Keep Both**, **Skip**, or **Overwrite** (never overwriting the source archive itself).
   - Configure **When Double-Clicking an Archive** in Settings to **Open in ParcelZip** (default), **Smart Extract Directly**, or **Extract Directly to Named Folder**—with zero-flash headless direct extraction on cold launch (automatically revealing progress or password prompts when needed).
@@ -157,7 +158,7 @@ With `NOTARY_KEYCHAIN_PROFILE` set, `build-dmg.sh` signs `7zz`, the FinderSync e
 ```powershell
 git clone https://github.com/ArtoriaShu/ParcelZip.git
 cd ParcelZip
-powershell -ExecutionPolicy Bypass -File windows\scripts\build-release.ps1 -Version 1.3.7 -IncludeFrameworkDependent
+powershell -ExecutionPolicy Bypass -File windows\scripts\build-release.ps1 -Version 1.3.8 -IncludeFrameworkDependent
 ```
 This verifies bundled official `7z.exe` / `7z.dll` 26.02 x64 binaries, runs all xUnit tests, compiles the C++20 `ParcelZip.ShellExt.dll` and Win11 Sparse Package, publishes self-contained & framework-dependent builds, and packages the Inno Setup installer and portable ZIPs with `.sha256` files.
 

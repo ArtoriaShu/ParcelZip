@@ -117,6 +117,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     @Published public var showCreateSheet: Bool = false
     @Published public var createInitialSources: [URL] = []
     @Published public var renamePrompt: RenamePromptState?
+    @Published public var showCommentSheet: Bool = false
     @Published public var toastBanner: String?
 
     // Session-only password (strictly in-memory for the active archive frame; NO password manager)
@@ -243,6 +244,15 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         // Nested copies live in temporary scratch storage and should never silently mutate without writing back.
         guard !isInsideNestedArchive else { return false }
         return metadata?.isEditable ?? false
+    }
+
+    /// Archive comment of the current layer (ZIP / RAR), if any.
+    public var archiveComment: String? { metadata?.comment }
+
+    /// Only plain ZIP archives outside nested scratch layers can have their comment rewritten.
+    public var canEditArchiveComment: Bool {
+        guard !isInsideNestedArchive else { return false }
+        return metadata?.supportsCommentEditing ?? false
     }
 
     public var explicitArchiveType: DetectedArchiveType? {
@@ -1904,6 +1914,35 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                 await reloadArchiveListing()
             } catch {
                 workspaceErrorMessage = L10n.f("重命名失败：%@", error.localizedDescription)
+            }
+        }
+    }
+
+    // MARK: - Archive Comment
+
+    public func openCommentSheet() {
+        guard archiveComment != nil || canEditArchiveComment else { return }
+        showCommentSheet = true
+    }
+
+    public func saveArchiveComment(_ comment: String) {
+        guard let archiveURL, canEditArchiveComment else { return }
+        let normalized = comment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : comment
+        showCommentSheet = false
+        Task {
+            guard let operation = beginDocumentOperation(for: archiveURL, title: L10n.s("正在保存注释"), cancellable: false) else {
+                return
+            }
+            defer { finishDocumentOperation(operation) }
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    try ArchiveCommentService.writeZipComment(normalized, to: archiveURL)
+                }.value
+                showToast(normalized.isEmpty ? L10n.s("已删除压缩包注释") : L10n.s("已保存压缩包注释"))
+                hideProgress(for: operation)
+                await reloadArchiveListing()
+            } catch {
+                workspaceErrorMessage = L10n.f("保存注释失败：%@", error.localizedDescription)
             }
         }
     }

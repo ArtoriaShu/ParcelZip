@@ -127,6 +127,10 @@ struct ParcelZipVerifier {
         try assert(fm.fileExists(atPath: tarGz.path), "bundle.tar.gz should exist")
         print("  tar.gz creation verified ✓")
 
+        // MARK: - Test 2.5: Archive comments & self-extracting 7z
+        print("\n===[2.5/7] ZIP Archive Comments, Listing Parser Hardening & Self-Extracting 7z ===")
+        try await runCommentAndSelfExtractTests(workDir: workDir, sources: [f1, f2])
+
         // MARK: - Test 3: Smart Extract (single root with keepBoth/skip/overwrite + multi-item)
         print("\n===[3/7] Smart Extract (conflict policies & single root vs multi-item) ===")
         let smartOut1 = try await SmartExtractService.shared.extract(archiveURL: storeZip, mode: .smart, conflictPolicy: .keepBoth)
@@ -693,6 +697,183 @@ struct ParcelZipVerifier {
                 try assert(actualSha == expectedSha, "SHA-256 mismatch for \(relPath): got \(actualSha), expected \(expectedSha)")
             }
         }
+    }
+
+    static func allItems(under root: URL) -> [URL] {
+        (FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)?.allObjects ?? []).compactMap { $0 as? URL }
+    }
+
+    static func runCommentAndSelfExtractTests(workDir: URL, sources: [URL]) async throws {
+        let fm = FileManager.default
+        let engine = SevenZipEngine.shared
+
+        // 1. Comment written at creation time survives listing, including separator-looking lines that
+        //    previously broke `7zz l -slt` parsing ("--" reset the archive properties).
+        let tricky = "第一行注释 line1\n--\n----------\nKey = value\n}\nlast line"
+        let commented = workDir.appendingPathComponent("commented.zip")
+        _ = try await engine.createArchive(
+            sources: sources,
+            options: CompressionOptions(outputURL: commented, format: .zip, level: .fast, comment: tricky)
+        )
+        let (commentMeta, commentEntries) = try await engine.listArchive(at: commented)
+        try assert(commentMeta.archiveType.lowercased() == "zip", "Commented ZIP should still list as zip")
+        try assert(commentEntries.count == sources.count, "Commented ZIP should list \(sources.count) entries, got \(commentEntries.count)")
+        try assert(commentMeta.comment == tricky, "Comment round-trip mismatch: \(String(describing: commentMeta.comment))")
+        try assert(commentMeta.supportsCommentEditing, "Plain ZIP should support comment editing")
+        try assert(try Data(contentsOf: commented).suffix(9) == Data("last line".utf8),
+                   "Comment bytes (CRLF, UTF-8) should end the ZIP file")
+        print("  ZIP comment written on create + multi-line block parsing (-- / ---------- / Key = ) ✓")
+
+        // 2. Edit and remove in place.
+        try ArchiveCommentService.writeZipComment("Edited 注释\nSecond", to: commented)
+        let (editedMeta, editedEntries) = try await engine.listArchive(at: commented)
+        try assert(editedMeta.comment == "Edited 注释\nSecond", "Edited comment mismatch: \(String(describing: editedMeta.comment))")
+        try assert(editedEntries.count == sources.count, "Editing the comment must not touch entries")
+        let testReport = try await engine.testIntegrity(at: commented)
+        try assert(testReport.passed, "ZIP must pass integrity test after comment edit")
+        try ArchiveCommentService.writeZipComment("", to: commented)
+        let (clearedMeta, _) = try await engine.listArchive(at: commented)
+        try assert(clearedMeta.comment == nil, "Cleared comment should be nil")
+        print("  In-place comment edit / remove keeps archive valid (7-Zip test passed) ✓")
+
+        // 3. Legacy GBK comment (no encoding flag) is auto-detected.
+        var gbkZip = try Data(contentsOf: commented)
+        let gbkText = "这是一个中文注释"
+        let gbkBytes = gbkText.data(using: CodePageOption.gbk.stringEncoding!)!
+        try assert(gbkZip[gbkZip.count - 2] == 0 && gbkZip[gbkZip.count - 1] == 0, "Expected empty comment length")
+        gbkZip[gbkZip.count - 2] = UInt8(gbkBytes.count & 0xFF)
+        gbkZip[gbkZip.count - 1] = UInt8(gbkBytes.count >> 8)
+        gbkZip.append(gbkBytes)
+        let gbkURL = workDir.appendingPathComponent("gbk-comment.zip")
+        try gbkZip.write(to: gbkURL)
+        let (gbkMeta, gbkEntries) = try await engine.listArchive(at: gbkURL)
+        try assert(gbkMeta.comment == gbkText, "GBK comment should auto-decode, got \(String(describing: gbkMeta.comment))")
+        try assert(gbkEntries.count == sources.count, "GBK-commented ZIP entries mismatch")
+        print("  Legacy GBK ZIP comment auto-detected ✓")
+
+        // 4. Refuse in-place edits when the EOCD is not at end-of-file (trailing data / polyglot tail).
+        let trailing = workDir.appendingPathComponent("trailing.zip")
+        try (try Data(contentsOf: commented) + Data(repeating: 0x41, count: 32)).write(to: trailing)
+        let trailingBefore = try Data(contentsOf: trailing)
+        do {
+            try ArchiveCommentService.writeZipComment("x", to: trailing)
+            try assert(false, "Writing a comment with trailing data must be refused")
+        } catch ArchiveEngineError.unsupportedOperation {
+            try assert(try Data(contentsOf: trailing) == trailingBefore, "Refused edit must leave the file untouched")
+        }
+        do {
+            _ = try ArchiveCommentService.encodeZipComment(String(repeating: "a", count: ArchiveCommentService.maxZipCommentBytes + 1))
+            try assert(false, "Over-long comment must be refused")
+        } catch ArchiveEngineError.unsupportedOperation {}
+        print("  Unsafe comment edits (trailing data / >64 KB) refused without modifying the file ✓")
+
+        // 5. Self-extracting 7z: official 7z.sfx module + .7z payload, published as .exe.
+        guard let sfxModule = engine.sfxModuleURL else { throw fail("Bundled 7z.sfx module not found") }
+        let sfxRequested = workDir.appendingPathComponent("installer-payload.7z")
+        let sfxURL = try await engine.createArchive(
+            sources: sources,
+            options: CompressionOptions(outputURL: sfxRequested, format: .sevenZip, level: .normal,
+                                        password: "sfx-pw", encryptFileNames: true, selfExtracting: true)
+        )
+        try assert(sfxURL.lastPathComponent == "installer-payload.exe", "SFX output should be .exe, got \(sfxURL.lastPathComponent)")
+        let moduleData = try Data(contentsOf: sfxModule)
+        let sfxData = try Data(contentsOf: sfxURL)
+        try assert(sfxData.prefix(2) == Data("MZ".utf8), "SFX must start with a PE header")
+        try assert(sfxData.prefix(moduleData.count) == moduleData, "SFX must start with the unmodified 7z.sfx module")
+        try assert(sfxData[moduleData.count..<(moduleData.count + 6)] == Data([0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C]),
+                   "7z signature must immediately follow the SFX module")
+        let (sfxMeta, sfxEntries) = try await engine.listArchive(at: sfxURL, password: "sfx-pw")
+        try assert(sfxMeta.archiveType.lowercased() == "7z", "SFX payload should list as 7z, got \(sfxMeta.archiveType)")
+        try assert(sfxEntries.count == sources.count, "SFX should list \(sources.count) entries")
+        let sfxOut = workDir.appendingPathComponent("sfx-out", isDirectory: true)
+        try await engine.extractEntries(from: sfxURL, entries: nil, destination: sfxOut, password: "sfx-pw")
+        for source in sources {
+            let extracted = sfxOut.appendingPathComponent(source.lastPathComponent)
+            try assert(try Data(contentsOf: extracted) == Data(contentsOf: source), "SFX round-trip mismatch for \(source.lastPathComponent)")
+        }
+        print("  Self-extracting 7z (.exe = 7z.sfx + AES-256 -mhe payload) builds, lists and extracts ✓")
+
+        // 6. Invalid option combinations fail fast without leaving output behind.
+        for (options, label) in [
+            (CompressionOptions(outputURL: workDir.appendingPathComponent("bad-sfx.7z"), format: .sevenZip,
+                                splitVolumeSizeMB: 1, selfExtracting: true), "SFX + split"),
+            (CompressionOptions(outputURL: workDir.appendingPathComponent("bad-comment.zip"), format: .zip,
+                                splitVolumeSizeMB: 1, comment: "note"), "comment + split")
+        ] {
+            do {
+                _ = try await engine.createArchive(sources: sources, options: options)
+                try assert(false, "\(label) must be rejected")
+            } catch ArchiveEngineError.unsupportedOperation {}
+        }
+        try assert(!fm.fileExists(atPath: workDir.appendingPathComponent("bad-sfx.exe").path), "Rejected SFX must not publish output")
+        print("  Unsupported combinations (SFX + split, comment + split) rejected ✓")
+
+        // 7. Passwords travel over stdin, never argv (visible to `ps` / other local processes).
+        let secret = "中文密码Ab1😀 ü"
+        for transport in [PasswordTransport.forRead(secret), PasswordTransport.forWrite(secret)] {
+            try assert(!transport.flags.joined().contains(secret), "Password must not be placed on the command line")
+            try assert(transport.stdin?.hasPrefix(secret + "\n") == true, "Password must be sent over stdin")
+        }
+        try assert(PasswordTransport.forRead(nil).flags == ["-p"], "No password must keep the fail-fast empty -p")
+        try assert(PasswordTransport.forWrite(nil).flags.isEmpty, "No password must not encrypt on write")
+        try assert(PasswordTransport.forRead("a\nb").stdin == nil, "Multi-line passwords fall back to argv")
+        let stdinArchive = workDir.appendingPathComponent("stdin-password.7z")
+        _ = try await engine.createArchive(
+            sources: sources,
+            options: CompressionOptions(outputURL: stdinArchive, format: .sevenZip, password: secret, encryptFileNames: true)
+        )
+        do {
+            _ = try await engine.listArchive(at: stdinArchive, password: "wrong")
+            try assert(false, "Wrong stdin password must fail")
+        } catch ArchiveEngineError.wrongPassword, ArchiveEngineError.passwordRequired {}
+        let (_, stdinEntries) = try await engine.listArchive(at: stdinArchive, password: secret)
+        try assert(stdinEntries.count == sources.count, "CJK/emoji stdin password must unlock the archive")
+        try await engine.addFiles(to: stdinArchive, files: [sources[0]], targetSubdirectory: "copy", password: secret)
+        try await engine.renameEntry(in: stdinArchive, oldPath: "copy", newPath: "renamed", password: secret)
+        try await engine.deleteEntries(from: stdinArchive, entryPaths: ["renamed"], password: secret)
+        let stdinReport = try await engine.testIntegrity(at: stdinArchive, password: secret)
+        try assert(stdinReport.passed, "Archive must stay valid after stdin-password add/rename/delete")
+        let single = workDir.appendingPathComponent("single-entry.bin")
+        _ = try await engine.extractSingleFileToTemp(from: stdinArchive, entryPath: sources[0].lastPathComponent,
+                                                     destinationFile: single, password: secret)
+        try assert(try Data(contentsOf: single) == Data(contentsOf: sources[0]), "-so extraction must not include prompt text")
+        print("  Passwords sent over stdin (never argv): CJK/emoji, wrong-password detection, add/rename/delete, -so ✓")
+
+        // 8. Quarantine (download provenance) propagates to everything extracted from a quarantined archive.
+        let quarantined = workDir.appendingPathComponent("downloaded.zip")
+        _ = try await engine.createArchive(
+            sources: [sources[0].deletingLastPathComponent()],
+            options: CompressionOptions(outputURL: quarantined, format: .zip, level: .fast)
+        )
+        let flag = "0083;675e1c00;Safari;"
+        try quarantined.withUnsafeFileSystemRepresentation { path in
+            guard let path, setxattr(path, DownloadProvenance.quarantineAttribute, flag, flag.utf8.count, 0, 0) == 0 else {
+                throw fail("Unable to set quarantine on test archive")
+            }
+        }
+        let quarantineOut = workDir.appendingPathComponent("quarantine-out", isDirectory: true)
+        try fm.createDirectory(at: quarantineOut, withIntermediateDirectories: true)
+        let extractedRoot = try await SmartExtractService.shared.extract(
+            archiveURL: quarantined, mode: .toCustom(quarantineOut), conflictPolicy: .keepBoth
+        )
+        var checked = 0
+        for item in allItems(under: extractedRoot) {
+            let value = DownloadProvenance.quarantineValue(of: item).flatMap { String(data: $0, encoding: .utf8) }
+            try assert(value == flag, "Quarantine must propagate to \(item.lastPathComponent), got \(String(describing: value))")
+            checked += 1
+        }
+        try assert(checked >= sources.count, "Expected extracted files to verify quarantine, checked \(checked)")
+        let quarantinedPreview = workDir.appendingPathComponent("quarantine-preview.bin")
+        _ = try await engine.extractSingleFileToTemp(from: quarantined, entryPath: "src/hello.txt",
+                                                     destinationFile: quarantinedPreview, maxBytes: 1 << 20)
+        try assert(DownloadProvenance.quarantineValue(of: quarantinedPreview) != nil, "Preview extraction must keep quarantine")
+        let cleanParent = workDir.appendingPathComponent("clean-out", isDirectory: true)
+        try fm.createDirectory(at: cleanParent, withIntermediateDirectories: true)
+        _ = try await SmartExtractService.shared.extract(archiveURL: commented, mode: .toCustom(cleanParent), conflictPolicy: .keepBoth)
+        for item in allItems(under: cleanParent) {
+            try assert(DownloadProvenance.quarantineValue(of: item) == nil, "Archives without quarantine must not mark \(item.lastPathComponent)")
+        }
+        print("  com.apple.quarantine propagated to \(checked) extracted items + previews (Gatekeeper stays effective) ✓")
     }
 
     static func runSharedCorpusTests(workDir: URL, sevenZipURL: URL) async throws {

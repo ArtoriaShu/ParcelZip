@@ -1,0 +1,102 @@
+using ParcelZip.Core.Models;
+
+namespace ParcelZip.Core.Services;
+
+/// <summary>
+/// Propagates Mark-of-the-Web (the NTFS <c>Zone.Identifier</c> stream) from a downloaded archive to every file
+/// extracted from it, as Windows Explorer does. SmartScreen, Office Protected View and macro blocking rely on it.
+/// Reparse points are never followed; failures (FAT/exFAT volumes, read-only media) are ignored.
+/// </summary>
+public static class DownloadProvenance
+{
+    private const string ZoneStream = ":Zone.Identifier";
+    private const int MaxZoneBytes = 64 * 1024;
+
+    /// <summary>Returns the archive's Zone.Identifier contents, or null when it carries no Mark-of-the-Web.</summary>
+    public static byte[]? ReadZoneIdentifier(string path)
+    {
+        if (!OperatingSystem.IsWindows()) return null;
+        try
+        {
+            var stream = WindowsPathSanitizer.ToLongPath(Path.GetFullPath(path)) + ZoneStream;
+            if (!File.Exists(stream)) return null;
+            using var reader = new FileStream(stream, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            if (reader.Length is <= 0 or > MaxZoneBytes) return null;
+            var buffer = new byte[reader.Length];
+            reader.ReadExactly(buffer);
+            return buffer;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Copies the archive's Mark-of-the-Web onto every regular file in <paramref name="roots"/> (recursively).</summary>
+    public static void Propagate(string? archivePath, IEnumerable<string> roots, ArchiveTaskHandle? handle = null)
+    {
+        if (archivePath is null || ReadZoneIdentifier(archivePath) is not { } zone) return;
+        foreach (var root in roots)
+        {
+            ApplyToTree(zone, root, handle);
+        }
+    }
+
+    private static void ApplyToTree(byte[] zone, string root, ArchiveTaskHandle? handle)
+    {
+        FileAttributes attributes;
+        try
+        {
+            attributes = File.GetAttributes(WindowsPathSanitizer.ToLongPath(root));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return;
+        }
+        if ((attributes & FileAttributes.ReparsePoint) != 0) return;
+        if ((attributes & FileAttributes.Directory) == 0)
+        {
+            Write(zone, root);
+            return;
+        }
+        var pending = new Stack<string>();
+        pending.Push(root);
+        while (pending.Count > 0)
+        {
+            handle?.CheckCancellation();
+            var directory = pending.Pop();
+            IEnumerable<string> children;
+            try
+            {
+                children = Directory.EnumerateFileSystemEntries(WindowsPathSanitizer.ToLongPath(directory)).ToList();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                continue;
+            }
+            foreach (var child in children)
+            {
+                FileAttributes childAttributes;
+                try { childAttributes = File.GetAttributes(child); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
+                if ((childAttributes & FileAttributes.ReparsePoint) != 0) continue;
+                if ((childAttributes & FileAttributes.Directory) != 0) pending.Push(child);
+                else Write(zone, child);
+            }
+        }
+    }
+
+    private static void Write(byte[] zone, string file)
+    {
+        try
+        {
+            using var writer = new FileStream(WindowsPathSanitizer.ToLongPath(file) + ZoneStream, FileMode.Create,
+                FileAccess.Write, FileShare.None);
+            writer.Write(zone);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            // Non-NTFS volumes cannot store alternate data streams.
+        }
+    }
+}
