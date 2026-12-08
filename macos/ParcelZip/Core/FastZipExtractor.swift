@@ -23,6 +23,7 @@ public final class FastZipExtractor: @unchecked Sendable {
 
     private struct ZipEntryRecord: Sendable {
         let rawName: String
+        let rawNameBytes: [UInt8]
         let pathComponents: [String]
         let normalizedPath: String
         let isDirectory: Bool
@@ -72,8 +73,9 @@ public final class FastZipExtractor: @unchecked Sendable {
         let changedNanos: Int
         let physicalSize: UInt64
         let payloadOffset: UInt64
+        let codePage: CodePageOption
 
-        init(_ info: stat, metadata: ArchiveMetadata?) {
+        init(_ info: stat, metadata: ArchiveMetadata?, codePage: CodePageOption = .auto) {
             device = info.st_dev
             inode = info.st_ino
             size = info.st_size
@@ -83,6 +85,7 @@ public final class FastZipExtractor: @unchecked Sendable {
             changedNanos = info.st_ctimespec.tv_nsec
             physicalSize = metadata?.physicalSize ?? 0
             payloadOffset = metadata?.payloadOffset ?? 0
+            self.codePage = codePage
         }
 
         static func readArchive(at url: URL) -> Self? {
@@ -128,6 +131,7 @@ public final class FastZipExtractor: @unchecked Sendable {
         guard let index = parseZipIndex(
             fd: fd,
             archiveURL: archiveURL,
+            codePage: codePage,
             listedMetadata: listedMetadata,
             taskHandle: taskHandle
         ) else {
@@ -171,7 +175,7 @@ public final class FastZipExtractor: @unchecked Sendable {
         codePage: CodePageOption, explicitType: DetectedArchiveType?, maxBytes: UInt64,
         taskHandle: ArchiveTaskHandle
     ) throws -> Bool {
-        guard codePage == .auto, explicitType == nil || explicitType == .zip,
+        guard explicitType == nil || explicitType == .zip,
               Self.previewExtensions.contains(archiveURL.pathExtension.lowercased()) else { return false }
         let fd = open(archiveURL.standardizedFileURL.path, O_RDONLY | O_CLOEXEC)
         guard fd >= 0 else { return false }
@@ -184,7 +188,7 @@ public final class FastZipExtractor: @unchecked Sendable {
               readExact(fd: fd, offset: 0, length: 4) == [0x50, 0x4b, 0x03, 0x04] else { return false }
 
         let metadata = ArchiveMetadata(url: archiveURL, archiveType: "zip", physicalSize: UInt64(source.st_size), payloadOffset: 0)
-        guard let index = parseZipIndex(fd: fd, archiveURL: archiveURL, listedMetadata: metadata, taskHandle: taskHandle),
+        guard let index = parseZipIndex(fd: fd, archiveURL: archiveURL, codePage: codePage, listedMetadata: metadata, taskHandle: taskHandle),
               index.startsAtFirstHeader,
               let position = index.entryPositions[entryPath], position >= 0 else { return false }
         let entry = index.entries[position]
@@ -229,6 +233,7 @@ public final class FastZipExtractor: @unchecked Sendable {
             guard let index = self.parseZipIndex(
                 fd: fd,
                 archiveURL: archiveURL,
+                codePage: codePage,
                 listedMetadata: listedMetadata,
                 taskHandle: effectiveHandle
             ) else {
@@ -458,10 +463,11 @@ public final class FastZipExtractor: @unchecked Sendable {
     // MARK: - Preflight & ZIP Central Directory Parsing
 
     private func canUseFastPath(codePage: CodePageOption, listedMetadata: ArchiveMetadata?) -> Bool {
-        guard codePage == .auto else { return false }
-        if let listedMetadata,
-           DetectedArchiveType.fromSevenZipType(listedMetadata.archiveType) != .zip {
-            return false
+        if let listedMetadata {
+            if listedMetadata.isSplitVolume { return false }
+            if DetectedArchiveType.fromSevenZipType(listedMetadata.archiveType) != .zip {
+                return false
+            }
         }
         return true
     }
@@ -469,12 +475,13 @@ public final class FastZipExtractor: @unchecked Sendable {
     private func parseZipIndex(
         fd: Int32,
         archiveURL: URL,
+        codePage: CodePageOption,
         listedMetadata: ArchiveMetadata?,
         taskHandle: ArchiveTaskHandle?
     ) -> ParsedZipIndex? {
         var st = stat()
         guard fstat(fd, &st) == 0, st.st_size >= 22 else { return nil }
-        let identity = IndexIdentity(st, metadata: listedMetadata)
+        let identity = IndexIdentity(st, metadata: listedMetadata, codePage: codePage)
         if let cached = indexLock.withLock({ recentIndex }), cached.identity == identity { return cached.index }
         let fileSize = UInt64(st.st_size)
 
@@ -498,10 +505,11 @@ public final class FastZipExtractor: @unchecked Sendable {
                        eocdFileOffset: tailStart + UInt64(pos),
                        fileSize: fileSize,
                        archiveURL: archiveURL,
+                       codePage: codePage,
                        listedMetadata: listedMetadata,
                        taskHandle: taskHandle
                    ) {
-                    guard fstat(fd, &st) == 0, IndexIdentity(st, metadata: listedMetadata) == identity else { return nil }
+                    guard fstat(fd, &st) == 0, IndexIdentity(st, metadata: listedMetadata, codePage: codePage) == identity else { return nil }
                     if parsed.entries.count <= 200_000 {
                         indexLock.withLock { recentIndex = (identity, parsed) }
                     }
@@ -521,6 +529,7 @@ public final class FastZipExtractor: @unchecked Sendable {
         eocdFileOffset: UInt64,
         fileSize: UInt64,
         archiveURL: URL,
+        codePage: CodePageOption,
         listedMetadata: ArchiveMetadata?,
         taskHandle: ArchiveTaskHandle?
     ) -> ParsedZipIndex? {
@@ -627,6 +636,29 @@ public final class FastZipExtractor: @unchecked Sendable {
 
         guard let cdData = readExact(fd: fd, offset: actualCdOffset, length: Int(cdSize)) else { return nil }
 
+        // Pre-scan non-UTF-8-flagged non-ASCII names so we resolve one consistent legacy code page for the archive.
+        var nonUTF8RawNames: [Data] = []
+        var scanCursor = 0
+        for _ in 0..<totalEntries {
+            guard scanCursor + 46 <= cdData.count, readUInt32LE(cdData, scanCursor) == 0x02014B50 else { return nil }
+            let gpFlag = readUInt16LE(cdData, scanCursor + 8)
+            let nameLen = Int(readUInt16LE(cdData, scanCursor + 28))
+            let extraLen = Int(readUInt16LE(cdData, scanCursor + 30))
+            let commentLen = Int(readUInt16LE(cdData, scanCursor + 32))
+            let end = scanCursor + 46 + nameLen + extraLen + commentLen
+            guard nameLen > 0, end <= cdData.count else { return nil }
+            if (gpFlag & 0x0800) == 0 {
+                let slice = cdData[(scanCursor + 46)..<(scanCursor + 46 + nameLen)]
+                if slice.contains(where: { $0 >= 0x80 }) {
+                    nonUTF8RawNames.append(Data(slice))
+                }
+            }
+            scanCursor = end
+        }
+        let legacyEncoding: String.Encoding? = nonUTF8RawNames.isEmpty
+            ? nil
+            : LegacyCodePageDecoder.resolveEncoding(for: nonUTF8RawNames, requested: codePage)
+
         var entries: [ZipEntryRecord] = []
         entries.reserveCapacity(Int(totalEntries))
         var cursor = 0
@@ -662,11 +694,19 @@ public final class FastZipExtractor: @unchecked Sendable {
             }
 
             let nameSlice = cdData[(cursor + 46)..<(cursor + 46 + nameLen)]
+            let rawNameBytes = Array(nameSlice)
             let isUTF8Flag = (gpFlag & 0x0800) != 0
-            if !isUTF8Flag && nameSlice.contains(where: { $0 >= 0x80 }) {
-                return nil
+            let rawName: String
+            if isUTF8Flag || !nameSlice.contains(where: { $0 >= 0x80 }) {
+                guard let decoded = String(bytes: nameSlice, encoding: .utf8) else { return nil }
+                rawName = decoded
+            } else {
+                guard let enc = legacyEncoding,
+                      let decoded = LegacyCodePageDecoder.decode(Data(nameSlice), encoding: enc) else {
+                    return nil
+                }
+                rawName = decoded
             }
-            guard let rawName = String(bytes: nameSlice, encoding: .utf8) else { return nil }
 
             var unixPerms: UInt16?
             var isDirFromAttr = (externalAttr & 0x10) != 0 // DOS directory bit
@@ -778,6 +818,7 @@ public final class FastZipExtractor: @unchecked Sendable {
             let normalized = components.joined(separator: "/")
             entries.append(ZipEntryRecord(
                 rawName: rawName,
+                rawNameBytes: rawNameBytes,
                 pathComponents: components,
                 normalizedPath: normalized,
                 isDirectory: isDirectory,
@@ -844,8 +885,7 @@ public final class FastZipExtractor: @unchecked Sendable {
         }
 
         guard let fields = readExact(fd: fd, offset: lfhEnd, length: Int(fieldsLen)) else { return nil }
-        guard let localName = String(bytes: fields[0..<localNameLen], encoding: .utf8),
-              localName == entry.rawName else {
+        guard fields[0..<localNameLen].elementsEqual(entry.rawNameBytes) else {
             return nil
         }
 

@@ -374,6 +374,7 @@ struct ParcelZipVerifier {
         try await verifyZIPRegressions(workDir: workDir, corpus: corpus)
         try await verifyBoundedPasswordChecks(workDir: workDir)
         try verifyStagingAndProcessCleanup(workDir: workDir)
+        try await verifyRealWorldScenarioRegressions(workDir: workDir)
 
         // MARK: - Test 6 & 7: Optional User-Supplied Disguised Sample via Env Vars
         try await runOptionalRealSampleTests(workDir: workDir)
@@ -948,6 +949,182 @@ struct ParcelZipVerifier {
             }
             print("  Shared password fixtures verified (\(verifiedNames.joined(separator: ", ")) ✓)")
         }
+    }
+
+    static func verifyRealWorldScenarioRegressions(workDir: URL) async throws {
+        let fm = FileManager.default
+        let engine = SevenZipEngine.shared
+        let regDir = workDir.appendingPathComponent("rw-regressions", isDirectory: true)
+        try fm.createDirectory(at: regDir, withIntermediateDirectories: true)
+
+        func makeRawLegacyZip(at url: URL, entries: [(rawName: Data, payload: Data)]) throws {
+            var locals = Data()
+            var central = Data()
+            var offset: UInt32 = 0
+            func appendLE<T: FixedWidthInteger>(_ v: T, to d: inout Data) {
+                var le = v.littleEndian
+                withUnsafeBytes(of: &le) { d.append(contentsOf: $0) }
+            }
+            func computeCRC32(_ data: Data) -> UInt32 {
+                var crc: UInt32 = 0xFFFF_FFFF
+                for byte in data {
+                    crc ^= UInt32(byte)
+                    for _ in 0..<8 {
+                        crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB8_8320 : (crc >> 1)
+                    }
+                }
+                return ~crc
+            }
+            for item in entries {
+                let crc = computeCRC32(item.payload)
+                let len = UInt32(item.payload.count)
+                let nlen = UInt16(item.rawName.count)
+                let startOffset = offset
+                appendLE(UInt32(0x04034B50), to: &locals)
+                appendLE(UInt16(20), to: &locals)
+                appendLE(UInt16(0), to: &locals) // flag = 0 (no UTF-8 bit)
+                appendLE(UInt16(0), to: &locals) // stored
+                appendLE(UInt16(0), to: &locals)
+                appendLE(UInt16(0x586F), to: &locals)
+                appendLE(crc, to: &locals)
+                appendLE(len, to: &locals)
+                appendLE(len, to: &locals)
+                appendLE(nlen, to: &locals)
+                appendLE(UInt16(0), to: &locals)
+                locals.append(item.rawName)
+                locals.append(item.payload)
+                offset = UInt32(locals.count)
+
+                appendLE(UInt32(0x02014B50), to: &central)
+                appendLE(UInt16(20), to: &central)
+                appendLE(UInt16(20), to: &central)
+                appendLE(UInt16(0), to: &central) // flag = 0
+                appendLE(UInt16(0), to: &central)
+                appendLE(UInt16(0), to: &central)
+                appendLE(UInt16(0x586F), to: &central)
+                appendLE(crc, to: &central)
+                appendLE(len, to: &central)
+                appendLE(len, to: &central)
+                appendLE(nlen, to: &central)
+                appendLE(UInt16(0), to: &central)
+                appendLE(UInt16(0), to: &central)
+                appendLE(UInt16(0), to: &central)
+                appendLE(UInt16(0), to: &central)
+                appendLE(UInt32(0x20), to: &central)
+                appendLE(startOffset, to: &central)
+                central.append(item.rawName)
+            }
+            var eocd = Data()
+            appendLE(UInt32(0x06054B50), to: &eocd)
+            appendLE(UInt16(0), to: &eocd)
+            appendLE(UInt16(0), to: &eocd)
+            appendLE(UInt16(entries.count), to: &eocd)
+            appendLE(UInt16(entries.count), to: &eocd)
+            appendLE(UInt32(central.count), to: &eocd)
+            appendLE(UInt32(locals.count), to: &eocd)
+            appendLE(UInt16(0), to: &eocd)
+            try (locals + central + eocd).write(to: url)
+        }
+
+        // 1. Legacy GBK & Shift-JIS ZIP auto-detection + FastZipExtractor
+        let gbkEnc = CodePageOption.gbk.stringEncoding!
+        let sjisEnc = CodePageOption.shiftJIS.stringEncoding!
+        let gbkZip = regDir.appendingPathComponent("legacy_gbk.zip")
+        try makeRawLegacyZip(at: gbkZip, entries: [
+            ("报告/2024年度总结.txt".data(using: gbkEnc)!, Data("gbk-body".utf8)),
+            ("说明文档.txt".data(using: gbkEnc)!, Data("readme".utf8))
+        ])
+        let (_, gbkEntries) = try await engine.listArchive(at: gbkZip, codePage: .auto)
+        try assert(gbkEntries.map(\.normalizedPath).contains("报告/2024年度总结.txt"), "GBK ZIP must auto-decode in listing")
+        let gbkOut = regDir.appendingPathComponent("gbk_out", isDirectory: true)
+        let usedFastGbk = try await FastZipExtractor.shared.tryExtractAll(archiveURL: gbkZip, destinationDirectory: gbkOut, password: nil, codePage: .auto)
+        try assert(usedFastGbk, "GBK ZIP should extract via FastZipExtractor")
+        try assert(fm.fileExists(atPath: gbkOut.appendingPathComponent("报告/2024年度总结.txt").path), "GBK decoded file missing on disk")
+
+        let sjisZip = regDir.appendingPathComponent("legacy_sjis.zip")
+        try makeRawLegacyZip(at: sjisZip, entries: [
+            ("資料/テスト結果.txt".data(using: sjisEnc)!, Data("sjis-body".utf8))
+        ])
+        let (_, sjisEntries) = try await engine.listArchive(at: sjisZip, codePage: .auto)
+        try assert(sjisEntries.map(\.normalizedPath).contains("資料/テスト結果.txt"), "Shift-JIS ZIP must auto-decode in listing")
+
+        // 2. Single-stream .tar.bz2 and .tar.xz listing + recursive extraction
+        let srcFolder = regDir.appendingPathComponent("proj", isDirectory: true)
+        try fm.createDirectory(at: srcFolder, withIntermediateDirectories: true)
+        try Data("hello-tar".utf8).write(to: srcFolder.appendingPathComponent("README.txt"))
+        for fmt in [OutputArchiveFormat.tarBz2, OutputArchiveFormat.tarXz] {
+            let tarArchive = regDir.appendingPathComponent("pkg.\(fmt.fileExtension)")
+            _ = try await engine.createArchive(sources: [srcFolder], options: CompressionOptions(outputURL: tarArchive, format: fmt))
+            let (_, listed) = try await engine.listArchive(at: tarArchive)
+            try assert(listed.count == 1 && listed[0].normalizedPath.hasSuffix(".tar"), "\(fmt.fileExtension) must synthesize inner .tar entry")
+            let outDir = regDir.appendingPathComponent("out_\(fmt.rawValue)", isDirectory: true)
+            let rep = try await NestedWorkspaceManager.shared.recursiveExtract(
+                from: tarArchive, destinationParent: outDir, passwordProvider: { _, _ in nil }
+            )
+            try assert(rep.layersTraversed.count == 2, "\(fmt.fileExtension) must penetrate inner .tar")
+            try assert(fm.fileExists(atPath: outDir.appendingPathComponent("proj/README.txt").path), "\(fmt.fileExtension) inner file missing")
+        }
+
+        // 3. Split .7z.001 volume detection + preview + extract
+        let splitSrc = regDir.appendingPathComponent("split_payload.bin")
+        var rngBytes = Data(count: 1_300_000)
+        rngBytes.withUnsafeMutableBytes { buf in
+            for i in 0..<buf.count { buf[i] = UInt8((i &* 131 &+ i / 257) & 0xFF) }
+        }
+        try rngBytes.write(to: splitSrc)
+        let splitArchive = regDir.appendingPathComponent("voltest.7z")
+        let splitPrimary = try await engine.createArchive(
+            sources: [splitSrc],
+            options: CompressionOptions(outputURL: splitArchive, format: .sevenZip, level: .store, splitVolumeSizeMB: 1)
+        )
+        let (splitMeta, splitEntries) = try await engine.listArchive(at: splitPrimary)
+        try assert(splitMeta.isSplitVolume && !splitMeta.isEditable, "Split .7z.001 must set isSplitVolume=true and isEditable=false")
+        let splitPreview = try await PreviewCacheManager(directory: regDir.appendingPathComponent("split-cache")).cachedFileURL(
+            for: splitPrimary, entry: splitEntries[0], password: nil, codePage: .auto, explicitType: nil
+        )
+        try assert(try Data(contentsOf: splitPreview) == rngBytes, "Split volume preview must match payload")
+
+        // 4. Fake archive -> ArchiveEngineError.notAnArchive
+        let fakeZip = regDir.appendingPathComponent("fake.zip")
+        try Data("not a zip archive at all".utf8).write(to: fakeZip)
+        do {
+            _ = try await engine.listArchive(at: fakeZip)
+            try assert(false, "fake.zip must fail")
+        } catch ArchiveEngineError.notAnArchive {
+            // expected
+        }
+
+        // 5. Salvage must not publish CRC-corrupted file onto disk
+        let corruptZip = regDir.appendingPathComponent("corrupt_salvage.zip")
+        let goodPayload = Data("intact-content-12345".utf8)
+        let badPayload = Data("corrupt-me-123456789".utf8)
+        try makeRawLegacyZip(at: corruptZip, entries: [
+            (Data("good.txt".utf8), goodPayload),
+            (Data("bad.txt".utf8), badPayload)
+        ])
+        var corruptData = try Data(contentsOf: corruptZip)
+        if let range = corruptData.range(of: badPayload) {
+            corruptData[range.lowerBound] ^= 0xFF
+        }
+        try corruptData.write(to: corruptZip)
+        let salvageOut = regDir.appendingPathComponent("salvage_out", isDirectory: true)
+        let salvageRep = try await ArchiveRepairService.shared.salvageDamagedArchive(sourceURL: corruptZip, destinationDirectory: salvageOut)
+        try assert(salvageRep.salvagedFileCount == 1, "Expected 1 salvaged file, got \(salvageRep.salvagedFileCount)")
+        try assert(fm.fileExists(atPath: salvageOut.appendingPathComponent("good.txt").path), "good.txt must be salvaged")
+        try assert(!fm.fileExists(atPath: salvageOut.appendingPathComponent("bad.txt").path), "bad.txt must NOT be published on disk")
+
+        // 6. ZIP creation with non-ASCII password throws friendly unsupportedOperation
+        do {
+            _ = try await engine.createArchive(
+                sources: [srcFolder.appendingPathComponent("README.txt")],
+                options: CompressionOptions(outputURL: regDir.appendingPathComponent("unicode_pw.zip"), format: .zip, password: "密码🔑")
+            )
+            try assert(false, "ZIP creation with non-ASCII password must throw unsupportedOperation")
+        } catch ArchiveEngineError.unsupportedOperation {
+            // expected
+        }
+
+        print("  Legacy CJK ZIP, .tar.bz2/.tar.xz, split .001, NotAnArchive, salvage pruning & ZIP password guard verified ✓")
     }
 
     // MARK: - Optional User-Supplied Real Sample Test (no hardcoded private paths or sizes)

@@ -20,6 +20,7 @@ public struct ArchiveEntry: Identifiable, Hashable, Sendable {
     public init(
         id: String? = nil,
         path: String,
+        displayPath: String? = nil,
         isDirectory: Bool,
         size: UInt64,
         packedSize: UInt64,
@@ -29,7 +30,8 @@ public struct ArchiveEntry: Identifiable, Hashable, Sendable {
         method: String? = nil,
         attributes: String? = nil
     ) {
-        let trimmed = path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let effectiveDisplay = displayPath ?? path
+        let trimmed = effectiveDisplay.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         self.normalizedPath = trimmed
         self.id = id ?? trimmed
         self.path = path
@@ -296,13 +298,14 @@ public struct ArchiveMetadata: Equatable, Sendable {
     public let isZip64: Bool
     public let isSolid: Bool
     public let isHeaderEncrypted: Bool
+    public let isSplitVolume: Bool
     public let polyglotDetection: PolyglotDetectionResult?
 
     public var isEditable: Bool {
         let lower = archiveType.lowercased()
         let supported = (lower == "zip" || lower == "7z" || lower == "tar")
-        // Do not directly mutate polyglot files in-place without repairing first
-        return supported && payloadOffset == 0
+        // Do not directly mutate polyglot or split-volume files in-place
+        return supported && payloadOffset == 0 && !isSplitVolume
     }
 
     public init(
@@ -313,6 +316,7 @@ public struct ArchiveMetadata: Equatable, Sendable {
         isZip64: Bool = false,
         isSolid: Bool = false,
         isHeaderEncrypted: Bool = false,
+        isSplitVolume: Bool = false,
         polyglotDetection: PolyglotDetectionResult? = nil
     ) {
         self.url = url
@@ -322,6 +326,7 @@ public struct ArchiveMetadata: Equatable, Sendable {
         self.isZip64 = isZip64
         self.isSolid = isSolid
         self.isHeaderEncrypted = isHeaderEncrypted
+        self.isSplitVolume = isSplitVolume
         self.polyglotDetection = polyglotDetection
     }
 }
@@ -364,6 +369,146 @@ public enum CodePageOption: String, CaseIterable, Identifiable, Sendable {
         case .auto: return nil
         default: return "-mcp=\(rawValue)"
         }
+    }
+
+    /// Native macOS Foundation encoding corresponding to this code page (nil for `.auto`).
+    var stringEncoding: String.Encoding? {
+        switch self {
+        case .auto:
+            return nil
+        case .utf8:
+            return .utf8
+        case .gbk:
+            return String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(
+                CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)))
+        case .shiftJIS:
+            return String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(
+                CFStringEncoding(CFStringEncodings.dosJapanese.rawValue)))
+        case .big5:
+            return String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(
+                CFStringEncoding(CFStringEncodings.big5_HKSCS_1999.rawValue)))
+        case .eucKR:
+            return String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(
+                CFStringEncoding(CFStringEncodings.dosKorean.rawValue)))
+        }
+    }
+}
+
+/// Decodes legacy non-UTF-8 archive filenames (GBK/GB18030, Shift-JIS, Big5, EUC-KR) on macOS,
+/// where 7zz does not implement Windows `-mcp=<id>` codepage tables.
+enum LegacyCodePageDecoder {
+    /// Returns true if a string contains 7zz's Unix PUA raw-byte escapes (U+EF80..U+EFFF).
+    static func hasSevenZipEscapedBytes(_ text: String) -> Bool {
+        text.unicodeScalars.contains { $0.value >= 0xEF80 && $0.value <= 0xEFFF }
+    }
+
+    /// Reconstructs the original raw byte sequence from a 7zz POSIX output path.
+    /// 7zz maps non-UTF-8 raw bytes `b` (0x80..0xFF) to Unicode PUA `U+EF00 | b`,
+    /// while valid UTF-8 byte runs pass through as their UTF-8 code points.
+    static func rawBytes(fromSevenZipPath path: String) -> Data {
+        var bytes = Data()
+        bytes.reserveCapacity(path.utf8.count)
+        for scalar in path.unicodeScalars {
+            if scalar.value >= 0xEF80 && scalar.value <= 0xEFFF {
+                bytes.append(UInt8(scalar.value & 0xFF))
+            } else {
+                bytes.append(contentsOf: scalar.utf8)
+            }
+        }
+        return bytes
+    }
+
+    /// Resolves the best encoding for a set of raw (non-UTF-8-flagged) archive entry names.
+    static func resolveEncoding(for rawNames: [Data], requested: CodePageOption) -> String.Encoding? {
+        if let explicit = requested.stringEncoding {
+            return explicit
+        }
+        let nonASCII = rawNames.filter { $0.contains(where: { $0 >= 0x80 }) }
+        guard !nonASCII.isEmpty else { return nil }
+
+        // If every non-ASCII name is already valid UTF-8, keep UTF-8 (e.g. Linux Info-ZIP without bit 11).
+        if nonASCII.allSatisfy({ isValidUTF8($0) }) {
+            return .utf8
+        }
+
+        let preferredLang = (Locale.preferredLanguages.first ?? "").lowercased()
+        let candidates: [CodePageOption] = [.gbk, .shiftJIS, .big5, .eucKR]
+        var bestEncoding: String.Encoding?
+        var bestScore = Int.min
+
+        for option in candidates {
+            guard let encoding = option.stringEncoding else { continue }
+            var score = 0
+            var allDecoded = true
+            for data in nonASCII {
+                guard let decoded = String(data: data, encoding: encoding) else {
+                    allDecoded = false
+                    break
+                }
+                score += scoreDecodedFilename(decoded, option: option, preferredLanguage: preferredLang)
+            }
+            if allDecoded {
+                // Locale-aware tie-breaker for overlapping legacy double-byte ranges (GBK vs Big5 vs EUC-KR)
+                if preferredLang.hasPrefix("ko") && option == .eucKR {
+                    score += 4
+                } else if preferredLang.hasPrefix("ja") && option == .shiftJIS {
+                    score += 4
+                } else if (preferredLang.hasPrefix("zh-hant") || preferredLang.hasPrefix("zh-tw") || preferredLang.hasPrefix("zh-hk")) && option == .big5 {
+                    score += 4
+                } else if option == .gbk {
+                    score += 2
+                }
+                if score > bestScore {
+                    bestScore = score
+                    bestEncoding = encoding
+                }
+            }
+        }
+        return bestEncoding ?? CodePageOption.gbk.stringEncoding
+    }
+
+    static func decode(_ data: Data, encoding: String.Encoding) -> String? {
+        guard let decoded = String(data: data, encoding: encoding) else { return nil }
+        return decoded
+    }
+
+    private static func isValidUTF8(_ data: Data) -> Bool {
+        guard let s = String(data: data, encoding: .utf8) else { return false }
+        return !s.unicodeScalars.contains { $0.value == 0xFFFD || ($0.value >= 0xEF80 && $0.value <= 0xEFFF) }
+    }
+
+    private static func scoreDecodedFilename(_ text: String, option: CodePageOption, preferredLanguage: String) -> Int {
+        let isKoreanLocale = preferredLanguage.hasPrefix("ko")
+        var score = 0
+        for scalar in text.unicodeScalars {
+            let v = scalar.value
+            if v == 0xFFFD || v < 0x20 || (v >= 0x7F && v <= 0x9F) {
+                score -= 50
+            } else if v < 0x80 {
+                continue
+            } else if (0x3040...0x30FF).contains(v) {
+                // Hiragana / Katakana strongly indicates Japanese Shift-JIS
+                score += (option == .shiftJIS) ? 7 : 1
+            } else if (0xAC00...0xD7AF).contains(v) || (0x3130...0x318F).contains(v) {
+                // CP949 maps almost the entire GBK byte space onto Hangul syllables, so only outscore CJK on Korean locales
+                score += (option == .eucKR) ? (isKoreanLocale ? 6 : 2) : 0
+            } else if (0x4E00...0x9FFF).contains(v) {
+                // Common CJK Unified Ideographs
+                score += 4
+            } else if (0x3000...0x303F).contains(v) || (0xFF01...0xFF60).contains(v) {
+                // Fullwidth CJK punctuation
+                score += 2
+            } else if (0xFF61...0xFF9F).contains(v) {
+                // Halfwidth Katakana is often GBK/Big5 bytes misdecoded as Shift-JIS
+                score -= 4
+            } else if (0x2500...0x257F).contains(v) || (0x00A0...0x02FF).contains(v) {
+                // Box-drawing / Latin diacritics mixed into CJK bytes usually indicates wrong CJK codepage
+                score -= 3
+            } else {
+                score -= 2
+            }
+        }
+        return score
     }
 }
 

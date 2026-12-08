@@ -106,7 +106,7 @@ public final class SevenZipEngine: @unchecked Sendable {
             throw result.failure
         }
 
-        let listing = Self.parseListing(result.stdout)
+        let listing = Self.parseListing(result.stdout, archiveURL: url, codePage: codePage)
         guard let type = listing.properties["Type"] else {
             throw ArchiveEngineError.notAnArchive(url.lastPathComponent)
         }
@@ -122,12 +122,14 @@ public final class SevenZipEngine: @unchecked Sendable {
             payloadOffset: UInt64(listing.properties["Offset"] ?? "") ?? detection?.payloadOffset ?? 0,
             isZip64: listing.properties["64-bit"] == "+" ||
                 listing.properties["Characteristics"]?.localizedCaseInsensitiveContains("Zip64") == true ||
-                detection?.isZip64 == true,
+                detection?.isZip64 == true ||
+                listing.hasZip64Entry,
             isSolid: listing.properties["Solid"] == "+",
             isHeaderEncrypted: headerEncrypted,
+            isSplitVolume: listing.isSplitVolume,
             polyglotDetection: detection
         )
-        if let identity, let file = try? FileHandle(forReadingFrom: url) {
+        if let identity, !metadata.isSplitVolume, let file = try? FileHandle(forReadingFrom: url) {
             defer { try? file.close() }
             if (try? file.read(upToCount: 4)) == Data([0x50, 0x4b, 0x03, 0x04]),
                identity == FastZipExtractor.IndexIdentity.readArchive(at: url),
@@ -311,6 +313,11 @@ public final class SevenZipEngine: @unchecked Sendable {
             }
 
             let password = options.password.flatMap { $0.isEmpty ? nil : $0 }
+            if options.format == .zip, let password, !password.allSatisfy(\.isASCII) {
+                throw ArchiveEngineError.unsupportedOperation(
+                    L10n.s("ZIP 格式仅支持 ASCII 字符密码（英文、数字和常用符号）；如需使用中文或表情密码，请改用 7z 格式。")
+                )
+            }
             var switches = ["-t\(options.format.rawValue)", "-mx=\(options.level.rawValue)"]
             if password != nil {
                 if options.format == .zip, options.useAES256 { switches.append("-mem=AES256") }
@@ -545,20 +552,43 @@ public final class SevenZipEngine: @unchecked Sendable {
 
     // MARK: - Technical listing
 
-    private static func parseListing(_ output: String) -> (properties: [String: String], entries: [ArchiveEntry]) {
+    private static let singleStreamArchiveTypes: Set<String> = [
+        "bzip2", "xz", "gzip", "lzma", "zstd", "lz4", "brotli", "compress"
+    ]
+
+    private static func synthesizedSingleStreamEntryName(for archiveURL: URL) -> String {
+        let filename = archiveURL.lastPathComponent
+        let lower = filename.lowercased()
+        let tarAliases = [".tar.bz2", ".tar.xz", ".tar.gz", ".tar.lzma", ".tar.zst", ".tar.lz4", ".tar.br"]
+        for suffix in tarAliases where lower.hasSuffix(suffix) {
+            let trimmed = String(filename.dropLast(suffix.count - 4)) // keep ".tar"
+            if !trimmed.isEmpty { return trimmed }
+        }
+        let compoundTar = [".tbz2", ".tbz", ".txz", ".tgz", ".tlz", ".tzst", ".taz"]
+        for suffix in compoundTar where lower.hasSuffix(suffix) {
+            let stem = String(filename.dropLast(suffix.count))
+            if !stem.isEmpty { return stem + ".tar" }
+        }
+        let singleExts = [".bz2", ".xz", ".gz", ".lzma", ".zst", ".lz4", ".br", ".z"]
+        for suffix in singleExts where lower.hasSuffix(suffix) {
+            let stem = String(filename.dropLast(suffix.count))
+            if !stem.isEmpty { return stem }
+        }
+        return filename
+    }
+
+    private static func parseListing(
+        _ output: String, archiveURL: URL, codePage: CodePageOption
+    ) -> (properties: [String: String], entries: [ArchiveEntry], isSplitVolume: Bool, hasZip64Entry: Bool) {
         enum Section { case preamble, metadata, entries }
         var section = Section.preamble
         var properties: [String: String] = [:]
+        var isSplitVolume = false
+        var hasZip64Entry = false
         var fields: [String: String] = [:]
-        var entries: [ArchiveEntry] = []
-        var seenCounts: [String: Int] = [:]
+        var rawRecords: [(fields: [String: String], path: String, isUTF8Declared: Bool)] = []
         let lines = output.split(separator: "\n", omittingEmptySubsequences: false)
-        let pathPrefix = "Path = "
         let slashes = CharacterSet(charactersIn: "/")
-        // Reserve real paths so a generated suffix cannot shadow an entry named e.g. "image#2".
-        let naturalIDs = Set(lines.drop(while: { $0 != "----------" }).compactMap { line in
-            line.hasPrefix(pathPrefix) ? line.dropFirst(pathPrefix.count).trimmingCharacters(in: slashes) : nil
-        })
         let dateParser = DateFormatter()
         dateParser.locale = Locale(identifier: "en_US_POSIX")
         dateParser.calendar = Calendar(identifier: .gregorian)
@@ -566,15 +596,101 @@ public final class SevenZipEngine: @unchecked Sendable {
         var previousDateText: String?
         var previousDate: Date?
 
-        func finishEntry() {
+        func recordMetadataSplitState() {
+            if properties["Type"]?.caseInsensitiveCompare("Split") == .orderedSame {
+                isSplitVolume = true
+            } else if let volumesText = properties["Volumes"], let count = Int(volumesText), count > 1 {
+                isSplitVolume = true
+            }
+        }
+
+        func finishRawEntry() {
             defer { fields.removeAll(keepingCapacity: true) }
-            guard let path = fields["Path"] else { return }
-            let attributes = fields["Attributes"] ?? fields["Mode"]
-            let isDirectory = fields["Folder"].map { $0 == "+" } ?? (
+            guard !fields.isEmpty else { return }
+            let path: String
+            if let existing = fields["Path"], !existing.isEmpty {
+                path = existing
+            } else if rawRecords.isEmpty,
+                      let archiveType = properties["Type"]?.lowercased(),
+                      singleStreamArchiveTypes.contains(archiveType) {
+                path = synthesizedSingleStreamEntryName(for: archiveURL)
+            } else {
+                return
+            }
+            let characteristics = fields["Characteristics"] ?? ""
+            if characteristics.localizedCaseInsensitiveContains("Zip64") {
+                hasZip64Entry = true
+            }
+            let isUTF8Declared = characteristics.localizedCaseInsensitiveContains("UTF")
+            rawRecords.append((fields: fields, path: path, isUTF8Declared: isUTF8Declared))
+        }
+
+        for line in lines {
+            if section != .entries {
+                switch line {
+                case "--":
+                    recordMetadataSplitState()
+                    section = .metadata
+                    properties.removeAll(keepingCapacity: true)
+                case "----------":
+                    recordMetadataSplitState()
+                    section = .entries
+                default:
+                    if section == .metadata, let delimiter = line.range(of: " = ") {
+                        properties[String(line[..<delimiter.lowerBound])] = String(line[delimiter.upperBound...])
+                    }
+                }
+            } else if line.isEmpty {
+                finishRawEntry()
+            } else if let delimiter = line.range(of: " = ") {
+                fields[String(line[..<delimiter.lowerBound])] = String(line[delimiter.upperBound...])
+            }
+        }
+        recordMetadataSplitState()
+        finishRawEntry()
+
+        // Re-decode legacy non-UTF-8 filenames on macOS (7zz ignores -mcp=<id> on POSIX).
+        let archiveTypeLower = properties["Type"]?.lowercased() ?? ""
+        let isLegacyCodePageArchive = ["zip", "tar", "lzh", "arj", "cab", "cpio"].contains(archiveTypeLower)
+        let hasEscapedBytes = rawRecords.contains { LegacyCodePageDecoder.hasSevenZipEscapedBytes($0.path) }
+        let shouldRedecode = hasEscapedBytes || (isLegacyCodePageArchive && codePage != .auto && codePage != .utf8)
+        let resolvedEncoding: String.Encoding?
+        if shouldRedecode {
+            let candidateBytes = rawRecords
+                .filter { !$0.isUTF8Declared }
+                .map { LegacyCodePageDecoder.rawBytes(fromSevenZipPath: $0.path) }
+            resolvedEncoding = LegacyCodePageDecoder.resolveEncoding(for: candidateBytes, requested: codePage)
+        } else {
+            resolvedEncoding = nil
+        }
+
+        let displayPaths: [String] = rawRecords.map { record in
+            if let encoding = resolvedEncoding, !record.isUTF8Declared {
+                let raw = LegacyCodePageDecoder.rawBytes(fromSevenZipPath: record.path)
+                if raw.contains(where: { $0 >= 0x80 }),
+                   let decoded = LegacyCodePageDecoder.decode(raw, encoding: encoding) {
+                    return decoded
+                }
+            }
+            return record.path
+        }
+
+        // Reserve real paths so a generated suffix cannot shadow an entry named e.g. "image#2".
+        let naturalIDs = Set(displayPaths.map { $0.trimmingCharacters(in: slashes) })
+        var entries: [ArchiveEntry] = []
+        entries.reserveCapacity(rawRecords.count)
+        var seenCounts: [String: Int] = [:]
+
+        for (index, record) in rawRecords.enumerated() {
+            let f = record.fields
+            let path = record.path
+            let displayPath = displayPaths[index]
+            let attributes = f["Attributes"] ?? f["Mode"]
+            let isDirectory = f["Folder"].map { $0 == "+" } ?? (
                 attributes?.split(separator: " ").first?.first == "D" || attributes?.hasPrefix("d") == true ||
                     path.hasSuffix("/")
             )
-            let modifiedText = fields["Modified"]
+            let modifiedText = f["Modified"]
             if modifiedText != previousDateText {
                 previousDateText = modifiedText
                 previousDate = modifiedText.flatMap { value -> Date? in
@@ -584,7 +700,7 @@ public final class SevenZipEngine: @unchecked Sendable {
                     return date.addingTimeInterval(fraction)
                 }
             }
-            let normalized = path.trimmingCharacters(in: slashes)
+            let normalized = displayPath.trimmingCharacters(in: slashes)
             var count = seenCounts[normalized, default: 0] + 1
             var uniqueID = normalized
             if count > 1 {
@@ -595,32 +711,20 @@ public final class SevenZipEngine: @unchecked Sendable {
                 }
             }
             seenCounts[normalized] = count
+            let entrySize = UInt64(f["Size"] ?? "") ?? 0
+            let entryPacked = UInt64(f["Packed Size"] ?? "") ?? 0
+            if entrySize > UInt64(UInt32.max) || entryPacked > UInt64(UInt32.max) {
+                hasZip64Entry = true
+            }
             entries.append(ArchiveEntry(
-                id: uniqueID, path: path, isDirectory: isDirectory, size: UInt64(fields["Size"] ?? "") ?? 0,
-                packedSize: UInt64(fields["Packed Size"] ?? "") ?? 0, modifiedDate: previousDate,
-                isEncrypted: fields["Encrypted"] == "+", crc: fields["CRC"].flatMap { $0.isEmpty ? nil : $0 },
-                method: fields["Method"].flatMap { $0.isEmpty ? nil : $0 }, attributes: attributes
+                id: uniqueID, path: path, displayPath: displayPath, isDirectory: isDirectory,
+                size: entrySize, packedSize: entryPacked, modifiedDate: previousDate,
+                isEncrypted: f["Encrypted"] == "+", crc: f["CRC"].flatMap { $0.isEmpty ? nil : $0 },
+                method: f["Method"].flatMap { $0.isEmpty ? nil : $0 }, attributes: attributes
             ))
         }
 
-        for line in lines {
-            if section != .entries {
-                switch line {
-                case "--": section = .metadata; properties.removeAll(keepingCapacity: true)
-                case "----------": section = .entries
-                default:
-                    if section == .metadata, let delimiter = line.range(of: " = ") {
-                        properties[String(line[..<delimiter.lowerBound])] = String(line[delimiter.upperBound...])
-                    }
-                }
-            } else if line.isEmpty {
-                finishEntry()
-            } else if let delimiter = line.range(of: " = ") {
-                fields[String(line[..<delimiter.lowerBound])] = String(line[delimiter.upperBound...])
-            }
-        }
-        finishEntry()
-        return (properties, entries)
+        return (properties, entries, isSplitVolume, hasZip64Entry)
     }
 
     private static func summaryNumber(_ prefix: String, in lines: [Substring]) -> UInt64? {
@@ -652,9 +756,9 @@ struct ArchiveProcessResult: Sendable {
         return combinedOutput.split(separator: "\n").compactMap { line in
             let value = String(line.drop(while: \.isWhitespace))
             let lower = value.lowercased()
-            let markers = ["error:", "warning:", "cannot open", "can not open", "unexpected end",
+            let markers = ["error:", "open error:", "warning:", "cannot open", "can not open", "unexpected end",
                            "headers error", "crc failed", "data error", "enter password", "wrong password",
-                           "break signaled"]
+                           "break signaled", "is not archive"]
             guard markers.contains(where: { lower.hasPrefix($0) }), seen.insert(value).inserted else { return nil }
             return value
         }
@@ -681,6 +785,7 @@ struct ArchiveProcessResult: Sendable {
     var cannotOpenAsArchive: Bool {
         diagnostics.contains { line in
             let message = line.lowercased()
+            if message == "is not archive" { return true }
             return (message.contains("cannot open") || message.contains("can not open")) &&
                 (message.contains("as archive") || message.contains("as ["))
         }

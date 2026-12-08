@@ -227,6 +227,9 @@ public sealed class ArchiveRepairService
                     }
                 }
 
+                // Remove any damaged/corrupt files from staging before publishing intact items
+                PruneDamagedStagedFiles(stageDir, intact, damaged, result.Succeeded, handle);
+
                 // Publish sanitized salvaged items out of stageDir into fullDestDir without ever overwriting fullSource
                 PublishSalvagedDirectory(stageDir, fullDestDir, fullSource, handle);
 
@@ -372,6 +375,65 @@ public sealed class ArchiveRepairService
                 }
                 catch { }
             }
+        }
+    }
+
+    private static void PruneDamagedStagedFiles(
+        string stageDir, HashSet<string> intact, List<DamagedEntryInfo> damaged, bool allSucceeded, ArchiveTaskHandle handle)
+    {
+        var longStage = WindowsPathSanitizer.ToLongPath(stageDir);
+        if (!Directory.Exists(longStage)) return;
+
+        if (!allSucceeded && intact.Count == 0)
+        {
+            foreach (var child in Directory.EnumerateFileSystemEntries(longStage))
+            {
+                handle.CheckCancellation();
+                if (Directory.Exists(child))
+                    WindowsPathSanitizer.SafeDeleteDirectory(WindowsPathSanitizer.StripLongPathPrefix(child));
+                else
+                    try { File.Delete(child); } catch { }
+            }
+            return;
+        }
+
+        var damagedPaths = new HashSet<string>(damaged.Select(d => d.Path.Replace('\\', '/')), StringComparer.OrdinalIgnoreCase);
+        if (damagedPaths.Count == 0) return;
+
+        var fullRoot = Path.GetFullPath(stageDir);
+        var enumOpts = new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            AttributesToSkip = FileAttributes.ReparsePoint,
+            IgnoreInaccessible = true
+        };
+        bool removedAny = false;
+        foreach (var file in Directory.EnumerateFiles(longStage, "*", enumOpts).ToArray())
+        {
+            handle.CheckCancellation();
+            var rel = Path.GetRelativePath(fullRoot, WindowsPathSanitizer.StripLongPathPrefix(file)).Replace('\\', '/');
+            if (damagedPaths.Contains(rel))
+            {
+                try
+                {
+                    File.Delete(file);
+                    removedAny = true;
+                }
+                catch { }
+            }
+        }
+
+        if (!removedAny) return;
+        foreach (var dir in Directory.EnumerateDirectories(longStage, "*", enumOpts)
+            .OrderByDescending(d => d.Length).ToArray())
+        {
+            handle.CheckCancellation();
+            try
+            {
+                if (!Directory.EnumerateFileSystemEntries(dir).Any())
+                    Directory.Delete(dir);
+            }
+            catch { }
         }
     }
 

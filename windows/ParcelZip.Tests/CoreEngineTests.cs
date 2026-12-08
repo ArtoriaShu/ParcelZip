@@ -579,4 +579,85 @@ public sealed class CoreEngineTests : IDisposable
         Assert.Equal("bz2", DetectedArchiveType.Bzip2.FileExtension());
         Assert.Equal("zip", DetectedArchiveType.Zip.FileExtension());
     }
+
+    [Fact]
+    public async Task RealWorldRegressions_SplitVolumes_SingleStreamTar_NotAnArchive_SalvagePruning_AndZipPasswordGuard()
+    {
+        var engine = SevenZipEngine.Shared;
+        var regDir = Path.Combine(_workDir, "rw-regressions");
+        Directory.CreateDirectory(regDir);
+
+        // 1. Single-stream .tar.bz2 and .tar.xz synthesize inner .tar entry and unpack recursively
+        var projDir = Path.Combine(regDir, "proj");
+        Directory.CreateDirectory(projDir);
+        var readmePath = Path.Combine(projDir, "README.txt");
+        File.WriteAllText(readmePath, "hello-tar-stream");
+        foreach (var fmt in new[] { OutputArchiveFormat.TarBz2, OutputArchiveFormat.TarXz })
+        {
+            var archive = Path.Combine(regDir, $"pkg.{fmt.FileExtension()}");
+            await engine.CreateArchiveAsync([projDir], new CompressionOptions { OutputPath = archive, Format = fmt });
+            var (_, entries) = await engine.ListArchiveAsync(archive);
+            Assert.Single(entries);
+            Assert.EndsWith(".tar", entries[0].NormalizedPath, StringComparison.OrdinalIgnoreCase);
+
+            var outDir = Path.Combine(regDir, $"out_{fmt}");
+            var rep = await NestedWorkspaceManager.Shared.RecursiveExtractAsync(
+                archive, outDir, passwordProvider: (_, _) => Task.FromResult<string?>(null));
+            Assert.Equal(2, rep.LayersTraversed.Count);
+            Assert.True(File.Exists(Path.Combine(outDir, "proj", "README.txt")));
+        }
+
+        // 2. Multi-volume .7z.001 sets IsSplitVolume=true and extracts via SmartExtractService
+        var splitSrc = Path.Combine(regDir, "split_payload.bin");
+        var payload = new byte[1_300_000];
+        for (int i = 0; i < payload.Length; i++) payload[i] = (byte)((i * 131 + i / 257) & 0xFF);
+        File.WriteAllBytes(splitSrc, payload);
+        var splitBase = Path.Combine(regDir, "voltest.7z");
+        var splitPrimary = await engine.CreateArchiveAsync([splitSrc], new CompressionOptions
+        {
+            OutputPath = splitBase,
+            Format = OutputArchiveFormat.SevenZip,
+            Level = CompressionLevel.Store,
+            SplitVolumeSizeMB = 1
+        });
+        var (splitMeta, _) = await engine.ListArchiveAsync(splitPrimary);
+        Assert.True(splitMeta.IsSplitVolume);
+        Assert.False(splitMeta.IsEditable);
+        var splitOut = Path.Combine(regDir, "split_out");
+        var extracted = await SmartExtractService.Shared.ExtractAsync(splitPrimary, ExtractMode.Smart, splitOut);
+        var extractedFile = File.Exists(extracted) ? extracted : Path.Combine(extracted, "split_payload.bin");
+        Assert.Equal(payload, File.ReadAllBytes(extractedFile));
+
+        // 3. Fake .zip maps to ArchiveEngineErrorKind.NotAnArchive
+        var fakeZip = Path.Combine(regDir, "fake.zip");
+        File.WriteAllText(fakeZip, "definitely not a zip file");
+        var notArchiveEx = await Assert.ThrowsAsync<ArchiveEngineException>(() => engine.ListArchiveAsync(fakeZip));
+        Assert.Equal(ArchiveEngineErrorKind.NotAnArchive, notArchiveEx.Kind);
+
+        // 4. SalvageDamagedArchiveAsync must NOT publish CRC-corrupted files onto disk
+        var corruptZip = Path.Combine(regDir, "corrupt_salvage.zip");
+        var goodBytes = System.Text.Encoding.UTF8.GetBytes("intact-content-12345");
+        var badBytes = System.Text.Encoding.UTF8.GetBytes("corrupt-me-123456789");
+        using (var z = System.IO.Compression.ZipFile.Open(corruptZip, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            using (var s = z.CreateEntry("good.txt", System.IO.Compression.CompressionLevel.NoCompression).Open()) s.Write(goodBytes);
+            using (var s = z.CreateEntry("bad.txt", System.IO.Compression.CompressionLevel.NoCompression).Open()) s.Write(badBytes);
+        }
+        var raw = File.ReadAllBytes(corruptZip);
+        int idx = raw.AsSpan().IndexOf(badBytes);
+        Assert.True(idx >= 0);
+        raw[idx] ^= 0xFF;
+        File.WriteAllBytes(corruptZip, raw);
+        var salvageOut = Path.Combine(regDir, "salvage_out");
+        var salvageRep = await ArchiveRepairService.Shared.SalvageDamagedArchiveAsync(corruptZip, salvageOut);
+        Assert.Equal(1, salvageRep.SalvagedFileCount);
+        Assert.True(File.Exists(Path.Combine(salvageOut, "good.txt")));
+        Assert.False(File.Exists(Path.Combine(salvageOut, "bad.txt")));
+
+        // 5. ZIP creation with non-ASCII password throws UnsupportedOperation
+        var pwEx = await Assert.ThrowsAsync<ArchiveEngineException>(() => engine.CreateArchiveAsync(
+            [readmePath],
+            new CompressionOptions { OutputPath = Path.Combine(regDir, "unicode_pw.zip"), Format = OutputArchiveFormat.Zip, Password = "密码🔑" }));
+        Assert.Equal(ArchiveEngineErrorKind.UnsupportedOperation, pwEx.Kind);
+    }
 }

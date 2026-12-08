@@ -91,6 +91,7 @@ public final class SmartExtractService: @unchecked Sendable {
                     from: archiveURL, entries: nil, destination: payload, password: password, codePage: codePage,
                     skipMacJunk: skipMacJunk, totalExpectedBytes: expectedBytes, taskHandle: taskHandle, onProgress: onProgress
                 )
+                try Self.redecodeStagedPathsIfNeeded(in: payload, entries: included, taskHandle: taskHandle)
             }
         }
         try Self.checkCancellation(taskHandle)
@@ -158,6 +159,7 @@ public final class SmartExtractService: @unchecked Sendable {
             totalExpectedBytes: expectedBytes, taskHandle: taskHandle, onProgress: onProgress
         )
         try Self.checkCancellation(taskHandle)
+        try Self.redecodeStagedPathsIfNeeded(in: payload, entries: entries, taskHandle: taskHandle)
 
         let items = try fileManager.contentsOfDirectory(at: payload, includingPropertiesForKeys: [.isDirectoryKey])
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
@@ -351,10 +353,11 @@ public final class SmartExtractService: @unchecked Sendable {
     }
 
     static func components(of entry: ArchiveEntry) -> [Substring] {
-        if let utf8Parts = safeUTF8PathComponents(of: entry.path) {
+        let target = entry.normalizedPath
+        if let utf8Parts = safeUTF8PathComponents(of: target) {
             return utf8Parts.map { Substring($0) }
         }
-        return entry.path.split(separator: "/").filter { $0 != "." }
+        return target.split(separator: "/").filter { $0 != "." }
     }
 
     static func isMacJunk(components: [String]) -> Bool {
@@ -374,10 +377,90 @@ public final class SmartExtractService: @unchecked Sendable {
 
     static func validateEntryPaths(_ entries: [ArchiveEntry]) throws {
         for entry in entries {
-            guard let parts = safeUTF8PathComponents(of: entry.path),
-                  entry.isDirectory || !parts.isEmpty else {
-                throw unsafePath(entry.path)
+            guard let rawParts = safeUTF8PathComponents(of: entry.path),
+                  let displayParts = safeUTF8PathComponents(of: entry.normalizedPath),
+                  entry.isDirectory || (!rawParts.isEmpty && !displayParts.isEmpty) else {
+                throw unsafePath(entry.normalizedPath.isEmpty ? entry.path : entry.normalizedPath)
             }
+        }
+    }
+
+    /// Renames staged paths extracted by 7zz when legacy codepage re-decoding produced a different UTF-8 display path.
+    private static func redecodeStagedPathsIfNeeded(
+        in payload: URL, entries: [ArchiveEntry], taskHandle: ArchiveTaskHandle?
+    ) throws {
+        let slashes = CharacterSet(charactersIn: "/")
+        var pathMap: [String: String] = [:]
+        var dirMap: [String: String] = [:]
+        for entry in entries {
+            let raw = entry.path.trimmingCharacters(in: slashes)
+            let decoded = entry.normalizedPath
+            guard !raw.isEmpty, !decoded.isEmpty, raw != decoded else { continue }
+            let rawNFC = raw.precomposedStringWithCanonicalMapping
+            if entry.isDirectory {
+                dirMap[rawNFC] = decoded
+            } else {
+                pathMap[rawNFC] = decoded
+            }
+        }
+        guard !pathMap.isEmpty || !dirMap.isEmpty else { return }
+
+        let fileManager = FileManager.default
+        let stagingParent = payload.deletingLastPathComponent()
+        let remapped = stagingParent.appendingPathComponent("redecoded-\(UUID().uuidString)", isDirectory: true)
+        try fileManager.createDirectory(at: remapped, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? fileManager.removeItem(at: remapped) }
+
+        let basePath = payload.standardizedFileURL.path
+        let prefix = basePath.hasSuffix("/") ? basePath : basePath + "/"
+        var stagedFiles: [(url: URL, rel: String)] = []
+        var stagedDirs: [String] = []
+
+        func walk(_ dir: URL) throws {
+            try checkCancellation(taskHandle)
+            let names = try fileManager.contentsOfDirectory(atPath: dir.path).sorted()
+            for name in names {
+                let child = dir.appendingPathComponent(name)
+                var st = stat()
+                guard lstat(child.path, &st) == 0 else { continue }
+                let full = child.standardizedFileURL.path
+                let rel = full.hasPrefix(prefix) ? String(full.dropFirst(prefix.count)) : name
+                if (st.st_mode & S_IFMT) == S_IFDIR {
+                    stagedDirs.append(rel)
+                    try walk(child)
+                } else {
+                    stagedFiles.append((child, rel))
+                }
+            }
+        }
+        try walk(payload)
+
+        for relDir in stagedDirs {
+            let targetRel = dirMap[relDir.precomposedStringWithCanonicalMapping] ?? relDir
+            guard let parts = safeUTF8PathComponents(of: targetRel), !parts.isEmpty else { continue }
+            let destDir = remapped.appendingPathComponent(parts.joined(separator: "/"), isDirectory: true)
+            try fileManager.createDirectory(at: destDir, withIntermediateDirectories: true)
+        }
+        for item in stagedFiles {
+            try checkCancellation(taskHandle)
+            let targetRel = pathMap[item.rel.precomposedStringWithCanonicalMapping] ?? item.rel
+            guard let parts = safeUTF8PathComponents(of: targetRel), !parts.isEmpty else {
+                throw unsafePath(targetRel)
+            }
+            let dest = remapped.appendingPathComponent(parts.joined(separator: "/"))
+            try fileManager.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if fileManager.fileExists(atPath: dest.path) {
+                try? fileManager.removeItem(at: dest)
+            }
+            try fileManager.moveItem(at: item.url, to: dest)
+        }
+
+        // Replace payload contents with remapped tree
+        for old in try fileManager.contentsOfDirectory(at: payload, includingPropertiesForKeys: nil) {
+            try fileManager.removeItem(at: old)
+        }
+        for moved in try fileManager.contentsOfDirectory(at: remapped, includingPropertiesForKeys: nil) {
+            try fileManager.moveItem(at: moved, to: payload.appendingPathComponent(moved.lastPathComponent))
         }
     }
 

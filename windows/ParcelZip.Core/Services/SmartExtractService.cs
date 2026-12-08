@@ -103,7 +103,9 @@ public sealed partial class SmartExtractService
                 await SevenZipEngine.Shared.ExtractEntriesAsync(
                     archivePath, entries: null, destinationDirectory: payload,
                     password: password, codePage: codePage,
-                    explicitType: metadata.PolyglotDetection?.ArchiveType,
+                    explicitType: !metadata.IsSplitVolume && metadata.PolyglotDetection is { } det && (det.PayloadOffset > 0 || det.IsDisguised)
+                        ? det.ArchiveType
+                        : null,
                     skipMacJunk: skipMacJunk,
                     totalExpectedBytes: expectedBytes, taskHandle: taskHandle, onProgress: onProgress,
                     cancellationToken: cancellationToken);

@@ -246,8 +246,10 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     }
 
     public var explicitArchiveType: DetectedArchiveType? {
-        if let det = metadata?.polyglotDetection?.archiveType { return det }
-        if let typeStr = metadata?.archiveType { return DetectedArchiveType.fromSevenZipType(typeStr) }
+        if metadata?.isSplitVolume == true { return nil }
+        if let det = metadata?.polyglotDetection, det.payloadOffset > 0 || det.isDisguised {
+            return det.archiveType
+        }
         return nil
     }
 

@@ -134,6 +134,10 @@ public final class ArchiveRepairService: @unchecked Sendable {
                 }
             }
 
+            // Remove any damaged/corrupt files from staging before publishing intact items
+            try Self.pruneDamagedStagedFiles(in: staging, intact: intact, damaged: damaged,
+                                             allSucceeded: result.succeeded, handle: handle)
+
             // Move sanitized salvaged items from private staging into destinationDirectory without overwriting source archive
             let stagedItems = (try? fileManager.contentsOfDirectory(at: staging, includingPropertiesForKeys: nil)) ?? []
             for item in stagedItems {
@@ -164,6 +168,48 @@ public final class ArchiveRepairService: @unchecked Sendable {
             return RepairReport(mode: .salvageDamagedArchive, succeeded: succeeded, outputURL: destinationDirectory,
                                 salvagedFileCount: intact.count, damagedEntries: damaged, summary: summary)
         }
+    }
+
+    private static func pruneDamagedStagedFiles(
+        in staging: URL, intact: Set<String>, damaged: [DamagedEntryInfo],
+        allSucceeded: Bool, handle: ArchiveTaskHandle
+    ) throws {
+        let fileManager = FileManager.default
+        if !allSucceeded && intact.isEmpty {
+            let items = (try? fileManager.contentsOfDirectory(at: staging, includingPropertiesForKeys: nil)) ?? []
+            for item in items { try? fileManager.removeItem(at: item) }
+            return
+        }
+        let damagedPaths = Set(damaged.map { $0.path.precomposedStringWithCanonicalMapping })
+        guard !damagedPaths.isEmpty else { return }
+
+        let rootPath = staging.standardizedFileURL.path
+        let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+        var removedAny = false
+
+        func walk(_ dir: URL) throws {
+            try handle.checkCancellation()
+            let names = (try? fileManager.contentsOfDirectory(atPath: dir.path)) ?? []
+            for name in names {
+                let child = dir.appendingPathComponent(name)
+                var st = stat()
+                guard lstat(child.path, &st) == 0 else { continue }
+                if (st.st_mode & S_IFMT) == S_IFDIR {
+                    try walk(child)
+                    if removedAny, (try? fileManager.contentsOfDirectory(atPath: child.path).isEmpty) == true {
+                        try? fileManager.removeItem(at: child)
+                    }
+                } else {
+                    let full = child.standardizedFileURL.path
+                    let rel = full.hasPrefix(prefix) ? String(full.dropFirst(prefix.count)) : name
+                    if damagedPaths.contains(rel.precomposedStringWithCanonicalMapping) {
+                        try? fileManager.removeItem(at: child)
+                        removedAny = true
+                    }
+                }
+            }
+        }
+        try walk(staging)
     }
 
     private static func isZIP(_ url: URL, detection: PolyglotDetectionResult?) -> Bool {

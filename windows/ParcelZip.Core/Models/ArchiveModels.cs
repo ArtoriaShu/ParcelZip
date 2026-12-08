@@ -441,14 +441,15 @@ public sealed record ArchiveMetadata(
     bool IsZip64 = false,
     bool IsSolid = false,
     bool IsHeaderEncrypted = false,
-    PolyglotDetectionResult? PolyglotDetection = null)
+    PolyglotDetectionResult? PolyglotDetection = null,
+    bool IsSplitVolume = false)
 {
     public bool IsEditable
     {
         get
         {
             var lower = ArchiveType.ToLowerInvariant();
-            return (lower is "zip" or "7z" or "tar") && PayloadOffset == 0;
+            return (lower is "zip" or "7z" or "tar") && PayloadOffset == 0 && !IsSplitVolume;
         }
     }
 }

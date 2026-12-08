@@ -97,9 +97,9 @@ internal sealed class ArchiveProcessResult
 
     private static readonly string[] DiagnosticMarkers =
     {
-        "error:", "warning:", "cannot open", "can not open", "unexpected end",
+        "error:", "open error:", "warning:", "cannot open", "can not open", "unexpected end",
         "headers error", "crc failed", "data error", "enter password", "wrong password",
-        "break signaled"
+        "break signaled", "is not archive"
     };
 
     public List<string> Diagnostics
@@ -161,6 +161,7 @@ internal sealed class ArchiveProcessResult
     public bool CannotOpenAsArchive => Diagnostics.Any(line =>
     {
         var msg = line.ToLowerInvariant();
+        if (msg == "is not archive") return true;
         return (msg.Contains("cannot open", StringComparison.Ordinal) || msg.Contains("can not open", StringComparison.Ordinal)) &&
                (msg.Contains("as archive", StringComparison.Ordinal) || msg.Contains("as [", StringComparison.Ordinal));
     });
@@ -361,7 +362,7 @@ public sealed class SevenZipEngine
             throw result.Failure;
         }
 
-        var (props, entries) = ParseListing(result.Stdout);
+        var (props, entries, isSplitVolume, hasZip64Entry) = ParseListing(result.Stdout, fullPath);
         if (!props.TryGetValue("Type", out var type) || string.IsNullOrEmpty(type))
         {
             throw ArchiveEngineException.NotAnArchive(Path.GetFileName(fullPath));
@@ -387,7 +388,8 @@ public sealed class SevenZipEngine
             : (detection?.PayloadOffset ?? 0);
         bool isZip64 = props.GetValueOrDefault("64-bit") == "+" ||
                        (props.GetValueOrDefault("Characteristics")?.Contains("Zip64", StringComparison.OrdinalIgnoreCase) ?? false) ||
-                       (detection?.IsZip64 ?? false);
+                       (detection?.IsZip64 ?? false) ||
+                       hasZip64Entry;
 
         var metadata = new ArchiveMetadata(
             FilePath: fullPath,
@@ -397,9 +399,10 @@ public sealed class SevenZipEngine
             IsZip64: isZip64,
             IsSolid: props.GetValueOrDefault("Solid") == "+",
             IsHeaderEncrypted: headerEncrypted,
-            PolyglotDetection: detection);
+            PolyglotDetection: detection,
+            IsSplitVolume: isSplitVolume);
 
-        if (stamp is { } observed && type.Equals("zip", StringComparison.OrdinalIgnoreCase) &&
+        if (stamp is { } observed && !isSplitVolume && type.Equals("zip", StringComparison.OrdinalIgnoreCase) &&
             payloadOffset == 0 && entries.Count <= 200_000 && FastZipExtractor.GetArchiveStamp(fullPath) == observed)
         {
             lock (_listingLock) _recentZipListing = (observed, metadata, entries.ToArray());
@@ -705,6 +708,11 @@ public sealed class SevenZipEngine
             }
 
             var password = string.IsNullOrEmpty(options.Password) ? null : options.Password;
+            if (options.Format == OutputArchiveFormat.Zip && password is not null && !password.All(char.IsAscii))
+            {
+                throw ArchiveEngineException.UnsupportedOperation(
+                    L10n.S("ZIP 格式仅支持 ASCII 字符密码（英文、数字和常用符号）；如需中文或表情密码，请改用 7z 格式。"));
+            }
             var switches = new List<string>
             {
                 $"-t{options.Format.FileExtension()}",
@@ -1205,10 +1213,41 @@ public sealed class SevenZipEngine
         });
     }
 
-    private static (Dictionary<string, string> Properties, List<ArchiveEntry> Entries) ParseListing(string output)
+    private static readonly HashSet<string> SingleStreamArchiveTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "bzip2", "xz", "gzip", "lzma", "zstd", "lz4", "brotli", "compress"
+    };
+
+    private static string SynthesizeSingleStreamEntryName(string archivePath)
+    {
+        var filename = Path.GetFileName(archivePath);
+        string[] tarAliases = [".tar.bz2", ".tar.xz", ".tar.gz", ".tar.lzma", ".tar.zst", ".tar.lz4", ".tar.br"];
+        foreach (var suffix in tarAliases)
+        {
+            if (filename.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) && filename.Length > suffix.Length)
+                return filename[..(filename.Length - (suffix.Length - 4))];
+        }
+        string[] compoundTar = [".tbz2", ".tbz", ".txz", ".tgz", ".tlz", ".tzst", ".taz"];
+        foreach (var suffix in compoundTar)
+        {
+            if (filename.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) && filename.Length > suffix.Length)
+                return filename[..(filename.Length - suffix.Length)] + ".tar";
+        }
+        string[] singleExts = [".bz2", ".xz", ".gz", ".lzma", ".zst", ".lz4", ".br", ".z"];
+        foreach (var suffix in singleExts)
+        {
+            if (filename.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) && filename.Length > suffix.Length)
+                return filename[..(filename.Length - suffix.Length)];
+        }
+        return filename;
+    }
+
+    private static (Dictionary<string, string> Properties, List<ArchiveEntry> Entries, bool IsSplitVolume, bool HasZip64Entry) ParseListing(string output, string archivePath)
     {
         int section = 0; // 0 = preamble, 1 = metadata, 2 = entries
         var properties = new Dictionary<string, string>(StringComparer.Ordinal);
+        bool isSplitVolume = false;
+        bool hasZip64Entry = false;
         var fields = new Dictionary<string, string>(StringComparer.Ordinal);
         var entries = new List<ArchiveEntry>();
         var seenCounts = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -1222,21 +1261,48 @@ public sealed class SevenZipEngine
         {
             if (!afterSep)
             {
-                if (line == "----------") afterSep = true;
+                if (line.TrimEnd('\r') == "----------") afterSep = true;
                 continue;
             }
             if (line.StartsWith("Path = ", StringComparison.Ordinal))
             {
-                naturalIds.Add(line[7..].Replace('\\', '/').Trim('/'));
+                naturalIds.Add(line[7..].TrimEnd('\r').Replace('\\', '/').Trim('/'));
+            }
+        }
+
+        void RecordSplitState()
+        {
+            if (string.Equals(properties.GetValueOrDefault("Type"), "Split", StringComparison.OrdinalIgnoreCase))
+            {
+                isSplitVolume = true;
+            }
+            else if (int.TryParse(properties.GetValueOrDefault("Volumes"), out var volCount) && volCount > 1)
+            {
+                isSplitVolume = true;
             }
         }
 
         void FinishEntry()
         {
+            if (fields.Count == 0) return;
             if (!fields.TryGetValue("Path", out var path) || string.IsNullOrEmpty(path))
             {
-                fields.Clear();
-                return;
+                if (entries.Count == 0 &&
+                    properties.TryGetValue("Type", out var archiveType) &&
+                    SingleStreamArchiveTypes.Contains(archiveType))
+                {
+                    path = SynthesizeSingleStreamEntryName(archivePath);
+                }
+                else
+                {
+                    fields.Clear();
+                    return;
+                }
+            }
+            if (fields.TryGetValue("Characteristics", out var chars) &&
+                chars.Contains("Zip64", StringComparison.OrdinalIgnoreCase))
+            {
+                hasZip64Entry = true;
             }
             var attributes = fields.GetValueOrDefault("Attributes") ?? fields.GetValueOrDefault("Mode");
             bool isDir;
@@ -1277,6 +1343,10 @@ public sealed class SevenZipEngine
 
             ulong.TryParse(fields.GetValueOrDefault("Size"), out var size);
             ulong.TryParse(fields.GetValueOrDefault("Packed Size"), out var packedSize);
+            if (size > uint.MaxValue || packedSize > uint.MaxValue)
+            {
+                hasZip64Entry = true;
+            }
             var crc = fields.GetValueOrDefault("CRC");
             var method = fields.GetValueOrDefault("Method");
 
@@ -1302,11 +1372,13 @@ public sealed class SevenZipEngine
             {
                 if (line == "--")
                 {
+                    RecordSplitState();
                     section = 1;
                     properties.Clear();
                 }
                 else if (line == "----------")
                 {
+                    RecordSplitState();
                     section = 2;
                 }
                 else if (section == 1)
@@ -1331,8 +1403,9 @@ public sealed class SevenZipEngine
                 }
             }
         }
+        RecordSplitState();
         FinishEntry();
-        return (properties, entries);
+        return (properties, entries, isSplitVolume, hasZip64Entry);
     }
 
     private static ulong? ParseSummaryNumber(string prefix, string[] lines)
