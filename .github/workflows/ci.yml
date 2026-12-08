@@ -3,7 +3,15 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'AGENTS.md'
+      - 'README.md'
+      - 'README.zh-CN.md'
   pull_request:
+    paths-ignore:
+      - 'AGENTS.md'
+      - 'README.md'
+      - 'README.zh-CN.md'
   workflow_dispatch:
 
 permissions:
@@ -11,7 +19,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: true
 
 jobs:
   macos:
@@ -43,9 +51,6 @@ jobs:
           python3 windows/scripts/generate-win-assets.py --l10n-only
           git diff --exit-code -- macos/Resources/Localization windows/ParcelZip.App/Assets/Localization windows/ParcelZip.ShellExt/LocalizedMenuStrings.hpp
 
-      - name: Verify bundled 7zz binary and 7z.sfx module
-        run: ./macos/scripts/fetch-7zz.sh
-
       - name: Run macOS verification and shared corpus suite
         run: ./macos/scripts/run-tests.sh
 
@@ -76,11 +81,11 @@ jobs:
       - name: Verify bundled 7-Zip x64 binaries and 7z.sfx module
         run: powershell -ExecutionPolicy Bypass -File windows\scripts\fetch-7z-win.ps1
 
-      - name: Run Windows xUnit and shared corpus test suite
-        run: pwsh -File windows/scripts/run-tests.ps1 -Configuration Release -SkipFetch7z
-
       - name: Build Windows solution (Release x64)
         run: dotnet build windows/ParcelZip.sln -c Release -p:Platform=x64
+
+      - name: Run Windows xUnit and shared corpus test suite
+        run: pwsh -File windows/scripts/run-tests.ps1 -Configuration Release -SkipFetch7z -UseExistingX64Build
 
       - name: Build C++20 Windows 11 Explorer Shell Extension
         run: powershell -ExecutionPolicy Bypass -File windows\scripts\build-shellext.ps1

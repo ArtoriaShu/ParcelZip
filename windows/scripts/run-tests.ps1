@@ -1,7 +1,8 @@
 param(
     [string]$Configuration = "Release",
     [string]$Filter = "",
-    [switch]$SkipFetch7z
+    [switch]$SkipFetch7z,
+    [switch]$UseExistingX64Build
 )
 
 $ErrorActionPreference = "Stop"
@@ -51,6 +52,9 @@ try {
     $env:PARCELZIP_CORPUS_DIR = $corpusDir
     $testProject = Join-Path $WinRoot "ParcelZip.Tests\ParcelZip.Tests.csproj"
     $dotnetArgs = @("test", $testProject, "-c", $Configuration)
+    if ($UseExistingX64Build) {
+        $dotnetArgs += @("--no-build", "-p:Platform=x64")
+    }
     if (-not [string]::IsNullOrWhiteSpace($Filter)) {
         $dotnetArgs += @("--filter", $Filter)
     }
