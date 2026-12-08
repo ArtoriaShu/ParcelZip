@@ -1118,7 +1118,12 @@ struct ParcelZipVerifier {
         try assert(cacheHit == coldURL, "Expected a hit in the isolated preview cache")
 
         // 4. Warm single-entry preview extraction (different entry after index is warm, or cache hit cleared on disk)
-        let secondCandidate = entries.last(where: { !$0.isDirectory && $0.normalizedPath != previewEntryPath && $0.size > 0 }) ?? previewEntry
+        let secondCandidate: ArchiveEntry
+        if let alternate = entries.last(where: { !$0.isDirectory && $0.normalizedPath != previewEntryPath && $0.size > 0 }) {
+            secondCandidate = alternate
+        } else {
+            secondCandidate = previewEntry
+        }
         let tPrevWarm0 = CFAbsoluteTimeGetCurrent()
         let warmURL = try await previewCache.cachedFileURL(
             for: archiveURL,
