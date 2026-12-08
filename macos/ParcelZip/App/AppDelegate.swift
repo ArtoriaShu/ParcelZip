@@ -34,10 +34,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task.detached(priority: .utility) {
             NestedWorkspaceManager.shared.sweepAbandonedWorkspacesOnLaunch()
         }
-        // Allow the default scene to register its welcome window before routing cold-launch requests.
-        DispatchQueue.main.async {
+        // Allow the default scene and any cold-launch Finder open-file event to settle before showing the empty welcome window.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
             self.finishedLaunching = true
             self.connectWindowRouting()
+            if !self.suppressEmptyLaunchWindow, let hidden = self.hiddenLaunchWindow, NSApp.windows.contains(hidden) {
+                self.hiddenLaunchWindow = nil
+                hidden.makeKeyAndOrderFront(nil)
+            }
         }
         if !FileManager.default.fileExists(atPath: SharedConstants.sharedPrefsFileURL.path) {
             SharedFinderPreferences.load().save()
@@ -72,7 +76,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func registerMainWindow(_ window: NSWindow) {
         mainWindows.add(window)
-        if suppressEmptyLaunchWindow && !userRequestedMainWindow && hiddenLaunchWindow == nil {
+        let shouldDeferColdEmptyWindow = !finishedLaunching && !userRequestedMainWindow
+            && AppSettings.shared.doubleClickArchiveAction != .openUI
+        if (suppressEmptyLaunchWindow || shouldDeferColdEmptyWindow) && !userRequestedMainWindow && hiddenLaunchWindow == nil {
             hiddenLaunchWindow = window
             window.orderOut(nil)
         }

@@ -62,12 +62,13 @@ final class FinderSync: FIFinderSync {
         }
         let archives = Self.primaryVolumes(in: archiveURLs).map(\.path)
         let archive: [(String, FinderCommandAction)] = disguised ? [
-            (L10n.s("智能解压（隐藏压缩包）"), .smartExtract), (L10n.s("浏览隐藏内容"), .open),
+            (L10n.s("用 ParcelZip 打开"), .open), (L10n.s("智能解压（隐藏压缩包）"), .smartExtract),
             (L10n.s("剥离伪装头并修复…"), .repairArchive), (L10n.s("测试隐藏包完整性"), .testIntegrity)
         ] : [
+            (L10n.s("用 ParcelZip 打开"), .open),
             (L10n.s("智能解压到此处"), .smartExtract), (L10n.s("解压到当前文件夹"), .extractHere),
             (L10n.s("解压到同名文件夹"), .extractToFolder), (L10n.s("解压到…"), .extractToCustom),
-            (L10n.s("浏览与预览"), .open), (L10n.s("测试完整性"), .testIntegrity), (L10n.s("修复压缩包"), .repairArchive)
+            (L10n.s("测试完整性"), .testIntegrity), (L10n.s("修复压缩包"), .repairArchive)
         ]
         let compression: [(String, FinderCommandAction)] = [
             (L10n.s("压缩为 .zip"), .compressZip), (L10n.s("压缩为 .7z"), .compress7z),

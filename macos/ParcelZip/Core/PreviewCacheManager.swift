@@ -19,17 +19,10 @@ public final class PreviewCacheManager: @unchecked Sendable {
 
     private var pending: [String: PendingEntry] = [:]
 
-    public func cachedFileURL(
+    private func cacheDescriptor(
         for archiveURL: URL, entry: ArchiveEntry, password: String?, codePage: CodePageOption,
         explicitType: DetectedArchiveType?
-    ) async throws -> URL {
-        guard !entry.isDirectory else {
-            throw ArchiveEngineError.unsupportedOperation(L10n.s("无法预览压缩包中的目录。"))
-        }
-        if entry.size > sizeLimit {
-            try lock.withLock { try evictOldFiles() }
-            throw Self.previewTooLarge
-        }
+    ) throws -> (key: String, filename: String, destination: URL) {
         let attributes = try FileManager.default.attributesOfItem(atPath: archiveURL.resolvingSymlinksInPath().path)
         let modified = (attributes[.modificationDate] as? Date)?.timeIntervalSinceReferenceDate.bitPattern
         let bytes = (attributes[.size] as? NSNumber)?.uint64Value
@@ -44,6 +37,49 @@ public final class PreviewCacheManager: @unchecked Sendable {
         let ext = (entry.name as NSString).pathExtension
         let filename = ext.isEmpty || ext.utf8.count > 190 ? key : "\(key).\(ext)"
         let destination = directory.appendingPathComponent(filename)
+        return (key, filename, destination)
+    }
+
+    /// Synchronous zero-latency lookup for files that are already extracted in the preview cache.
+    public func existingCachedFileURL(
+        for archiveURL: URL, entry: ArchiveEntry, password: String?, codePage: CodePageOption,
+        explicitType: DetectedArchiveType?
+    ) -> URL? {
+        guard !entry.isDirectory, entry.size <= sizeLimit else { return nil }
+        guard let descriptor = try? cacheDescriptor(
+            for: archiveURL,
+            entry: entry,
+            password: password,
+            codePage: codePage,
+            explicitType: explicitType
+        ) else { return nil }
+        return lock.withLock {
+            guard let size = try? Self.fileSize(at: descriptor.destination), size <= sizeLimit else {
+                return nil
+            }
+            Self.touch(descriptor.destination)
+            return descriptor.destination
+        }
+    }
+
+    public func cachedFileURL(
+        for archiveURL: URL, entry: ArchiveEntry, password: String?, codePage: CodePageOption,
+        explicitType: DetectedArchiveType?
+    ) async throws -> URL {
+        guard !entry.isDirectory else {
+            throw ArchiveEngineError.unsupportedOperation(L10n.s("无法预览压缩包中的目录。"))
+        }
+        if entry.size > sizeLimit {
+            try lock.withLock { try evictOldFiles() }
+            throw Self.previewTooLarge
+        }
+        let (key, filename, destination) = try cacheDescriptor(
+            for: archiveURL,
+            entry: entry,
+            password: password,
+            codePage: codePage,
+            explicitType: explicitType
+        )
 
         let pendingEntry: PendingEntry? = try lock.withLock {
             if let size = try Self.fileSize(at: destination) {

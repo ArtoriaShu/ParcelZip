@@ -6,6 +6,64 @@ import PDFKit
 @preconcurrency import Quartz
 import SwiftUI
 
+final class CachedDisplayImage: @unchecked Sendable {
+    let image: NSImage?
+    let animatedURL: URL?
+    let animatedFrameCount: Int
+    let originalPixelSize: CGSize?
+    let isFullRes: Bool
+    let cameraModel: String?
+
+    init(
+        image: NSImage?,
+        animatedURL: URL?,
+        animatedFrameCount: Int,
+        originalPixelSize: CGSize?,
+        isFullRes: Bool,
+        cameraModel: String?
+    ) {
+        self.image = image
+        self.animatedURL = animatedURL
+        self.animatedFrameCount = animatedFrameCount
+        self.originalPixelSize = originalPixelSize
+        self.isFullRes = isFullRes
+        self.cameraModel = cameraModel
+    }
+}
+
+final class PreviewDisplayImageCache: @unchecked Sendable {
+    static let shared = PreviewDisplayImageCache()
+
+    private let cache: NSCache<NSString, CachedDisplayImage> = {
+        let c = NSCache<NSString, CachedDisplayImage>()
+        c.countLimit = 44
+        c.totalCostLimit = 180 * 1024 * 1024
+        return c
+    }()
+
+    private func makeKey(url: URL, maxPixelSize: Int) -> NSString {
+        "\(url.path)|\(maxPixelSize)" as NSString
+    }
+
+    func cached(for url: URL, maxPixelSize: Int) -> CachedDisplayImage? {
+        cache.object(forKey: makeKey(url: url, maxPixelSize: maxPixelSize))
+    }
+
+    func store(_ item: CachedDisplayImage, for url: URL, maxPixelSize: Int) {
+        let cost: Int
+        if let cg = item.image?.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            cost = cg.bytesPerRow * cg.height
+        } else {
+            cost = 64 * 1024
+        }
+        cache.setObject(item, forKey: makeKey(url: url, maxPixelSize: maxPixelSize), cost: cost)
+    }
+
+    func clear() {
+        cache.removeAllObjects()
+    }
+}
+
 public struct PreviewInspectorView: View {
     @ObservedObject public var viewModel: ArchiveDocumentViewModel
     @ObservedObject private var settings = AppSettings.shared
@@ -34,6 +92,8 @@ public struct PreviewInspectorView: View {
     @State private var mediaUnsupported: Bool = false
     @State private var zoomActualSize: Bool = false
     @State private var decodeTask: Task<Void, Never>?
+    @State private var slowDecodeTask: Task<Void, Never>?
+    @State private var isDecodingSlowly: Bool = false
     @State private var loadGeneration: UInt64 = 0
     @State private var loadedPreviewURL: URL?
     @State private var loadedPreviewEntryID: String?
@@ -48,6 +108,20 @@ public struct PreviewInspectorView: View {
         self.isExpandedLayout = isExpandedLayout
         self.onToggleExpandedLayout = onToggleExpandedLayout
         self.onSelectProportion = onSelectProportion
+    }
+
+    private var previewToken: String {
+        "\(viewModel.previewEntryID ?? "")|\(viewModel.previewFileURL?.path ?? "")"
+    }
+
+    private var resolvedPreviewEntry: ArchiveEntry? {
+        if let pid = viewModel.previewEntryID {
+            if let primary = viewModel.primarySelectedEntry, primary.id == pid {
+                return primary
+            }
+            return viewModel.displayedEntries.first(where: { $0.id == pid })
+        }
+        return viewModel.primarySelectedEntry
     }
 
     public var body: some View {
@@ -65,36 +139,37 @@ public struct PreviewInspectorView: View {
                 metadataFooter(for: entry)
             }
         }
+        .transaction { $0.animation = nil }
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear {
             if !viewModel.isLightboxPresented,
                loadedImage == nil && animatedImageURL == nil && loadedText == nil && avPlayer == nil && !mediaUnsupported && !imageDecodeFailed,
                let url = viewModel.previewFileURL {
                 loadedPreviewURL = url
-                loadedPreviewEntryID = viewModel.primarySelectedEntry?.id
-                loadPreviewContent(from: url, entry: viewModel.primarySelectedEntry)
+                loadedPreviewEntryID = viewModel.previewEntryID
+                loadPreviewContent(from: url, entry: resolvedPreviewEntry)
             }
         }
-        .onChange(of: viewModel.previewEntryID) { _, _ in
+        .onChange(of: previewToken) { _, _ in
             if viewModel.previewFileURL == nil {
                 loadedPreviewURL = nil
                 loadedPreviewEntryID = nil
                 resetDecodedState()
-            }
-        }
-        .onChange(of: viewModel.previewFileURL) { _, newURL in
-            if !viewModel.isLightboxPresented {
-                loadedPreviewURL = newURL
-                loadedPreviewEntryID = viewModel.primarySelectedEntry?.id
-                loadPreviewContent(from: newURL, entry: viewModel.primarySelectedEntry)
+            } else if !viewModel.isLightboxPresented {
+                let newURL = viewModel.previewFileURL
+                let newEntry = resolvedPreviewEntry
+                if loadedPreviewURL != newURL || loadedPreviewEntryID != newEntry?.id {
+                    loadedPreviewURL = newURL
+                    loadedPreviewEntryID = newEntry?.id
+                    loadPreviewContent(from: newURL, entry: newEntry)
+                }
             }
         }
         .onChange(of: viewModel.isLightboxPresented) { _, presented in
             if presented {
                 avPlayer?.pause()
             } else if let url = viewModel.previewFileURL,
-                      let entry = viewModel.primarySelectedEntry,
-                      viewModel.previewEntryID == entry.id,
+                      let entry = resolvedPreviewEntry,
                       (loadedPreviewURL != url || loadedPreviewEntryID != entry.id) {
                 loadedPreviewURL = url
                 loadedPreviewEntryID = entry.id
@@ -104,7 +179,7 @@ public struct PreviewInspectorView: View {
         .onChange(of: zoomActualSize) { _, isActual in
             if isActual && !fullResLoaded,
                let url = viewModel.previewFileURL,
-               let entry = viewModel.primarySelectedEntry,
+               let entry = resolvedPreviewEntry,
                entry.isImageFile,
                animatedImageURL == nil {
                 loadFullResolutionImage(from: url)
@@ -113,6 +188,7 @@ public struct PreviewInspectorView: View {
         .onDisappear {
             loadGeneration &+= 1
             decodeTask?.cancel()
+            slowDecodeTask?.cancel()
             avPlayer?.pause()
             avPlayer = nil
         }
@@ -123,6 +199,11 @@ public struct PreviewInspectorView: View {
         return viewModel.imageEntriesInCurrentView.firstIndex(where: { $0.id == current.id })
     }
 
+    private var isPreviewMatchingSelection: Bool {
+        guard let selectedID = viewModel.primarySelectedEntry?.id else { return false }
+        return viewModel.previewEntryID == selectedID
+    }
+
     private var headerBar: some View {
         HStack(spacing: 8) {
             Text(L10n.s("快速预览"))
@@ -131,14 +212,21 @@ public struct PreviewInspectorView: View {
                 .lineLimit(1)
                 .fixedSize()
             if let idx = currentImageIndex {
-                Text("\(idx + 1) / \(viewModel.imageEntriesInCurrentView.count)")
-                    .font(.system(size: 11, weight: .medium).monospacedDigit())
-                    .lineLimit(1)
-                    .fixedSize()
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1.5)
-                    .background(Color.accentColor.opacity(0.14), in: Capsule())
-                    .foregroundStyle(Color.accentColor)
+                let total = viewModel.imageEntriesInCurrentView.count
+                let digitCount = max(2, String(total).count)
+                let widthTemplate = "\(String(repeating: "8", count: digitCount)) / \(total)"
+                ZStack {
+                    Text(widthTemplate)
+                        .hidden()
+                    Text("\(idx + 1) / \(total)")
+                }
+                .font(.system(size: 11, weight: .medium).monospacedDigit())
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, 7)
+                .padding(.vertical, 1.5)
+                .background(Color.accentColor.opacity(0.14), in: Capsule())
+                .foregroundStyle(Color.accentColor)
             }
             Spacer(minLength: 4)
 
@@ -181,8 +269,7 @@ public struct PreviewInspectorView: View {
             }
 
             if let entry = viewModel.primarySelectedEntry,
-               (entry.isMarkdownFile || entry.isSubtitleFile || entry.isHTMLFile || entry.isTabularFile || entry.isRTFFile),
-               loadedText != nil {
+               (entry.isMarkdownFile || entry.isSubtitleFile || entry.isHTMLFile || entry.isTabularFile || entry.isRTFFile) {
                 Button {
                     markdownShowSource.toggle()
                 } label: {
@@ -190,23 +277,29 @@ public struct PreviewInspectorView: View {
                         .frame(width: 22, height: 22)
                 }
                 .buttonStyle(.borderless)
+                .disabled(!isPreviewMatchingSelection || loadedText == nil)
                 .help(markdownShowSource ? L10n.s("切换为渲染视图") : L10n.s("切换为源码视图"))
             }
 
-            if let textToCopy = (loadedText ?? (showHexInspector ? hexPreview?.dumpText : nil)), !textToCopy.isEmpty {
+            if let entry = viewModel.primarySelectedEntry,
+               (entry.isTextLikeFile || entry.isRTFFile || (showHexInspector && hexPreview != nil)) {
+                let textToCopy = isPreviewMatchingSelection ? (loadedText ?? (showHexInspector ? hexPreview?.dumpText : nil)) : nil
                 Button {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(textToCopy, forType: .string)
-                    viewModel.showToast(L10n.s("已复制文本"))
+                    if isPreviewMatchingSelection, let textToCopy, !textToCopy.isEmpty {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(textToCopy, forType: .string)
+                        viewModel.showToast(L10n.s("已复制文本"))
+                    }
                 } label: {
                     Image(systemName: "doc.on.doc")
                         .frame(width: 22, height: 22)
                 }
                 .buttonStyle(.borderless)
+                .disabled(!isPreviewMatchingSelection || textToCopy?.isEmpty != false)
                 .help(L10n.s("复制文本"))
             }
 
-            if let entry = viewModel.primarySelectedEntry, entry.isImageFile, loadedImage != nil, animatedImageURL == nil {
+            if let entry = viewModel.primarySelectedEntry, entry.isImageFile {
                 Button {
                     zoomActualSize.toggle()
                 } label: {
@@ -214,19 +307,21 @@ public struct PreviewInspectorView: View {
                         .frame(width: 22, height: 22)
                 }
                 .buttonStyle(.borderless)
+                .disabled(!isPreviewMatchingSelection || loadedImage == nil || animatedImageURL != nil)
                 .help(zoomActualSize ? L10n.s("适应窗口（双击图片也可切换）") : L10n.s("查看原图尺寸 1:1（双击图片也可切换）"))
             }
 
-            if let url = viewModel.previewFileURL, viewModel.primarySelectedEntry?.isDirectory == false {
-                Button {
+            Button {
+                if isPreviewMatchingSelection, let url = viewModel.previewFileURL {
                     NSWorkspace.shared.open(url)
-                } label: {
-                    Image(systemName: "arrow.up.forward.app")
-                        .frame(width: 22, height: 22)
                 }
-                .buttonStyle(.borderless)
-                .help(L10n.s("用默认应用打开"))
+            } label: {
+                Image(systemName: "arrow.up.forward.app")
+                    .frame(width: 22, height: 22)
             }
+            .buttonStyle(.borderless)
+            .disabled(!isPreviewMatchingSelection || viewModel.previewFileURL == nil || viewModel.primarySelectedEntry?.isDirectory != false)
+            .help(L10n.s("用默认应用打开"))
 
             Button {
                 viewModel.toggleLightboxForSelected()
@@ -249,7 +344,7 @@ public struct PreviewInspectorView: View {
             .help(settings.useLightboxOnSpacebar ? L10n.s("系统 Quick Look") : L10n.s("系统 Quick Look (空格)"))
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .frame(height: 38)
     }
 
     @ViewBuilder
@@ -303,15 +398,6 @@ public struct PreviewInspectorView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(20)
-            } else if viewModel.isLoadingPreview {
-                VStack(spacing: 10) {
-                    ProgressView()
-                        .controlSize(.regular)
-                    Text(L10n.s("正在按需流式提取预览…"))
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let err = viewModel.previewErrorMessage {
                 VStack(spacing: 10) {
                     Image(systemName: "exclamationmark.triangle")
@@ -326,10 +412,35 @@ public struct PreviewInspectorView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding()
-            } else if viewModel.previewEntryID == entry.id, let url = viewModel.previewFileURL {
-                previewContentBody(for: entry, cachedURL: url)
+            } else if let url = viewModel.previewFileURL, let activeEntry = resolvedPreviewEntry {
+                ZStack {
+                    previewContentBody(for: activeEntry, cachedURL: url)
+                    if viewModel.isLoadingPreview || isDecodingSlowly {
+                        HStack(spacing: 6) {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text(L10n.s("正在按需流式提取预览…"))
+                                .font(.system(size: 11, weight: .medium))
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if viewModel.isLoadingPreview {
+                VStack(spacing: 10) {
+                    ProgressView()
+                        .controlSize(.regular)
+                    Text(L10n.s("正在按需流式提取预览…"))
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                Spacer()
+                Color.black.opacity(0.035)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         } else {
             VStack(spacing: 8) {
@@ -717,71 +828,82 @@ public struct PreviewInspectorView: View {
         }
     }
 
+    private func metadataRow(label: String, value: String, monospaced: Bool = false, secondaryValue: String? = nil, muted: Bool = false) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(label)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .frame(width: 62, alignment: .leading)
+            HStack(spacing: 4) {
+                Text(value)
+                    .font(monospaced ? .system(size: 11, design: .monospaced) : .system(size: 11).monospacedDigit())
+                    .foregroundStyle(muted ? .tertiary : .primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                if let secondaryValue, !secondaryValue.isEmpty {
+                    Text(secondaryValue)
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(height: 15, alignment: .leading)
+    }
+
     private func metadataFooter(for entry: ArchiveEntry) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let firstRowLabel = entry.isImageFile ? L10n.s("分辨率") : L10n.s("格式")
+        let firstRowValue: String
+        let firstRowMuted: Bool
+        if entry.isImageFile {
+            if let px = imagePixelSize {
+                let res = L10n.f("%d × %d 像素", Int(px.width), Int(px.height))
+                if let cam = cameraModel, !cam.isEmpty {
+                    firstRowValue = "\(res) · \(cam)"
+                } else {
+                    firstRowValue = res
+                }
+                firstRowMuted = false
+            } else {
+                firstRowValue = "—"
+                firstRowMuted = true
+            }
+        } else {
+            firstRowValue = entry.isDirectory
+                ? L10n.s("文件夹")
+                : (entry.fileExtension.isEmpty ? "—" : entry.fileExtension.uppercased())
+            firstRowMuted = !entry.isDirectory && entry.fileExtension.isEmpty
+        }
+
+        let sizeValue = entry.isDirectory ? "—" : formatByteCount(entry.size)
+        let packedValue = entry.isDirectory ? "—" : formatByteCount(entry.packedSize)
+        let ratioText: String? = (!entry.isDirectory && entry.compressionRatio != nil)
+            ? "(\(Int(((entry.compressionRatio ?? 0) * 100).rounded()))%)"
+            : nil
+        let methodValue = (entry.method?.isEmpty == false) ? entry.method! : "—"
+        let crcValue = (entry.crc?.isEmpty == false) ? entry.crc! : "—"
+
+        return VStack(alignment: .leading, spacing: 6) {
             Text(entry.name)
                 .font(.system(size: 12.5, weight: .semibold))
                 .lineLimit(1)
                 .truncationMode(.middle)
+                .frame(height: 17, alignment: .leading)
 
-            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 3) {
-                if entry.isImageFile {
-                    GridRow {
-                        Text(L10n.s("分辨率")).foregroundStyle(.secondary)
-                        if let px = imagePixelSize {
-                            Text(L10n.f("%d × %d 像素", Int(px.width), Int(px.height)))
-                                .monospacedDigit()
-                                .lineLimit(1)
-                        } else {
-                            Text("—")
-                                .foregroundStyle(.tertiary)
-                                .monospacedDigit()
-                                .lineLimit(1)
-                        }
-                    }
-                }
-                if let cam = cameraModel, !cam.isEmpty, entry.isImageFile {
-                    GridRow {
-                        Text(L10n.s("相机")).foregroundStyle(.secondary)
-                        Text(cam).lineLimit(1)
-                    }
-                }
-                if !entry.isDirectory {
-                    GridRow {
-                        Text(L10n.s("原始大小")).foregroundStyle(.secondary)
-                        Text(formatByteCount(entry.size)).monospacedDigit().lineLimit(1)
-                    }
-                    GridRow {
-                        Text(L10n.s("压缩后")).foregroundStyle(.secondary)
-                        HStack(spacing: 4) {
-                            Text(formatByteCount(entry.packedSize)).monospacedDigit().lineLimit(1)
-                            if let ratio = entry.compressionRatio {
-                                Text("(\(Int((ratio * 100).rounded()))%)")
-                                    .foregroundStyle(.tertiary)
-                                    .monospacedDigit()
-                                    .lineLimit(1)
-                            }
-                        }
-                    }
-                }
-                if let method = entry.method, !method.isEmpty {
-                    GridRow {
-                        Text(L10n.s("方式")).foregroundStyle(.secondary)
-                        Text(method).lineLimit(1)
-                    }
-                }
-                if let crc = entry.crc, !crc.isEmpty {
-                    GridRow {
-                        Text("CRC32").foregroundStyle(.secondary)
-                        Text(crc).font(.system(size: 11, design: .monospaced)).lineLimit(1)
-                    }
-                }
+            VStack(alignment: .leading, spacing: 3) {
+                metadataRow(label: firstRowLabel, value: firstRowValue, muted: firstRowMuted)
+                metadataRow(label: L10n.s("原始大小"), value: sizeValue, muted: entry.isDirectory)
+                metadataRow(label: L10n.s("压缩后"), value: packedValue, secondaryValue: ratioText, muted: entry.isDirectory)
+                metadataRow(label: L10n.s("方式"), value: methodValue, muted: entry.method?.isEmpty != false)
+                metadataRow(label: "CRC32", value: crcValue, monospaced: true, muted: entry.crc?.isEmpty != false)
             }
             .font(.system(size: 11))
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 130, maxHeight: 130, alignment: .topLeading)
         .background(.ultraThinMaterial)
     }
 
@@ -791,6 +913,9 @@ public struct PreviewInspectorView: View {
         loadGeneration &+= 1
         decodeTask?.cancel()
         decodeTask = nil
+        slowDecodeTask?.cancel()
+        slowDecodeTask = nil
+        isDecodingSlowly = false
         avPlayer?.pause()
         avPlayer = nil
         loadedImage = nil
@@ -814,16 +939,76 @@ public struct PreviewInspectorView: View {
         zoomActualSize = false
     }
 
+    private func clearNonImageDecodedState() {
+        avPlayer?.pause()
+        avPlayer = nil
+        loadedText = nil
+        textIsBinaryFallback = false
+        parsedMarkdownBlocks = nil
+        parsedSubtitleDocument = nil
+        parsedTabularData = nil
+        hexPreview = nil
+        showHexInspector = false
+        loadedTextTruncated = false
+        markdownShowSource = false
+        isCheckingMedia = false
+        mediaUnsupported = false
+    }
+
+    private func applyCachedImage(_ cached: CachedDisplayImage) {
+        clearNonImageDecodedState()
+        loadedImage = cached.image
+        animatedImageURL = cached.animatedURL
+        animatedFrameCount = cached.animatedFrameCount
+        imagePixelSize = cached.originalPixelSize
+        fullResLoaded = cached.isFullRes
+        cameraModel = cached.cameraModel
+        imageDecodeFailed = false
+        zoomActualSize = false
+        isDecodingSlowly = false
+    }
+
     private func loadPreviewContent(from url: URL?, entry: ArchiveEntry?) {
-        resetDecodedState()
-        let gen = loadGeneration
-        guard let url, let entry else { return }
+        guard let url, let entry else {
+            resetDecodedState()
+            return
+        }
 
         if entry.isImageFile {
+            loadGeneration &+= 1
+            let gen = loadGeneration
+            decodeTask?.cancel()
+            decodeTask = nil
+            slowDecodeTask?.cancel()
+            slowDecodeTask = nil
+            avPlayer?.pause()
+            avPlayer = nil
+
+            // Zero-latency synchronous RAM cache hit!
+            if let hit = PreviewDisplayImageCache.shared.cached(for: url, maxPixelSize: 2200) {
+                applyCachedImage(hit)
+                return
+            }
+
+            // Stale-while-revalidate: keep previous image visible while decoding the next image!
+            let hadVisibleImage = (loadedImage != nil || animatedImageURL != nil)
+            if !hadVisibleImage {
+                clearNonImageDecodedState()
+                imageDecodeFailed = false
+                zoomActualSize = false
+            } else {
+                isDecodingSlowly = false
+                slowDecodeTask = Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 150_000_000)
+                    guard !Task.isCancelled, self.loadGeneration == gen else { return }
+                    self.isDecodingSlowly = true
+                }
+            }
+
             let isRAW = entry.isCameraRAWFile
             let checkAnimated = entry.isAnimatedImageCandidate
             decodeTask = Task.detached(priority: .userInitiated) {
-                let decoded = Self.decodeDisplayImage(
+                let cached = Self.decodeAndCacheDisplayImage(
                     at: url,
                     maxPixelSize: 2200,
                     isRAW: isRAW,
@@ -832,29 +1017,31 @@ public struct PreviewInspectorView: View {
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
                     guard !Task.isCancelled, self.loadGeneration == gen else { return }
-                    switch decoded {
-                    case .animated(let size, let frameCount):
-                        self.animatedImageURL = url
-                        self.animatedFrameCount = frameCount
-                        self.imagePixelSize = size
-                        self.fullResLoaded = true
-                    case .staticImage(let cg, let size, let isFull, let camera):
-                        self.loadedImage = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
-                        self.imagePixelSize = size
-                        self.fullResLoaded = isFull
-                        self.cameraModel = camera
-                    case .failed:
-                        if let fallback = NSImage(contentsOf: url) {
-                            self.loadedImage = fallback
-                            self.imagePixelSize = fallback.size
-                            self.fullResLoaded = true
-                        } else {
-                            self.imageDecodeFailed = true
-                        }
+                    self.slowDecodeTask?.cancel()
+                    self.slowDecodeTask = nil
+                    self.isDecodingSlowly = false
+                    if let cached {
+                        self.applyCachedImage(cached)
+                    } else {
+                        self.clearNonImageDecodedState()
+                        self.loadedImage = nil
+                        self.animatedImageURL = nil
+                        self.animatedFrameCount = 0
+                        self.imagePixelSize = nil
+                        self.cameraModel = nil
+                        self.fullResLoaded = false
+                        self.zoomActualSize = false
+                        self.imageDecodeFailed = true
                     }
                 }
             }
-        } else if entry.isTextLikeFile || entry.isRTFFile {
+            return
+        }
+
+        resetDecodedState()
+        let gen = loadGeneration
+
+        if entry.isTextLikeFile || entry.isRTFFile {
             let isMarkdown = entry.isMarkdownFile
             let isSubtitle = entry.isSubtitleFile
             let isTabular = entry.isTabularFile
@@ -941,6 +1128,62 @@ public struct PreviewInspectorView: View {
                 }
             }
         }
+    }
+
+    nonisolated static func decodeAndCacheDisplayImage(
+        at url: URL,
+        maxPixelSize: Int,
+        isRAW: Bool,
+        checkAnimated: Bool
+    ) -> CachedDisplayImage? {
+        if let hit = PreviewDisplayImageCache.shared.cached(for: url, maxPixelSize: maxPixelSize) {
+            return hit
+        }
+        let decoded = decodeDisplayImage(
+            at: url,
+            maxPixelSize: maxPixelSize,
+            isRAW: isRAW,
+            checkAnimated: checkAnimated
+        )
+        let entry: CachedDisplayImage?
+        switch decoded {
+        case .animated(let size, let frameCount):
+            entry = CachedDisplayImage(
+                image: nil,
+                animatedURL: url,
+                animatedFrameCount: frameCount,
+                originalPixelSize: size,
+                isFullRes: true,
+                cameraModel: nil
+            )
+        case .staticImage(let cg, let size, let isFull, let camera):
+            let nsImage = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+            entry = CachedDisplayImage(
+                image: nsImage,
+                animatedURL: nil,
+                animatedFrameCount: 0,
+                originalPixelSize: size,
+                isFullRes: isFull,
+                cameraModel: camera
+            )
+        case .failed:
+            if let fallback = NSImage(contentsOf: url) {
+                entry = CachedDisplayImage(
+                    image: fallback,
+                    animatedURL: nil,
+                    animatedFrameCount: 0,
+                    originalPixelSize: fallback.size,
+                    isFullRes: true,
+                    cameraModel: nil
+                )
+            } else {
+                entry = nil
+            }
+        }
+        if let entry {
+            PreviewDisplayImageCache.shared.store(entry, for: url, maxPixelSize: maxPixelSize)
+        }
+        return entry
     }
 
     private func loadFullResolutionImage(from url: URL) {

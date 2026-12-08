@@ -143,7 +143,9 @@ def generate():
                         CODE_SIGN_ENTITLEMENTS=f"{name}/{name}.entitlements", CODE_SIGN_IDENTITY="-", CODE_SIGN_STYLE="Manual",
                         SKIP_INSTALL="NO" if is_app else "YES", ENABLE_APP_SANDBOX="NO" if is_app else "YES",
                         LD_RUNPATH_SEARCH_PATHS=["$(inherited)", "@executable_path/../Frameworks"])
-        if not is_app:
+        if is_app:
+            settings["OTHER_LDFLAGS"] = ["$(inherited)", "-lz"]
+        else:
             settings["APPLICATION_EXTENSION_API_ONLY"] = "YES"
             settings["LD_RUNPATH_SEARCH_PATHS"].append("@executable_path/../../../../Frameworks")
         targets.append(add("target:" + name, "PBXNativeTarget", buildConfigurationList=config_list(name, settings),

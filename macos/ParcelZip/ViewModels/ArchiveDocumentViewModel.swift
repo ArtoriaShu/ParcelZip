@@ -119,6 +119,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     private var openGeneration: UInt64 = 0
     private var activeTaskHandle: ArchiveTaskHandle?
     private var previewTask: Task<Void, Never>?
+    private var previewLoadingSpinnerTask: Task<Void, Never>?
     private var prefetchTask: Task<Void, Never>?
     private var quickLookTask: Task<Void, Never>?
     private var previewScratchDirectory: URL?
@@ -311,6 +312,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         loadErrorMessage = nil
         workspaceErrorMessage = nil
         previewTask?.cancel()
+        previewLoadingSpinnerTask?.cancel()
         prefetchTask?.cancel()
 
         do {
@@ -353,6 +355,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     public func reloadCurrentArchive() async {
         guard let url = archiveURL else { return }
         previewTask?.cancel()
+        previewLoadingSpinnerTask?.cancel()
         prefetchTask?.cancel()
         quickLookTask?.cancel()
         openGeneration &+= 1
@@ -484,7 +487,9 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         selectedEntryIDs = []
         isLightboxPresented = false
         previewTask?.cancel()
+        previewLoadingSpinnerTask?.cancel()
         prefetchTask?.cancel()
+        isLoadingPreview = false
         previewFileURL = nil
         previewEntryID = nil
         previewErrorMessage = nil
@@ -634,6 +639,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     public func navigateToNestedFrame(at index: Int) {
         guard index >= 0 && index < nestedStack.count - 1 else { return }
         previewTask?.cancel()
+        previewLoadingSpinnerTask?.cancel()
         prefetchTask?.cancel()
         quickLookTask?.cancel()
         let target = nestedStack[index]
@@ -777,6 +783,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
 
     public func cleanupAllOwnedScratchDirectories() {
         previewTask?.cancel()
+        previewLoadingSpinnerTask?.cancel()
         prefetchTask?.cancel()
         quickLookTask?.cancel()
         activeTaskHandle?.cancel()
@@ -876,6 +883,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
 
     public func refreshPreviewForSelection(forceLargeFile: Bool = false) {
         previewTask?.cancel()
+        previewLoadingSpinnerTask?.cancel()
         prefetchTask?.cancel()
         releasePreviewScratchDirectory()
         guard (isPreviewVisible || isLightboxPresented),
@@ -921,16 +929,47 @@ public final class ArchiveDocumentViewModel: ObservableObject {
             return
         }
 
-        previewNeedsPassword = false
-        previewSkippedTooLarge = false
-        previewErrorMessage = nil
-        previewFileURL = nil
-        previewEntryID = entry.id
-        isLoadingPreview = true
-
         let pw = sessionPassword
         let cp = codePage
         let explicit = explicitArchiveType
+
+        // Zero-latency synchronous fast path: if already extracted in disk cache, commit in the same tick!
+        if let existing = PreviewCacheManager.shared.existingCachedFileURL(
+            for: archiveURL,
+            entry: entry,
+            password: pw,
+            codePage: cp,
+            explicitType: explicit
+        ) {
+            previewNeedsPassword = false
+            previewSkippedTooLarge = false
+            previewErrorMessage = nil
+            isLoadingPreview = false
+            previewEntryID = entry.id
+            previewFileURL = existing
+            if entry.isImageFile {
+                prefetchAdjacentImages(around: entry, archiveURL: archiveURL, password: pw, codePage: cp, explicitType: explicit)
+            }
+            return
+        }
+
+        // Stale-while-revalidate: keep the currently displayed preview visible while extracting
+        // so switching files never flashes a blank white screen or spinner for fast extractions.
+        let hadExistingPreview = (previewFileURL != nil)
+        previewNeedsPassword = false
+        previewSkippedTooLarge = false
+        previewErrorMessage = nil
+        if !hadExistingPreview {
+            previewEntryID = entry.id
+            isLoadingPreview = true
+        } else {
+            isLoadingPreview = false
+            previewLoadingSpinnerTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 150_000_000)
+                guard !Task.isCancelled else { return }
+                self?.isLoadingPreview = true
+            }
+        }
 
         previewTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 20_000_000)
@@ -944,25 +983,31 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                     explicitType: explicit
                 )
                 guard !Task.isCancelled else { return }
+                self?.previewLoadingSpinnerTask?.cancel()
+                self?.previewEntryID = entry.id
                 self?.previewFileURL = cached
                 self?.isLoadingPreview = false
                 self?.previewErrorMessage = nil
                 self?.previewNeedsPassword = false
                 self?.previewSkippedTooLarge = false
 
-                // Silently prefetch previous & next adjacent images for zero-latency photo flipping!
+                // Silently prefetch & pre-decode adjacent images for zero-latency photo flipping!
                 if entry.isImageFile {
                     self?.prefetchAdjacentImages(around: entry, archiveURL: archiveURL, password: pw, codePage: cp, explicitType: explicit)
                 }
             } catch ArchiveEngineError.passwordRequired, ArchiveEngineError.wrongPassword {
                 guard !Task.isCancelled else { return }
+                self?.previewLoadingSpinnerTask?.cancel()
                 self?.sessionPassword = nil
+                self?.previewEntryID = entry.id
                 self?.previewFileURL = nil
                 self?.isLoadingPreview = false
                 self?.previewNeedsPassword = true
                 self?.previewErrorMessage = L10n.s("密码错误或需要密码才能预览此文件")
             } catch {
                 guard !Task.isCancelled else { return }
+                self?.previewLoadingSpinnerTask?.cancel()
+                self?.previewEntryID = entry.id
                 self?.previewFileURL = nil
                 self?.isLoadingPreview = false
                 self?.previewErrorMessage = error.localizedDescription
@@ -982,6 +1027,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         var neighbors: [ArchiveEntry] = []
         if idx + 1 < images.count { neighbors.append(images[idx + 1]) }
         if idx - 1 >= 0 { neighbors.append(images[idx - 1]) }
+        if idx + 2 < images.count { neighbors.append(images[idx + 2]) }
         let eligible = neighbors.filter { $0.size <= Self.prefetchImageMaxBytes }
         guard !eligible.isEmpty else { return }
 
@@ -989,13 +1035,21 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         prefetchTask = Task.detached(priority: .utility) {
             for item in eligible {
                 guard !Task.isCancelled else { return }
-                _ = try? await PreviewCacheManager.shared.cachedFileURL(
+                if let cached = try? await PreviewCacheManager.shared.cachedFileURL(
                     for: archiveURL,
                     entry: item,
                     password: password,
                     codePage: codePage,
                     explicitType: explicitType
-                )
+                ) {
+                    guard !Task.isCancelled else { return }
+                    _ = PreviewInspectorView.decodeAndCacheDisplayImage(
+                        at: cached,
+                        maxPixelSize: 2200,
+                        isRAW: item.isCameraRAWFile,
+                        checkAnimated: item.isAnimatedImageCandidate
+                    )
+                }
             }
         }
     }
@@ -1011,6 +1065,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
             return
         }
         previewTask?.cancel()
+        previewLoadingSpinnerTask?.cancel()
         previewSkippedTooLarge = false
         previewErrorMessage = nil
         isLoadingPreview = true
@@ -1114,6 +1169,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
             isLightboxPresented = false
             if !isPreviewVisible {
                 previewTask?.cancel()
+                previewLoadingSpinnerTask?.cancel()
                 prefetchTask?.cancel()
             }
             return
@@ -1256,59 +1312,59 @@ public final class ArchiveDocumentViewModel: ObservableObject {
             activeTaskHandle = nil
         }
 
-        let destinationOverride = outermostArchiveParentDirectory
-        var pw = sessionPassword
-        while true {
-            do {
-                let outputURL = try await SmartExtractService.shared.extract(
-                    archiveURL: archiveURL,
-                    mode: mode,
-                    destinationOverrideParent: destinationOverride,
-                    password: pw,
-                    codePage: codePage,
-                    skipMacJunk: AppSettings.shared.skipMacJunkOnExtract,
-                    conflictPolicy: AppSettings.shared.extractConflictPolicy,
-                    taskHandle: handle,
-                    onProgress: { [weak self] progress in
-                        Task { @MainActor [weak self] in
-                            self?.activeTask = progress
+        let destinationParent = outermostArchiveParentDirectory ?? archiveURL.deletingLastPathComponent()
+        let initialPW = sessionPassword
+        do {
+            let report = try await NestedWorkspaceManager.shared.recursiveExtract(
+                from: archiveURL,
+                destinationParent: destinationParent,
+                mode: mode,
+                initialPassword: initialPW,
+                codePage: codePage,
+                skipMacJunk: AppSettings.shared.skipMacJunkOnExtract,
+                conflictPolicy: AppSettings.shared.extractConflictPolicy,
+                taskHandle: handle,
+                passwordProvider: { [weak self] archiveName, isRetry in
+                    await Task { @MainActor [weak self] () -> String? in
+                        guard let self else { return nil }
+                        self.activeTask = nil
+                        let entered = await self.promptForPassword(
+                            title: isRetry ? L10n.s("密码错误") : L10n.s("输入解压密码"),
+                            subtitle: isRetry
+                                ? L10n.f("请重新输入「%@」的解压密码。", archiveName)
+                                : L10n.f("「%@」受密码保护。", archiveName),
+                            isRetry: isRetry
+                        )
+                        if let entered {
+                            if archiveName == archiveURL.lastPathComponent {
+                                self.sessionPassword = entered
+                                if !self.nestedStack.isEmpty {
+                                    self.nestedStack[self.nestedStack.count - 1].password = entered
+                                }
+                            }
+                            self.activeTask = ArchiveTaskProgress(title: L10n.f("正在解压 %@", archiveName), fractionCompleted: -1)
                         }
+                        return entered
+                    }.value
+                },
+                onProgress: { [weak self] progress in
+                    Task { @MainActor [weak self] in
+                        self?.activeTask = progress
                     }
-                )
-                if let pw {
-                    sessionPassword = pw
-                    if !nestedStack.isEmpty { nestedStack[nestedStack.count - 1].password = pw }
                 }
-                showToast(L10n.f("解压完成：%@", outputURL.lastPathComponent))
-                if AppSettings.shared.revealInFinderAfterExtract {
-                    NSWorkspace.shared.activateFileViewerSelecting([outputURL])
-                }
-                return
-            } catch ArchiveEngineError.passwordRequired {
-                activeTask = nil
-                guard let entered = await promptForPassword(
-                    title: L10n.s("输入解压密码"),
-                    subtitle: L10n.f("「%@」受密码保护。", currentDisplayName),
-                    isRetry: false
-                ) else { return }
-                pw = entered
-                activeTask = ArchiveTaskProgress(title: L10n.f("正在解压 %@", currentDisplayName), fractionCompleted: -1)
-            } catch ArchiveEngineError.wrongPassword {
-                activeTask = nil
-                guard let entered = await promptForPassword(
-                    title: L10n.s("密码错误"),
-                    subtitle: L10n.f("请重新输入「%@」的解压密码。", currentDisplayName),
-                    isRetry: true
-                ) else { return }
-                pw = entered
-                activeTask = ArchiveTaskProgress(title: L10n.f("正在解压 %@", currentDisplayName), fractionCompleted: -1)
-            } catch ArchiveEngineError.cancelled {
-                showToast(L10n.s("已取消解压"))
-                return
-            } catch {
-                workspaceErrorMessage = L10n.f("解压失败：%@", error.localizedDescription)
-                return
+            )
+            if report.layersTraversed.count > 1 {
+                showToast(L10n.f("穿透解压完成（%d 层 · %d 个文件）：%@", report.layersTraversed.count, report.extractedFileCount, report.outputURL.lastPathComponent))
+            } else {
+                showToast(L10n.f("解压完成：%@", report.outputURL.lastPathComponent))
             }
+            if AppSettings.shared.revealInFinderAfterExtract {
+                NSWorkspace.shared.activateFileViewerSelecting([report.outputURL])
+            }
+        } catch ArchiveEngineError.cancelled {
+            showToast(L10n.s("已取消解压"))
+        } catch {
+            workspaceErrorMessage = L10n.f("解压失败：%@", error.localizedDescription)
         }
     }
 

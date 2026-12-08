@@ -139,7 +139,7 @@ This verifies the bundled official `7zz` 26.02 arm64 binary against its SHA-256 
 ```powershell
 git clone https://github.com/ArtoriaShu/ParcelZip.git
 cd ParcelZip
-powershell -ExecutionPolicy Bypass -File windows\scripts\build-release.ps1 -Version 1.3.3 -IncludeFrameworkDependent
+powershell -ExecutionPolicy Bypass -File windows\scripts\build-release.ps1 -Version 1.3.4 -IncludeFrameworkDependent
 ```
 This verifies bundled official `7z.exe` / `7z.dll` 26.02 x64 binaries, runs all xUnit tests, compiles the C++20 `ParcelZip.ShellExt.dll` and Win11 Sparse Package, publishes self-contained & framework-dependent builds, and packages the Inno Setup installer and portable ZIPs with `.sha256` files.
 

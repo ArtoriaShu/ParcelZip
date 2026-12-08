@@ -146,7 +146,7 @@ public final class SevenZipEngine: @unchecked Sendable {
     ) throws -> ArchiveProcessResult {
         try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
         let detection = explicitType == nil ? PolyglotDetector.detect(url: url) : nil
-        var switches = [command, "-y", "-bsp1", "-o\(destination.standardizedFileURL.path)"] + Self.codePageArguments(codePage)
+        var switches = [command, "-y", "-mmt=on", "-bsp1", "-o\(destination.standardizedFileURL.path)"] + Self.codePageArguments(codePage)
         if skipMacJunk { switches += Self.macJunkExclusions }
         if logEntries { switches.append("-bb1") }
         if list != nil { switches += ["-spd", "-ssc", "-scsUTF-8"] }
@@ -156,6 +156,31 @@ public final class SevenZipEngine: @unchecked Sendable {
             let path = url.standardizedFileURL.path
             if let list { return arguments + [path, "@\(list.standardizedFileURL.path)"] }
             return arguments + ["--", path]
+        }
+    }
+
+    /// Instant single-entry password verification via `7zz t` on just one target entry path
+    /// so wrong passwords fail in milliseconds instead of scanning the entire archive.
+    public func verifyEntryPassword(
+        at url: URL, entryPath: String, password: String?, codePage: CodePageOption = .auto,
+        explicitType: DetectedArchiveType? = nil, taskHandle: ArchiveTaskHandle? = nil
+    ) async throws {
+        guard let password, !password.isEmpty else {
+            throw ArchiveEngineError.passwordRequired
+        }
+        try await ArchiveProcess.perform(handle: taskHandle) { handle in
+            let detection = explicitType == nil ? PolyglotDetector.detect(url: url) : nil
+            let switches = ["t", "-y", "-mmt=on", "-bsp0", "-spd", "-ssc"] + Self.codePageArguments(codePage)
+            let result = try self.readArchive(password: password, explicitType: explicitType,
+                                              detection: detection, handle: handle) {
+                switches + $0 + ["--", url.standardizedFileURL.path, entryPath]
+            }
+            try result.checkPassword(password)
+            try result.checkSuccess(password: password)
+            let lines = result.combinedOutput.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            if lines.contains("No files to process") {
+                throw ArchiveEngineError.unsupportedOperation(L10n.f("压缩包中找不到文件「%@」。", entryPath))
+            }
         }
     }
 
@@ -202,7 +227,7 @@ public final class SevenZipEngine: @unchecked Sendable {
             let detection = explicitType == nil ? PolyglotDetector.detect(url: url) : nil
             let result = try self.readArchive(password: password, explicitType: explicitType, detection: detection,
                                               handle: handle, progress: progress) {
-                ["t", "-y", "-bsp1", "-bb1"] + $0 + ["--", url.standardizedFileURL.path]
+                ["t", "-y", "-mmt=on", "-bsp1", "-bb1"] + $0 + ["--", url.standardizedFileURL.path]
             }
             try result.checkPassword(password)
             let lines = result.stdout.split(separator: "\n")
@@ -321,7 +346,10 @@ public final class SevenZipEngine: @unchecked Sendable {
 
     // MARK: - Command construction
 
-    private static let macJunkExclusions = ["-xr!__MACOSX", "-xr!.DS_Store", "-xr!*/__MACOSX", "-xr!*/.DS_Store"]
+    private static let macJunkExclusions = [
+        "-xr!__MACOSX", "-xr!.DS_Store", "-xr!*/__MACOSX", "-xr!*/.DS_Store",
+        "-xr!._*", "-xr!*/._*"
+    ]
 
     private static func codePageArguments(_ codePage: CodePageOption) -> [String] {
         codePage.sevenZipFlag.map { [$0] } ?? []
@@ -685,11 +713,17 @@ enum ArchiveProcess {
 }
 
 struct ArchiveProgressReporter: Sendable {
+    private final class ThrottleBox: @unchecked Sendable {
+        let lock = NSLock()
+        var lastEmitUptime: TimeInterval = 0
+    }
+
     let title: String
     let totalBytes: UInt64
     let range: ClosedRange<Double>
     let callback: (@Sendable (ArchiveTaskProgress) -> Void)?
     private let start = ProcessInfo.processInfo.systemUptime
+    private let throttle = ThrottleBox()
 
     init(title: String, totalBytes: UInt64 = 0, range: ClosedRange<Double> = 0...1,
          callback: (@Sendable (ArchiveTaskProgress) -> Void)?) {
@@ -714,9 +748,18 @@ struct ArchiveProgressReporter: Sendable {
         return true
     }
 
-    func emit(fraction: Double, currentItem: String = "") {
+    func emit(fraction: Double, currentItem: String = "", force: Bool = false) {
         guard let callback else { return }
-        let elapsed = ProcessInfo.processInfo.systemUptime - start
+        let now = ProcessInfo.processInfo.systemUptime
+        let shouldEmit: Bool = throttle.lock.withLock {
+            if force || fraction <= 0 || fraction >= 1 || (now - throttle.lastEmitUptime) >= 0.045 {
+                throttle.lastEmitUptime = now
+                return true
+            }
+            return false
+        }
+        guard shouldEmit else { return }
+        let elapsed = now - start
         let speed = totalBytes > 0 && fraction > 0 && elapsed > 0 ? Double(totalBytes) * fraction / elapsed : nil
         let remaining = speed.map { Double(totalBytes) * (1 - fraction) / $0 }
         callback(ArchiveTaskProgress(
@@ -726,6 +769,6 @@ struct ArchiveProgressReporter: Sendable {
     }
 
     func finish() {
-        emit(fraction: 1)
+        emit(fraction: 1, force: true)
     }
 }

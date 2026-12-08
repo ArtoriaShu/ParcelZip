@@ -88,8 +88,24 @@ public final class NestedWorkspaceManager: @unchecked Sendable {
         }
     }
 
+    private static func nestedSplitVolumeGroup(from files: [ArchiveEntry]) -> (entries: [ArchiveEntry], primaryEntry: ArchiveEntry)? {
+        guard files.count >= 2 else { return nil }
+        guard files.contains(where: { SharedConstants.isSplitArchiveFilename($0.name) }) else { return nil }
+        // Require all files in the layer to share the same parent directory inside the archive
+        let parentDirs = Set(files.map { $0.parentPath })
+        guard parentDirs.count == 1 else { return nil }
+        let virtualBase = URL(fileURLWithPath: "/virtual-split", isDirectory: true)
+        let urlsByName = Dictionary(files.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
+        let syntheticURLs = files.map { virtualBase.appendingPathComponent($0.name) }
+        let primaries = SharedConstants.primaryVolumes(in: syntheticURLs)
+        guard primaries.count == 1, let primaryEntry = urlsByName[primaries[0].lastPathComponent] else {
+            return nil
+        }
+        return (files, primaryEntry)
+    }
+
     public func recursiveExtract(
-        from archiveURL: URL, destinationParent: URL, initialPassword: String? = nil,
+        from archiveURL: URL, destinationParent: URL, mode: ExtractMode = .smart, initialPassword: String? = nil,
         codePage: CodePageOption = .auto, skipMacJunk: Bool = true, conflictPolicy: ExtractConflictPolicy = .keepBoth,
         maxDepth: Int = 8, taskHandle: ArchiveTaskHandle? = nil,
         passwordProvider: @escaping @Sendable (_ archiveName: String, _ isRetry: Bool) async -> String?,
@@ -106,6 +122,7 @@ public final class NestedWorkspaceManager: @unchecked Sendable {
         func withPassword<Value>(
             for name: String, perform: (String?) async throws -> Value
         ) async throws -> Value {
+            var promptedThisLayer = false
             while true {
                 try SmartExtractService.checkCancellation(taskHandle)
                 let retry: Bool
@@ -114,23 +131,147 @@ public final class NestedWorkspaceManager: @unchecked Sendable {
                 } catch ArchiveEngineError.passwordRequired {
                     retry = false
                 } catch ArchiveEngineError.wrongPassword {
-                    retry = true
+                    retry = promptedThisLayer
                 }
                 guard let supplied = await passwordProvider(name, retry) else {
                     throw ArchiveEngineError.cancelled
                 }
                 sessionPassword = supplied
+                promptedThisLayer = true
             }
         }
 
-        var entries = try await withPassword(for: layers[0]) {
-            try await engine.listing(at: archiveURL, password: $0, codePage: codePage, taskHandle: taskHandle).entries
+        func ensureLayerPasswordVerified(for url: URL, layerName: String, layerEntries: [ArchiveEntry], layerMetadata: ArchiveMetadata) async throws {
+            let included = SmartExtractService.includedEntries(layerEntries, skipMacJunk: skipMacJunk)
+            let encryptedFiles = included.filter { !$0.isDirectory && $0.isEncrypted }
+            guard let smallest = encryptedFiles.min(by: { ($0.size, $0.packedSize) < ($1.size, $1.packedSize) }) else { return }
+
+            var promptedThisLayer = false
+            while true {
+                try SmartExtractService.checkCancellation(taskHandle)
+                if sessionPassword == nil || sessionPassword?.isEmpty == true {
+                    guard let supplied = await passwordProvider(layerName, promptedThisLayer) else {
+                        throw ArchiveEngineError.cancelled
+                    }
+                    sessionPassword = supplied
+                    promptedThisLayer = true
+                }
+
+                // Instant single-entry password check: try native ZIP fast verifier (<5ms),
+                // otherwise run `7zz t` on just the single smallest encrypted entry (~20ms).
+                let fastResult = FastZipExtractor.shared.tryVerifyPassword(
+                    archiveURL: url,
+                    password: sessionPassword,
+                    codePage: codePage,
+                    skipMacJunk: skipMacJunk,
+                    listedMetadata: layerMetadata,
+                    taskHandle: taskHandle
+                )
+                switch fastResult {
+                case .verified, .notEncrypted:
+                    return
+                case .passwordRequired, .wrongPassword:
+                    guard let supplied = await passwordProvider(layerName, promptedThisLayer) else {
+                        throw ArchiveEngineError.cancelled
+                    }
+                    sessionPassword = supplied
+                    promptedThisLayer = true
+                case .fallbackToSevenZip:
+                    do {
+                        try await engine.verifyEntryPassword(
+                            at: url,
+                            entryPath: smallest.path,
+                            password: sessionPassword,
+                            codePage: codePage,
+                            taskHandle: taskHandle
+                        )
+                        return
+                    } catch ArchiveEngineError.passwordRequired {
+                        guard let supplied = await passwordProvider(layerName, false) else {
+                            throw ArchiveEngineError.cancelled
+                        }
+                        sessionPassword = supplied
+                        promptedThisLayer = true
+                    } catch ArchiveEngineError.wrongPassword {
+                        guard let supplied = await passwordProvider(layerName, promptedThisLayer) else {
+                            throw ArchiveEngineError.cancelled
+                        }
+                        sessionPassword = supplied
+                        promptedThisLayer = true
+                    }
+                }
+            }
         }
+
+        let initialListing = try await withPassword(for: layers[0]) {
+            try await engine.listing(at: archiveURL, password: $0, codePage: codePage, taskHandle: taskHandle)
+        }
+        var currentMetadata: ArchiveMetadata = initialListing.metadata
+        var entries = initialListing.entries
+        try await ensureLayerPasswordVerified(for: currentURL, layerName: layers[0], layerEntries: entries, layerMetadata: currentMetadata)
         var preparedFile: (url: URL, entry: ArchiveEntry)?
         while layers.count - 1 < maxDepth {
             try SmartExtractService.checkCancellation(taskHandle)
             let included = SmartExtractService.includedEntries(entries, skipMacJunk: skipMacJunk)
             let files = included.filter { !$0.isDirectory }
+
+            if let splitGroup = Self.nestedSplitVolumeGroup(from: files) {
+                try SmartExtractService.validateEntryPaths(entries)
+                let totalSize = splitGroup.entries.reduce(UInt64(0)) { acc, item in
+                    let (sum, ovf) = acc.addingReportingOverflow(item.size)
+                    return ovf ? UInt64.max : sum
+                }
+                let scratch = try allocateScratchDirectory(requiredBytes: totalSize)
+                cleanupDirs.append(scratch)
+
+                let primaryName = splitGroup.primaryEntry.name
+                let title = L10n.f("正在穿透第 %d 层：%@", layers.count, primaryName)
+                if let onProgress {
+                    onProgress(ArchiveTaskProgress(title: title, fractionCompleted: 0, currentItem: primaryName))
+                }
+                try await withPassword(for: layers.last ?? currentURL.lastPathComponent) { password in
+                    try await engine.extractEntries(
+                        from: currentURL, entries: splitGroup.entries.map(\.path), destination: scratch,
+                        password: password, codePage: codePage, skipMacJunk: skipMacJunk,
+                        keepDirectoryStructure: false, totalExpectedBytes: totalSize,
+                        taskHandle: taskHandle, onProgress: { progress in
+                            onProgress?(ArchiveTaskProgress(
+                                title: title, fractionCompleted: progress.fractionCompleted, currentItem: primaryName,
+                                bytesPerSecond: progress.bytesPerSecond, estimatedRemainingSeconds: progress.estimatedRemainingSeconds
+                            ))
+                        }
+                    )
+                }
+                try SmartExtractService.checkCancellation(taskHandle)
+                let contents = try FileManager.default.contentsOfDirectory(at: scratch, includingPropertiesForKeys: nil)
+                let expectedNames = Set(splitGroup.entries.map(\.name))
+                guard contents.count == expectedNames.count else { break }
+                var allValidRegular = true
+                for fileURL in contents {
+                    var st = stat()
+                    guard lstat(fileURL.path, &st) == 0,
+                          (st.st_mode & S_IFMT) == S_IFREG,
+                          expectedNames.contains(fileURL.lastPathComponent) else {
+                        allValidRegular = false
+                        break
+                    }
+                }
+                guard allValidRegular, let primaryURL = SharedConstants.primaryVolumes(in: contents).first else { break }
+                do {
+                    let nextListing = try await withPassword(for: primaryName) {
+                        try await engine.listing(at: primaryURL, password: $0, codePage: codePage, taskHandle: taskHandle)
+                    }
+                    currentMetadata = nextListing.metadata
+                    entries = nextListing.entries
+                } catch ArchiveEngineError.notAnArchive {
+                    break
+                }
+                currentURL = primaryURL
+                layers.append(primaryName)
+                try await ensureLayerPasswordVerified(for: currentURL, layerName: primaryName, layerEntries: entries, layerMetadata: currentMetadata)
+                continue
+            }
+
             guard files.count == 1, let entry = files.first, entry.isPotentiallyNestedArchive else { break }
             try SmartExtractService.validateEntryPaths(entries)
             let scratch = try allocateScratchDirectory(requiredBytes: entry.size)
@@ -157,13 +298,15 @@ public final class NestedWorkspaceManager: @unchecked Sendable {
             let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey]
             let contents = try FileManager.default.contentsOfDirectory(at: scratch, includingPropertiesForKeys: Array(keys))
             guard contents.count == 1, let extracted = contents.first else { break }
-            let values = try extracted.resourceValues(forKeys: keys)
-            guard values.isRegularFile == true, values.isSymbolicLink != true else { break }
+            var st = stat()
+            guard lstat(extracted.path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { break }
 
             do {
-                entries = try await withPassword(for: entry.name) {
-                    try await engine.listing(at: extracted, password: $0, codePage: codePage, taskHandle: taskHandle).entries
+                let nextListing = try await withPassword(for: entry.name) {
+                    try await engine.listing(at: extracted, password: $0, codePage: codePage, taskHandle: taskHandle)
                 }
+                currentMetadata = nextListing.metadata
+                entries = nextListing.entries
             } catch ArchiveEngineError.notAnArchive {
                 let path = SmartExtractService.components(of: entry)
                 if extracted.lastPathComponent == entry.name, included.allSatisfy({ item in
@@ -177,13 +320,15 @@ public final class NestedWorkspaceManager: @unchecked Sendable {
             }
             currentURL = extracted
             layers.append(entry.name)
+            try await ensureLayerPasswordVerified(for: currentURL, layerName: entry.name, layerEntries: entries, layerMetadata: currentMetadata)
         }
 
         let output = try await withPassword(for: layers.last ?? currentURL.lastPathComponent) { password in
             try await smartExtract.extractPayload(
-                archiveURL: currentURL, entries: entries, mode: .smart, destinationOverrideParent: destinationParent,
+                archiveURL: currentURL, entries: entries, mode: mode, destinationOverrideParent: destinationParent,
                 password: password, codePage: codePage, skipMacJunk: skipMacJunk, conflictPolicy: conflictPolicy,
-                taskHandle: taskHandle, onProgress: onProgress, preparedFile: preparedFile
+                taskHandle: taskHandle, onProgress: onProgress, preparedFile: preparedFile, namingArchiveURL: archiveURL,
+                listedMetadata: currentMetadata
             )
         }
         return RecursiveExtractReport(

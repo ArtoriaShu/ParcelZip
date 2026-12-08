@@ -1339,24 +1339,28 @@
     }
 
     const rows = [];
-    if (resolution && resolution.width > 0 && resolution.height > 0) {
-      const wStr = Number(resolution.width).toLocaleString();
-      const hStr = Number(resolution.height).toLocaleString();
+    if (entry.fileType === 'image') {
+      if (resolution && resolution.width > 0 && resolution.height > 0) {
+        const wStr = Number(resolution.width).toLocaleString();
+        const hStr = Number(resolution.height).toLocaleString();
+        const resText = t('%d × %d 像素', wStr, hStr);
+        const fullText = cameraModel ? `${resText} · ${cameraModel}` : resText;
+        rows.push({
+          label: t('分辨率'),
+          valueHtml: escapeHtml(fullText)
+        });
+      } else {
+        rows.push({
+          label: t('分辨率'),
+          valueHtml: '<span class="meta-footer-muted">—</span>'
+        });
+      }
+    } else {
+      const ext = getFileExtension(entry.name || '');
+      const fmtText = entry.isDirectory ? t('文件夹') : (ext ? ext.toUpperCase() : '—');
       rows.push({
-        label: t('分辨率'),
-        valueHtml: escapeHtml(t('%d × %d 像素', wStr, hStr))
-      });
-    } else if (entry.fileType === 'image') {
-      // Keep the resolution row height reserved while decoding so the filmstrip above never jumps vertically
-      rows.push({
-        label: t('分辨率'),
-        valueHtml: '<span class="meta-footer-muted">—</span>'
-      });
-    }
-    if (cameraModel) {
-      rows.push({
-        label: t('相机'),
-        valueHtml: escapeHtml(cameraModel)
+        label: t('格式'),
+        valueHtml: fmtText === '—' ? '<span class="meta-footer-muted">—</span>' : escapeHtml(fmtText)
       });
     }
 
@@ -1373,26 +1377,22 @@
         label: t('压缩后'),
         valueHtml: `${escapeHtml(packedText)}${ratioHtml}`
       });
-    } else if (entry.formattedModified && entry.formattedModified !== '—') {
-      rows.push({
-        label: t('修改时间'),
-        valueHtml: escapeHtml(entry.formattedModified)
-      });
+    } else {
+      rows.push({ label: t('原始大小'), valueHtml: '<span class="meta-footer-muted">—</span>' });
+      rows.push({ label: t('压缩后'), valueHtml: '<span class="meta-footer-muted">—</span>' });
     }
 
-    if (entry.method) {
-      rows.push({
-        label: t('方式'),
-        valueHtml: escapeHtml(entry.method)
-      });
-    }
+    rows.push({
+      label: t('方式'),
+      valueHtml: entry.method ? escapeHtml(entry.method) : '<span class="meta-footer-muted">—</span>'
+    });
 
-    if (entry.crc) {
-      rows.push({
-        label: 'CRC32',
-        valueHtml: `<span class="meta-footer-mono">${escapeHtml(entry.crc)}</span>`
-      });
-    }
+    rows.push({
+      label: 'CRC32',
+      valueHtml: entry.crc
+        ? `<span class="meta-footer-mono">${escapeHtml(entry.crc)}</span>`
+        : '<span class="meta-footer-muted">—</span>'
+    });
 
     const lockHtml = entry.isEncrypted
       ? `<span class="meta-footer-lock" title="${escapeHtml(t('加密'))}"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><rect x="3.2" y="7.2" width="9.6" height="6.6" rx="1.6" stroke="currentColor" stroke-width="1.4"/><path d="M5.2 7.2V5.2a2.8 2.8 0 0 1 5.6 0v2" stroke="currentColor" stroke-width="1.4"/></svg></span>`
@@ -1407,7 +1407,7 @@
         <span class="meta-footer-filename" title="${escapeHtml(entry.name || '')}">${escapeHtml(entry.name || '')}</span>
         ${lockHtml}
       </div>
-      ${gridHtml ? `<div class="meta-footer-grid">${gridHtml}</div>` : ''}
+      <div class="meta-footer-grid">${gridHtml}</div>
     `;
     footer.classList.remove('hidden');
   }
@@ -1490,30 +1490,75 @@
 
     const reqSeq = ++appState.previewReqSeq;
     appState.previewRawMode = false;
-    appState.previewImageSize = null;
-    renderPreviewMetadataFooter(entry, null);
+    const hadPreviousPreview = !!appState.previewData;
+    const keepResolution = hadPreviousPreview && entry.fileType === 'image' && appState.previewData?.kind === 'image'
+      ? appState.previewImageSize
+      : null;
+    if (!keepResolution) appState.previewImageSize = null;
+    renderPreviewMetadataFooter(entry, keepResolution);
     dom.previewTitle.textContent = entry.name;
     dom.previewSubtitle.textContent = [entry.kindLabel, entry.formattedSize].filter(Boolean).join(' · ');
 
-    if (inlineZoomCtrl) { inlineZoomCtrl.destroy(); inlineZoomCtrl = null; }
-    releaseMediaElements(dom.previewStage);
-    dom.previewStage.innerHTML = `<div class="preview-loading"><div class="spinner"></div><span>${escapeHtml(t('正在按需流式提取预览…'))}</span></div>`;
-    if (appState.lightboxOpen) {
-      if (lightboxZoomCtrl) { lightboxZoomCtrl.destroy(); lightboxZoomCtrl = null; }
-      releaseMediaElements(dom.lightboxStage);
-      dom.lightboxStage.innerHTML = `<div class="preview-loading" style="color:#fff"><div class="spinner"></div><span>${escapeHtml(t('正在按需流式提取预览…'))}</span></div>`;
+    // Stale-while-revalidate: keep current preview visible during fast switches;
+    // only show a subtle loading indicator if extraction takes > 150ms.
+    let slowTimer = null;
+    const clearLoadingOverlays = () => {
+      if (slowTimer) { clearTimeout(slowTimer); slowTimer = null; }
+      dom.previewStage.querySelector('.preview-loading-pill')?.remove();
+      dom.lightboxStage?.querySelector('.preview-loading-pill')?.remove();
+    };
+    if (!hadPreviousPreview) {
+      if (inlineZoomCtrl) { inlineZoomCtrl.destroy(); inlineZoomCtrl = null; }
+      releaseMediaElements(dom.previewStage);
+      dom.previewStage.innerHTML = `<div class="preview-loading"><div class="spinner"></div><span>${escapeHtml(t('正在按需流式提取预览…'))}</span></div>`;
+      if (appState.lightboxOpen) {
+        if (lightboxZoomCtrl) { lightboxZoomCtrl.destroy(); lightboxZoomCtrl = null; }
+        releaseMediaElements(dom.lightboxStage);
+        dom.lightboxStage.innerHTML = `<div class="preview-loading" style="color:#fff"><div class="spinner"></div><span>${escapeHtml(t('正在按需流式提取预览…'))}</span></div>`;
+      }
+    } else {
+      slowTimer = setTimeout(() => {
+        if (reqSeq !== appState.previewReqSeq) return;
+        if (!dom.previewStage.querySelector('.preview-loading-pill')) {
+          const pill = document.createElement('div');
+          pill.className = 'preview-loading-pill';
+          pill.innerHTML = `<div class="spinner spinner-sm"></div><span>${escapeHtml(t('正在按需流式提取预览…'))}</span>`;
+          dom.previewStage.appendChild(pill);
+        }
+        if (appState.lightboxOpen && dom.lightboxStage && !dom.lightboxStage.querySelector('.preview-loading-pill')) {
+          const pill = document.createElement('div');
+          pill.className = 'preview-loading-pill dark';
+          pill.innerHTML = `<div class="spinner spinner-sm"></div><span>${escapeHtml(t('正在按需流式提取预览…'))}</span>`;
+          dom.lightboxStage.appendChild(pill);
+        }
+      }, 150);
     }
 
     try {
       const data = await invokeHost('loadPreview', { entryId, force });
-      if (reqSeq !== appState.previewReqSeq) return; // stale
+      if (reqSeq !== appState.previewReqSeq) {
+        clearLoadingOverlays();
+        return; // stale
+      }
+      clearLoadingOverlays();
+      if (inlineZoomCtrl) { inlineZoomCtrl.destroy(); inlineZoomCtrl = null; }
+      releaseMediaElements(dom.previewStage);
       appState.previewData = data;
       renderPreviewContent(data, dom.previewStage, false);
       if (appState.lightboxOpen) {
+        if (lightboxZoomCtrl) { lightboxZoomCtrl.destroy(); lightboxZoomCtrl = null; }
+        releaseMediaElements(dom.lightboxStage);
         renderLightboxContent(data);
       }
     } catch (err) {
+      clearLoadingOverlays();
       if (reqSeq !== appState.previewReqSeq) return;
+      if (inlineZoomCtrl) { inlineZoomCtrl.destroy(); inlineZoomCtrl = null; }
+      releaseMediaElements(dom.previewStage);
+      if (appState.lightboxOpen) {
+        if (lightboxZoomCtrl) { lightboxZoomCtrl.destroy(); lightboxZoomCtrl = null; }
+        releaseMediaElements(dom.lightboxStage);
+      }
       appState.previewData = null;
       dom.previewZoomControls.classList.add('hidden');
       dom.btnPreviewModeToggle.classList.add('hidden');

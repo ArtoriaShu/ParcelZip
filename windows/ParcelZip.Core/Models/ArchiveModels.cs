@@ -201,7 +201,9 @@ public sealed class ArchiveEntry : IEquatable<ArchiveEntry>
 
     private static readonly HashSet<string> DisguisedCandidateExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        "mp4", "jpg", "jpeg", "png", "gif", "webp", "bin", ""
+        "mp4", "mkv", "mov", "avi", "webm", "m4v",
+        "jpg", "jpeg", "png", "gif", "webp", "bmp", "heic",
+        "bin", "dat", "bak", "tmp", ""
     };
 
     public string Id { get; }
@@ -279,10 +281,27 @@ public sealed class ArchiveEntry : IEquatable<ArchiveEntry>
         !IsDirectory && (SharedConstants.KnownArchiveExtensions.Contains(FileExtension) ||
                          SharedConstants.IsSplitArchiveFilename(Name));
 
-    public bool IsPotentiallyNestedArchive =>
-        !IsDirectory && (SharedConstants.KnownArchiveExtensions.Contains(FileExtension) ||
-                         SharedConstants.IsSplitArchiveFilename(Name) ||
-                         DisguisedCandidateExtensions.Contains(FileExtension));
+    public bool IsPotentiallyNestedArchive
+    {
+        get
+        {
+            if (IsDirectory) return false;
+            if (SharedConstants.KnownArchiveExtensions.Contains(FileExtension) ||
+                SharedConstants.IsSplitArchiveFilename(Name) ||
+                DisguisedCandidateExtensions.Contains(FileExtension))
+                return true;
+            if (FileExtension.StartsWith("zip", StringComparison.OrdinalIgnoreCase) ||
+                FileExtension.StartsWith("7z", StringComparison.OrdinalIgnoreCase) ||
+                FileExtension.StartsWith("rar", StringComparison.OrdinalIgnoreCase) ||
+                FileExtension.StartsWith("tar", StringComparison.OrdinalIgnoreCase))
+                return true;
+            foreach (var ch in FileExtension)
+            {
+                if (ch > 127) return true;
+            }
+            return false;
+        }
+    }
 
     public double? CompressionRatio => !IsDirectory && Size > 0 ? (double)PackedSize / Size : null;
 

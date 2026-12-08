@@ -21,7 +21,7 @@ public final class SmartExtractService: @unchecked Sendable {
         let result = try await extractPayload(
             archiveURL: archiveURL, entries: listing.entries, mode: mode, destinationOverrideParent: destinationOverrideParent,
             password: password, codePage: codePage, skipMacJunk: skipMacJunk, conflictPolicy: conflictPolicy,
-            taskHandle: taskHandle, onProgress: onProgress
+            taskHandle: taskHandle, onProgress: onProgress, listedMetadata: listing.metadata
         )
         return result.outputURL
     }
@@ -30,13 +30,16 @@ public final class SmartExtractService: @unchecked Sendable {
         archiveURL: URL, entries: [ArchiveEntry], mode: ExtractMode, destinationOverrideParent: URL?,
         password: String?, codePage: CodePageOption, skipMacJunk: Bool, conflictPolicy: ExtractConflictPolicy,
         taskHandle: ArchiveTaskHandle?, onProgress: (@Sendable (ArchiveTaskProgress) -> Void)?,
-        preparedFile: (url: URL, entry: ArchiveEntry)? = nil
+        preparedFile: (url: URL, entry: ArchiveEntry)? = nil,
+        namingArchiveURL: URL? = nil,
+        listedMetadata: ArchiveMetadata? = nil
     ) async throws -> (outputURL: URL, extractedFileCount: Int) {
         try Self.checkCancellation(taskHandle)
         try Self.validateEntryPaths(entries)
         let included = Self.includedEntries(entries, skipMacJunk: skipMacJunk)
-        let parent = destinationOverrideParent ?? archiveURL.deletingLastPathComponent()
-        let plan = extractionPlan(for: archiveURL, entries: included, mode: mode, parent: parent)
+        let effectiveArchiveURL = namingArchiveURL ?? archiveURL
+        let parent = destinationOverrideParent ?? effectiveArchiveURL.deletingLastPathComponent()
+        let plan = extractionPlan(for: effectiveArchiveURL, entries: included, mode: mode, parent: parent)
 
         let expectedBytes = included.reduce(UInt64(0)) { total, entry in
             guard !entry.isDirectory else { return total }
@@ -53,6 +56,12 @@ public final class SmartExtractService: @unchecked Sendable {
             }
         }
 
+        if preparedFile == nil,
+           included.contains(where: { !$0.isDirectory && $0.isEncrypted }),
+           (password == nil || password?.isEmpty == true) {
+            throw ArchiveEngineError.passwordRequired
+        }
+
         let staging = targetParent.appendingPathComponent(".ParcelZip-stage-\(UUID().uuidString)", isDirectory: true)
         try fileManager.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         var removeStaging = true
@@ -65,10 +74,24 @@ public final class SmartExtractService: @unchecked Sendable {
             try fileManager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
             try fileManager.moveItem(at: preparedFile.url, to: destination)
         } else {
-            try await SevenZipEngine.shared.extractEntries(
-                from: archiveURL, entries: nil, destination: payload, password: password, codePage: codePage,
-                skipMacJunk: skipMacJunk, totalExpectedBytes: expectedBytes, taskHandle: taskHandle, onProgress: onProgress
+            let usedFastPath = try await FastZipExtractor.shared.tryExtractAll(
+                archiveURL: archiveURL,
+                destinationDirectory: payload,
+                password: password,
+                codePage: codePage,
+                skipMacJunk: skipMacJunk,
+                expectedBytes: expectedBytes,
+                listedMetadata: listedMetadata,
+                expectedIncludedCount: included.count,
+                taskHandle: taskHandle,
+                onProgress: onProgress
             )
+            if !usedFastPath {
+                try await SevenZipEngine.shared.extractEntries(
+                    from: archiveURL, entries: nil, destination: payload, password: password, codePage: codePage,
+                    skipMacJunk: skipMacJunk, totalExpectedBytes: expectedBytes, taskHandle: taskHandle, onProgress: onProgress
+                )
+            }
         }
         try Self.checkCancellation(taskHandle)
 
@@ -85,7 +108,7 @@ public final class SmartExtractService: @unchecked Sendable {
         }
         let counts = try Self.validateStagedItems(items, taskHandle: taskHandle)
         try Self.checkCancellation(taskHandle)
-        let published = try Self.publish(items, in: targetParent, policy: conflictPolicy, sourceArchiveURL: archiveURL, removeStaging: &removeStaging)
+        let published = try Self.publish(items, in: targetParent, policy: conflictPolicy, sourceArchiveURL: effectiveArchiveURL, removeStaging: &removeStaging)
         let outputURL = plan.revealSingleItem && published.count == 1 ? published[0].destination : targetParent
         let extractedFileCount = published.reduce(0) { $0 + ($1.skipped ? 0 : counts[$1.source, default: 0]) }
         return (outputURL, extractedFileCount)
@@ -237,22 +260,63 @@ public final class SmartExtractService: @unchecked Sendable {
         return stem.isEmpty || stem == "." || stem == ".." ? "Archive" : stem
     }
 
+    /// Splits an archive path strictly on UTF-8 '/' (0x2F) and '\\' (0x5C) bytes rather than Swift
+    /// grapheme clusters so a slash combined with a Unicode mark can never hide a traversal component.
+    static func safeUTF8PathComponents(of rawPath: String) -> [String]? {
+        let bytes = Array(rawPath.utf8)
+        guard !bytes.contains(0) else { return nil }
+        if let first = bytes.first, first == 0x2F || first == 0x5C { return nil }
+
+        var result: [String] = []
+        var segmentStart = 0
+        for idx in 0...bytes.count {
+            let atEnd = idx == bytes.count
+            let isSep = !atEnd && (bytes[idx] == 0x2F || bytes[idx] == 0x5C)
+            if atEnd || isSep {
+                let slice = bytes[segmentStart..<idx]
+                segmentStart = idx + 1
+                if slice.isEmpty {
+                    if atEnd { continue } // trailing slash on directory entry
+                    return nil
+                }
+                guard let part = String(bytes: slice, encoding: .utf8) else { return nil }
+                if part == ".." { return nil }
+                if part == "." { continue }
+                if result.isEmpty && slice.count >= 2 && slice[slice.index(slice.startIndex, offsetBy: 1)] == 0x3A {
+                    return nil // Windows drive prefix (e.g. C:)
+                }
+                result.append(part)
+            }
+        }
+        return result
+    }
+
     static func components(of entry: ArchiveEntry) -> [Substring] {
-        entry.path.split(separator: "/").filter { $0 != "." }
+        if let utf8Parts = safeUTF8PathComponents(of: entry.path) {
+            return utf8Parts.map { Substring($0) }
+        }
+        return entry.path.split(separator: "/").filter { $0 != "." }
+    }
+
+    static func isMacJunk(components: [String]) -> Bool {
+        components.contains { $0 == "__MACOSX" || $0 == ".DS_Store" || $0.hasPrefix("._") }
+    }
+
+    static func isMacJunk(components: [Substring]) -> Bool {
+        components.contains { $0 == "__MACOSX" || $0 == ".DS_Store" || $0.hasPrefix("._") }
     }
 
     static func includedEntries(_ entries: [ArchiveEntry], skipMacJunk: Bool) -> [ArchiveEntry] {
         guard skipMacJunk else { return entries }
         return entries.filter { entry in
-            !components(of: entry).contains { $0 == "__MACOSX" || $0 == ".DS_Store" }
+            !isMacJunk(components: components(of: entry))
         }
     }
 
     static func validateEntryPaths(_ entries: [ArchiveEntry]) throws {
         for entry in entries {
-            let path = entry.path.replacingOccurrences(of: "\\", with: "/")
-            guard !path.hasPrefix("/"), !path.split(separator: "/").contains(".."),
-                  entry.isDirectory || !components(of: entry).isEmpty else {
+            guard let parts = safeUTF8PathComponents(of: entry.path),
+                  entry.isDirectory || !parts.isEmpty else {
                 throw unsafePath(entry.path)
             }
         }

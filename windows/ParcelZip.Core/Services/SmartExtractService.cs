@@ -20,16 +20,17 @@ public sealed partial class SmartExtractService
         Action<ArchiveTaskProgress>? onProgress = null,
         CancellationToken cancellationToken = default)
     {
-        var (_, entries) = await SevenZipEngine.Shared.ListArchiveAsync(
+        var (metadata, entries) = await SevenZipEngine.Shared.ListArchiveAsync(
             archivePath, password, codePage, explicitType: null, taskHandle: taskHandle, cancellationToken: cancellationToken);
         var (outputPath, _) = await ExtractPayloadAsync(
-            archivePath, entries, mode, destinationOverrideParent, password, codePage,
+            archivePath, metadata, entries, mode, destinationOverrideParent, password, codePage,
             skipMacJunk, conflictPolicy, taskHandle, onProgress, preparedFile: null, cancellationToken: cancellationToken);
         return outputPath;
     }
 
     internal async Task<(string OutputPath, int ExtractedFileCount)> ExtractPayloadAsync(
         string archivePath,
+        ArchiveMetadata metadata,
         IReadOnlyList<ArchiveEntry> entries,
         ExtractMode mode,
         string? destinationOverrideParent,
@@ -40,13 +41,20 @@ public sealed partial class SmartExtractService
         ArchiveTaskHandle? taskHandle,
         Action<ArchiveTaskProgress>? onProgress,
         (string FilePath, ArchiveEntry Entry)? preparedFile = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? namingArchivePath = null)
     {
         CheckCancellation(taskHandle, cancellationToken);
         ValidateEntryPaths(entries);
         var included = IncludedEntries(entries, skipMacJunk);
-        var parent = destinationOverrideParent ?? Path.GetDirectoryName(Path.GetFullPath(archivePath)) ?? Environment.CurrentDirectory;
-        var plan = BuildPlan(archivePath, included, mode, parent);
+        if (preparedFile is null && string.IsNullOrEmpty(password) && included.Any(e => !e.IsDirectory && e.IsEncrypted))
+        {
+            throw ArchiveEngineException.PasswordRequired();
+        }
+
+        var effectiveArchivePath = namingArchivePath ?? archivePath;
+        var parent = destinationOverrideParent ?? Path.GetDirectoryName(Path.GetFullPath(effectiveArchivePath)) ?? Environment.CurrentDirectory;
+        var plan = BuildPlan(effectiveArchivePath, included, mode, parent);
 
         ulong expectedBytes = 0;
         foreach (var entry in included)
@@ -88,7 +96,9 @@ public sealed partial class SmartExtractService
                 Directory.CreateDirectory(WindowsPathSanitizer.ToLongPath(Path.GetDirectoryName(dest)!));
                 File.Move(WindowsPathSanitizer.ToLongPath(prep.FilePath), WindowsPathSanitizer.ToLongPath(dest));
             }
-            else
+            else if (!await FastZipExtractor.Shared.TryExtractAllAsync(
+                archivePath, payload, password, codePage, skipMacJunk,
+                expectedBytes, taskHandle, onProgress, cancellationToken, metadata))
             {
                 await SevenZipEngine.Shared.ExtractEntriesAsync(
                     archivePath, entries: null, destinationDirectory: payload,
@@ -120,7 +130,7 @@ public sealed partial class SmartExtractService
             var counts = ValidateStagedItems(items, taskHandle, cancellationToken);
             CheckCancellation(taskHandle, cancellationToken);
 
-            var fullArchivePath = Path.GetFullPath(archivePath);
+            var fullArchivePath = Path.GetFullPath(effectiveArchivePath);
             var published = Publish(items, targetParent, conflictPolicy, fullArchivePath, ref removeStaging);
             var outputPath = plan.RevealSingleItem && published.Count == 1
                 ? published[0].Destination
@@ -173,12 +183,12 @@ public sealed partial class SmartExtractService
     public static List<ArchiveEntry> IncludedEntries(IReadOnlyList<ArchiveEntry> entries, bool skipMacJunk)
     {
         if (!skipMacJunk) return entries.ToList();
-        return entries.Where(e =>
-        {
-            var segments = WindowsPathSanitizer.SplitArchiveSegments(e.Path);
-            return !segments.Any(s => s is "__MACOSX" or ".DS_Store");
-        }).ToList();
+        return entries.Where(e => !IsMacJunk(e.Path)).ToList();
     }
+
+    internal static bool IsMacJunk(string path) =>
+        WindowsPathSanitizer.SplitArchiveSegments(path)
+            .Any(s => s is "__MACOSX" or ".DS_Store" || s.StartsWith("._", StringComparison.Ordinal));
 
     public static void ValidateEntryPaths(IReadOnlyList<ArchiveEntry> entries)
     {
@@ -535,6 +545,6 @@ public sealed partial class SmartExtractService
         handle?.CheckCancellation();
     }
 
-    private static ArchiveEngineException UnsafePath(string path) =>
+    internal static ArchiveEngineException UnsafePath(string path) =>
         ArchiveEngineException.UnsupportedOperation(L10n.F("压缩包包含不安全的路径或链接「%@」。", path));
 }

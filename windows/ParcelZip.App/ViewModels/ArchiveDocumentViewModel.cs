@@ -409,19 +409,39 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
         try
         {
             ActiveTask = new ArchiveTaskProgress(L10n.S("正在解压"), 0);
-            var outPath = await ExecuteWithPasswordRetryAsync(displayName, pwd =>
-                SmartExtractService.Shared.ExtractAsync(
-                    archivePath,
-                    mode,
-                    destinationOverrideParent: mode.Kind == ExtractModeKind.ToCustom ? null : rootArchiveDir,
-                    password: pwd,
-                    codePage: _codePage,
-                    skipMacJunk: AppSettingsStore.Shared.SkipMacJunkOnExtract,
-                    conflictPolicy: AppSettingsStore.Shared.ExtractConflictPolicy,
-                    taskHandle: handle,
-                    onProgress: p => ActiveTask = p));
+            var destinationParent = mode.Kind == ExtractModeKind.ToCustom && !string.IsNullOrEmpty(mode.CustomDirectory)
+                ? mode.CustomDirectory!
+                : rootArchiveDir;
+            var report = await NestedWorkspaceManager.Shared.RecursiveExtractAsync(
+                archivePath,
+                destinationParent,
+                passwordProvider: async (layerName, isRetry) =>
+                {
+                    if (PasswordPromptHandler is null) return null;
+                    var entered = await PasswordPromptHandler(
+                        isRetry ? L10n.S("密码错误，请重试") : L10n.S("输入解压密码"),
+                        L10n.F("「%@」需要密码。", layerName),
+                        isRetry);
+                    if (!string.IsNullOrEmpty(entered) && CurrentFrame is not null &&
+                        string.Equals(layerName, displayName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        CurrentFrame.Password = entered;
+                    }
+                    return entered;
+                },
+                initialPassword: CurrentFrame.Password,
+                codePage: _codePage,
+                skipMacJunk: AppSettingsStore.Shared.SkipMacJunkOnExtract,
+                conflictPolicy: AppSettingsStore.Shared.ExtractConflictPolicy,
+                taskHandle: handle,
+                onProgress: p => ActiveTask = p,
+                mode: mode);
 
-            ShowToast(L10n.F("已解压至「%@」", Path.GetFileName(outPath)));
+            var outPath = report.OutputPath;
+            if (report.LayersTraversed.Count > 1)
+                ShowToast(L10n.F("穿透解压完成（%d 层 · %d 个文件）：%@", report.LayersTraversed.Count, report.ExtractedFileCount, Path.GetFileName(outPath)));
+            else
+                ShowToast(L10n.F("已解压至「%@」", Path.GetFileName(outPath)));
             if (AppSettingsStore.Shared.RevealInExplorerAfterExtract)
             {
                 ShellIntegrationService.RevealInExplorer(outPath);

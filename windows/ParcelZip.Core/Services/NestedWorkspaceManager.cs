@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using ParcelZip.Core.Constants;
 using ParcelZip.Core.Localization;
 using ParcelZip.Core.Models;
 
@@ -138,6 +139,26 @@ public sealed class NestedWorkspaceManager
         }
     }
 
+    private static (List<ArchiveEntry> Entries, ArchiveEntry PrimaryEntry)? FindNestedSplitVolumeGroup(List<ArchiveEntry> files)
+    {
+        if (files.Count < 2) return null;
+        if (!files.Any(f => SharedConstants.IsSplitArchiveFilename(f.Name))) return null;
+        var firstParent = files[0].ParentPath;
+        if (files.Any(f => !string.Equals(f.ParentPath, firstParent, StringComparison.OrdinalIgnoreCase)))
+            return null;
+        var byName = new Dictionary<string, ArchiveEntry>(StringComparer.OrdinalIgnoreCase);
+        var virtualPaths = new List<string>(files.Count);
+        foreach (var f in files)
+        {
+            byName.TryAdd(f.Name, f);
+            virtualPaths.Add(Path.Combine("virtual-split", f.Name));
+        }
+        var primaries = SharedConstants.PrimaryVolumes(virtualPaths);
+        if (primaries.Count != 1) return null;
+        var primaryName = Path.GetFileName(primaries[0]);
+        return byName.TryGetValue(primaryName, out var primaryEntry) ? (files, primaryEntry) : null;
+    }
+
     public async Task<RecursiveExtractReport> RecursiveExtractAsync(
         string archivePath,
         string destinationParent,
@@ -149,8 +170,10 @@ public sealed class NestedWorkspaceManager
         int maxDepth = 8,
         ArchiveTaskHandle? taskHandle = null,
         Action<ArchiveTaskProgress>? onProgress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        ExtractMode? mode = null)
     {
+        var effectiveMode = mode ?? ExtractMode.Smart;
         var engine = SevenZipEngine.Shared;
         var smartExtract = SmartExtractService.Shared;
         var currentPath = Path.GetFullPath(archivePath);
@@ -158,37 +181,78 @@ public sealed class NestedWorkspaceManager
         string? sessionPassword = initialPassword;
         var cleanupDirs = new List<string>();
 
-        async Task<T> WithPasswordAsync<T>(string name, Func<string?, Task<T>> perform)
+        async Task<(ArchiveMetadata Metadata, List<ArchiveEntry> Entries)> ListLayerAsync(string path, string name)
         {
-            bool promptedThisLayer = false;
+            (ArchiveMetadata Metadata, List<ArchiveEntry> Entries) listing;
+            string? layerPassword = sessionPassword;
+            var promptedThisLayer = false;
             while (true)
             {
                 SmartExtractService.CheckCancellation(taskHandle, cancellationToken);
-                bool retry;
                 try
                 {
-                    return await perform(sessionPassword);
+                    listing = await engine.ListArchiveAsync(
+                        path, layerPassword, codePage, taskHandle: taskHandle, cancellationToken: cancellationToken);
+                    break;
                 }
-                catch (ArchiveEngineException ex) when (ex.Kind == ArchiveEngineErrorKind.PasswordRequired)
+                catch (ArchiveEngineException ex) when (ex.Kind is ArchiveEngineErrorKind.PasswordRequired or ArchiveEngineErrorKind.WrongPassword)
                 {
-                    retry = false;
+                    layerPassword = await PromptAsync(name, retry: ex.Kind == ArchiveEngineErrorKind.WrongPassword && promptedThisLayer);
+                    promptedThisLayer = true;
                 }
-                catch (ArchiveEngineException ex) when (ex.Kind == ArchiveEngineErrorKind.WrongPassword)
+            }
+
+            SmartExtractService.ValidateEntryPaths(listing.Entries);
+            var smallest = SmartExtractService.IncludedEntries(listing.Entries, skipMacJunk)
+                .Where(e => !e.IsDirectory && e.IsEncrypted)
+                .MinBy(e => (e.Size, e.PackedSize));
+            if (smallest is not null)
+            {
+                if (string.IsNullOrEmpty(layerPassword))
                 {
-                    retry = promptedThisLayer;
+                    layerPassword = await PromptAsync(name, retry: false);
+                    promptedThisLayer = true;
                 }
 
-                var supplied = await passwordProvider(name, retry);
-                if (supplied is null) throw ArchiveEngineException.Cancelled();
-                sessionPassword = supplied;
-                promptedThisLayer = true;
+                while (true)
+                {
+                    SmartExtractService.CheckCancellation(taskHandle, cancellationToken);
+                    var verification = await FastZipExtractor.Shared.TryVerifyPasswordAsync(
+                        path, layerPassword, codePage, skipMacJunk, taskHandle, cancellationToken, listing.Metadata);
+                    if (verification == FastZipVerifyResult.Verified) break;
+                    if (verification == FastZipVerifyResult.FallbackToSevenZip)
+                    {
+                        try
+                        {
+                            await engine.VerifyEntryPasswordAsync(
+                                path, smallest.Path, layerPassword, codePage, null, taskHandle, cancellationToken);
+                            break;
+                        }
+                        catch (ArchiveEngineException ex) when (ex.Kind is ArchiveEngineErrorKind.PasswordRequired or ArchiveEngineErrorKind.WrongPassword)
+                        {
+                            verification = ex.Kind == ArchiveEngineErrorKind.WrongPassword
+                                ? FastZipVerifyResult.WrongPassword
+                                : FastZipVerifyResult.PasswordRequired;
+                        }
+                    }
+                    layerPassword = await PromptAsync(name, retry: verification == FastZipVerifyResult.WrongPassword && promptedThisLayer);
+                    promptedThisLayer = true;
+                }
             }
+
+            sessionPassword = layerPassword;
+            return listing;
+        }
+
+        async Task<string> PromptAsync(string name, bool retry)
+        {
+            SmartExtractService.CheckCancellation(taskHandle, cancellationToken);
+            return await passwordProvider(name, retry) ?? throw ArchiveEngineException.Cancelled();
         }
 
         try
         {
-            var entries = await WithPasswordAsync(layers[0], async pwd =>
-                (await engine.ListArchiveAsync(currentPath, pwd, codePage, explicitType: null, taskHandle: taskHandle, cancellationToken: cancellationToken)).Entries);
+            var (metadata, entries) = await ListLayerAsync(currentPath, layers[0]);
 
             (string FilePath, ArchiveEntry Entry)? preparedFile = null;
 
@@ -197,31 +261,72 @@ public sealed class NestedWorkspaceManager
                 SmartExtractService.CheckCancellation(taskHandle, cancellationToken);
                 var included = SmartExtractService.IncludedEntries(entries, skipMacJunk);
                 var files = included.Where(e => !e.IsDirectory).ToList();
+
+                if (FindNestedSplitVolumeGroup(files) is { } splitGroup)
+                {
+                    ulong totalSize = 0;
+                    foreach (var item in splitGroup.Entries)
+                        totalSize = ulong.MaxValue - totalSize < item.Size ? ulong.MaxValue : totalSize + item.Size;
+                    var scratch = AllocateScratchDirectory(totalSize);
+                    cleanupDirs.Add(scratch);
+
+                    var primaryName = splitGroup.PrimaryEntry.Name;
+                    var title = L10n.F("正在穿透第 %d 层：%@", layers.Count, primaryName);
+                    await engine.ExtractEntriesAsync(
+                        currentPath,
+                        entries: splitGroup.Entries.Select(e => e.Path).ToList(),
+                        destinationDirectory: scratch,
+                        password: sessionPassword, codePage: codePage, skipMacJunk: skipMacJunk,
+                        keepDirectoryStructure: false, totalExpectedBytes: totalSize,
+                        taskHandle: taskHandle,
+                        onProgress: p => onProgress?.Invoke(new ArchiveTaskProgress(
+                            title, p.FractionCompleted, primaryName, p.BytesPerSecond, p.EstimatedRemainingSeconds)),
+                        cancellationToken: cancellationToken);
+
+                    SmartExtractService.CheckCancellation(taskHandle, cancellationToken);
+                    var allEntries = Directory.GetFileSystemEntries(scratch);
+                    var expectedNames = new HashSet<string>(splitGroup.Entries.Select(e => e.Name), StringComparer.OrdinalIgnoreCase);
+                    if (allEntries.Length != expectedNames.Count) break;
+                    var allValidRegular = allEntries.All(p =>
+                        File.Exists(p) &&
+                        (File.GetAttributes(p) & FileAttributes.ReparsePoint) == 0 &&
+                        expectedNames.Contains(Path.GetFileName(p)));
+                    if (!allValidRegular) break;
+                    var primaryExtracted = SharedConstants.PrimaryVolumes(allEntries).FirstOrDefault();
+                    if (string.IsNullOrEmpty(primaryExtracted)) break;
+
+                    try
+                    {
+                        (metadata, entries) = await ListLayerAsync(primaryExtracted, primaryName);
+                    }
+                    catch (ArchiveEngineException ex) when (ex.Kind == ArchiveEngineErrorKind.NotAnArchive)
+                    {
+                        break;
+                    }
+
+                    currentPath = primaryExtracted;
+                    layers.Add(primaryName);
+                    continue;
+                }
+
                 if (files.Count != 1 || !files[0].IsPotentiallyNestedArchive) break;
 
                 var entry = files[0];
-                SmartExtractService.ValidateEntryPaths(entries);
-                var scratch = AllocateScratchDirectory(entry.Size);
-                cleanupDirs.Add(scratch);
+                var scratchDir = AllocateScratchDirectory(entry.Size);
+                cleanupDirs.Add(scratchDir);
 
-                var title = L10n.F("正在穿透第 %d 层：%@", layers.Count, entry.Name);
-                onProgress?.Invoke(new ArchiveTaskProgress(title, 0, entry.Name));
-
-                await WithPasswordAsync(layers[^1], async pwd =>
-                {
-                    await engine.ExtractEntriesAsync(
-                        currentPath, entries: [entry.Path], destinationDirectory: scratch,
-                        password: pwd, codePage: codePage, skipMacJunk: skipMacJunk,
-                        keepDirectoryStructure: false, totalExpectedBytes: entry.Size,
-                        taskHandle: taskHandle,
-                        onProgress: p => onProgress?.Invoke(new ArchiveTaskProgress(
-                            title, p.FractionCompleted, entry.Name, p.BytesPerSecond, p.EstimatedRemainingSeconds)),
-                        cancellationToken: cancellationToken);
-                    return true;
-                });
+                var layerTitle = L10n.F("正在穿透第 %d 层：%@", layers.Count, entry.Name);
+                await engine.ExtractEntriesAsync(
+                    currentPath, entries: [entry.Path], destinationDirectory: scratchDir,
+                    password: sessionPassword, codePage: codePage, skipMacJunk: skipMacJunk,
+                    keepDirectoryStructure: false, totalExpectedBytes: entry.Size,
+                    taskHandle: taskHandle,
+                    onProgress: p => onProgress?.Invoke(new ArchiveTaskProgress(
+                        layerTitle, p.FractionCompleted, entry.Name, p.BytesPerSecond, p.EstimatedRemainingSeconds)),
+                    cancellationToken: cancellationToken);
 
                 SmartExtractService.CheckCancellation(taskHandle, cancellationToken);
-                var contents = Directory.GetFileSystemEntries(scratch);
+                var contents = Directory.GetFileSystemEntries(scratchDir);
                 if (contents.Length != 1) break;
                 var extracted = contents[0];
                 if (!File.Exists(extracted)) break;
@@ -230,8 +335,7 @@ public sealed class NestedWorkspaceManager
 
                 try
                 {
-                    entries = await WithPasswordAsync(entry.Name, async pwd =>
-                        (await engine.ListArchiveAsync(extracted, pwd, codePage, explicitType: null, taskHandle: taskHandle, cancellationToken: cancellationToken)).Entries);
+                    (metadata, entries) = await ListLayerAsync(extracted, entry.Name);
                 }
                 catch (ArchiveEngineException ex) when (ex.Kind == ArchiveEngineErrorKind.NotAnArchive)
                 {
@@ -260,10 +364,10 @@ public sealed class NestedWorkspaceManager
                 layers.Add(entry.Name);
             }
 
-            var (outputPath, count) = await WithPasswordAsync(layers[^1], pwd =>
-                smartExtract.ExtractPayloadAsync(
-                    currentPath, entries, ExtractMode.Smart, destinationParent,
-                    pwd, codePage, skipMacJunk, conflictPolicy, taskHandle, onProgress, preparedFile, cancellationToken));
+            var (outputPath, count) = await smartExtract.ExtractPayloadAsync(
+                currentPath, metadata, entries, effectiveMode, destinationParent,
+                sessionPassword, codePage, skipMacJunk, conflictPolicy, taskHandle, onProgress, preparedFile, cancellationToken,
+                namingArchivePath: archivePath);
 
             return new RecursiveExtractReport(layers, outputPath, count);
         }

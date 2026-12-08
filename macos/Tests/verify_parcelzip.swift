@@ -199,6 +199,134 @@ struct ParcelZipVerifier {
         try assert(!repair2.damagedEntries.isEmpty, "Mode 2 salvage should report damaged entry")
         print("  Mode 2 salvage verified (salvaged=\(repair2.salvagedFileCount), damaged=\(repair2.damagedEntries.count)) ✓")
 
+        // MARK: - Test 4.5: Multi-Threaded FastZipExtractor (Deflate, ZipCrypto, WinZip AES-256, Polyglot & Pre-Check)
+        print("\n===[4.5/7] Multi-Threaded FastZipExtractor & Instant Password Pre-Check ===")
+        let benchSrcDir = workDir.appendingPathComponent("bench_src", isDirectory: true)
+        try fm.createDirectory(at: benchSrcDir, withIntermediateDirectories: true)
+        var referencePayloads: [String: Data] = [:]
+        for i in 0..<32 {
+            let name = String(format: "img_%03d.bin", i)
+            var bytes = Data(count: 256 * 1024)
+            bytes.withUnsafeMutableBytes { ptr in
+                guard let base = ptr.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+                for j in 0..<(256 * 1024) {
+                    base[j] = UInt8((i * 31 + j * 13 + (j >> 8)) & 0xFF)
+                }
+            }
+            try bytes.write(to: benchSrcDir.appendingPathComponent(name))
+            referencePayloads[name] = bytes
+        }
+
+        // 1) Plain Deflate ZIP via FastZipExtractor
+        let plainFastZip = workDir.appendingPathComponent("fast_plain.zip")
+        _ = try await SevenZipEngine.shared.createArchive(
+            sources: [benchSrcDir],
+            options: CompressionOptions(outputURL: plainFastZip, format: .zip, level: .normal)
+        )
+        let plainOutDir = workDir.appendingPathComponent("fast_plain_out", isDirectory: true)
+        let tPlain = CFAbsoluteTimeGetCurrent()
+        let plainUsedFast = try await FastZipExtractor.shared.tryExtractAll(
+            archiveURL: plainFastZip,
+            destinationDirectory: plainOutDir,
+            password: nil
+        )
+        let plainSec = CFAbsoluteTimeGetCurrent() - tPlain
+        try assert(plainUsedFast, "Standard Deflate ZIP must use FastZipExtractor fast path")
+        for (name, expected) in referencePayloads {
+            let actual = try Data(contentsOf: plainOutDir.appendingPathComponent("bench_src/\(name)"))
+            try assert(actual == expected, "Plain fast ZIP mismatch on \(name)")
+        }
+        print(String(format: "  Plain Deflate ZIP (32 files, 8 MB): %.1f MB/s (fast path ✓)", 8.0 / max(plainSec, 0.0001)))
+
+        // 2) WinZip AES-256 encrypted ZIP (wrong password fast reject + multi-threaded decrypt)
+        let aesZip = workDir.appendingPathComponent("fast_aes256.zip")
+        _ = try await SevenZipEngine.shared.createArchive(
+            sources: [benchSrcDir],
+            options: CompressionOptions(outputURL: aesZip, format: .zip, level: .normal, password: "AesSecret#2026", useAES256: true)
+        )
+        let tVerifyBad = CFAbsoluteTimeGetCurrent()
+        let badVerify = FastZipExtractor.shared.tryVerifyPassword(archiveURL: aesZip, password: "wrong_password")
+        let badVerifyMs = (CFAbsoluteTimeGetCurrent() - tVerifyBad) * 1000
+        if case .wrongPassword = badVerify {} else {
+            try assert(false, "AES-256 wrong password must return .wrongPassword, got \(badVerify)")
+        }
+        let okVerify = FastZipExtractor.shared.tryVerifyPassword(archiveURL: aesZip, password: "AesSecret#2026")
+        if case .verified = okVerify {} else {
+            try assert(false, "AES-256 right password must return .verified, got \(okVerify)")
+        }
+        let aesOutDir = workDir.appendingPathComponent("fast_aes_out", isDirectory: true)
+        let tAes = CFAbsoluteTimeGetCurrent()
+        let aesUsedFast = try await FastZipExtractor.shared.tryExtractAll(
+            archiveURL: aesZip,
+            destinationDirectory: aesOutDir,
+            password: "AesSecret#2026"
+        )
+        let aesSec = CFAbsoluteTimeGetCurrent() - tAes
+        try assert(aesUsedFast, "WinZip AES-256 ZIP must use FastZipExtractor fast path")
+        for (name, expected) in referencePayloads {
+            let actual = try Data(contentsOf: aesOutDir.appendingPathComponent("bench_src/\(name)"))
+            try assert(actual == expected, "AES-256 fast ZIP mismatch on \(name)")
+        }
+        print(String(format: "  WinZip AES-256 ZIP: bad-pw rejected in %.2f ms | extract %.1f MB/s (32 files verified ✓)",
+                     badVerifyMs, 8.0 / max(aesSec, 0.0001)))
+
+        // 3) ZipCrypto encrypted ZIP (wrong password reject + multi-threaded decrypt)
+        let zipCryptoZip = workDir.appendingPathComponent("fast_zipcrypto.zip")
+        _ = try await SevenZipEngine.shared.createArchive(
+            sources: [benchSrcDir],
+            options: CompressionOptions(outputURL: zipCryptoZip, format: .zip, level: .normal, password: "ZipCryptoPass99", useAES256: false)
+        )
+        let badZC = FastZipExtractor.shared.tryVerifyPassword(archiveURL: zipCryptoZip, password: "nope")
+        if case .wrongPassword = badZC {} else {
+            try assert(false, "ZipCrypto wrong password must fail, got \(badZC)")
+        }
+        let zcOutDir = workDir.appendingPathComponent("fast_zc_out", isDirectory: true)
+        let zcUsedFast = try await FastZipExtractor.shared.tryExtractAll(
+            archiveURL: zipCryptoZip,
+            destinationDirectory: zcOutDir,
+            password: "ZipCryptoPass99"
+        )
+        try assert(zcUsedFast, "ZipCrypto ZIP must use FastZipExtractor fast path")
+        for (name, expected) in referencePayloads {
+            let actual = try Data(contentsOf: zcOutDir.appendingPathComponent("bench_src/\(name)"))
+            try assert(actual == expected, "ZipCrypto fast ZIP mismatch on \(name)")
+        }
+        print("  ZipCrypto ZIP: bad-pw rejected + 32 files multi-threaded extract verified ✓")
+
+        // 4) Disguised JPG+AES-256 ZIP polyglot + recursiveExtract pre-check password flow
+        let polyAesJpg = workDir.appendingPathComponent("disguised_aes.jpg")
+        var polyAesData = Data([0xFF, 0xD8, 0xFF, 0xE0])
+        polyAesData.append(Data(repeating: 0xAA, count: 2048))
+        polyAesData.append(try Data(contentsOf: aesZip))
+        try polyAesData.write(to: polyAesJpg)
+
+        let precheckParent = workDir.appendingPathComponent("precheck_out", isDirectory: true)
+        try fm.createDirectory(at: precheckParent, withIntermediateDirectories: true)
+        final class PromptCounter: @unchecked Sendable {
+            let lock = NSLock()
+            var calls: [(name: String, isRetry: Bool)] = []
+            func record(_ name: String, _ retry: Bool) -> Int {
+                lock.withLock {
+                    calls.append((name, retry))
+                    return calls.count
+                }
+            }
+        }
+        let promptCounter = PromptCounter()
+        let precheckReport = try await NestedWorkspaceManager.shared.recursiveExtract(
+            from: polyAesJpg,
+            destinationParent: precheckParent,
+            initialPassword: nil,
+            passwordProvider: { name, retry in
+                let callNum = promptCounter.record(name, retry)
+                return callNum == 1 ? "wrong_first_try" : "AesSecret#2026"
+            }
+        )
+        try assert(promptCounter.calls.count == 2, "Expected 2 prompts (initial + retry), got \(promptCounter.calls.count)")
+        try assert(promptCounter.calls[0].isRetry == false && promptCounter.calls[1].isRetry == true, "Retry flag sequence mismatch")
+        try assert(precheckReport.extractedFileCount == 32, "Expected 32 extracted files from disguised AES polyglot")
+        print("  Disguised JPG+AES256 ZIP pre-check & retry password flow verified ✓")
+
         // MARK: - Test 5, 6, 7: Optional Real Large Encrypted MP4+ZIP64 Polyglot via env vars
         guard let samplePath = ProcessInfo.processInfo.environment["PARCELZIP_TEST_DISGUISED_SAMPLE"],
               !samplePath.isEmpty else {

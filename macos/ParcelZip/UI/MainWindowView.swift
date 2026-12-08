@@ -267,6 +267,7 @@ public struct MainWindowView: View {
     }
 
     private var isActiveWindowForCoordinator: Bool {
+        if coordinator.isUsingCompactHUD { return false }
         if let hostID = coordinator.coordinatorHostWindowID {
             return hostID == windowID
         }
@@ -800,6 +801,17 @@ public struct MainWindowView: View {
 
     // MARK: - Toolbar
 
+    private func toolbarIconLabel(_ title: String, systemImage: String) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: systemImage)
+                .font(.system(size: 13))
+            Text(title)
+                .font(.system(size: 12.5, weight: .medium))
+                .lineLimit(1)
+        }
+        .fixedSize()
+    }
+
     @ToolbarContentBuilder
     private var mainToolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .navigation) {
@@ -816,14 +828,14 @@ public struct MainWindowView: View {
             Button {
                 viewModel.openArchiveViaPanel()
             } label: {
-                Label(L10n.s("打开"), systemImage: "folder")
+                toolbarIconLabel(L10n.s("打开"), systemImage: "folder")
             }
             .help(L10n.s("打开压缩包或伪装包 (⌘O)"))
 
             Button {
                 viewModel.openCreateArchiveSheet()
             } label: {
-                Label(L10n.s("新建"), systemImage: "plus.app")
+                toolbarIconLabel(L10n.s("新建"), systemImage: "plus.app")
             }
             .help(L10n.s("创建新压缩包 (⌘N)"))
         }
@@ -844,7 +856,7 @@ public struct MainWindowView: View {
                         Button(L10n.s("仅提取选中项到…")) { viewModel.extractToChosenFolder(selectedOnly: true) }
                     }
                 } label: {
-                    Label(L10n.s("解压"), systemImage: "arrow.down.circle.fill")
+                    toolbarIconLabel(L10n.s("解压"), systemImage: "arrow.down.circle.fill")
                 } primaryAction: {
                     viewModel.smartExtractCurrentArchive()
                 }
@@ -853,14 +865,14 @@ public struct MainWindowView: View {
                 Button {
                     viewModel.testCurrentArchiveIntegrity()
                 } label: {
-                    Label(L10n.s("测试"), systemImage: "checkmark.shield")
+                    toolbarIconLabel(L10n.s("测试"), systemImage: "checkmark.shield")
                 }
                 .help(L10n.s("测试压缩包完整性"))
 
                 Button {
                     viewModel.openRepairSheetForCurrentArchive()
                 } label: {
-                    Label(L10n.s("修复"), systemImage: "wrench.and.screwdriver")
+                    toolbarIconLabel(L10n.s("修复"), systemImage: "wrench.and.screwdriver")
                 }
                 .help(L10n.s("剥离伪装头 / 修复压缩包"))
 
@@ -869,7 +881,7 @@ public struct MainWindowView: View {
                 Button {
                     viewModel.addFilesViaPanel()
                 } label: {
-                    Label(L10n.s("添加"), systemImage: "doc.badge.plus")
+                    toolbarIconLabel(L10n.s("添加"), systemImage: "doc.badge.plus")
                 }
                 .disabled(!viewModel.isEditableArchive)
                 .help(viewModel.isEditableArchive ? L10n.s("添加文件到当前压缩包") : L10n.s("此格式、嵌套层或伪装包为只读"))
@@ -877,7 +889,7 @@ public struct MainWindowView: View {
                 Button {
                     viewModel.deleteSelectedEntries()
                 } label: {
-                    Label(L10n.s("删除"), systemImage: "trash")
+                    toolbarIconLabel(L10n.s("删除"), systemImage: "trash")
                 }
                 .disabled(!viewModel.isEditableArchive || viewModel.selectedEntries.isEmpty)
                 .help(L10n.s("删除选中条目"))
@@ -895,7 +907,7 @@ public struct MainWindowView: View {
                         }
                     }
                 } label: {
-                    Label(viewModel.codePage.shortLabel, systemImage: "character.book.closed")
+                    toolbarIconLabel(viewModel.codePage.shortLabel, systemImage: "character.book.closed")
                 }
                 .help(L10n.s("切换文件名编码以消除乱码"))
 
@@ -907,7 +919,7 @@ public struct MainWindowView: View {
                         viewModel.refreshPreviewForSelection()
                     }
                 } label: {
-                    Label(L10n.s("预览"), systemImage: "sidebar.right")
+                    toolbarIconLabel(L10n.s("预览"), systemImage: "sidebar.right")
                 }
                 .keyboardShortcut("p", modifiers: [.command, .option])
                 .help(L10n.s("开关右侧内置预览面板 (⌥⌘P)"))

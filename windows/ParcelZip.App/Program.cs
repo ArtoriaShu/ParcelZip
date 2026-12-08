@@ -133,41 +133,47 @@ public sealed class ParcelZipAppContext : ApplicationContext
 
     private bool TryStartHeadlessDirectExtract(ExplorerCommandPayload? payload)
     {
-        if (payload is not { Action: ExplorerCommandAction.Open, IsDirectFileOpen: true, Paths.Count: > 0 })
-            return false;
-        if (ResolveDirectExtractMode(AppSettingsStore.Shared.DoubleClickArchiveAction) is not { } directMode)
+        if (payload is null || payload.Paths.Count == 0)
             return false;
 
-        var (archives, sources) = ClassifyDirectOpenPaths(payload.Paths);
-        if (archives.Count == 0 || sources.Count > 0)
-            return false;
+        if (payload is { Action: ExplorerCommandAction.Open, IsDirectFileOpen: true })
+        {
+            if (ResolveDirectExtractMode(AppSettingsStore.Shared.DoubleClickArchiveAction) is not { } directMode)
+                return false;
+            var (archives, sources) = ClassifyDirectOpenPaths(payload.Paths);
+            if (archives.Count == 0 || sources.Count > 0)
+                return false;
+            _ = RunHeadlessDirectExtractAsync(archives, directMode);
+            return true;
+        }
 
-        _ = RunHeadlessDirectExtractAsync(archives, directMode);
-        return true;
+        ExtractMode? shellExtractMode = payload.Action switch
+        {
+            ExplorerCommandAction.SmartExtract => ExtractMode.Smart,
+            ExplorerCommandAction.ExtractHere => ExtractMode.Here,
+            ExplorerCommandAction.ExtractToFolder => ExtractMode.ToNamedFolder,
+            _ => null
+        };
+        if (shellExtractMode is not null)
+        {
+            var archives = SharedConstants.PrimaryVolumes(payload.Paths).ToList();
+            if (archives.Count == 0) return false;
+            _ = RunHeadlessDirectExtractAsync(archives, shellExtractMode);
+            return true;
+        }
+
+        return false;
     }
 
     private void HandleIncomingIpcCommand(ExplorerCommandPayload payload)
     {
         _headlessExitCts?.Cancel();
 
-        if (payload is { Action: ExplorerCommandAction.Open, IsDirectFileOpen: true, Paths.Count: > 0 } &&
-            ResolveDirectExtractMode(AppSettingsStore.Shared.DoubleClickArchiveAction) is { } directMode)
+        // Double-click direct extract & Explorer quick extract always run via the compact floating HUD
+        // instead of popping up or hijacking the full 1280×760 main workspace window.
+        if (TryStartHeadlessDirectExtract(payload))
         {
-            if (_windows.Count == 0 && !_userOpenedWindow)
-            {
-                var (archives, sources) = ClassifyDirectOpenPaths(payload.Paths);
-                if (archives.Count > 0 && sources.Count == 0)
-                {
-                    _ = RunHeadlessDirectExtractAsync(archives, directMode);
-                    return;
-                }
-            }
-            else if (_windows.Count > 0)
-            {
-                var host = GetOrCreatePrimaryWindow();
-                _ = DispatchCommandSafelyAsync(host, payload);
-                return;
-            }
+            return;
         }
 
         _userOpenedWindow = true;
@@ -355,31 +361,39 @@ public sealed class ParcelZipAppContext : ApplicationContext
     {
         _headlessExitCts?.Cancel();
         _activeHeadlessOps++;
-        HostWindow? autoHost = null;
+        CompactExtractHudForm? hud = null;
+        ArchiveTaskProgress? latestProgress = null;
+        var taskHandle = new ArchiveTaskHandle();
         var results = new List<BatchItemResult>();
         string? sessionPassword = null;
         using var slowRevealCts = new CancellationTokenSource();
 
-        Task<HostWindow> EnsureWindowAsync(bool bringToFront, CancellationToken revealGuard = default)
+        void EnsureHudVisible(CancellationToken revealGuard = default)
         {
-            var tcs = new TaskCompletionSource<HostWindow>(TaskCreationOptions.RunContinuationsAsynchronously);
-            MarshalToUi(async () =>
+            MarshalToUi(() =>
             {
-                if (revealGuard.IsCancellationRequested)
+                if (revealGuard.IsCancellationRequested) return;
+                if (hud is null || hud.IsDisposed)
                 {
-                    tcs.TrySetCanceled(revealGuard);
-                    return;
+                    var initialTitle = latestProgress?.Title ?? L10n.S("正在解压");
+                    var initialItem = latestProgress?.CurrentItem ?? Path.GetFileName(archives[0]);
+                    hud = new CompactExtractHudForm(initialTitle, initialItem, () => taskHandle.Cancel());
+                    hud.Show();
+                    if (latestProgress is not null) hud.UpdateProgress(latestProgress);
                 }
+            });
+        }
+
+        Task<PasswordPromptResponse> PromptCompactPasswordAsync(
+            string title, string subtitle, bool isRetry, bool showRemember, bool showSkip)
+        {
+            var tcs = new TaskCompletionSource<PasswordPromptResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+            MarshalToUi(() =>
+            {
                 try
                 {
-                    if (autoHost is null || autoHost.IsDisposed)
-                    {
-                        autoHost = _windows.Count > 0 ? _windows[^1] : CreateNewWindow();
-                        if (!autoHost.Visible) autoHost.Show();
-                    }
-                    if (bringToFront) Win32InteropHelper.BringToForeground(autoHost);
-                    await autoHost.ReadyTask;
-                    tcs.TrySetResult(autoHost);
+                    using var dlg = new CompactPasswordDialog(title, subtitle, isRetry, showRemember, showSkip);
+                    tcs.TrySetResult(dlg.ShowAndGetResult());
                 }
                 catch (Exception ex)
                 {
@@ -389,15 +403,33 @@ public sealed class ParcelZipAppContext : ApplicationContext
             return tcs.Task;
         }
 
-        // If extraction takes > 900ms (e.g. a large archive), show the window automatically so the user sees progress.
+        Task ShowCompactResultsAsync(string title, IReadOnlyList<BatchItemResult> items)
+        {
+            var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            MarshalToUi(() =>
+            {
+                try
+                {
+                    using var dlg = new CompactBatchResultsDialog(title, items);
+                    dlg.ShowDialog();
+                }
+                finally
+                {
+                    tcs.TrySetResult();
+                }
+            });
+            return tcs.Task;
+        }
+
+        // Tiny archives (<250ms) extract silently with zero popup; larger archives show the sleek 440px mini HUD.
         _ = Task.Run(async () =>
         {
             try
             {
-                await Task.Delay(900, slowRevealCts.Token);
+                await Task.Delay(250, slowRevealCts.Token);
                 if (!slowRevealCts.IsCancellationRequested)
                 {
-                    _ = EnsureWindowAsync(bringToFront: true, slowRevealCts.Token);
+                    EnsureHudVisible(slowRevealCts.Token);
                 }
             }
             catch (OperationCanceledException) { }
@@ -409,99 +441,94 @@ public sealed class ParcelZipAppContext : ApplicationContext
             {
                 var archivePath = archives[i];
                 int remaining = archives.Count - i;
-                string? pwd = sessionPassword;
+                var destinationParent = mode.Kind == ExtractModeKind.ToCustom && !string.IsNullOrEmpty(mode.CustomDirectory)
+                    ? mode.CustomDirectory!
+                    : (Path.GetDirectoryName(Path.GetFullPath(archivePath)) ?? Environment.CurrentDirectory);
+                bool userCancelledAll = false;
+                bool userSkipped = false;
 
-                while (true)
+                try
                 {
-                    try
-                    {
-                        var outPath = await SmartExtractService.Shared.ExtractAsync(
-                            archivePath, mode, password: pwd,
-                            skipMacJunk: AppSettingsStore.Shared.SkipMacJunkOnExtract,
-                            conflictPolicy: AppSettingsStore.Shared.ExtractConflictPolicy,
-                            onProgress: prog =>
+                    var report = await NestedWorkspaceManager.Shared.RecursiveExtractAsync(
+                        archivePath,
+                        destinationParent,
+                        passwordProvider: async (layerName, isRetry) =>
+                        {
+                            var subtitle = remaining > 1
+                                ? L10n.F("正在处理「%@」（本批还剩 %d 个）", layerName, remaining)
+                                : L10n.F("正在处理「%@」", layerName);
+                            var res = await PromptCompactPasswordAsync(
+                                isRetry ? L10n.S("密码错误，请重试") : L10n.S("输入加密压缩包密码"),
+                                subtitle, isRetry, archives.Count > 1, remaining > 1);
+                            if (res.Cancelled)
                             {
-                                var currentHost = autoHost;
-                                if (currentHost is { IsDisposed: false }) currentHost.Bridge.PushProgress(prog);
-                            });
-                        results.Add(new BatchItemResult(archivePath, true, L10n.F("已解压至「%@」", Path.GetFileName(outPath)), OutputPath: outPath));
-                        break;
-                    }
-                    catch (ArchiveEngineException ex) when (ex.Kind is ArchiveEngineErrorKind.PasswordRequired or ArchiveEngineErrorKind.WrongPassword)
-                    {
-                        var host = await EnsureWindowAsync(bringToFront: true);
-                        bool isRetry = ex.Kind == ArchiveEngineErrorKind.WrongPassword;
-                        var subtitle = remaining > 1
-                            ? L10n.F("正在处理「%@」（本批还剩 %d 个）", Path.GetFileName(archivePath), remaining)
-                            : L10n.F("正在处理「%@」", Path.GetFileName(archivePath));
-                        var res = await host.Bridge.RequestPasswordAsync(
-                            isRetry ? L10n.S("密码错误，请重试") : L10n.S("输入加密压缩包密码"),
-                            subtitle, isRetry, archives.Count > 1, remaining > 1);
-                        if (res.Cancelled)
+                                userCancelledAll = true;
+                                return null;
+                            }
+                            if (res.Skipped)
+                            {
+                                userSkipped = true;
+                                return null;
+                            }
+                            if (res.RememberForSession) sessionPassword = res.Password;
+                            return res.Password;
+                        },
+                        initialPassword: sessionPassword,
+                        skipMacJunk: AppSettingsStore.Shared.SkipMacJunkOnExtract,
+                        conflictPolicy: AppSettingsStore.Shared.ExtractConflictPolicy,
+                        taskHandle: taskHandle,
+                        onProgress: prog =>
                         {
-                            results.Add(new BatchItemResult(archivePath, false, L10n.S("已取消"), Skipped: true));
-                            goto HeadlessFinished;
-                        }
-                        if (res.Skipped)
-                        {
-                            results.Add(new BatchItemResult(archivePath, false, L10n.S("已跳过"), Skipped: true));
-                            break;
-                        }
-                        pwd = res.Password;
-                        if (res.RememberForSession) sessionPassword = res.Password;
-                    }
-                    catch (Exception ex)
+                            latestProgress = prog;
+                            var currentHud = hud;
+                            if (currentHud is { IsDisposed: false }) currentHud.UpdateProgress(prog);
+                        },
+                        mode: mode);
+
+                    var summary = report.LayersTraversed.Count > 1
+                        ? L10n.F("穿透解压完成（%d 层 · %d 个文件）：%@", report.LayersTraversed.Count, report.ExtractedFileCount, Path.GetFileName(report.OutputPath))
+                        : L10n.F("已解压至「%@」", Path.GetFileName(report.OutputPath));
+                    results.Add(new BatchItemResult(archivePath, true, summary, OutputPath: report.OutputPath));
+                }
+                catch (ArchiveEngineException ex) when (ex.Kind == ArchiveEngineErrorKind.Cancelled)
+                {
+                    if (userSkipped)
                     {
-                        results.Add(new BatchItemResult(archivePath, false, L10n.S("解压失败"), ErrorMessage: ex.Message));
-                        break;
+                        results.Add(new BatchItemResult(archivePath, false, L10n.S("已跳过"), Skipped: true));
                     }
+                    else
+                    {
+                        results.Add(new BatchItemResult(archivePath, false, L10n.S("已取消"), Skipped: true));
+                        if (userCancelledAll) goto HeadlessFinished;
+                        goto HeadlessFinished;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    results.Add(new BatchItemResult(archivePath, false, L10n.S("解压失败"), ErrorMessage: ex.Message));
                 }
             }
 
         HeadlessFinished:
             slowRevealCts.Cancel();
-            if (autoHost is { IsDisposed: false }) autoHost.Bridge.PushProgress(null);
+            hud?.CloseCleanly();
 
-            if (results.Count == 1 && results[0].Skipped)
+            var succeededOutputs = results.Where(r => r.Succeeded && !string.IsNullOrEmpty(r.OutputPath)).Select(r => r.OutputPath!).ToList();
+            if (succeededOutputs.Count > 0 && AppSettingsStore.Shared.RevealInExplorerAfterExtract)
             {
-                if (autoHost is { IsDisposed: false })
-                {
-                    MarshalToUi(() =>
-                    {
-                        if (autoHost is { IsDisposed: false } && !_userOpenedWindow && !autoHost.ViewModel.IsArchiveOpen && _activeHeadlessOps <= 1)
-                        {
-                            autoHost.Close();
-                        }
-                    });
-                }
+                ShellIntegrationService.RevealInExplorer(succeededOutputs[0]);
             }
-            else if (results.Count == 1 && results[0].Succeeded && results[0].OutputPath is { } singleOut)
+
+            bool hasFailure = results.Any(r => !r.Succeeded && !r.Skipped);
+            if (hasFailure || results.Count > 1 && results.Any(r => !r.Succeeded))
             {
-                if (autoHost is { IsDisposed: false }) autoHost.Bridge.PushToast(results[0].Summary);
-                if (AppSettingsStore.Shared.RevealInExplorerAfterExtract)
-                    ShellIntegrationService.RevealInExplorer(singleOut);
-                if (autoHost is { IsDisposed: false })
-                {
-                    await Task.Delay(250);
-                    MarshalToUi(() =>
-                    {
-                        if (autoHost is { IsDisposed: false } && !_userOpenedWindow && !autoHost.ViewModel.IsArchiveOpen && _activeHeadlessOps <= 1)
-                        {
-                            autoHost.Close();
-                        }
-                    });
-                }
-            }
-            else if (results.Count > 0)
-            {
-                MarshalToUi(() => _userOpenedWindow = true);
-                var host = await EnsureWindowAsync(bringToFront: true);
-                host.Bridge.ShowBatchResults(L10n.S("批量解压结果"), results);
+                await ShowCompactResultsAsync(L10n.S("批量解压结果"), results);
             }
         }
         finally
         {
             slowRevealCts.Cancel();
+            hud?.CloseCleanly();
             MarshalToUi(() =>
             {
                 _activeHeadlessOps = Math.Max(0, _activeHeadlessOps - 1);
@@ -524,51 +551,63 @@ public sealed class ParcelZipAppContext : ApplicationContext
             {
                 var archivePath = archives[i];
                 int remaining = archives.Count - i;
-                string? pwd = sessionPassword;
+                var destinationParent = mode.Kind == ExtractModeKind.ToCustom && !string.IsNullOrEmpty(mode.CustomDirectory)
+                    ? mode.CustomDirectory!
+                    : (Path.GetDirectoryName(Path.GetFullPath(archivePath)) ?? Environment.CurrentDirectory);
+                bool userSkipped = false;
 
-                while (true)
+                try
                 {
-                    try
-                    {
-                        var outPath = await SmartExtractService.Shared.ExtractAsync(
-                            archivePath, mode, password: pwd,
-                            skipMacJunk: AppSettingsStore.Shared.SkipMacJunkOnExtract,
-                            conflictPolicy: AppSettingsStore.Shared.ExtractConflictPolicy,
-                            onProgress: prog =>
+                    var report = await NestedWorkspaceManager.Shared.RecursiveExtractAsync(
+                        archivePath,
+                        destinationParent,
+                        passwordProvider: async (layerName, isRetry) =>
+                        {
+                            if (bringToFrontOnPrompt && !host.IsDisposed) Win32InteropHelper.BringToForeground(host);
+                            var subtitle = remaining > 1
+                                ? L10n.F("正在处理「%@」（本批还剩 %d 个）", layerName, remaining)
+                                : L10n.F("正在处理「%@」", layerName);
+                            var res = await host.Bridge.RequestPasswordAsync(
+                                isRetry ? L10n.S("密码错误，请重试") : L10n.S("输入加密压缩包密码"),
+                                subtitle, isRetry, archives.Count > 1, remaining > 1);
+                            if (res.Cancelled) return null;
+                            if (res.Skipped)
                             {
-                                if (!host.IsDisposed) host.Bridge.PushProgress(prog);
-                            });
-                        results.Add(new BatchItemResult(archivePath, true, L10n.F("已解压至「%@」", Path.GetFileName(outPath)), OutputPath: outPath));
-                        break;
-                    }
-                    catch (ArchiveEngineException ex) when (ex.Kind is ArchiveEngineErrorKind.PasswordRequired or ArchiveEngineErrorKind.WrongPassword)
-                    {
-                        if (bringToFrontOnPrompt && !host.IsDisposed) Win32InteropHelper.BringToForeground(host);
-                        bool isRetry = ex.Kind == ArchiveEngineErrorKind.WrongPassword;
-                        var subtitle = remaining > 1
-                            ? L10n.F("正在处理「%@」（本批还剩 %d 个）", Path.GetFileName(archivePath), remaining)
-                            : L10n.F("正在处理「%@」", Path.GetFileName(archivePath));
-                        var res = await host.Bridge.RequestPasswordAsync(
-                            isRetry ? L10n.S("密码错误，请重试") : L10n.S("输入加密压缩包密码"),
-                            subtitle, isRetry, archives.Count > 1, remaining > 1);
-                        if (res.Cancelled)
+                                userSkipped = true;
+                                return null;
+                            }
+                            if (res.RememberForSession) sessionPassword = res.Password;
+                            return res.Password;
+                        },
+                        initialPassword: sessionPassword,
+                        skipMacJunk: AppSettingsStore.Shared.SkipMacJunkOnExtract,
+                        conflictPolicy: AppSettingsStore.Shared.ExtractConflictPolicy,
+                        onProgress: prog =>
                         {
-                            results.Add(new BatchItemResult(archivePath, false, L10n.S("已取消"), Skipped: true));
-                            goto Finished;
-                        }
-                        if (res.Skipped)
-                        {
-                            results.Add(new BatchItemResult(archivePath, false, L10n.S("已跳过"), Skipped: true));
-                            break;
-                        }
-                        pwd = res.Password;
-                        if (res.RememberForSession) sessionPassword = res.Password;
-                    }
-                    catch (Exception ex)
+                            if (!host.IsDisposed) host.Bridge.PushProgress(prog);
+                        },
+                        mode: mode);
+
+                    var summary = report.LayersTraversed.Count > 1
+                        ? L10n.F("穿透解压完成（%d 层 · %d 个文件）：%@", report.LayersTraversed.Count, report.ExtractedFileCount, Path.GetFileName(report.OutputPath))
+                        : L10n.F("已解压至「%@」", Path.GetFileName(report.OutputPath));
+                    results.Add(new BatchItemResult(archivePath, true, summary, OutputPath: report.OutputPath));
+                }
+                catch (ArchiveEngineException ex) when (ex.Kind == ArchiveEngineErrorKind.Cancelled)
+                {
+                    if (userSkipped)
                     {
-                        results.Add(new BatchItemResult(archivePath, false, L10n.S("解压失败"), ErrorMessage: ex.Message));
-                        break;
+                        results.Add(new BatchItemResult(archivePath, false, L10n.S("已跳过"), Skipped: true));
                     }
+                    else
+                    {
+                        results.Add(new BatchItemResult(archivePath, false, L10n.S("已取消"), Skipped: true));
+                        goto Finished;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    results.Add(new BatchItemResult(archivePath, false, L10n.S("解压失败"), ErrorMessage: ex.Message));
                 }
             }
         }

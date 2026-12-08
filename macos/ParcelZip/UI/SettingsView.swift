@@ -170,6 +170,7 @@ public struct SettingsView: View {
                     Button(cacheClearedFeedback ? L10n.s("已全部清理") : L10n.s("立即清理")) {
                         PreviewCacheManager.shared.clearCache()
                         FilmstripThumbnailCache.shared.clear()
+                        PreviewDisplayImageCache.shared.clear()
                         NestedWorkspaceManager.shared.clearInactiveScratchDirectories()
                         cacheClearedFeedback = true
                     }

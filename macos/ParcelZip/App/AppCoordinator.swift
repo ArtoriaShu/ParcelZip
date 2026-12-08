@@ -47,6 +47,7 @@ public final class AppCoordinator: ObservableObject {
     @Published public var alertTitle: String?
     @Published public var alertMessage: String?
     @Published public var coordinatorHostWindowID: UUID?
+    @Published public var isUsingCompactHUD: Bool = false
 
     private var emptyWindowClaims: [(id: UUID, handler: (WindowLaunchPayload) -> Bool)] = []
     private var registeredWindowIDs: [UUID] = []
@@ -110,6 +111,7 @@ public final class AppCoordinator: ObservableObject {
         let payload: FinderCommandPayload
         var retry: (batch: CompletedBatch, index: Int)?
         var autoRevealOnDelay: Bool = false
+        var useCompactHUD: Bool = false
     }
 
     private enum PasswordError: Error { case skipped }
@@ -118,6 +120,8 @@ public final class AppCoordinator: ObservableObject {
     private var worker: Task<Void, Never>?
     private var handle: ArchiveTaskHandle?
     private var progressID: UUID?
+    private var slowRevealTask: Task<Void, Never>?
+    private var currentCommandAutoReveal = false
     private var passwordContinuation: CheckedContinuation<BatchPasswordResponse, Never>?
     private var toastDismissTask: Task<Void, Never>?
     private var headlessFinishTask: Task<Void, Never>?
@@ -204,7 +208,8 @@ public final class AppCoordinator: ObservableObject {
                     if headless { headlessSessionActive = true }
                     queue.append(QueuedCommand(
                         payload: FinderCommandPayload(action: action, paths: archives.map(\.path)),
-                        autoRevealOnDelay: true
+                        autoRevealOnDelay: true,
+                        useCompactHUD: true
                     ))
                     startNextCommand()
                 }
@@ -217,23 +222,40 @@ public final class AppCoordinator: ObservableObject {
         guard !payload.paths.isEmpty,
               payload.paths.allSatisfy({ $0.hasPrefix("/") }),
               FinderCommandAuthenticator.verify(payload) else { return }
-        markUserInteractiveSession()
         let now = Date()
         recentCommands.removeAll { now.timeIntervalSince($0.received) > 60 }
         guard !recentCommands.contains(where: { $0.payload == payload }) else { return }
         recentCommands.append((now, payload))
         switch payload.action {
         case .open:
+            markUserInteractiveSession()
             for url in payload.urls { openArchiveInNewWindow(url) }
         case .repairArchive:
+            markUserInteractiveSession()
             for url in payload.urls { openRepairInWindow(url) }
         case .addToArchive:
+            markUserInteractiveSession()
             openCreateSheetInNewWindow(payload.urls)
         default:
-            showMainWindow?()
-            NSApp?.activate()
-            queue.append(QueuedCommand(payload: payload))
+            let headless = headlessSessionActive || (enterHeadlessDirectExtractIfEligible?() ?? false)
+            if headless { headlessSessionActive = true }
+            queue.append(QueuedCommand(payload: payload, autoRevealOnDelay: true, useCompactHUD: true))
             startNextCommand()
+        }
+    }
+
+    private func scheduleSlowRevealIfNeeded() {
+        guard currentCommandAutoReveal else { return }
+        if isUsingCompactHUD && CompactExtractHUDController.shared.isVisible { return }
+        slowRevealTask?.cancel()
+        slowRevealTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled, let self, self.activeBackgroundTask != nil else { return }
+            if self.isUsingCompactHUD {
+                CompactExtractHUDController.shared.show(needsFocus: false)
+            } else {
+                self.revealWindowForBackgroundTask()
+            }
         }
     }
 
@@ -243,11 +265,10 @@ public final class AppCoordinator: ObservableObject {
         let command = queue.removeFirst()
         let taskHandle = ArchiveTaskHandle()
         handle = taskHandle
-        let slowRevealTask: Task<Void, Never>? = command.autoRevealOnDelay ? Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 900_000_000)
-            guard !Task.isCancelled else { return }
-            self?.revealWindowForBackgroundTask()
-        } : nil
+        isUsingCompactHUD = command.useCompactHUD
+        currentCommandAutoReveal = command.autoRevealOnDelay
+        slowRevealTask?.cancel()
+        slowRevealTask = nil
         worker = Task {
             do {
                 try await perform(command, handle: taskHandle)
@@ -256,21 +277,42 @@ public final class AppCoordinator: ObservableObject {
             } catch ArchiveEngineError.cancelled {
                 showToast(L10n.s("操作已取消。"))
             } catch {
-                headlessSessionActive = false
-                revealWindowForBackgroundTask()
                 alertTitle = L10n.s("操作失败")
                 alertMessage = error.localizedDescription
+                if isUsingCompactHUD {
+                    CompactExtractHUDController.shared.show(needsFocus: true)
+                } else {
+                    headlessSessionActive = false
+                    revealWindowForBackgroundTask()
+                }
             }
             slowRevealTask?.cancel()
+            slowRevealTask = nil
+            currentCommandAutoReveal = false
             progressID = nil
             activeBackgroundTask = nil
             handle = nil
             worker = nil
             if !queue.isEmpty {
                 startNextCommand()
-            } else if headlessSessionActive && batchResults == nil && alertMessage == nil {
-                scheduleHeadlessFinishIfIdle()
+            } else if batchResults == nil && alertMessage == nil {
+                if isUsingCompactHUD {
+                    CompactExtractHUDController.shared.hide()
+                    isUsingCompactHUD = false
+                }
+                if headlessSessionActive {
+                    scheduleHeadlessFinishIfIdle()
+                }
             }
+        }
+    }
+
+    public func dismissCompactHUDIfIdle() {
+        guard worker == nil && batchResults == nil && alertMessage == nil && batchPasswordPromptState == nil else { return }
+        CompactExtractHUDController.shared.hide()
+        isUsingCompactHUD = false
+        if headlessSessionActive {
+            scheduleHeadlessFinishIfIdle()
         }
     }
 
@@ -319,23 +361,50 @@ public final class AppCoordinator: ObservableObject {
         guard !item.succeeded, let lastBatch,
               let index = lastBatch.items.firstIndex(where: { $0.id == item.id }) else { return }
         let payload = FinderCommandPayload(action: lastBatch.action, paths: [item.archiveURL.path])
-        queue.insert(QueuedCommand(payload: payload, retry: (lastBatch, index)), at: 0)
+        queue.insert(QueuedCommand(payload: payload, retry: (lastBatch, index), autoRevealOnDelay: true, useCompactHUD: isUsingCompactHUD), at: 0)
         dismissBatchResults()
     }
 
     public func dismissBatchResults() {
         batchResults = nil
         batchResultsTitle = nil
-        startNextCommand()
+        if !queue.isEmpty {
+            startNextCommand()
+        } else {
+            dismissCompactHUDIfIdle()
+        }
     }
 
     private func beginProgress(title: String, url: URL) -> @Sendable (ArchiveTaskProgress) -> Void {
         let id = UUID()
         progressID = id
         activeBackgroundTask = ArchiveTaskProgress(title: title, fractionCompleted: -1, currentItem: url.lastPathComponent)
+        scheduleSlowRevealIfNeeded()
         return { progress in
             Task { @MainActor in
                 if self.progressID == id { self.activeBackgroundTask = progress }
+            }
+        }
+    }
+
+    private func promptBatchPassword(for url: URL, archiveName: String? = nil, isRetry: Bool, remainingCount: Int) async -> BatchPasswordResponse {
+        let displayURL: URL
+        if let archiveName, archiveName != url.lastPathComponent {
+            displayURL = url.deletingLastPathComponent().appendingPathComponent(archiveName)
+        } else {
+            displayURL = url
+        }
+        return await withCheckedContinuation { continuation in
+            passwordContinuation = continuation
+            batchPasswordPromptState = BatchPasswordPromptState(
+                archiveURL: displayURL,
+                isRetry: isRetry,
+                remainingCount: remainingCount
+            )
+            if isUsingCompactHUD {
+                CompactExtractHUDController.shared.show(needsFocus: true)
+            } else {
+                revealWindowForBackgroundTask()
             }
         }
     }
@@ -360,12 +429,7 @@ public final class AppCoordinator: ObservableObject {
                 default: throw error
                 }
                 try Task.checkCancellation()
-                revealWindowForBackgroundTask()
-                let response = await withCheckedContinuation { continuation in
-                    passwordContinuation = continuation
-                    batchPasswordPromptState = BatchPasswordPromptState(archiveURL: url, isRetry: retry,
-                                                                        remainingCount: remainingCount)
-                }
+                let response = await promptBatchPassword(for: url, isRetry: retry, remainingCount: remainingCount)
                 switch response {
                 case .password(let password, let remember):
                     candidate = password
@@ -419,10 +483,10 @@ public final class AppCoordinator: ObservableObject {
         var results: [BatchItemResult] = []
         for (index, url) in urls.enumerated() {
             do {
-                let result = try await withPassword(for: url, remainingCount: urls.count - index,
-                                                    sessionPassword: &sessionPassword) { password in
-                    let progress = self.beginProgress(title: testing ? L10n.s("正在测试完整性") : L10n.s("正在解压"), url: url)
-                    if testing {
+                if testing {
+                    let result = try await withPassword(for: url, remainingCount: urls.count - index,
+                                                        sessionPassword: &sessionPassword) { password in
+                        let progress = self.beginProgress(title: L10n.s("正在测试完整性"), url: url)
                         let report = try await SevenZipEngine.shared.testIntegrity(
                             at: url, password: password, taskHandle: handle, onProgress: progress)
                         let detail = report.errors.isEmpty ? report.rawSummary : report.errors.joined(separator: "\n")
@@ -430,14 +494,70 @@ public final class AppCoordinator: ObservableObject {
                                                summary: report.passed ? L10n.f("通过（%d 个文件）", report.testedFilesCount) : L10n.s("未通过"),
                                                errorMessage: report.passed ? nil : detail)
                     }
+                    results.append(result)
+                } else {
+                    final class BatchPasswordOutcome: @unchecked Sendable {
+                        private let lock = NSLock()
+                        private var _skippedByUser = false
+                        private var _rememberedPassword: String?
+
+                        func markSkipped() { lock.withLock { _skippedByUser = true } }
+                        func remember(_ pw: String) { lock.withLock { _rememberedPassword = pw } }
+                        var skippedByUser: Bool { lock.withLock { _skippedByUser } }
+                        var rememberedPassword: String? { lock.withLock { _rememberedPassword } }
+                    }
+
+                    let progress = self.beginProgress(title: L10n.s("正在解压"), url: url)
                     let settings = AppSettings.shared
-                    let output = try await SmartExtractService.shared.extract(
-                        archiveURL: url, mode: mode, destinationOverrideParent: nil, password: password, codePage: .auto,
-                        skipMacJunk: settings.skipMacJunkOnExtract, conflictPolicy: settings.extractConflictPolicy,
-                        taskHandle: handle, onProgress: progress)
-                    return BatchItemResult(archiveURL: url, succeeded: true, outputURL: output, summary: L10n.s("已解压"))
+                    let remaining = urls.count - index
+                    let outcome = BatchPasswordOutcome()
+
+                    let report: RecursiveExtractReport
+                    do {
+                        report = try await NestedWorkspaceManager.shared.recursiveExtract(
+                            from: url,
+                            destinationParent: url.deletingLastPathComponent(),
+                            mode: mode,
+                            initialPassword: sessionPassword,
+                            codePage: .auto,
+                            skipMacJunk: settings.skipMacJunkOnExtract,
+                            conflictPolicy: settings.extractConflictPolicy,
+                            taskHandle: handle,
+                            passwordProvider: { archiveName, isRetry in
+                                let response = await self.promptBatchPassword(
+                                    for: url,
+                                    archiveName: archiveName,
+                                    isRetry: isRetry,
+                                    remainingCount: remaining
+                                )
+                                switch response {
+                                case .password(let pw, let remember):
+                                    if remember { outcome.remember(pw) }
+                                    return pw
+                                case .skipArchive:
+                                    outcome.markSkipped()
+                                    return nil
+                                case .cancelAll:
+                                    return nil
+                                }
+                            },
+                            onProgress: progress
+                        )
+                    } catch ArchiveEngineError.cancelled {
+                        if outcome.skippedByUser {
+                            throw PasswordError.skipped
+                        }
+                        throw CancellationError()
+                    }
+
+                    if let remembered = outcome.rememberedPassword {
+                        sessionPassword = remembered
+                    }
+                    let summary = report.layersTraversed.count > 1
+                        ? L10n.f("穿透解压完成（%d 层 · %d 个文件）：%@", report.layersTraversed.count, report.extractedFileCount, report.outputURL.lastPathComponent)
+                        : L10n.s("已解压")
+                    results.append(BatchItemResult(archiveURL: url, succeeded: true, outputURL: report.outputURL, summary: summary))
                 }
-                results.append(result)
             } catch PasswordError.skipped {
                 results.append(BatchItemResult(archiveURL: url, succeeded: false, skipped: true, summary: L10n.s("已跳过")))
             } catch is CancellationError, ArchiveEngineError.cancelled {
@@ -462,11 +582,15 @@ public final class AppCoordinator: ObservableObject {
         }
         let title = testing ? L10n.s("完整性测试结果") : L10n.s("解压结果")
         if batch.items.count > 1 || batch.items.contains(where: { !$0.succeeded }) {
-            headlessSessionActive = false
-            revealWindowForBackgroundTask()
             lastBatch = batch
             batchResultsTitle = title
             batchResults = batch.items
+            if isUsingCompactHUD {
+                CompactExtractHUDController.shared.show(needsFocus: true)
+            } else {
+                headlessSessionActive = false
+                revealWindowForBackgroundTask()
+            }
         } else if let item = batch.items.first {
             showToast(L10n.f("「%@」%@。", item.archiveURL.lastPathComponent, item.summary))
         }

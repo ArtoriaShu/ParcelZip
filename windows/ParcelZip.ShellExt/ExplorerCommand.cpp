@@ -430,16 +430,16 @@ public:
 
             if (!primaryArchives.empty()) {
                 if (disguised) {
+                    specs.push_back({ str.open, "open", primaryArchives, {} });
                     specs.push_back({ str.smart_extract_disguised, "smart_extract", primaryArchives, {} });
-                    specs.push_back({ str.open_disguised, "open", primaryArchives, {} });
                     specs.push_back({ str.repair_disguised, "repair_archive", primaryArchives, {} });
                     specs.push_back({ str.test_disguised, "test_integrity", primaryArchives, {} });
                 } else {
+                    specs.push_back({ str.open, "open", primaryArchives, {} });
                     specs.push_back({ str.smart_extract, "smart_extract", primaryArchives, {} });
                     specs.push_back({ str.extract_here, "extract_here", primaryArchives, {} });
                     specs.push_back({ str.extract_to_folder, "extract_to_folder", primaryArchives, {} });
                     specs.push_back({ str.extract_to_custom, "extract_to_custom", primaryArchives, {} });
-                    specs.push_back({ str.open, "open", primaryArchives, {} });
                     specs.push_back({ str.test_integrity, "test_integrity", primaryArchives, {} });
                     specs.push_back({ str.repair_archive, "repair_archive", primaryArchives, {} });
                 }

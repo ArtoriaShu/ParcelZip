@@ -346,9 +346,9 @@ public static class ShellIntegrationService
             fileKey.SetValue("Icon", iconSpec);
             fileKey.SetValue("SubCommands", string.Empty);
 
-            AddClassicSubVerb(fileKey, "01_smart_extract", L10n.S("智能解压到此处"), $"\"{appExePath}\" --command smart_extract \"%1\"");
-            AddClassicSubVerb(fileKey, "02_extract_folder", L10n.S("解压到同名文件夹"), $"\"{appExePath}\" --command extract_to_folder \"%1\"");
-            AddClassicSubVerb(fileKey, "03_open", L10n.S("浏览与预览"), $"\"{appExePath}\" --command open \"%1\"");
+            AddClassicSubVerb(fileKey, "01_open", L10n.S("用 ParcelZip 打开"), $"\"{appExePath}\" --command open \"%1\"");
+            AddClassicSubVerb(fileKey, "02_smart_extract", L10n.S("智能解压到此处"), $"\"{appExePath}\" --command smart_extract \"%1\"");
+            AddClassicSubVerb(fileKey, "03_extract_folder", L10n.S("解压到同名文件夹"), $"\"{appExePath}\" --command extract_to_folder \"%1\"");
             AddClassicSubVerb(fileKey, "04_compress_zip", L10n.S("压缩为 .zip"), $"\"{appExePath}\" --command compress_zip \"%1\"");
             AddClassicSubVerb(fileKey, "05_compress_7z", L10n.S("压缩为 .7z"), $"\"{appExePath}\" --command compress_7z \"%1\"");
             AddClassicSubVerb(fileKey, "06_add_archive", L10n.S("添加到压缩包…"), $"\"{appExePath}\" --command add_to_archive \"%1\"");

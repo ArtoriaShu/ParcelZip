@@ -190,6 +190,11 @@ internal sealed class ArchiveProgressReporter
     private readonly double _rangeEnd;
     private readonly Action<ArchiveTaskProgress>? _callback;
     private readonly Stopwatch _stopwatch = Stopwatch.StartNew();
+    private readonly object _progressLock = new();
+    private long _nextUpdate;
+    private long _bytesCompleted;
+    private double _lastFraction = -1;
+    private string _lastItem = "";
 
     public ArchiveProgressReporter(
         string title,
@@ -225,20 +230,46 @@ internal sealed class ArchiveProgressReporter
             item = item[2..];
         }
 
-        Emit(pct / 100.0, item);
+        if (pct < 100) Emit(pct / 100.0, item);
         return true;
     }
+
+    public void AddBytes(int count, string currentItem)
+    {
+        if (_callback is null || _totalBytes == 0) return;
+        var completed = unchecked((ulong)Interlocked.Add(ref _bytesCompleted, count));
+        Emit(Math.Min((double)completed / _totalBytes, Math.BitDecrement(1.0)), currentItem);
+    }
+
+    public void Start() => Emit(0);
 
     public void Emit(double fraction, string currentItem = "")
     {
         if (_callback is null) return;
         fraction = Math.Clamp(fraction, 0, 1);
+        if (fraction is > 0 and < 1 && _stopwatch.ElapsedTicks < Volatile.Read(ref _nextUpdate)) return;
+
+        lock (_progressLock)
+        {
+            if (_lastFraction < 0) Publish(0, "");
+            if (fraction < _lastFraction ||
+                (fraction == _lastFraction && (currentItem.Length == 0 || currentItem == _lastItem))) return;
+            if (fraction < 1 && _stopwatch.ElapsedTicks < _nextUpdate) return;
+            Publish(fraction, currentItem);
+        }
+    }
+
+    private void Publish(double fraction, string currentItem)
+    {
+        _lastFraction = fraction;
+        _lastItem = currentItem;
+        Volatile.Write(ref _nextUpdate, _stopwatch.ElapsedTicks + Stopwatch.Frequency / 20);
         var elapsed = _stopwatch.Elapsed.TotalSeconds;
         double? speed = _totalBytes > 0 && fraction > 0 && elapsed > 0
             ? _totalBytes * fraction / elapsed
             : null;
         double? remaining = speed is > 0 ? _totalBytes * (1 - fraction) / speed.Value : null;
-        _callback(new ArchiveTaskProgress(
+        _callback!(new ArchiveTaskProgress(
             Title: Title,
             FractionCompleted: _rangeStart + fraction * (_rangeEnd - _rangeStart),
             CurrentItem: currentItem,
@@ -414,9 +445,14 @@ public sealed class SevenZipEngine
         Directory.CreateDirectory(WindowsPathSanitizer.ToLongPath(fullDest));
 
         var detection = explicitType is null ? PolyglotDetector.Detect(fullArchive) : null;
-        var switches = new List<string> { command, "-y", "-bsp1", $"-o{fullDest}" };
+        var switches = new List<string> { command, "-y", "-mmt=on", "-bsp1", $"-o{fullDest}" };
         AddCodePage(switches, codePage);
-        if (skipMacJunk) switches.AddRange(MacJunkExclusions);
+        if (skipMacJunk)
+        {
+            switches.AddRange(MacJunkExclusions);
+            switches.Add("-xr!._*");
+            switches.Add("-xr!*/._*");
+        }
         if (logEntries) switches.Add("-bb1");
         if (listFile is not null)
         {
@@ -521,7 +557,7 @@ public sealed class SevenZipEngine
 
             var result = ReadArchive(password, explicitType, detection, handle, progress, null, flags =>
             {
-                var args = new List<string> { "t", "-y", "-bsp1", "-bb1" };
+                var args = new List<string> { "t", "-y", "-mmt=on", "-bsp1", "-bb1" };
                 args.AddRange(flags);
                 args.Add("--");
                 args.Add(fullArchive);
@@ -549,6 +585,42 @@ public sealed class SevenZipEngine
                 DurationSeconds: sw.Elapsed.TotalSeconds,
                 Errors: errors,
                 RawSummary: result.CombinedOutput);
+        });
+    }
+
+    public Task VerifyEntryPasswordAsync(
+        string archivePath,
+        string entryPath,
+        string? password,
+        CodePageOption codePage,
+        DetectedArchiveType? explicitType,
+        ArchiveTaskHandle? taskHandle,
+        CancellationToken ct)
+    {
+        return RunAsync(taskHandle, ct, handle =>
+        {
+            if (string.IsNullOrEmpty(password)) throw ArchiveEngineException.PasswordRequired();
+
+            var fullArchive = Path.GetFullPath(archivePath);
+            var detection = explicitType is null ? PolyglotDetector.Detect(fullArchive) : null;
+            var switches = new List<string> { "t", "-y", "-mmt=on", "-spd", "-ssc" };
+            AddCodePage(switches, codePage);
+            var result = ReadArchive(password, explicitType, detection, handle, null, null, flags =>
+            {
+                var args = new List<string>(switches);
+                args.AddRange(flags);
+                args.Add("--");
+                args.Add(fullArchive);
+                args.Add(entryPath);
+                return args;
+            });
+
+            result.CheckSuccess(password);
+            if (result.CombinedOutput.Split('\n').Any(line => line.Trim() == "No files to process"))
+            {
+                throw ArchiveEngineException.UnsupportedOperation(L10n.F("压缩包中找不到文件「%@」。", entryPath));
+            }
+            return true;
         });
     }
 
@@ -895,6 +967,7 @@ public sealed class SevenZipEngine
         var binary = BinaryPath ?? throw ArchiveEngineException.BinaryNotFound("Bin\\7z.exe");
         var finalArgs = new List<string>(arguments);
         finalArgs.Insert(1, "-sccUTF-8");
+        progress?.Start();
         return RunProcess(binary, finalArgs, handle, currentDirectory, binaryStdout, progress, maxOutputBytes);
     }
 

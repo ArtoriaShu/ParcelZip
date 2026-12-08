@@ -441,6 +441,7 @@
   "点击右上角添加需要压缩的文件或文件夹": "Click the button above to add files or folders to compress",
   "点击返回第 %d 层：%@": "Click to return to Layer %d: %@",
   "版本": "Version",
+  "用 ParcelZip 打开": "Open in ParcelZip",
   "用默认应用打开": "Open with Default App",
   "界面语言": "Interface Language",
   "直接拖入 .mp4 / .jpg 伪装包": "Drop .mp4 / .jpg disguised archives directly",

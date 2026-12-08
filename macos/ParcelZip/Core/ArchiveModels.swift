@@ -179,9 +179,25 @@ public struct ArchiveEntry: Identifiable, Hashable, Sendable {
     }
 
     public var isPotentiallyNestedArchive: Bool {
-        !isDirectory && (SharedConstants.knownArchiveExtensions.contains(fileExtension) ||
-                         SharedConstants.isSplitArchiveFilename(name) ||
-                         ["mp4", "jpg", "jpeg", "png", "gif", "webp", "bin", ""].contains(fileExtension))
+        guard !isDirectory else { return false }
+        if SharedConstants.knownArchiveExtensions.contains(fileExtension) ||
+           SharedConstants.isSplitArchiveFilename(name) {
+            return true
+        }
+        let disguiseExts: Set<String> = [
+            "mp4", "mkv", "mov", "avi", "webm", "m4v",
+            "jpg", "jpeg", "png", "gif", "webp", "bmp", "heic",
+            "bin", "dat", "bak", "tmp", ""
+        ]
+        if disguiseExts.contains(fileExtension) {
+            return true
+        }
+        if fileExtension.hasPrefix("zip") || fileExtension.hasPrefix("7z") ||
+           fileExtension.hasPrefix("rar") || fileExtension.hasPrefix("tar") ||
+           fileExtension.unicodeScalars.contains(where: { !$0.isASCII }) {
+            return true
+        }
+        return false
     }
 
     public var compressionRatio: Double? {

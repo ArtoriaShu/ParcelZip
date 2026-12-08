@@ -43,13 +43,11 @@ final class FilmstripThumbnailCache: @unchecked Sendable {
     }
 }
 
-// MARK: - Bottom Image Filmstrip Bar (macOS & Windows Parity)
+// MARK: - Bottom Image Filmstrip Bar (Fixed Native AppKit Layout — Zero Reflow / Zero Flicker)
 
 public struct ImageFilmstripBar: View {
     @ObservedObject public var viewModel: ArchiveDocumentViewModel
     public let darkAppearance: Bool
-
-    @State private var lastClickedID: String?
 
     public init(viewModel: ArchiveDocumentViewModel, darkAppearance: Bool = false) {
         self.viewModel = viewModel
@@ -57,60 +55,20 @@ public struct ImageFilmstripBar: View {
     }
 
     public var body: some View {
-        let images = viewModel.imageEntriesInCurrentView
-        let selectedID = viewModel.primarySelectedEntry?.id
-
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 6) {
-                    ForEach(images) { entry in
-                        FilmstripThumbCell(
-                            entry: entry,
-                            archiveURL: viewModel.archiveURL,
-                            password: viewModel.sessionPassword,
-                            codePage: viewModel.codePage,
-                            explicitType: viewModel.explicitArchiveType,
-                            isSelected: entry.id == selectedID,
-                            darkAppearance: darkAppearance
-                        ) {
-                            if entry.id != selectedID {
-                                lastClickedID = entry.id
-                            }
-                            viewModel.updateSelection([entry.id])
-                        }
-                        .id(entry.id)
-                    }
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
+        NativeFilmstripScrollView(
+            images: viewModel.imageEntriesInCurrentView,
+            selectedID: viewModel.primarySelectedEntry?.id,
+            archiveURL: viewModel.archiveURL,
+            password: viewModel.sessionPassword,
+            codePage: viewModel.codePage,
+            explicitType: viewModel.explicitArchiveType,
+            darkAppearance: darkAppearance,
+            onSelect: { entryID in
+                viewModel.updateSelection([entryID])
             }
-            .transaction { $0.animation = nil }
-            .frame(height: 68)
-            .background(darkAppearance ? Color.black.opacity(0.45) : Color(nsColor: .controlBackgroundColor).opacity(0.65))
-            .onAppear {
-                if let id = selectedID {
-                    DispatchQueue.main.async {
-                        var tx = Transaction()
-                        tx.disablesAnimations = true
-                        withTransaction(tx) {
-                            proxy.scrollTo(id, anchor: .center)
-                        }
-                    }
-                }
-            }
-            .onChange(of: selectedID) { _, newID in
-                guard let newID else { return }
-                if newID == lastClickedID {
-                    lastClickedID = nil
-                    return
-                }
-                var tx = Transaction()
-                tx.disablesAnimations = true
-                withTransaction(tx) {
-                    proxy.scrollTo(newID)
-                }
-            }
-        }
+        )
+        .frame(height: 68)
+        .background(darkAppearance ? Color.black.opacity(0.45) : Color(nsColor: .controlBackgroundColor).opacity(0.65))
     }
 }
 
@@ -142,89 +100,491 @@ private actor ThumbnailExtractionLimiter {
     }
 }
 
-private struct FilmstripThumbCell: View {
-    let entry: ArchiveEntry
+private final class HorizontalFilmstripScrollView: NSScrollView {
+    override func scrollWheel(with event: NSEvent) {
+        // Allow vertical scroll-wheel mice to scroll the horizontal filmstrip smoothly
+        if abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX) && abs(event.scrollingDeltaX) < 0.5 {
+            let delta = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : event.scrollingDeltaY * 14
+            let visible = contentView.bounds
+            let docWidth = documentView?.bounds.width ?? 0
+            let maxX = max(0, docWidth - visible.width)
+            let nextX = min(max(0, visible.origin.x - delta), maxX)
+            if abs(nextX - visible.origin.x) > 0.25 {
+                contentView.scroll(to: NSPoint(x: nextX, y: 0))
+                reflectScrolledClipView(contentView)
+            }
+            return
+        }
+        super.scrollWheel(with: event)
+    }
+}
+
+private final class FlippedFilmstripDocumentView: NSView {
+    override var isFlipped: Bool { true }
+}
+
+private final class FilmstripTileNSView: NSView {
+    let entryID: String
+    private let imageLayer = CALayer()
+    private let borderLayer = CALayer()
+    private let badgeLabel = NSTextField(labelWithString: "")
+    private var isSelectedState: Bool = false
+    private var darkAppearance: Bool = false
+    var onClick: (() -> Void)?
+    var loadTask: Task<Void, Never>?
+
+    init(frame: NSRect, entry: ArchiveEntry, darkAppearance: Bool) {
+        self.entryID = entry.id
+        self.darkAppearance = darkAppearance
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.cornerRadius = 7
+        layer?.masksToBounds = true
+
+        imageLayer.frame = bounds
+        imageLayer.contentsGravity = .resizeAspectFill
+        imageLayer.masksToBounds = true
+        imageLayer.cornerRadius = 7
+        layer?.addSublayer(imageLayer)
+
+        badgeLabel.stringValue = entry.fileExtension.isEmpty ? "IMG" : String(entry.fileExtension.uppercased().prefix(4))
+        badgeLabel.font = NSFont.monospacedSystemFont(ofSize: 9.5, weight: .bold)
+        badgeLabel.alignment = .center
+        badgeLabel.isBezeled = false
+        badgeLabel.drawsBackground = false
+        badgeLabel.isEditable = false
+        badgeLabel.isSelectable = false
+        badgeLabel.frame = NSRect(x: 2, y: (bounds.height - 14) / 2, width: bounds.width - 4, height: 14)
+        addSubview(badgeLabel)
+
+        borderLayer.frame = bounds
+        borderLayer.cornerRadius = 7
+        borderLayer.backgroundColor = NSColor.clear.cgColor
+        layer?.addSublayer(borderLayer)
+
+        toolTip = entry.name
+        applyAppearance()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    deinit {
+        loadTask?.cancel()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyAppearance()
+    }
+
+    func setDarkAppearance(_ dark: Bool) {
+        guard darkAppearance != dark else { return }
+        darkAppearance = dark
+        applyAppearance()
+    }
+
+    func setSelected(_ selected: Bool) {
+        guard isSelectedState != selected else { return }
+        isSelectedState = selected
+        applyAppearance()
+    }
+
+    func setImage(_ image: NSImage?) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if let image {
+            let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+            imageLayer.contentsScale = scale
+            imageLayer.contents = image.cgImage(forProposedRect: nil, context: nil, hints: nil) ?? image
+            badgeLabel.isHidden = true
+        } else {
+            imageLayer.contents = nil
+            badgeLabel.isHidden = false
+        }
+        CATransaction.commit()
+    }
+
+    private func applyAppearance() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let bg = darkAppearance
+            ? NSColor.white.withAlphaComponent(0.08)
+            : NSColor.labelColor.withAlphaComponent(0.06)
+        layer?.backgroundColor = bg.cgColor
+        badgeLabel.textColor = darkAppearance
+            ? NSColor.white.withAlphaComponent(0.55)
+            : NSColor.secondaryLabelColor
+
+        if isSelectedState {
+            borderLayer.borderColor = NSColor.controlAccentColor.cgColor
+            borderLayer.borderWidth = 2.2
+            alphaValue = 1.0
+        } else {
+            let stroke = darkAppearance
+                ? NSColor.white.withAlphaComponent(0.16)
+                : NSColor.labelColor.withAlphaComponent(0.12)
+            borderLayer.borderColor = stroke.cgColor
+            borderLayer.borderWidth = 1.0
+            alphaValue = 0.80
+        }
+        CATransaction.commit()
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        let pt = convert(event.locationInWindow, from: nil)
+        if bounds.contains(pt) {
+            onClick?()
+        }
+    }
+}
+
+private struct NativeFilmstripScrollView: NSViewRepresentable {
+    let images: [ArchiveEntry]
+    let selectedID: String?
     let archiveURL: URL?
     let password: String?
     let codePage: CodePageOption
     let explicitType: DetectedArchiveType?
-    let isSelected: Bool
     let darkAppearance: Bool
-    let onSelect: () -> Void
+    let onSelect: (String) -> Void
 
-    @State private var thumbImage: NSImage?
-    private static let maxAutoThumbBytes: UInt64 = 50 * 1024 * 1024
-
-    private var cacheKey: String {
-        "\(archiveURL?.path ?? "")|\(entry.id)|\(entry.size)"
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onSelect: onSelect)
     }
 
-    private var taskKey: String {
-        "\(cacheKey)|\(password?.isEmpty == false ? 1 : 0)|\(codePage.rawValue)"
+    func makeNSView(context: Context) -> NSScrollView {
+        let scrollView = HorizontalFilmstripScrollView()
+        scrollView.hasHorizontalScroller = false
+        scrollView.hasVerticalScroller = false
+        scrollView.drawsBackground = false
+        scrollView.borderType = .noBorder
+        scrollView.scrollerStyle = .overlay
+        scrollView.horizontalScrollElasticity = .allowed
+        scrollView.verticalScrollElasticity = .none
+
+        let docView = FlippedFilmstripDocumentView(frame: NSRect(x: 0, y: 0, width: 100, height: 68))
+        scrollView.documentView = docView
+        scrollView.contentView.postsBoundsChangedNotifications = true
+        scrollView.postsFrameChangedNotifications = true
+
+        context.coordinator.attach(scrollView: scrollView, documentView: docView)
+        context.coordinator.update(
+            images: images,
+            selectedID: selectedID,
+            archiveURL: archiveURL,
+            password: password,
+            codePage: codePage,
+            explicitType: explicitType,
+            darkAppearance: darkAppearance,
+            onSelect: onSelect
+        )
+        return scrollView
     }
 
-    var body: some View {
-        let displayImage = thumbImage ?? FilmstripThumbnailCache.shared.cachedImage(for: cacheKey)
-        Button(action: onSelect) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(darkAppearance ? Color.white.opacity(0.08) : Color.primary.opacity(0.06))
+    func updateNSView(_ nsView: NSScrollView, context: Context) {
+        context.coordinator.update(
+            images: images,
+            selectedID: selectedID,
+            archiveURL: archiveURL,
+            password: password,
+            codePage: codePage,
+            explicitType: explicitType,
+            darkAppearance: darkAppearance,
+            onSelect: onSelect
+        )
+    }
 
-                if let img = displayImage {
-                    Image(nsImage: img)
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                        .frame(width: 50, height: 50)
-                        .clipped()
-                } else {
-                    Text(entry.fileExtension.isEmpty ? "IMG" : String(entry.fileExtension.uppercased().prefix(4)))
-                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                        .foregroundStyle(darkAppearance ? Color.white.opacity(0.55) : Color.secondary)
+    static func dismantleNSView(_ nsView: NSScrollView, coordinator: Coordinator) {
+        coordinator.teardown()
+    }
+
+    @MainActor
+    final class Coordinator: NSObject {
+        private static let tileSize: CGFloat = 50
+        private static let tileSpacing: CGFloat = 6
+        private static let horizontalPadding: CGFloat = 10
+        private static let verticalPadding: CGFloat = 9
+        private static let stripHeight: CGFloat = 68
+        private static let maxAutoThumbBytes: UInt64 = 50 * 1024 * 1024
+
+        private weak var scrollView: NSScrollView?
+        private weak var documentView: FlippedFilmstripDocumentView?
+        private var onSelect: (String) -> Void
+
+        private var images: [ArchiveEntry] = []
+        private var indexByID: [String: Int] = [:]
+        private var selectedID: String?
+        private var archiveURL: URL?
+        private var password: String?
+        private var codePage: CodePageOption = .auto
+        private var explicitType: DetectedArchiveType?
+        private var darkAppearance: Bool = false
+
+        private var mountedTiles: [Int: FilmstripTileNSView] = [:]
+        private var lastClickedID: String?
+        private var needsInitialCenterScroll: Bool = true
+        nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
+
+        init(onSelect: @escaping (String) -> Void) {
+            self.onSelect = onSelect
+        }
+
+        func teardown() {
+            clearAllMountedTiles()
+            for obs in observers {
+                NotificationCenter.default.removeObserver(obs)
+            }
+            observers.removeAll()
+        }
+
+        deinit {
+            for obs in observers {
+                NotificationCenter.default.removeObserver(obs)
+            }
+        }
+
+        func attach(scrollView: NSScrollView, documentView: FlippedFilmstripDocumentView) {
+            self.scrollView = scrollView
+            self.documentView = documentView
+
+            let boundsObs = NotificationCenter.default.addObserver(
+                forName: NSView.boundsDidChangeNotification,
+                object: scrollView.contentView,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.syncVisibleTiles()
                 }
             }
-            .frame(width: 50, height: 50)
-            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(
-                        isSelected ? Color.accentColor : (darkAppearance ? Color.white.opacity(0.16) : Color.primary.opacity(0.12)),
-                        lineWidth: isSelected ? 2.2 : 1
-                    )
-            )
-            .shadow(color: isSelected ? Color.accentColor.opacity(0.32) : .clear, radius: 4, y: 1)
-            .opacity(isSelected ? 1.0 : 0.80)
+            let frameObs = NotificationCenter.default.addObserver(
+                forName: NSView.frameDidChangeNotification,
+                object: scrollView,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.handleContainerResize()
+                }
+            }
+            observers = [boundsObs, frameObs]
         }
-        .buttonStyle(.plain)
-        .help(entry.name)
-        .task(id: taskKey) {
-            if let hit = FilmstripThumbnailCache.shared.cachedImage(for: cacheKey) {
-                thumbImage = hit
+
+        private func tileRect(for index: Int) -> NSRect {
+            let x = Self.horizontalPadding + CGFloat(index) * (Self.tileSize + Self.tileSpacing)
+            return NSRect(x: x, y: Self.verticalPadding, width: Self.tileSize, height: Self.tileSize)
+        }
+
+        private func contentWidth(for count: Int) -> CGFloat {
+            guard count > 0 else { return 0 }
+            return Self.horizontalPadding * 2 + CGFloat(count) * (Self.tileSize + Self.tileSpacing) - Self.tileSpacing
+        }
+
+        private func handleContainerResize() {
+            guard let scrollView, let documentView else { return }
+            let targetWidth = max(scrollView.contentView.bounds.width, contentWidth(for: images.count))
+            if abs(documentView.frame.width - targetWidth) > 0.5 {
+                documentView.frame = NSRect(x: 0, y: 0, width: targetWidth, height: Self.stripHeight)
+            }
+            if needsInitialCenterScroll, scrollView.contentView.bounds.width > 10, let selectedID, let idx = indexByID[selectedID] {
+                needsInitialCenterScroll = false
+                scrollToCenterIfOutOfView(index: idx)
+            }
+            syncVisibleTiles()
+        }
+
+        func update(
+            images newImages: [ArchiveEntry],
+            selectedID newSelectedID: String?,
+            archiveURL newArchiveURL: URL?,
+            password newPassword: String?,
+            codePage newCodePage: CodePageOption,
+            explicitType newExplicitType: DetectedArchiveType?,
+            darkAppearance newDark: Bool,
+            onSelect newOnSelect: @escaping (String) -> Void
+        ) {
+            self.onSelect = newOnSelect
+
+            let listChanged = newImages.count != images.count || zip(newImages, images).contains { $0.id != $1.id }
+            let contextChanged = newArchiveURL != archiveURL
+                || (newPassword?.isEmpty == false) != (password?.isEmpty == false)
+                || newCodePage != codePage
+                || newExplicitType != explicitType
+
+            if listChanged || contextChanged {
+                images = newImages
+                indexByID = Dictionary(uniqueKeysWithValues: newImages.enumerated().map { ($1.id, $0) })
+                archiveURL = newArchiveURL
+                password = newPassword
+                codePage = newCodePage
+                explicitType = newExplicitType
+                darkAppearance = newDark
+                selectedID = newSelectedID
+                lastClickedID = nil
+                needsInitialCenterScroll = true
+
+                clearAllMountedTiles()
+                if let scrollView, let documentView {
+                    let targetWidth = max(scrollView.contentView.bounds.width, contentWidth(for: images.count))
+                    documentView.frame = NSRect(x: 0, y: 0, width: targetWidth, height: Self.stripHeight)
+                    if scrollView.contentView.bounds.width > 10, let id = newSelectedID, let idx = indexByID[id] {
+                        needsInitialCenterScroll = false
+                        scrollToCenterIfOutOfView(index: idx)
+                    }
+                }
+                syncVisibleTiles()
                 return
             }
-            thumbImage = nil
+
+            if newDark != darkAppearance {
+                darkAppearance = newDark
+                for tile in mountedTiles.values {
+                    tile.setDarkAppearance(newDark)
+                }
+            }
+
+            if newSelectedID != selectedID {
+                let previousID = selectedID
+                selectedID = newSelectedID
+
+                if let previousID, let prevIdx = indexByID[previousID], let prevTile = mountedTiles[prevIdx] {
+                    prevTile.setSelected(false)
+                }
+                if let newSelectedID, let nextIdx = indexByID[newSelectedID] {
+                    if let nextTile = mountedTiles[nextIdx] {
+                        nextTile.setSelected(true)
+                    }
+                    if newSelectedID == lastClickedID {
+                        lastClickedID = nil
+                    } else {
+                        ensureVisibleWithoutJumping(index: nextIdx)
+                    }
+                }
+            }
+        }
+
+        private func clearAllMountedTiles() {
+            for tile in mountedTiles.values {
+                tile.loadTask?.cancel()
+                tile.removeFromSuperview()
+            }
+            mountedTiles.removeAll()
+        }
+
+        private func scrollToCenterIfOutOfView(index: Int) {
+            guard let scrollView, let documentView else { return }
+            let vis = scrollView.contentView.bounds
+            guard vis.width > 1 else { return }
+            let rect = tileRect(for: index)
+            if rect.minX >= vis.minX + 6 && rect.maxX <= vis.maxX - 6 {
+                return
+            }
+            let maxX = max(0, documentView.frame.width - vis.width)
+            let desiredX = min(max(0, rect.midX - vis.width / 2), maxX)
+            scrollView.contentView.scroll(to: NSPoint(x: desiredX, y: 0))
+            scrollView.reflectScrolledClipView(scrollView.contentView)
+        }
+
+        /// Only scrolls when the newly selected thumbnail is actually outside the visible strip.
+        /// If it is already visible, the strip stays 100% stationary — zero jump or re-arrangement!
+        private func ensureVisibleWithoutJumping(index: Int) {
+            guard let scrollView, let documentView else { return }
+            let vis = scrollView.contentView.bounds
+            guard vis.width > 1 else { return }
+            let rect = tileRect(for: index)
+            let margin: CGFloat = 6
+
+            if rect.minX >= vis.minX + margin && rect.maxX <= vis.maxX - margin {
+                return
+            }
+
+            let maxX = max(0, documentView.frame.width - vis.width)
+            let newX: CGFloat
+            if rect.minX < vis.minX + margin {
+                newX = max(0, rect.minX - Self.horizontalPadding)
+            } else {
+                newX = min(maxX, rect.maxX + Self.horizontalPadding - vis.width)
+            }
+
+            if abs(newX - vis.origin.x) > 0.5 {
+                scrollView.contentView.scroll(to: NSPoint(x: newX, y: 0))
+                scrollView.reflectScrolledClipView(scrollView.contentView)
+                syncVisibleTiles()
+            }
+        }
+
+        private func syncVisibleTiles() {
+            guard let scrollView, let documentView, !images.isEmpty else { return }
+            let vis = scrollView.contentView.bounds
+            let step = Self.tileSize + Self.tileSpacing
+            let rawFirst = Int(floor((vis.minX - Self.horizontalPadding) / step))
+            let rawLast = Int(ceil((vis.maxX - Self.horizontalPadding) / step))
+            let buffer = 6
+            let lower = max(0, rawFirst - buffer)
+            let upper = min(images.count - 1, max(lower, rawLast + buffer))
+            let visibleRange = lower...upper
+
+            // Unmount offscreen tiles outside buffer
+            for (idx, tile) in mountedTiles where !visibleRange.contains(idx) {
+                tile.loadTask?.cancel()
+                tile.removeFromSuperview()
+                mountedTiles.removeValue(forKey: idx)
+            }
+
+            // Mount newly visible tiles at fixed deterministic rects
+            for idx in visibleRange {
+                if mountedTiles[idx] != nil { continue }
+                let entry = images[idx]
+                let rect = tileRect(for: idx)
+                let tile = FilmstripTileNSView(frame: rect, entry: entry, darkAppearance: darkAppearance)
+                tile.setSelected(entry.id == selectedID)
+                tile.onClick = { [weak self] in
+                    guard let self else { return }
+                    if entry.id != self.selectedID {
+                        self.lastClickedID = entry.id
+                    }
+                    self.onSelect(entry.id)
+                }
+                documentView.addSubview(tile)
+                mountedTiles[idx] = tile
+
+                let cacheKey = "\(archiveURL?.path ?? "")|\(entry.id)|\(entry.size)"
+                if let hit = FilmstripThumbnailCache.shared.cachedImage(for: cacheKey) {
+                    tile.setImage(hit)
+                } else {
+                    startThumbnailLoad(for: tile, entry: entry, cacheKey: cacheKey)
+                }
+            }
+        }
+
+        private func startThumbnailLoad(for tile: FilmstripTileNSView, entry: ArchiveEntry, cacheKey: String) {
             guard let archiveURL,
                   entry.size <= Self.maxAutoThumbBytes,
                   (!entry.isEncrypted || (password != nil && password?.isEmpty == false)) else {
                 return
             }
-            let key = cacheKey
-            await ThumbnailExtractionLimiter.shared.acquire()
-            defer { Task { await ThumbnailExtractionLimiter.shared.release() } }
-            guard !Task.isCancelled else { return }
-            guard let cached = try? await PreviewCacheManager.shared.cachedFileURL(
-                for: archiveURL,
-                entry: entry,
-                password: password,
-                codePage: codePage,
-                explicitType: explicitType
-            ) else { return }
-            guard !Task.isCancelled else { return }
-            let img: NSImage? = await Task.detached(priority: .utility) {
-                FilmstripThumbnailCache.decodeThumbnail(at: cached, maxPixelSize: 140)
-            }.value
-            guard !Task.isCancelled, let img else { return }
-            FilmstripThumbnailCache.shared.store(img, for: key)
-            thumbImage = img
+            let pw = password
+            let cp = codePage
+            let explicit = explicitType
+            tile.loadTask = Task { [weak tile] in
+                await ThumbnailExtractionLimiter.shared.acquire()
+                defer { Task { await ThumbnailExtractionLimiter.shared.release() } }
+                guard !Task.isCancelled else { return }
+                guard let cached = try? await PreviewCacheManager.shared.cachedFileURL(
+                    for: archiveURL,
+                    entry: entry,
+                    password: pw,
+                    codePage: cp,
+                    explicitType: explicit
+                ) else { return }
+                guard !Task.isCancelled else { return }
+                let img: NSImage? = await Task.detached(priority: .utility) {
+                    FilmstripThumbnailCache.decodeThumbnail(at: cached, maxPixelSize: 140)
+                }.value
+                guard !Task.isCancelled, let img else { return }
+                FilmstripThumbnailCache.shared.store(img, for: cacheKey)
+                await MainActor.run {
+                    tile?.setImage(img)
+                }
+            }
         }
     }
 }
@@ -255,7 +615,11 @@ public struct PreviewLightboxOverlay: View {
     @State private var avPlayer: AVPlayer?
     @State private var mediaUnsupported: Bool = false
     @State private var decodeTask: Task<Void, Never>?
+    @State private var slowDecodeTask: Task<Void, Never>?
+    @State private var isDecodingSlowly: Bool = false
     @State private var loadGeneration: UInt64 = 0
+    @State private var loadedPreviewURL: URL?
+    @State private var loadedPreviewEntryID: String?
 
     // Zoom & pan state (scale == 1.0 means Fit-to-Window; > 1.0 zooms relative to fit)
     @State private var zoomScale: CGFloat = 1.0
@@ -271,6 +635,25 @@ public struct PreviewLightboxOverlay: View {
 
     private var currentEntry: ArchiveEntry? {
         viewModel.primarySelectedEntry
+    }
+
+    private var isPreviewMatchingSelection: Bool {
+        guard let selectedID = currentEntry?.id else { return false }
+        return viewModel.previewEntryID == selectedID
+    }
+
+    private var previewToken: String {
+        "\(viewModel.previewEntryID ?? "")|\(viewModel.previewFileURL?.path ?? "")"
+    }
+
+    private var resolvedPreviewEntry: ArchiveEntry? {
+        if let pid = viewModel.previewEntryID {
+            if let primary = viewModel.primarySelectedEntry, primary.id == pid {
+                return primary
+            }
+            return viewModel.displayedEntries.first(where: { $0.id == pid })
+        }
+        return viewModel.primarySelectedEntry
     }
 
     private var currentImagePosition: (index: Int, total: Int)? {
@@ -324,24 +707,34 @@ public struct PreviewLightboxOverlay: View {
                 bottomHintBar
             }
         }
+        .transaction { $0.animation = nil }
         .onAppear {
             if let url = viewModel.previewFileURL {
-                loadContent(from: url, entry: currentEntry)
+                loadedPreviewURL = url
+                loadedPreviewEntryID = viewModel.previewEntryID
+                loadContent(from: url, entry: resolvedPreviewEntry)
             }
             installKeyMonitor()
         }
-        .onChange(of: viewModel.previewEntryID) { _, _ in
+        .onChange(of: previewToken) { _, _ in
             if viewModel.previewFileURL == nil {
+                loadedPreviewURL = nil
+                loadedPreviewEntryID = nil
                 resetState()
+            } else {
+                let newURL = viewModel.previewFileURL
+                let newEntry = resolvedPreviewEntry
+                if loadedPreviewURL != newURL || loadedPreviewEntryID != newEntry?.id {
+                    loadedPreviewURL = newURL
+                    loadedPreviewEntryID = newEntry?.id
+                    loadContent(from: newURL, entry: newEntry)
+                }
             }
-        }
-        .onChange(of: viewModel.previewFileURL) { _, newURL in
-            loadContent(from: newURL, entry: currentEntry)
         }
         .onChange(of: isActualSizeMode) { _, actual in
             if actual && !fullResLoaded,
                let url = viewModel.previewFileURL,
-               let entry = currentEntry,
+               let entry = resolvedPreviewEntry,
                entry.isImageFile,
                animatedImageURL == nil {
                 loadFullRes(from: url)
@@ -351,6 +744,7 @@ public struct PreviewLightboxOverlay: View {
             removeKeyMonitor()
             loadGeneration &+= 1
             decodeTask?.cancel()
+            slowDecodeTask?.cancel()
             avPlayer?.pause()
             avPlayer = nil
         }
@@ -369,12 +763,17 @@ public struct PreviewLightboxOverlay: View {
                         .truncationMode(.middle)
 
                     if let pos = currentImagePosition {
-                        Text("\(pos.index) / \(pos.total)")
-                            .font(.system(size: 11, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(.white.opacity(0.92))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(Color.accentColor.opacity(0.82), in: Capsule())
+                        let digitCount = max(2, String(pos.total).count)
+                        let widthTemplate = "\(String(repeating: "8", count: digitCount)) / \(pos.total)"
+                        ZStack {
+                            Text(widthTemplate).hidden()
+                            Text("\(pos.index) / \(pos.total)")
+                        }
+                        .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(.white.opacity(0.92))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Color.accentColor.opacity(0.82), in: Capsule())
                     }
                 }
 
@@ -420,7 +819,7 @@ public struct PreviewLightboxOverlay: View {
                 .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
 
-            if let entry = currentEntry,
+            if isPreviewMatchingSelection, let entry = currentEntry,
                (entry.isMarkdownFile || entry.isSubtitleFile || entry.isHTMLFile || entry.isTabularFile || entry.isRTFFile),
                loadedText != nil {
                 Button {
@@ -437,7 +836,7 @@ public struct PreviewLightboxOverlay: View {
                 }
                 .buttonStyle(.plain)
                 .help(showRawSource ? L10n.s("切换为渲染视图") : L10n.s("切换为源码视图"))
-            } else if hexPreview != nil {
+            } else if isPreviewMatchingSelection, hexPreview != nil {
                 Button {
                     showHexInspector.toggle()
                 } label: {
@@ -452,7 +851,7 @@ public struct PreviewLightboxOverlay: View {
                 .help(showHexInspector ? L10n.s("返回快速预览") : L10n.s("十六进制查看"))
             }
 
-            if let url = viewModel.previewFileURL, let entry = currentEntry {
+            if isPreviewMatchingSelection, let url = viewModel.previewFileURL, let entry = currentEntry {
                 Button {
                     NSWorkspace.shared.open(url)
                 } label: {
@@ -562,14 +961,6 @@ public struct PreviewLightboxOverlay: View {
                     .buttonStyle(.borderedProminent)
                 }
                 .padding(24)
-            } else if viewModel.isLoadingPreview {
-                VStack(spacing: 10) {
-                    ProgressView().controlSize(.regular)
-                        .colorScheme(.dark)
-                    Text(L10n.s("正在按需流式提取预览…"))
-                        .font(.system(size: 12))
-                        .foregroundStyle(.white.opacity(0.75))
-                }
             } else if let err = viewModel.previewErrorMessage {
                 VStack(spacing: 10) {
                     Image(systemName: "exclamationmark.triangle")
@@ -581,10 +972,34 @@ public struct PreviewLightboxOverlay: View {
                         .multilineTextAlignment(.center)
                 }
                 .padding(24)
-            } else if viewModel.previewEntryID == entry.id, let url = viewModel.previewFileURL {
-                stageBody(for: entry, cachedURL: url)
+            } else if let url = viewModel.previewFileURL, let activeEntry = resolvedPreviewEntry {
+                ZStack {
+                    stageBody(for: activeEntry, cachedURL: url)
+                    if viewModel.isLoadingPreview || isDecodingSlowly {
+                        HStack(spacing: 6) {
+                            ProgressView()
+                                .controlSize(.small)
+                                .colorScheme(.dark)
+                            Text(L10n.s("正在按需流式提取预览…"))
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.white)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(Color.black.opacity(0.65), in: Capsule())
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if viewModel.isLoadingPreview {
+                VStack(spacing: 10) {
+                    ProgressView().controlSize(.regular)
+                        .colorScheme(.dark)
+                    Text(L10n.s("正在按需流式提取预览…"))
+                        .font(.system(size: 12))
+                        .foregroundStyle(.white.opacity(0.75))
+                }
             } else {
-                ProgressView().controlSize(.regular).colorScheme(.dark)
+                Color.clear
             }
         }
     }
@@ -824,6 +1239,9 @@ public struct PreviewLightboxOverlay: View {
         loadGeneration &+= 1
         decodeTask?.cancel()
         decodeTask = nil
+        slowDecodeTask?.cancel()
+        slowDecodeTask = nil
+        isDecodingSlowly = false
         avPlayer?.pause()
         avPlayer = nil
         loadedImage = nil
@@ -848,46 +1266,113 @@ public struct PreviewLightboxOverlay: View {
         dragStartOffset = .zero
     }
 
+    private func clearNonImageState() {
+        avPlayer?.pause()
+        avPlayer = nil
+        loadedText = nil
+        textIsBinaryFallback = false
+        parsedMarkdownBlocks = nil
+        parsedSubtitleDocument = nil
+        parsedTabularData = nil
+        hexPreview = nil
+        showHexInspector = false
+        loadedTextTruncated = false
+        showRawSource = false
+        mediaUnsupported = false
+    }
+
+    private func applyCachedImage(_ cached: CachedDisplayImage) {
+        clearNonImageState()
+        loadedImage = cached.image
+        animatedImageURL = cached.animatedURL
+        animatedFrameCount = cached.animatedFrameCount
+        imagePixelSize = cached.originalPixelSize
+        fullResLoaded = cached.isFullRes
+        imageDecodeFailed = false
+        zoomScale = 1.0
+        isActualSizeMode = false
+        panOffset = .zero
+        dragStartOffset = .zero
+        isDecodingSlowly = false
+    }
+
     private func loadContent(from url: URL?, entry: ArchiveEntry?) {
-        resetState()
-        let gen = loadGeneration
-        guard let url, let entry else { return }
+        guard let url, let entry else {
+            resetState()
+            return
+        }
 
         if entry.isImageFile {
+            loadGeneration &+= 1
+            let gen = loadGeneration
+            decodeTask?.cancel()
+            decodeTask = nil
+            slowDecodeTask?.cancel()
+            slowDecodeTask = nil
+            avPlayer?.pause()
+            avPlayer = nil
+
+            if let hit = PreviewDisplayImageCache.shared.cached(for: url, maxPixelSize: 2200) {
+                applyCachedImage(hit)
+                return
+            }
+
+            let hadVisibleImage = (loadedImage != nil || animatedImageURL != nil)
+            if !hadVisibleImage {
+                clearNonImageState()
+                imageDecodeFailed = false
+                zoomScale = 1.0
+                isActualSizeMode = false
+                panOffset = .zero
+                dragStartOffset = .zero
+            } else {
+                isDecodingSlowly = false
+                slowDecodeTask = Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 150_000_000)
+                    guard !Task.isCancelled, self.loadGeneration == gen else { return }
+                    self.isDecodingSlowly = true
+                }
+            }
+
             let isRAW = entry.isCameraRAWFile
             let checkAnimated = entry.isAnimatedImageCandidate
             decodeTask = Task.detached(priority: .userInitiated) {
-                let decoded = PreviewInspectorView.decodeDisplayImage(
+                let cached = PreviewInspectorView.decodeAndCacheDisplayImage(
                     at: url,
-                    maxPixelSize: 2800,
+                    maxPixelSize: 2200,
                     isRAW: isRAW,
                     checkAnimated: checkAnimated
                 )
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
                     guard !Task.isCancelled, self.loadGeneration == gen else { return }
-                    switch decoded {
-                    case .animated(let size, let frameCount):
-                        self.animatedImageURL = url
-                        self.animatedFrameCount = frameCount
-                        self.imagePixelSize = size
-                        self.fullResLoaded = true
-                    case .staticImage(let cg, let size, let isFull, _):
-                        self.loadedImage = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
-                        self.imagePixelSize = size
-                        self.fullResLoaded = isFull
-                    case .failed:
-                        if let fallback = NSImage(contentsOf: url) {
-                            self.loadedImage = fallback
-                            self.imagePixelSize = fallback.size
-                            self.fullResLoaded = true
-                        } else {
-                            self.imageDecodeFailed = true
-                        }
+                    self.slowDecodeTask?.cancel()
+                    self.slowDecodeTask = nil
+                    self.isDecodingSlowly = false
+                    if let cached {
+                        self.applyCachedImage(cached)
+                    } else {
+                        self.clearNonImageState()
+                        self.loadedImage = nil
+                        self.animatedImageURL = nil
+                        self.animatedFrameCount = 0
+                        self.imagePixelSize = nil
+                        self.fullResLoaded = false
+                        self.zoomScale = 1.0
+                        self.isActualSizeMode = false
+                        self.panOffset = .zero
+                        self.dragStartOffset = .zero
+                        self.imageDecodeFailed = true
                     }
                 }
             }
-        } else if entry.isTextLikeFile || entry.isRTFFile {
+            return
+        }
+
+        resetState()
+        let gen = loadGeneration
+
+        if entry.isTextLikeFile || entry.isRTFFile {
             let isMarkdown = entry.isMarkdownFile
             let isSubtitle = entry.isSubtitleFile
             let isTabular = entry.isTabularFile

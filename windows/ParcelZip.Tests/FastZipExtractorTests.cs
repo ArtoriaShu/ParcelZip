@@ -1,0 +1,511 @@
+using System.Buffers.Binary;
+using System.IO.Compression;
+using System.Text;
+using ParcelZip.Core.Models;
+using ParcelZip.Core.Services;
+using Xunit;
+using ZipCompressionLevel = System.IO.Compression.CompressionLevel;
+
+namespace ParcelZip.Tests;
+
+public sealed class FastZipExtractorTests : IDisposable
+{
+    private const string Password = "fast-zip-fixture";
+    private readonly string _workDir = Path.Combine(Path.GetTempPath(), $"PzFastZip_{Guid.NewGuid():N}");
+
+    public FastZipExtractorTests() => Directory.CreateDirectory(_workDir);
+
+    public void Dispose() => WindowsPathSanitizer.SafeDeleteDirectory(_workDir);
+
+    [Theory]
+    [InlineData(ZipCompressionLevel.NoCompression)]
+    [InlineData(ZipCompressionLevel.Optimal)]
+    public async Task ExtractsManyFilesWithProgressAndMacJunkFiltering(ZipCompressionLevel level)
+    {
+        var path = Path.Combine(_workDir, "many.zip");
+        var modified = new DateTimeOffset(2024, 7, 8, 9, 10, 12, TimeZoneInfo.Local.GetUtcOffset(new DateTime(2024, 7, 8)));
+        var content = new string('a', 32_000);
+        using (var archive = ZipFile.Open(path, ZipArchiveMode.Create))
+        {
+            archive.CreateEntry("empty-folder/");
+            for (int i = 0; i < 57; i++)
+            {
+                var entry = archive.CreateEntry($"目录/entry-{i:D2}.txt", level);
+                entry.LastWriteTime = modified;
+                using var writer = new StreamWriter(entry.Open(), new UTF8Encoding(false));
+                writer.Write($"{i}:{content}");
+            }
+            archive.CreateEntry("__MACOSX/ignored.txt");
+            archive.CreateEntry("目录/.DS_Store");
+            archive.CreateEntry("目录/._entry-00.txt");
+        }
+
+        var destination = Path.Combine(_workDir, "extracted");
+        var progress = new List<ArchiveTaskProgress>();
+        Assert.True(await ExtractAsync(path, destination, onProgress: progress.Add));
+
+        Assert.True(Directory.Exists(Path.Combine(destination, "empty-folder")));
+        Assert.Equal(57, Directory.GetFiles(destination, "*", SearchOption.AllDirectories).Length);
+        for (int i = 0; i < 57; i++)
+        {
+            var file = Path.Combine(destination, "目录", $"entry-{i:D2}.txt");
+            Assert.Equal($"{i}:{content}", File.ReadAllText(file));
+            Assert.Equal(modified.UtcDateTime, File.GetLastWriteTimeUtc(file));
+        }
+        Assert.Equal(0, progress[0].FractionCompleted);
+        Assert.Equal(1, progress[^1].FractionCompleted);
+        Assert.True(progress[^1].BytesPerSecond > 0);
+        Assert.Equal(progress.OrderBy(p => p.FractionCompleted), progress);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task ExtractsStandardAndZip64WithRelativeOffsets(bool zip64, bool disguised)
+    {
+        var path = Path.Combine(_workDir, disguised ? "appended.jpg" : "offsets.zip");
+        using (var output = File.Create(path))
+        using (var writer = new BinaryWriter(output))
+        {
+            if (disguised)
+            {
+                writer.Write(new byte[] { 0xFF, 0xD8, 0xFF, 0xE0 });
+                writer.Write(new byte[997]);
+            }
+            WriteEmptyFileZip(writer, zip64);
+        }
+
+        var destination = Path.Combine(_workDir, "extracted");
+        Assert.True(await ExtractAsync(path, destination));
+        var empty = new FileInfo(Path.Combine(destination, "empty.txt"));
+        Assert.True(empty.Exists);
+        Assert.Equal(0, empty.Length);
+        Assert.Equal(DateTime.UnixEpoch.AddSeconds(1_700_000_000), empty.LastWriteTimeUtc);
+    }
+
+    [Theory]
+    [InlineData("method")]
+    [InlineData("code-page")]
+    [InlineData("legacy-name")]
+    [InlineData("split")]
+    [InlineData("strong-encryption")]
+    [InlineData("unix-link")]
+    [InlineData("local-header")]
+    [InlineData("duplicate-name")]
+    public async Task IneligibleArchiveLeavesDestinationUntouched(string problem)
+    {
+        var path = Path.Combine(_workDir, "ineligible.zip");
+        using (var zip = ZipFile.Open(path, ZipArchiveMode.Create))
+        {
+            zip.CreateEntry("valid.txt");
+            zip.CreateEntry(problem == "duplicate-name" ? "VALID.TXT" : "other.txt");
+        }
+
+        var bytes = File.ReadAllBytes(path);
+        int end = bytes.Length - 22;
+        int firstCentral = (int)Read32(bytes, end + 16);
+        int secondCentral = firstCentral + 46 + Read16(bytes, firstCentral + 28)
+            + Read16(bytes, firstCentral + 30) + Read16(bytes, firstCentral + 32);
+        int secondLocal = (int)Read32(bytes, secondCentral + 42);
+        switch (problem)
+        {
+            case "method": Write16(bytes, secondCentral + 10, 9); break;
+            case "legacy-name":
+                Write16(bytes, secondCentral + 8, 0);
+                bytes[secondCentral + 46] = 0xE9;
+                break;
+            case "split": Write16(bytes, end + 4, 1); break;
+            case "strong-encryption": Write16(bytes, secondCentral + 8, 0x41); break;
+            case "unix-link": Write32(bytes, secondCentral + 38, 0xA0000000); break;
+            case "local-header": bytes[secondLocal] = 0; break;
+        }
+        File.WriteAllBytes(path, bytes);
+
+        var destination = Path.Combine(_workDir, "out");
+        var codePage = problem == "code-page" ? CodePageOption.ShiftJis : CodePageOption.Auto;
+        Assert.False(await ExtractAsync(path, destination, codePage: codePage));
+        Assert.False(Directory.Exists(destination));
+    }
+
+    [Theory]
+    [InlineData("../outside.txt")]
+    [InlineData("/outside.txt")]
+    [InlineData("C:/outside.txt")]
+    [InlineData("file.txt:stream")]
+    public async Task RejectsUnsafePathsBeforeCreatingDestination(string unsafeName)
+    {
+        var path = Path.Combine(_workDir, "unsafe.zip");
+        using (var zip = ZipFile.Open(path, ZipArchiveMode.Create))
+        {
+            zip.CreateEntry("valid.txt");
+            zip.CreateEntry(unsafeName);
+        }
+
+        var destination = Path.Combine(_workDir, "out");
+        var error = await Assert.ThrowsAsync<ArchiveEngineException>(() => ExtractAsync(path, destination));
+        Assert.Equal(ArchiveEngineErrorKind.UnsupportedOperation, error.Kind);
+        Assert.False(Directory.Exists(destination));
+    }
+
+    [Fact]
+    public async Task CrcFailureRollsBackExtractedFiles()
+    {
+        var path = Path.Combine(_workDir, "crc.zip");
+        using (var zip = ZipFile.Open(path, ZipArchiveMode.Create))
+        {
+            using (var stream = zip.CreateEntry("bad.txt", ZipCompressionLevel.NoCompression).Open()) stream.WriteByte(42);
+            zip.CreateEntry("subdir/good.txt");
+        }
+
+        var bytes = File.ReadAllBytes(path);
+        bytes[LocalDataOffset(bytes, 0)] ^= 1;
+        File.WriteAllBytes(path, bytes);
+
+        var destination = Path.Combine(_workDir, "out");
+        var error = await Assert.ThrowsAsync<ArchiveEngineException>(() => ExtractAsync(path, destination));
+        Assert.Equal(ArchiveEngineErrorKind.CommandFailed, error.Kind);
+        Assert.False(Directory.Exists(destination));
+    }
+
+    [Fact]
+    public async Task RejectsDeflateStreamWithoutAFinalBlockEvenWhenCrcMatches()
+    {
+        var path = Path.Combine(_workDir, "truncated.zip");
+        using (var zip = ZipFile.Open(path, ZipArchiveMode.Create))
+        {
+            using var stream = zip.CreateEntry("bad.txt", ZipCompressionLevel.Optimal).Open();
+            stream.WriteByte(42);
+        }
+
+        var bytes = File.ReadAllBytes(path);
+        int data = LocalDataOffset(bytes, 0);
+        Assert.Equal(8, Read16(bytes, 8));
+        Assert.Equal(1, bytes[data] & 1);
+        bytes[data] &= 0xFE;
+        File.WriteAllBytes(path, bytes);
+
+        var destination = Path.Combine(_workDir, "out");
+        var error = await Assert.ThrowsAsync<ArchiveEngineException>(() => ExtractAsync(path, destination));
+        Assert.Equal(ArchiveEngineErrorKind.CommandFailed, error.Kind);
+        Assert.False(Directory.Exists(destination));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExtractsZipCryptoOrAes256AndChecksPasswords(bool aes)
+    {
+        var path = Path.Combine(_workDir, "secret.zip");
+        var source = Path.Combine(_workDir, "secret.bin");
+        var content = new byte[256 * 1024];
+        new Random(832).NextBytes(content);
+        for (int i = 0; i < content.Length; i += 2) content[i] = 0;
+        File.WriteAllBytes(source, content);
+        await CreateEncryptedAsync(path, [source], aes);
+
+        Assert.Equal(FastZipVerifyResult.PasswordRequired, await VerifyAsync(path, null));
+        Assert.Equal(FastZipVerifyResult.WrongPassword, await VerifyAsync(path, "incorrect"));
+        Assert.Equal(FastZipVerifyResult.Verified, await VerifyAsync(path, Password));
+
+        var destination = Path.Combine(_workDir, "out");
+        var error = await Assert.ThrowsAsync<ArchiveEngineException>(() => ExtractAsync(path, destination, "incorrect"));
+        Assert.Equal(ArchiveEngineErrorKind.WrongPassword, error.Kind);
+        Assert.False(Directory.Exists(destination));
+        Assert.True(await ExtractAsync(path, destination, Password));
+        Assert.Equal(content, File.ReadAllBytes(Path.Combine(destination, "secret.bin")));
+    }
+
+    [Theory]
+    [InlineData("UEsDBDMAAQBjAM8BiF0AAAAAKQAAABUAAAAHAAsAYWVzLnR4dAGZBwACAEFFAQAAEginsS+3IPXILS0yhKNWnlzKvngc4PbyDjKby/wM+El/FKzbs2NhcC9QSwECPwMzAAEAYwDPAYhdAAAAACkAAAAVAAAABwAvAAAAAAAAACCApIEAAAAAYWVzLnR4dAoAIAAAAAAAAQAYAF0eJADTht0BAAAAAAAAAAAAAAAAAAAAAAGZBwACAEFFAQAAUEsFBgAAAAABAAEAZAAAAFkAAAAAAA==", true)]
+    [InlineData("UEsDBDMAAQBjAM8BiF0AAAAALQAAABUAAAAHAAsAYWVzLnR4dAGZBwACAEFFAgAA1AkkCTQwEFC4IDKpx8fGz9cU1TLjuck+73LFzst1Pfpw9QYJSuJrzLg69CIMUEsBAj8DMwABAGMAzwGIXQAAAAAtAAAAFQAAAAcALwAAAAAAAAAggKSBAAAAAGFlcy50eHQKACAAAAAAAAEAGABdHiQA04bdAQAAAAAAAAAAAAAAAAAAAAABmQcAAgBBRQIAAFBLBQYAAAAAAQABAGQAAABdAAAAAAA=", false)]
+    public async Task ExtractsAes128AndAes192AndValidatesAe1Crc(string fixture, bool ae1)
+    {
+        // Stored AES-128 and AES-192 ZIPs generated with 7-Zip and the fixture password.
+        var archive = Convert.FromBase64String(fixture);
+        int central = (int)Read32(archive, archive.Length - 6);
+        if (ae1)
+        {
+            // AE-1 uses the same ciphertext and MAC, with version 1 and an additional CRC.
+            Write16(archive, 30 + Read16(archive, 26) + 4, 1);
+            Write16(archive, central + 46 + Read16(archive, central + 28) + 36 + 4, 1);
+            Write32(archive, 14, 0xF4A14293);
+            Write32(archive, central + 16, 0xF4A14293);
+        }
+
+        var path = Path.Combine(_workDir, "aes.zip");
+        File.WriteAllBytes(path, archive);
+        var destination = Path.Combine(_workDir, "out");
+        Assert.Equal(FastZipVerifyResult.Verified, await VerifyAsync(path, Password));
+        Assert.True(await ExtractAsync(path, destination, Password));
+        Assert.Equal("AES interoperability\n", File.ReadAllText(Path.Combine(destination, "aes.txt")));
+
+        if (ae1)
+        {
+            archive[14] ^= 1;
+            archive[central + 16] ^= 1;
+        }
+        else
+        {
+            // Flip the final MAC byte. The two-byte password verifier is unchanged.
+            archive[central - 1] ^= 1;
+        }
+        File.WriteAllBytes(path, archive);
+        Assert.Equal(FastZipVerifyResult.WrongPassword, await VerifyAsync(path, Password));
+    }
+
+    [Fact]
+    public async Task ChecksZipCryptoDescriptorAndCrc()
+    {
+        // Info-ZIP uses data descriptors for encryption even when the output is seekable.
+        const string fixture = "UEsDBAoACQAAAA4CiF13Fq8BIQAAABUAAAAPABwAdHJhZGl0aW9uYWwudHh0VVQJAAOrkhdrq5IXa3V4CwABBPUBAAAEAAAAAK080F4xiBqra16PsAk/TYLlLriOaSGggQevO8Bod1pB6VBLBwh3Fq8BIQAAABUAAABQSwECHgMKAAkAAAAOAohddxavASEAAAAVAAAADwAYAAAAAAAAAAAApIEAAAAAdHJhZGl0aW9uYWwudHh0VVQFAAOrkhdrdXgLAAEE9QEAAAQAAAAAUEsFBgAAAAABAAEAVQAAAHoAAAAAAA==";
+        var archive = Convert.FromBase64String(fixture);
+        int central = (int)Read32(archive, archive.Length - 6);
+        Assert.True((Read16(archive, 6) & 8) != 0);
+        var path = Path.Combine(_workDir, "descriptor.zip");
+        File.WriteAllBytes(path, archive);
+
+        Assert.Equal(FastZipVerifyResult.Verified, await VerifyAsync(path, Password));
+        var destination = Path.Combine(_workDir, "out");
+        Assert.True(await ExtractAsync(path, destination, Password));
+        Assert.Equal("ZipCrypto descriptor\n", File.ReadAllText(Path.Combine(destination, "traditional.txt")));
+
+        int encryptedData = LocalDataOffset(archive, 0) + 12;
+        Assert.True(encryptedData < central);
+        archive[encryptedData] ^= 1;
+        File.WriteAllBytes(path, archive);
+        Assert.Equal(FastZipVerifyResult.WrongPassword, await VerifyAsync(path, Password));
+    }
+
+    [Fact]
+    public async Task SmartExtractPromptsBeforeStagingAndVerifiersOnlyReadTheSmallestEncryptedFile()
+    {
+        var path = Path.Combine(_workDir, "secret.zip");
+        var large = Path.Combine(_workDir, "large.txt");
+        var tiny = Path.Combine(_workDir, "@small[1].txt");
+        File.WriteAllText(large, new string('a', 200_000));
+        File.WriteAllText(tiny, "small");
+        await CreateEncryptedAsync(path, [large, tiny], aes: true);
+
+        var destination = Path.Combine(_workDir, "out");
+        var progress = new List<ArchiveTaskProgress>();
+        var error = await Assert.ThrowsAsync<ArchiveEngineException>(() => SmartExtractService.Shared.ExtractAsync(
+            path, ExtractMode.Here, destinationOverrideParent: destination, onProgress: progress.Add));
+        Assert.Equal(ArchiveEngineErrorKind.PasswordRequired, error.Kind);
+        Assert.False(Directory.Exists(destination));
+        Assert.Empty(progress);
+
+        var bytes = File.ReadAllBytes(path);
+        int end = bytes.Length - 22;
+        int central = (int)Read32(bytes, end + 16);
+        for (int i = 0; i < 2; i++)
+        {
+            int nameLength = Read16(bytes, central + 28);
+            if (Encoding.ASCII.GetString(bytes, central + 46, nameLength) == "large.txt")
+            {
+                int local = (int)Read32(bytes, central + 42);
+                int packedLength = (int)Read32(bytes, central + 20);
+                bytes[LocalDataOffset(bytes, local) + packedLength - 1] ^= 1;
+                break;
+            }
+            central += 46 + nameLength + Read16(bytes, central + 30) + Read16(bytes, central + 32);
+        }
+        File.WriteAllBytes(path, bytes);
+
+        Assert.Equal(FastZipVerifyResult.Verified, await VerifyAsync(path, Password));
+        Assert.Equal(FastZipVerifyResult.WrongPassword, await VerifyAsync(path, "incorrect"));
+        Assert.Equal(FastZipVerifyResult.FallbackToSevenZip, await VerifyAsync(path, Password, CodePageOption.Utf8));
+
+        await SevenZipEngine.Shared.VerifyEntryPasswordAsync(
+            path, Path.GetFileName(tiny), Password, CodePageOption.Utf8, null, null, default);
+        var wrong = await Assert.ThrowsAsync<ArchiveEngineException>(() => SevenZipEngine.Shared.VerifyEntryPasswordAsync(
+            path, Path.GetFileName(tiny), "incorrect", CodePageOption.Utf8, null, null, default));
+        Assert.Equal(ArchiveEngineErrorKind.WrongPassword, wrong.Kind);
+        var damaged = await Assert.ThrowsAsync<ArchiveEngineException>(() => ExtractAsync(path, destination, Password));
+        Assert.Equal(ArchiveEngineErrorKind.WrongPassword, damaged.Kind);
+        Assert.False(Directory.Exists(destination));
+    }
+
+    [Theory]
+    [InlineData(CodePageOption.Auto)]
+    [InlineData(CodePageOption.Utf8)]
+    public async Task NestedExtractionVerifiesAndRetriesBeforeReportingExtractionProgress(CodePageOption codePage)
+    {
+        var path = Path.Combine(_workDir, "nested.zip");
+        var source = Path.Combine(_workDir, "secret.txt");
+        File.WriteAllText(source, "resolved password");
+        await CreateEncryptedAsync(path, [source], aes: true);
+
+        var destination = Path.Combine(_workDir, "out");
+        var progress = new List<ArchiveTaskProgress>();
+        var retries = new List<bool>();
+        var result = await NestedWorkspaceManager.Shared.RecursiveExtractAsync(
+            path, destination, (name, retry) =>
+            {
+                Assert.Equal("nested.zip", name);
+                Assert.False(Directory.Exists(destination));
+                Assert.Empty(progress);
+                retries.Add(retry);
+                return Task.FromResult<string?>(retry ? Password : "incorrect");
+            }, codePage: codePage, onProgress: progress.Add, mode: ExtractMode.Here);
+
+        Assert.Equal(new[] { false, true }, retries);
+        Assert.Equal(1, result.ExtractedFileCount);
+        Assert.Equal("resolved password", File.ReadAllText(Path.Combine(destination, "secret.txt")));
+        Assert.Equal(0, progress[0].FractionCompleted);
+        Assert.Equal(1, progress[^1].FractionCompleted);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SmartExtractUsesTheArchiveSelectedByTheListing(bool sevenZip)
+    {
+        var first = Path.Combine(_workDir, sevenZip ? "first.7z" : "first.zip");
+        var source = Path.Combine(_workDir, "first.txt");
+        File.WriteAllText(source, "first archive");
+        await SevenZipEngine.Shared.CreateArchiveAsync([source], new CompressionOptions
+        {
+            OutputPath = first,
+            Format = sevenZip ? OutputArchiveFormat.SevenZip : OutputArchiveFormat.Zip
+        });
+
+        var tail = Path.Combine(_workDir, "tail.zip");
+        using (var zip = ZipFile.Open(tail, ZipArchiveMode.Create)) zip.CreateEntry("tail.txt");
+        using (var output = new FileStream(first, FileMode.Append)) output.Write(File.ReadAllBytes(tail));
+
+        var destination = Path.Combine(_workDir, "out");
+        await SmartExtractService.Shared.ExtractAsync(first, ExtractMode.Here, destinationOverrideParent: destination);
+        Assert.Equal("first archive", File.ReadAllText(Path.Combine(destination, "first.txt")));
+        Assert.False(File.Exists(Path.Combine(destination, "tail.txt")));
+    }
+
+    [Fact]
+    public async Task TaskHandleCancellationLeavesNoPayload()
+    {
+        var path = Path.Combine(_workDir, "cancel.zip");
+        using (var zip = ZipFile.Open(path, ZipArchiveMode.Create))
+        {
+            var entry = zip.CreateEntry("test.bin", ZipCompressionLevel.NoCompression);
+            using var stream = entry.Open();
+            stream.Write(new byte[256 * 1024]);
+        }
+
+        var destination = Path.Combine(_workDir, "out");
+        var handle = new ArchiveTaskHandle();
+        var error = await Assert.ThrowsAsync<ArchiveEngineException>(() => FastZipExtractor.Shared.TryExtractAllAsync(
+            path, destination, null, CodePageOption.Auto, true, 0, handle, _ => handle.Cancel(), default));
+        Assert.Equal(ArchiveEngineErrorKind.Cancelled, error.Kind);
+        Assert.False(Directory.Exists(destination));
+    }
+
+    private static Task<bool> ExtractAsync(
+        string path, string destination, string? password = null, CodePageOption codePage = CodePageOption.Auto,
+        Action<ArchiveTaskProgress>? onProgress = null) =>
+        FastZipExtractor.Shared.TryExtractAllAsync(path, destination, password, codePage, true, 0, null, onProgress, default);
+
+    private static Task<FastZipVerifyResult> VerifyAsync(string path, string? password, CodePageOption codePage = CodePageOption.Auto) =>
+        FastZipExtractor.Shared.TryVerifyPasswordAsync(path, password, codePage, true, default);
+
+    private static Task<string> CreateEncryptedAsync(string path, IReadOnlyList<string> sources, bool aes) =>
+        SevenZipEngine.Shared.CreateArchiveAsync(sources, new CompressionOptions
+        {
+            OutputPath = path,
+            Format = OutputArchiveFormat.Zip,
+            Password = Password,
+            UseAes256 = aes
+        });
+
+    private static int LocalDataOffset(byte[] zip, int local) => local + 30 + Read16(zip, local + 26) + Read16(zip, local + 28);
+    private static ushort Read16(byte[] data, int offset) => BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(offset));
+    private static uint Read32(byte[] data, int offset) => BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(offset));
+    private static void Write16(byte[] data, int offset, ushort value) => BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(offset), value);
+    private static void Write32(byte[] data, int offset, uint value) => BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(offset), value);
+
+    private static void WriteEmptyFileZip(BinaryWriter output, bool zip64)
+    {
+        long start = output.BaseStream.Position;
+        var name = "empty.txt"u8;
+        ushort version = (ushort)(zip64 ? 45 : 20);
+        uint size = zip64 ? uint.MaxValue : 0;
+        output.Write(0x04034B50u);
+        output.Write(version);
+        output.Write((ushort)0); // flags
+        output.Write((ushort)0); // Store
+        output.Write(0u); // DOS time and date
+        output.Write(0u); // CRC
+        output.Write(size);
+        output.Write(size);
+        output.Write((ushort)name.Length);
+        output.Write((ushort)(zip64 ? 20 : 0));
+        output.Write(name);
+        if (zip64)
+        {
+            output.Write((ushort)0x0001);
+            output.Write((ushort)16);
+            output.Write(0UL); // size
+            output.Write(0UL); // compressed size
+        }
+
+        long centralStart = output.BaseStream.Position - start;
+        output.Write(0x02014B50u);
+        output.Write(version); // version made by
+        output.Write(version);
+        output.Write((ushort)0);
+        output.Write((ushort)0);
+        output.Write(0u);
+        output.Write(0u);
+        output.Write(size);
+        output.Write(size);
+        output.Write((ushort)name.Length);
+        output.Write((ushort)(zip64 ? 37 : 9));
+        output.Write((ushort)0); // comment length
+        output.Write((ushort)0); // disk
+        output.Write((ushort)0); // internal attributes
+        output.Write(0u); // external attributes
+        output.Write(size); // local header offset
+        output.Write(name);
+        if (zip64)
+        {
+            output.Write((ushort)0x0001);
+            output.Write((ushort)24);
+            output.Write(0UL);
+            output.Write(0UL);
+            output.Write(0UL);
+        }
+        output.Write((ushort)0x5455);
+        output.Write((ushort)5);
+        output.Write((byte)1);
+        output.Write(1_700_000_000);
+
+        long centralEnd = output.BaseStream.Position - start;
+        long centralSize = centralEnd - centralStart;
+        if (zip64)
+        {
+            output.Write(0x06064B50u);
+            output.Write(52UL); // 44 fixed bytes and an 8-byte extensible sector
+            output.Write(version);
+            output.Write(version);
+            output.Write(0u);
+            output.Write(0u);
+            output.Write(1UL);
+            output.Write(1UL);
+            output.Write((ulong)centralSize);
+            output.Write((ulong)centralStart);
+            output.Write(0UL);
+            output.Write(0x07064B50u);
+            output.Write(0u);
+            output.Write((ulong)centralEnd);
+            output.Write(1u);
+        }
+
+        output.Write(0x06054B50u);
+        output.Write(0u);
+        output.Write(zip64 ? ushort.MaxValue : (ushort)1);
+        output.Write(zip64 ? ushort.MaxValue : (ushort)1);
+        output.Write(zip64 ? uint.MaxValue : (uint)centralSize);
+        output.Write(zip64 ? uint.MaxValue : (uint)centralStart);
+        output.Write((ushort)0);
+    }
+}
