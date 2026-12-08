@@ -60,9 +60,15 @@ def generate():
         return ref
 
     for directory in ("Shared", APP, EXT):
-        paths = sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / directory).rglob("*.swift"))
-        sources[directory] = paths
-        children = [file(path, "sourcecode.swift") for path in paths]
+        swift_paths = sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / directory).rglob("*.swift"))
+        c_paths = sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / directory).rglob("*.c"))
+        h_paths = sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / directory).rglob("*.h"))
+        sources[directory] = swift_paths + c_paths
+        children = (
+            [file(path, "sourcecode.swift") for path in swift_paths]
+            + [file(path, "sourcecode.c.c") for path in c_paths]
+            + [file(path, "sourcecode.c.h") for path in h_paths]
+        )
         if directory != "Shared":
             children += [file(f"{directory}/Info.plist", "text.plist.xml"),
                          file(f"{directory}/{directory}.entitlements", "text.plist.entitlements")]
@@ -145,6 +151,7 @@ def generate():
                         LD_RUNPATH_SEARCH_PATHS=["$(inherited)", "@executable_path/../Frameworks"])
         if is_app:
             settings["OTHER_LDFLAGS"] = ["$(inherited)", "-lz"]
+            settings["SWIFT_OBJC_BRIDGING_HEADER"] = "ParcelZip/Core/FastZipAccel.h"
         else:
             settings["APPLICATION_EXTENSION_API_ONLY"] = "YES"
             settings["LD_RUNPATH_SEARCH_PATHS"].append("@executable_path/../../../../Frameworks")

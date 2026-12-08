@@ -14,6 +14,7 @@ cleanup() {
 trap cleanup EXIT
 
 binary_out="$tmp_dir/verify_parcelzip"
+accel_obj="$tmp_dir/FastZipAccel.o"
 swift_sources=(
     "$macos_root"/Shared/*.swift
     "$macos_root"/ParcelZip/Core/*.swift
@@ -21,15 +22,18 @@ swift_sources=(
 )
 
 echo "Compiling macOS core benchmark probe (Release -O)..."
+xcrun clang -O3 -c "$macos_root/ParcelZip/Core/FastZipAccel.c" -o "$accel_obj"
 xcrun swiftc \
     -parse-as-library \
     -swift-version 6 \
     -O \
     -DDEBUG \
+    -import-objc-header "$macos_root/ParcelZip/Core/FastZipAccel.h" \
     -lz \
     -framework Cocoa \
     -framework CryptoKit \
     -o "$binary_out" \
+    "$accel_obj" \
     "${swift_sources[@]}"
 
 python3 "$repo_root/shared/tools/run-perf-benchmark.py" \

@@ -18,6 +18,37 @@ public sealed class FastZipExtractorTests : IDisposable
     public void Dispose() => WindowsPathSanitizer.SafeDeleteDirectory(_workDir);
 
     [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(7)]
+    [InlineData(8)]
+    [InlineData(15)]
+    [InlineData(16)]
+    [InlineData(63)]
+    [InlineData(64)]
+    [InlineData(65)]
+    [InlineData(1024)]
+    [InlineData(1027)]
+    public void UpdatesCrcAcrossUnalignedAndSplitBuffers(int length)
+    {
+        var bytes = new byte[length + 3];
+        new Random(765).NextBytes(bytes);
+        var data = bytes.AsSpan(3);
+        uint expected = uint.MaxValue;
+        foreach (byte value in data)
+        {
+            expected ^= value;
+            for (int bit = 0; bit < 8; bit++)
+                expected = (expected >> 1) ^ ((expected & 1) != 0 ? 0xEDB88320u : 0);
+        }
+
+        Assert.Equal(expected, FastZipExtractor.UpdateCrc(uint.MaxValue, data));
+        int split = length / 3;
+        uint first = FastZipExtractor.UpdateCrc(uint.MaxValue, data[..split]);
+        Assert.Equal(expected, FastZipExtractor.UpdateCrc(first, data[split..]));
+    }
+
+    [Theory]
     [InlineData(ZipCompressionLevel.NoCompression)]
     [InlineData(ZipCompressionLevel.Optimal)]
     public async Task ExtractsManyFilesWithProgressAndMacJunkFiltering(ZipCompressionLevel level)
@@ -170,6 +201,25 @@ public sealed class FastZipExtractorTests : IDisposable
     }
 
     [Fact]
+    public async Task ExistingOutputFileSurvivesParallelExtractionFailure()
+    {
+        var path = Path.Combine(_workDir, "collision.zip");
+        using (var zip = ZipFile.Open(path, ZipArchiveMode.Create))
+        {
+            using (var other = zip.CreateEntry("other.bin").Open()) other.Write(new byte[512 * 1024]);
+            using (var conflict = zip.CreateEntry("existing.txt").Open()) conflict.WriteByte(42);
+        }
+
+        var destination = Directory.CreateDirectory(Path.Combine(_workDir, "out")).FullName;
+        var existing = Path.Combine(destination, "existing.txt");
+        File.WriteAllText(existing, "original");
+
+        await Assert.ThrowsAsync<IOException>(() => ExtractAsync(path, destination));
+        Assert.Equal("original", File.ReadAllText(existing));
+        Assert.False(File.Exists(Path.Combine(destination, "other.bin")));
+    }
+
+    [Fact]
     public async Task RejectsDeflateStreamWithoutAFinalBlockEvenWhenCrcMatches()
     {
         var path = Path.Combine(_workDir, "truncated.zip");
@@ -195,15 +245,19 @@ public sealed class FastZipExtractorTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task ExtractsZipCryptoOrAes256AndChecksPasswords(bool aes)
+    public async Task ExtractsMultiChunkZipCryptoOrAes256DeflateAndChecksPasswords(bool aes)
     {
         var path = Path.Combine(_workDir, "secret.zip");
         var source = Path.Combine(_workDir, "secret.bin");
-        var content = new byte[256 * 1024];
+        var content = new byte[1024 * 1024 + 65];
         new Random(832).NextBytes(content);
         for (int i = 0; i < content.Length; i += 2) content[i] = 0;
         File.WriteAllBytes(source, content);
         await CreateEncryptedAsync(path, [source], aes);
+        var archive = File.ReadAllBytes(path);
+        int packedLength = (int)Read32(archive, 18);
+        int encryptionOverhead = aes ? 28 : 12;
+        Assert.InRange(packedLength - encryptionOverhead, 512 * 1024 + 1, content.Length - 1);
 
         Assert.Equal(FastZipVerifyResult.PasswordRequired, await VerifyAsync(path, null));
         Assert.Equal(FastZipVerifyResult.WrongPassword, await VerifyAsync(path, "incorrect"));
@@ -215,6 +269,21 @@ public sealed class FastZipExtractorTests : IDisposable
         Assert.False(Directory.Exists(destination));
         Assert.True(await ExtractAsync(path, destination, Password));
         Assert.Equal(content, File.ReadAllBytes(Path.Combine(destination, "secret.bin")));
+
+        var preview = Path.Combine(_workDir, "preview.bin");
+        Assert.True(FastZipExtractor.Shared.TryExtractPreview(path, "secret.bin", preview, Password,
+            CodePageOption.Auto, null, (ulong)content.Length, new ArchiveTaskHandle()));
+        Assert.Equal(content, File.ReadAllBytes(preview));
+
+        if (aes)
+        {
+            archive[LocalDataOffset(archive, 0) + packedLength - 1] ^= 1;
+            File.WriteAllBytes(path, archive);
+            var tamperedDestination = Path.Combine(_workDir, "tampered");
+            error = await Assert.ThrowsAsync<ArchiveEngineException>(() => ExtractAsync(path, tamperedDestination, Password));
+            Assert.Equal(ArchiveEngineErrorKind.WrongPassword, error.Kind);
+            Assert.False(Directory.Exists(tamperedDestination));
+        }
     }
 
     [Theory]
@@ -381,8 +450,10 @@ public sealed class FastZipExtractorTests : IDisposable
         Assert.False(File.Exists(Path.Combine(destination, "tail.txt")));
     }
 
-    [Fact]
-    public async Task TaskHandleCancellationLeavesNoPayload()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CancellationLeavesNoPayload(bool cancelViaToken)
     {
         var path = Path.Combine(_workDir, "cancel.zip");
         using (var zip = ZipFile.Open(path, ZipArchiveMode.Create))
@@ -397,6 +468,7 @@ public sealed class FastZipExtractorTests : IDisposable
 
         var destination = Path.Combine(_workDir, "out");
         var handle = new ArchiveTaskHandle();
+        using var cancellation = new CancellationTokenSource();
         bool cancelledMidRun = false;
         var error = await Assert.ThrowsAsync<ArchiveEngineException>(() => FastZipExtractor.Shared.TryExtractAllAsync(
             path, destination, null, CodePageOption.Auto, true, 0, handle,
@@ -409,9 +481,10 @@ public sealed class FastZipExtractorTests : IDisposable
                 else if (p.FractionCompleted < 1.0)
                 {
                     cancelledMidRun = true;
-                    handle.Cancel();
+                    if (cancelViaToken) cancellation.Cancel();
+                    else handle.Cancel();
                 }
-            }, default));
+            }, cancellation.Token));
         Assert.True(cancelledMidRun);
         Assert.Equal(ArchiveEngineErrorKind.Cancelled, error.Kind);
         Assert.False(Directory.Exists(destination));

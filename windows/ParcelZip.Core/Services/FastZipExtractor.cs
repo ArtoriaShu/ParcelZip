@@ -2,6 +2,9 @@ using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.IO.Compression;
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -31,7 +34,7 @@ public sealed class FastZipExtractor
     private const ushort Encrypted = 1;
     private const ushort DataDescriptor = 1 << 3;
     private const ushort Utf8Name = 1 << 11;
-    private const int BufferSize = 64 * 1024;
+    private const int BufferSize = 256 * 1024;
     private const int EntryFieldsCapacity = 2 * ushort.MaxValue;
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
     private static readonly uint[] CrcTable = BuildCrcTable();
@@ -101,7 +104,7 @@ public sealed class FastZipExtractor
         ArchiveTaskHandle? taskHandle, CancellationToken ct)
     {
         SmartExtractService.CheckCancellation(taskHandle, ct);
-        using var input = OpenEntryStream(archive, entry, local, password);
+        using var input = OpenEntryStream(archive, entry, local, password, taskHandle, ct);
         if (entry.Aes is not null)
         {
             // OpenEntryStream already verified PBKDF2 2-byte password verifier in constant time.
@@ -110,12 +113,13 @@ public sealed class FastZipExtractor
         // For large ZipCrypto Deflate entries, also verify the first compressed chunk decompresses cleanly.
         if (entry.Method == 8)
         {
+            const int probeSize = 64 * 1024;
             using var inflater = new DeflateStream(input, CompressionMode.Decompress, leaveOpen: true);
-            var probe = ArrayPool<byte>.Shared.Rent(BufferSize);
+            var probe = ArrayPool<byte>.Shared.Rent(probeSize);
             try
             {
                 SmartExtractService.CheckCancellation(taskHandle, ct);
-                _ = inflater.Read(probe.AsSpan(0, BufferSize));
+                _ = inflater.Read(probe.AsSpan(0, probeSize));
             }
             catch (InvalidDataException)
             {
@@ -167,7 +171,7 @@ public sealed class FastZipExtractor
             try { local = ReadLocalEntry(archive, index.Directory, entry, scratch); }
             finally { ArrayPool<byte>.Shared.Return(scratch); }
             handle.CheckCancellation();
-            using (var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            using (var output = CreateOutputFile(destination, entry.Size))
             {
                 created = true;
                 DecodeEntry(archive, entry, local, passwordBytes, output, null, handle, default);
@@ -236,23 +240,43 @@ public sealed class FastZipExtractor
 
                 items.Sort((a, b) => b.Entry.CompressedSize.CompareTo(a.Entry.CompressedSize));
                 bool smallEntries = totalBytes / (ulong)Math.Max(items.Count, 1) <= 128 * 1024;
-                int workerLimit = IsExternalDrive(archivePath) || IsExternalDrive(destination) ? 2 : (smallEntries ? 4 : 12);
-                await Parallel.ForEachAsync(items, new ParallelOptions
+                int workerLimit = IsExternalDrive(archivePath) || IsExternalDrive(destination) ? 2 : (smallEntries ? 8 : 16);
+                int workerCount = Math.Min(items.Count, Math.Min(Environment.ProcessorCount, workerLimit));
+                using var workerCancellation = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                CancellationToken workerToken = workerCancellation.Token;
+                ExceptionDispatchInfo? firstFailure = null;
+                int nextItem = -1;
+                var workers = new Task[workerCount];
+                for (int i = 0; i < workers.Length; i++) workers[i] = Task.Run(ExtractItems);
+                await Task.WhenAll(workers).ConfigureAwait(false);
+                firstFailure?.Throw();
+
+                void ExtractItems()
                 {
-                    MaxDegreeOfParallelism = Math.Min(Environment.ProcessorCount, workerLimit),
-                    CancellationToken = ct
-                }, (item, workerToken) =>
-                {
-                    SmartExtractService.CheckCancellation(taskHandle, workerToken);
-                    var path = WindowsPathSanitizer.ToLongPath(item.Path);
-                    using (var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    try
                     {
-                        createdFiles.Add(path);
-                        DecodeEntry(archive, item.Entry, item.Local, passwordBytes, output, progress, taskHandle, workerToken);
+                        while (!workerToken.IsCancellationRequested)
+                        {
+                            int index = Interlocked.Increment(ref nextItem);
+                            if (index >= items.Count) return;
+                            SmartExtractService.CheckCancellation(taskHandle, workerToken);
+                            var item = items[index];
+                            var path = WindowsPathSanitizer.ToLongPath(item.Path);
+                            using (var output = CreateOutputFile(path, item.Entry.Size))
+                            {
+                                createdFiles.Add(path);
+                                DecodeEntry(archive, item.Entry, item.Local, passwordBytes, output, progress, taskHandle, workerToken);
+                            }
+                            TrySetModifiedTime(path, item.Local.ModifiedTime, isDirectory: false);
+                        }
                     }
-                    TrySetModifiedTime(path, item.Local.ModifiedTime, isDirectory: false);
-                    return ValueTask.CompletedTask;
-                }).ConfigureAwait(false);
+                    catch (Exception ex)
+                    {
+                        // Record the originating error before cancellation can stop the other workers.
+                        if (Interlocked.CompareExchange(ref firstFailure, ExceptionDispatchInfo.Capture(ex), null) is null)
+                            workerCancellation.Cancel();
+                    }
+                }
 
                 foreach (var (path, timestamp) in directories.OrderByDescending(pair => pair.Key.Length))
                 {
@@ -732,6 +756,29 @@ public sealed class FastZipExtractor
         }
     }
 
+    private static FileStream CreateOutputFile(string path, long size)
+    {
+        var options = new FileStreamOptions
+        {
+            Mode = FileMode.CreateNew,
+            Access = FileAccess.Write,
+            Share = FileShare.None,
+            BufferSize = 0,
+            PreallocationSize = size
+        };
+        try { return new FileStream(path, options); }
+        catch (IOException ex) when (size > 0 && ex.HResult is
+            unchecked((int)0x80070070) or // ERROR_DISK_FULL
+            unchecked((int)0x800700DF) or // ERROR_FILE_TOO_LARGE
+            unchecked((int)0x80070057))   // ERROR_INVALID_PARAMETER
+        {
+            // On these preallocation errors the runtime closes and deletes its new file.
+            // CreateNew also protects a file that appears before the retry.
+            options.PreallocationSize = 0;
+            return new FileStream(path, options);
+        }
+    }
+
     private static DateTime? ReadModifiedTime(ReadOnlySpan<byte> extras)
     {
         var timestamp = FindExtra(extras, 0x5455);
@@ -817,7 +864,7 @@ public sealed class FastZipExtractor
         SafeFileHandle archive, ArchiveEntryInfo entry, LocalEntry local, byte[] password, Stream output,
         ArchiveProgressReporter? progress, ArchiveTaskHandle? taskHandle, CancellationToken ct)
     {
-        using var input = OpenEntryStream(archive, entry, local, password);
+        using var input = OpenEntryStream(archive, entry, local, password, taskHandle, ct);
         ushort method = entry.Aes?.Method ?? entry.Method;
         using var inflater = method == 8 ? new DeflateStream(input, CompressionMode.Decompress, leaveOpen: true) : null;
         Stream source = inflater is null ? input : inflater;
@@ -836,10 +883,7 @@ public sealed class FastZipExtractor
                 if (count == 0) break;
                 if (count > remaining) throw EntryIntegrityError(entry);
 
-                if (checkCrc)
-                {
-                    foreach (byte value in buffer.AsSpan(0, count)) crc = UpdateCrc(crc, value);
-                }
+                if (checkCrc) crc = UpdateCrc(crc, buffer.AsSpan(0, count));
                 output.Write(buffer.AsSpan(0, count));
                 remaining -= count;
                 progress?.AddBytes(count, entry.Name);
@@ -864,7 +908,8 @@ public sealed class FastZipExtractor
         }
     }
 
-    private static EntryStream OpenEntryStream(SafeFileHandle archive, ArchiveEntryInfo entry, LocalEntry local, byte[] password)
+    private static EntryStream OpenEntryStream(SafeFileHandle archive, ArchiveEntryInfo entry, LocalEntry local, byte[] password,
+        ArchiveTaskHandle? taskHandle, CancellationToken ct)
     {
         long offset = local.DataOffset;
         long count = entry.CompressedSize;
@@ -875,7 +920,7 @@ public sealed class FastZipExtractor
             ReadAt(archive, offset, prefix);
             var decryptor = new AesPayload(aes.KeyLength, password, prefix[..saltLength], prefix[saltLength..]);
             return new EntryStream(archive, offset + prefix.Length, count - prefix.Length - 10,
-                deflated: aes.Method == 8, aes: decryptor);
+                deflated: aes.Method == 8, aes: decryptor, taskHandle: taskHandle, ct: ct);
         }
         if (entry.IsEncrypted)
         {
@@ -886,9 +931,9 @@ public sealed class FastZipExtractor
             byte check = (entry.Flags & DataDescriptor) != 0 ? (byte)(local.DosTime >> 8) : (byte)(entry.Crc >> 24);
             if (header[^1] != check) throw ArchiveEngineException.WrongPassword();
             return new EntryStream(archive, offset + header.Length, count - header.Length,
-                deflated: entry.Method == 8, zipCrypto: decryptor);
+                deflated: entry.Method == 8, zipCrypto: decryptor, taskHandle: taskHandle, ct: ct);
         }
-        return new EntryStream(archive, offset, count, deflated: entry.Method == 8);
+        return new EntryStream(archive, offset, count, deflated: entry.Method == 8, taskHandle: taskHandle, ct: ct);
     }
 
     private static Exception EntryIntegrityError(ArchiveEntryInfo entry) => entry.IsEncrypted
@@ -898,9 +943,15 @@ public sealed class FastZipExtractor
     // Independent bounded cursors allow parallel reads from the same archive handle.
     private sealed class EntryStream(
         SafeFileHandle archive, long offset, long remaining, bool deflated = false,
-        ZipCrypto? zipCrypto = null, AesPayload? aes = null) : Stream
+        ZipCrypto? zipCrypto = null, AesPayload? aes = null,
+        ArchiveTaskHandle? taskHandle = null, CancellationToken ct = default) : Stream
     {
-        public long RemainingData => remaining;
+        private byte[]? _readAhead;
+        private int _readAheadStart;
+        private int _readAheadEnd;
+
+        // The on-disk cursor advances on refill, even while plaintext remains buffered.
+        public long RemainingData => remaining + (_readAheadEnd - _readAheadStart);
         public override bool CanRead => true;
         public override bool CanSeek => false;
         public override bool CanWrite => false;
@@ -914,13 +965,31 @@ public sealed class FastZipExtractor
 
         public override int Read(Span<byte> buffer)
         {
-            int count = (int)Math.Min(buffer.Length, remaining);
-            if (count == 0)
+            if (buffer.IsEmpty) return 0;
+            if (!deflated) return ReadPayload(buffer);
+
+            if (_readAheadStart == _readAheadEnd)
             {
                 // DeflateStream asks for more input when it has yet to reach the final block.
-                if (deflated && !buffer.IsEmpty) throw new InvalidDataException("Truncated ZIP deflate stream.");
-                return 0;
+                if (remaining == 0) throw new InvalidDataException("Truncated ZIP deflate stream.");
+                SmartExtractService.CheckCancellation(taskHandle, ct);
+                if (remaining <= buffer.Length || buffer.Length >= BufferSize) return ReadPayload(buffer);
+
+                _readAhead ??= ArrayPool<byte>.Shared.Rent(BufferSize);
+                _readAheadEnd = ReadPayload(_readAhead.AsSpan(0, BufferSize));
+                _readAheadStart = 0;
             }
+
+            int count = Math.Min(buffer.Length, _readAheadEnd - _readAheadStart);
+            _readAhead.AsSpan(_readAheadStart, count).CopyTo(buffer);
+            _readAheadStart += count;
+            return count;
+        }
+
+        private int ReadPayload(Span<byte> buffer)
+        {
+            int count = (int)Math.Min(buffer.Length, remaining);
+            if (count == 0) return 0;
             if (aes is not null)
             {
                 count = Math.Min(count, BufferSize);
@@ -946,7 +1015,15 @@ public sealed class FastZipExtractor
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) aes?.Dispose();
+            if (disposing)
+            {
+                if (_readAhead is { } buffer)
+                {
+                    _readAhead = null;
+                    ArrayPool<byte>.Shared.Return(buffer, clearArray: zipCrypto is not null || aes is not null);
+                }
+                aes?.Dispose();
+            }
             base.Dispose(disposing);
         }
     }
@@ -959,24 +1036,35 @@ public sealed class FastZipExtractor
 
         public ZipCrypto(ReadOnlySpan<byte> password)
         {
-            foreach (byte value in password) UpdateKeys(value);
+            ref uint table = ref MemoryMarshal.GetArrayDataReference(CrcTable);
+            foreach (byte value in password) UpdateKeys(ref _key0, ref _key1, ref _key2, ref table, value);
         }
 
-        private void UpdateKeys(byte value)
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void UpdateKeys(ref uint key0, ref uint key1, ref uint key2, ref uint table, byte value)
         {
-            _key0 = UpdateCrc(_key0, value);
-            _key1 = unchecked((_key1 + (byte)_key0) * 134775813 + 1);
-            _key2 = UpdateCrc(_key2, (byte)(_key1 >> 24));
+            key0 = (key0 >> 8) ^ Unsafe.Add(ref table, (byte)(key0 ^ value));
+            key1 = unchecked((key1 + (byte)key0) * 134775813 + 1);
+            key2 = (key2 >> 8) ^ Unsafe.Add(ref table, (byte)(key2 ^ (key1 >> 24)));
         }
 
         public void Decrypt(Span<byte> data)
         {
-            foreach (ref byte value in data)
+            uint key0 = _key0;
+            uint key1 = _key1;
+            uint key2 = _key2;
+            ref uint table = ref MemoryMarshal.GetArrayDataReference(CrcTable);
+            ref byte bytes = ref MemoryMarshal.GetReference(data);
+            for (int i = 0; i < data.Length; i++)
             {
-                uint temp = (_key2 & 0xFFFF) | 2;
+                ref byte value = ref Unsafe.Add(ref bytes, i);
+                uint temp = (key2 & 0xFFFF) | 2;
                 value ^= (byte)(unchecked(temp * (temp ^ 1)) >> 8);
-                UpdateKeys(value);
+                UpdateKeys(ref key0, ref key1, ref key2, ref table, value);
             }
+            _key0 = key0;
+            _key1 = key1;
+            _key2 = key2;
         }
     }
 
@@ -1049,8 +1137,28 @@ public sealed class FastZipExtractor
 
         private static void Xor(ReadOnlySpan<byte> ciphertext, ReadOnlySpan<byte> keystream, Span<byte> destination)
         {
-            for (int i = 0; i < destination.Length; i++)
-                destination[i] = (byte)(ciphertext[i] ^ keystream[i]);
+            ref byte source = ref MemoryMarshal.GetReference(ciphertext);
+            ref byte key = ref MemoryMarshal.GetReference(keystream);
+            ref byte output = ref MemoryMarshal.GetReference(destination);
+            nuint length = (nuint)destination.Length;
+            nuint i = 0;
+            if (Vector.IsHardwareAccelerated)
+            {
+                nuint width = (nuint)Vector<byte>.Count;
+                for (; i + width <= length; i += width)
+                {
+                    var block = Vector.LoadUnsafe(ref source, i) ^ Vector.LoadUnsafe(ref key, i);
+                    block.StoreUnsafe(ref output, i);
+                }
+            }
+            for (; i + sizeof(ulong) <= length; i += sizeof(ulong))
+            {
+                ulong block = Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref source, i)) ^
+                    Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref key, i));
+                Unsafe.WriteUnaligned(ref Unsafe.Add(ref output, i), block);
+            }
+            for (; i < length; i++)
+                Unsafe.Add(ref output, i) = (byte)(Unsafe.Add(ref source, i) ^ Unsafe.Add(ref key, i));
         }
 
         public void VerifyAuthentication(ReadOnlySpan<byte> expected)
@@ -1089,17 +1197,44 @@ public sealed class FastZipExtractor
         return U32(signature) == expected;
     }
 
-    private static uint UpdateCrc(uint state, byte value) => (state >> 8) ^ CrcTable[(state ^ value) & 0xFF];
+    internal static uint UpdateCrc(uint state, ReadOnlySpan<byte> data)
+    {
+        ref uint table = ref MemoryMarshal.GetArrayDataReference(CrcTable);
+        ref byte bytes = ref MemoryMarshal.GetReference(data);
+        int i = 0;
+        for (; i <= data.Length - sizeof(ulong); i += sizeof(ulong))
+        {
+            ulong block = Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref bytes, i));
+            if (!BitConverter.IsLittleEndian) block = BinaryPrimitives.ReverseEndianness(block);
+            block ^= state;
+            state = Unsafe.Add(ref table, 0x700 + (byte)block) ^
+                Unsafe.Add(ref table, 0x600 + (byte)(block >> 8)) ^
+                Unsafe.Add(ref table, 0x500 + (byte)(block >> 16)) ^
+                Unsafe.Add(ref table, 0x400 + (byte)(block >> 24)) ^
+                Unsafe.Add(ref table, 0x300 + (byte)(block >> 32)) ^
+                Unsafe.Add(ref table, 0x200 + (byte)(block >> 40)) ^
+                Unsafe.Add(ref table, 0x100 + (byte)(block >> 48)) ^
+                Unsafe.Add(ref table, (byte)(block >> 56));
+        }
+        for (; i < data.Length; i++)
+            state = (state >> 8) ^ Unsafe.Add(ref table, (byte)(state ^ Unsafe.Add(ref bytes, i)));
+        return state;
+    }
 
     private static uint[] BuildCrcTable()
     {
-        var table = new uint[256];
-        for (uint i = 0; i < table.Length; i++)
+        var table = new uint[8 * 256];
+        for (uint i = 0; i < 256; i++)
         {
             uint value = i;
             for (int bit = 0; bit < 8; bit++)
                 value = (value >> 1) ^ ((value & 1) == 0 ? 0 : 0xEDB88320);
             table[i] = value;
+        }
+        for (int i = 256; i < table.Length; i++)
+        {
+            uint previous = table[i - 256];
+            table[i] = (previous >> 8) ^ table[(byte)previous];
         }
         return table;
     }

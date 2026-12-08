@@ -20,6 +20,8 @@ public final class FastZipExtractor: @unchecked Sendable {
     public static let shared = FastZipExtractor()
     static let previewExtensions: Set<String> = ["zip", "cbz", "jar", "epub", "apk"]
     private static let fullPasswordVerificationLimit: UInt64 = 16 * 1024 * 1024
+    private static let ioBufferSize = 262_144
+    private static let progressBatchThreshold: UInt64 = 1_048_576
 
     private struct ZipEntryRecord: Sendable {
         let rawName: String
@@ -353,7 +355,7 @@ public final class FastZipExtractor: @unchecked Sendable {
                 let sourceInternal = try? archiveURL.resourceValues(forKeys: [.volumeIsInternalKey]).volumeIsInternal
                 let targetInternal = try? destinationDirectory.resourceValues(forKeys: [.volumeIsInternalKey]).volumeIsInternal
                 let smallEntries = nativeTotalBytes / UInt64(sortedFiles.count) <= 128 * 1024
-                let workerLimit = sourceInternal == false || targetInternal == false ? 2 : (smallEntries ? 4 : 8)
+                let workerLimit = sourceInternal == false || targetInternal == false ? 2 : (smallEntries ? 8 : 16)
                 let workerCount = min(ProcessInfo.processInfo.activeProcessorCount, workerLimit, sortedFiles.count)
 
                 final class ParallelExtractState: @unchecked Sendable {
@@ -400,6 +402,8 @@ public final class FastZipExtractor: @unchecked Sendable {
                 reportProgress(item: sortedFiles[0].record.normalizedPath, addedBytes: 0, force: true)
 
                 DispatchQueue.concurrentPerform(iterations: workerCount) { _ in
+                    let scratch = WorkerScratch(bufferSize: Self.ioBufferSize)
+                    var pendingProgressBytes: UInt64 = 0
                     while true {
                         let item: ValidatedEntry? = state.lock.withLock {
                             if state.firstError != nil { return nil }
@@ -422,13 +426,22 @@ public final class FastZipExtractor: @unchecked Sendable {
                                 password: password,
                                 destinationURL: destURL,
                                 taskHandle: effectiveHandle,
+                                scratch: scratch,
                                 onCreatedFile: { url in
                                     createdFiles.record(url)
                                 },
                                 onBytesDecoded: { delta in
-                                    reportProgress(item: item.record.normalizedPath, addedBytes: delta, force: false)
+                                    pendingProgressBytes &+= delta
+                                    if pendingProgressBytes >= Self.progressBatchThreshold {
+                                        reportProgress(item: item.record.normalizedPath, addedBytes: pendingProgressBytes, force: false)
+                                        pendingProgressBytes = 0
+                                    }
                                 }
                             )
+                            if pendingProgressBytes > 0 {
+                                reportProgress(item: item.record.normalizedPath, addedBytes: pendingProgressBytes, force: false)
+                                pendingProgressBytes = 0
+                            }
                         } catch {
                             state.lock.withLock {
                                 if state.firstError == nil { state.firstError = error }
@@ -1022,6 +1035,7 @@ public final class FastZipExtractor: @unchecked Sendable {
         destinationURL: URL?,
         taskHandle: ArchiveTaskHandle?,
         applyArchiveMetadata: Bool = true,
+        scratch: WorkerScratch? = nil,
         onCreatedFile: ((URL) -> Void)? = nil,
         onBytesDecoded: ((UInt64) -> Void)?
     ) throws {
@@ -1046,7 +1060,17 @@ public final class FastZipExtractor: @unchecked Sendable {
             }
         }
 
+        let effectiveScratch: WorkerScratch
+        if let scratch {
+            effectiveScratch = scratch
+        } else {
+            let hintSize = max(entry.compressedSize, entry.uncompressedSize)
+            let bufSize = min(Self.ioBufferSize, max(16_384, Int(min(hintSize, UInt64(Self.ioBufferSize)))))
+            effectiveScratch = WorkerScratch(bufferSize: bufSize)
+        }
+
         if entry.isAES {
+            effectiveScratch.usedEncrypted = true
             try extractAESEntry(
                 fd: fd,
                 dataOffset: dataOffset,
@@ -1054,9 +1078,11 @@ public final class FastZipExtractor: @unchecked Sendable {
                 password: password ?? "",
                 outFD: outFD,
                 taskHandle: taskHandle,
+                scratch: effectiveScratch,
                 onBytesDecoded: onBytesDecoded
             )
         } else if entry.isEncrypted {
+            effectiveScratch.usedEncrypted = true
             try extractZipCryptoEntry(
                 fd: fd,
                 dataOffset: dataOffset,
@@ -1064,6 +1090,7 @@ public final class FastZipExtractor: @unchecked Sendable {
                 password: password ?? "",
                 outFD: outFD,
                 taskHandle: taskHandle,
+                scratch: effectiveScratch,
                 onBytesDecoded: onBytesDecoded
             )
         } else {
@@ -1073,16 +1100,17 @@ public final class FastZipExtractor: @unchecked Sendable {
                 entry: entry,
                 outFD: outFD,
                 taskHandle: taskHandle,
+                scratch: effectiveScratch,
                 onBytesDecoded: onBytesDecoded
             )
         }
 
+        if applyArchiveMetadata && outFD >= 0 {
+            applyMetadata(for: validated, to: outFD)
+        }
         if outFD >= 0 {
             close(outFD)
             outFD = -1
-        }
-        if applyArchiveMetadata, let destinationURL {
-            applyMetadata(for: validated, to: destinationURL)
         }
         succeeded = true
     }
@@ -1095,44 +1123,42 @@ public final class FastZipExtractor: @unchecked Sendable {
         entry: ZipEntryRecord,
         outFD: Int32,
         taskHandle: ArchiveTaskHandle?,
+        scratch: WorkerScratch,
         onBytesDecoded: ((UInt64) -> Void)?
     ) throws {
         var crcVal: uLong = crc32(0, nil, 0)
         var writtenTotal: UInt64 = 0
-        let chunkSize = 65_536
+        let chunkSize = scratch.inBuf.count
 
         if entry.compressionMethod == 0 {
             var remaining = entry.uncompressedSize
             var offset = dataOffset
-            var buf = [UInt8](repeating: 0, count: chunkSize)
             while remaining > 0 {
                 try SmartExtractService.checkCancellation(taskHandle)
                 let toRead = Int(min(remaining, UInt64(chunkSize)))
-                guard readInto(fd: fd, offset: offset, buffer: &buf, count: toRead) else {
+                guard readInto(fd: fd, offset: offset, buffer: &scratch.inBuf, count: toRead) else {
                     throw ArchiveEngineError.unsupportedOperation(L10n.s("ZIP 记录在文件结束处被截断。"))
                 }
-                crcVal = buf.withUnsafeBufferPointer { ptr in
+                crcVal = scratch.inBuf.withUnsafeBufferPointer { ptr in
                     crc32(crcVal, ptr.baseAddress, uInt(toRead))
                 }
-                if outFD >= 0 { try writeAll(fd: outFD, buffer: buf, count: toRead) }
+                if outFD >= 0 { try writeAll(fd: outFD, buffer: scratch.inBuf, count: toRead) }
                 offset &+= UInt64(toRead)
                 remaining -= UInt64(toRead)
                 writtenTotal &+= UInt64(toRead)
                 onBytesDecoded?(UInt64(toRead))
             }
         } else {
-            let inflater = try StreamingInflater(maxOutputBytes: entry.uncompressedSize)
-            defer { inflater.finish() }
+            let inflater = try scratch.reusableInflater(maxOutputBytes: entry.uncompressedSize, wrongPasswordOnError: false)
             var remaining = entry.compressedSize
             var offset = dataOffset
-            var inBuf = [UInt8](repeating: 0, count: chunkSize)
             while remaining > 0 {
                 try SmartExtractService.checkCancellation(taskHandle)
                 let toRead = Int(min(remaining, UInt64(chunkSize)))
-                guard readInto(fd: fd, offset: offset, buffer: &inBuf, count: toRead) else {
+                guard readInto(fd: fd, offset: offset, buffer: &scratch.inBuf, count: toRead) else {
                     throw ArchiveEngineError.unsupportedOperation(L10n.s("ZIP 记录在文件结束处被截断。"))
                 }
-                try inflater.feed(inBuf, count: toRead, taskHandle: taskHandle) { outPtr, outCount in
+                try inflater.feed(scratch.inBuf, count: toRead, taskHandle: taskHandle) { outPtr, outCount in
                     crcVal = crc32(crcVal, outPtr, uInt(outCount))
                     if outFD >= 0 { try writeAllPtr(fd: outFD, ptr: outPtr, count: outCount) }
                     writtenTotal &+= UInt64(outCount)
@@ -1161,33 +1187,36 @@ public final class FastZipExtractor: @unchecked Sendable {
         outFD: Int32,
         taskHandle: ArchiveTaskHandle?,
         verifyHeaderOnly: Bool = false,
+        scratch: WorkerScratch? = nil,
         onBytesDecoded: ((UInt64) -> Void)?
     ) throws {
         guard entry.compressedSize >= 12 else { throw ArchiveEngineError.wrongPassword }
         var crypto = ZipCryptoState(password: password)
 
-        guard var header = readExact(fd: fd, offset: dataOffset, length: 12) else {
+        let activeScratch = scratch ?? WorkerScratch(bufferSize: verifyHeaderOnly ? 4_096 : Self.ioBufferSize)
+        activeScratch.usedEncrypted = true
+        guard readInto(fd: fd, offset: dataOffset, buffer: &activeScratch.inBuf, count: 12) else {
             throw ArchiveEngineError.wrongPassword
         }
-        crypto.decryptInPlace(&header, count: 12)
+        crypto.decryptInPlace(&activeScratch.inBuf, count: 12)
 
         let expectedCheckByte: UInt8 = (entry.generalPurposeFlag & 0x0008) != 0
             ? UInt8((entry.modTime >> 8) & 0xFF)
             : UInt8((entry.crc32 >> 24) & 0xFF)
-        guard header[11] == expectedCheckByte else {
+        guard activeScratch.inBuf[11] == expectedCheckByte else {
             throw ArchiveEngineError.wrongPassword
         }
 
         if verifyHeaderOnly {
             // Stored data has no structure to check. Extraction will verify its full CRC.
             if entry.compressionMethod == 8 {
-                let count = Int(min(entry.compressedSize - 12, 4_096))
-                guard count > 0, var prefix = readExact(fd: fd, offset: dataOffset + 12, length: count) else {
+                let count = Int(min(entry.compressedSize - 12, UInt64(min(4_096, activeScratch.inBuf.count))))
+                guard count > 0, readInto(fd: fd, offset: dataOffset &+ 12, buffer: &activeScratch.inBuf, count: count) else {
                     throw ArchiveEngineError.wrongPassword
                 }
-                crypto.decryptInPlace(&prefix, count: count)
-                let inflater = try StreamingInflater(maxOutputBytes: entry.uncompressedSize, wrongPasswordOnError: true)
-                try inflater.feed(prefix, count: count, taskHandle: taskHandle, stopAfterOutput: true) { _, _ in }
+                crypto.decryptInPlace(&activeScratch.inBuf, count: count)
+                let inflater = try activeScratch.reusableInflater(maxOutputBytes: entry.uncompressedSize, wrongPasswordOnError: true)
+                try inflater.feed(activeScratch.inBuf, count: count, taskHandle: taskHandle, stopAfterOutput: true) { _, _ in }
             }
             return
         }
@@ -1196,36 +1225,34 @@ public final class FastZipExtractor: @unchecked Sendable {
         var writtenTotal: UInt64 = 0
         var remaining = entry.compressedSize - 12
         var offset = dataOffset &+ 12
-        let chunkSize = 65_536
-        var buf = [UInt8](repeating: 0, count: chunkSize)
+        let chunkSize = activeScratch.inBuf.count
 
         if entry.compressionMethod == 0 {
             guard remaining == entry.uncompressedSize else { throw ArchiveEngineError.wrongPassword }
             while remaining > 0 {
                 try SmartExtractService.checkCancellation(taskHandle)
                 let toRead = Int(min(remaining, UInt64(chunkSize)))
-                guard readInto(fd: fd, offset: offset, buffer: &buf, count: toRead) else {
+                guard readInto(fd: fd, offset: offset, buffer: &activeScratch.inBuf, count: toRead) else {
                     throw ArchiveEngineError.wrongPassword
                 }
-                crypto.decryptInPlace(&buf, count: toRead)
-                crcVal = buf.withUnsafeBufferPointer { crc32(crcVal, $0.baseAddress, uInt(toRead)) }
-                if outFD >= 0 { try writeAll(fd: outFD, buffer: buf, count: toRead) }
+                crypto.decryptInPlace(&activeScratch.inBuf, count: toRead)
+                crcVal = activeScratch.inBuf.withUnsafeBufferPointer { crc32(crcVal, $0.baseAddress, uInt(toRead)) }
+                if outFD >= 0 { try writeAll(fd: outFD, buffer: activeScratch.inBuf, count: toRead) }
                 offset &+= UInt64(toRead)
                 remaining -= UInt64(toRead)
                 writtenTotal &+= UInt64(toRead)
                 onBytesDecoded?(UInt64(toRead))
             }
         } else {
-            let inflater = try StreamingInflater(maxOutputBytes: entry.uncompressedSize, wrongPasswordOnError: true)
-            defer { inflater.finish() }
+            let inflater = try activeScratch.reusableInflater(maxOutputBytes: entry.uncompressedSize, wrongPasswordOnError: true)
             while remaining > 0 {
                 try SmartExtractService.checkCancellation(taskHandle)
                 let toRead = Int(min(remaining, UInt64(chunkSize)))
-                guard readInto(fd: fd, offset: offset, buffer: &buf, count: toRead) else {
+                guard readInto(fd: fd, offset: offset, buffer: &activeScratch.inBuf, count: toRead) else {
                     throw ArchiveEngineError.wrongPassword
                 }
-                crypto.decryptInPlace(&buf, count: toRead)
-                try inflater.feed(buf, count: toRead, taskHandle: taskHandle) { outPtr, outCount in
+                crypto.decryptInPlace(&activeScratch.inBuf, count: toRead)
+                try inflater.feed(activeScratch.inBuf, count: toRead, taskHandle: taskHandle) { outPtr, outCount in
                     crcVal = crc32(crcVal, outPtr, uInt(outCount))
                     if outFD >= 0 { try writeAllPtr(fd: outFD, ptr: outPtr, count: outCount) }
                     writtenTotal &+= UInt64(outCount)
@@ -1254,6 +1281,7 @@ public final class FastZipExtractor: @unchecked Sendable {
         outFD: Int32,
         taskHandle: ArchiveTaskHandle?,
         verifyHeaderOnly: Bool = false,
+        scratch: WorkerScratch? = nil,
         onBytesDecoded: ((UInt64) -> Void)?
     ) throws {
         guard let strength = entry.aesStrength,
@@ -1349,54 +1377,45 @@ public final class FastZipExtractor: @unchecked Sendable {
             CCHmacInit(&hmacCtx, CCHmacAlgorithm(kCCHmacAlgSHA1), ptr.baseAddress!.advanced(by: keyLen), keyLen)
         }
 
+        let activeScratch = scratch ?? WorkerScratch(bufferSize: Self.ioBufferSize)
+        activeScratch.usedEncrypted = true
+        let chunkSize = (activeScratch.inBuf.count / 16) * 16
+        activeScratch.ensureAESBuffers(byteCount: chunkSize)
+
         // WinZip AES-CTR 128-bit little-endian counter starting at 1
-        var counter = [UInt8](repeating: 0, count: 16)
-        counter[0] = 1
+        var counterLo: UInt64 = 1
+        var counterHi: UInt64 = 0
 
         var remaining = payloadLen
         var offset = dataOffset &+ UInt64(saltLen + 2)
-        let chunkSize = 65_536
-        var cipherBuf = [UInt8](repeating: 0, count: chunkSize)
-        var counterBlocks = [UInt8](repeating: 0, count: chunkSize)
-        var keystream = [UInt8](repeating: 0, count: chunkSize)
-        defer {
-            keystream.withUnsafeMutableBytes { ptr in
-                if let base = ptr.baseAddress, ptr.count > 0 { _ = memset_s(base, ptr.count, 0, ptr.count) }
-            }
-        }
 
         var crcVal: uLong = crc32(0, nil, 0)
         var writtenTotal: UInt64 = 0
         let inflater: StreamingInflater? = actualMethod == 8
-            ? try StreamingInflater(maxOutputBytes: entry.uncompressedSize, wrongPasswordOnError: true)
+            ? try activeScratch.reusableInflater(maxOutputBytes: entry.uncompressedSize, wrongPasswordOnError: true)
             : nil
-        defer { inflater?.finish() }
 
         while remaining > 0 {
             try SmartExtractService.checkCancellation(taskHandle)
             let toRead = Int(min(remaining, UInt64(chunkSize)))
-            guard readInto(fd: fd, offset: offset, buffer: &cipherBuf, count: toRead) else {
+            guard readInto(fd: fd, offset: offset, buffer: &activeScratch.inBuf, count: toRead) else {
                 throw ArchiveEngineError.wrongPassword
             }
 
             // Update HMAC-SHA1 over raw ciphertext BEFORE decrypting
-            cipherBuf.withUnsafeBufferPointer { ptr in
+            activeScratch.inBuf.withUnsafeBufferPointer { ptr in
                 CCHmacUpdate(&hmacCtx, ptr.baseAddress, toRead)
             }
 
             let blockCount = (toRead + 15) / 16
             let keystreamBytes = blockCount * 16
-            for b in 0..<blockCount {
-                let dst = b * 16
-                for j in 0..<16 { counterBlocks[dst + j] = counter[j] }
-                for j in 0..<16 {
-                    counter[j] &+= 1
-                    if counter[j] != 0 { break }
-                }
+            activeScratch.counterBlocks.withUnsafeMutableBufferPointer { ctrPtr in
+                pz_aes_ctr_fill_blocks(ctrPtr.baseAddress!, blockCount, &counterLo, &counterHi)
             }
+
             var moved: Int = 0
-            let encStatus = counterBlocks.withUnsafeBufferPointer { inPtr in
-                keystream.withUnsafeMutableBufferPointer { outPtr in
+            let encStatus = activeScratch.counterBlocks.withUnsafeBufferPointer { inPtr in
+                activeScratch.keystream.withUnsafeMutableBufferPointer { outPtr in
                     CCCryptorUpdate(cryptor, inPtr.baseAddress, keystreamBytes, outPtr.baseAddress, keystreamBytes, &moved)
                 }
             }
@@ -1404,19 +1423,21 @@ public final class FastZipExtractor: @unchecked Sendable {
                 throw ArchiveEngineError.unsupportedOperation("AES-CTR keystream failed.")
             }
 
-            for i in 0..<toRead {
-                cipherBuf[i] ^= keystream[i]
+            activeScratch.inBuf.withUnsafeMutableBufferPointer { dstPtr in
+                activeScratch.keystream.withUnsafeBufferPointer { ksPtr in
+                    pz_xor_inplace(dstPtr.baseAddress!, ksPtr.baseAddress!, toRead)
+                }
             }
 
             if actualMethod == 0 {
                 if aesVersion == 1 {
-                    crcVal = cipherBuf.withUnsafeBufferPointer { crc32(crcVal, $0.baseAddress, uInt(toRead)) }
+                    crcVal = activeScratch.inBuf.withUnsafeBufferPointer { crc32(crcVal, $0.baseAddress, uInt(toRead)) }
                 }
-                if outFD >= 0 { try writeAll(fd: outFD, buffer: cipherBuf, count: toRead) }
+                if outFD >= 0 { try writeAll(fd: outFD, buffer: activeScratch.inBuf, count: toRead) }
                 writtenTotal &+= UInt64(toRead)
                 onBytesDecoded?(UInt64(toRead))
             } else {
-                try inflater!.feed(cipherBuf, count: toRead, taskHandle: taskHandle) { outPtr, outCount in
+                try inflater!.feed(activeScratch.inBuf, count: toRead, taskHandle: taskHandle) { outPtr, outCount in
                     if aesVersion == 1 {
                         crcVal = crc32(crcVal, outPtr, uInt(outCount))
                     }
@@ -1456,20 +1477,78 @@ public final class FastZipExtractor: @unchecked Sendable {
         }
     }
 
-    // MARK: - Helpers (Streaming Inflater, ZipCrypto, Positioned I/O, Metadata)
+    // MARK: - Helpers (Worker Scratch, Streaming Inflater, ZipCrypto, Positioned I/O, Metadata)
+
+    private final class WorkerScratch {
+        var inBuf: [UInt8]
+        var counterBlocks: [UInt8] = []
+        var keystream: [UInt8] = []
+        var usedEncrypted = false
+        private var inflater: StreamingInflater?
+
+        init(bufferSize: Int = FastZipExtractor.ioBufferSize) {
+            self.inBuf = [UInt8](repeating: 0, count: max(4_096, bufferSize))
+        }
+
+        deinit {
+            if usedEncrypted {
+                Self.wipe(&inBuf)
+                inflater?.wipeBuffer()
+            }
+            Self.wipe(&keystream)
+            inflater?.finish()
+        }
+
+        func reusableInflater(maxOutputBytes: UInt64, wrongPasswordOnError: Bool) throws -> StreamingInflater {
+            if let inflater {
+                try inflater.reset(maxOutputBytes: maxOutputBytes, wrongPasswordOnError: wrongPasswordOnError)
+                return inflater
+            }
+            let created = try StreamingInflater(
+                maxOutputBytes: maxOutputBytes,
+                wrongPasswordOnError: wrongPasswordOnError,
+                outputBufferSize: inBuf.count
+            )
+            self.inflater = created
+            return created
+        }
+
+        func ensureAESBuffers(byteCount: Int) {
+            if counterBlocks.count < byteCount {
+                counterBlocks = [UInt8](repeating: 0, count: byteCount)
+            }
+            if keystream.count < byteCount {
+                Self.wipe(&keystream)
+                keystream = [UInt8](repeating: 0, count: byteCount)
+            }
+        }
+
+        private static func wipe(_ buffer: inout [UInt8]) {
+            buffer.withUnsafeMutableBytes { ptr in
+                if let base = ptr.baseAddress, ptr.count > 0 {
+                    _ = memset_s(base, ptr.count, 0, ptr.count)
+                }
+            }
+        }
+    }
 
     private final class StreamingInflater {
         private var stream = z_stream()
-        private var outBuf = [UInt8](repeating: 0, count: 65_536)
+        private var outBuf: [UInt8]
         private var initialized = false
-        private let maxOutputBytes: UInt64
-        private let wrongPasswordOnError: Bool
+        private var maxOutputBytes: UInt64
+        private var wrongPasswordOnError: Bool
         private var producedBytes: UInt64 = 0
         private(set) var reachedStreamEnd = false
 
-        init(maxOutputBytes: UInt64, wrongPasswordOnError: Bool = false) throws {
+        init(
+            maxOutputBytes: UInt64,
+            wrongPasswordOnError: Bool = false,
+            outputBufferSize: Int = FastZipExtractor.ioBufferSize
+        ) throws {
             self.maxOutputBytes = maxOutputBytes
             self.wrongPasswordOnError = wrongPasswordOnError
+            self.outBuf = [UInt8](repeating: 0, count: max(4_096, outputBufferSize))
             let status = inflateInit2_(&stream, -MAX_WBITS, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size))
             guard status == Z_OK else {
                 throw ArchiveEngineError.unsupportedOperation("zlib inflateInit2 failed (\(status)).")
@@ -1479,6 +1558,36 @@ public final class FastZipExtractor: @unchecked Sendable {
 
         deinit {
             finish()
+        }
+
+        func reset(maxOutputBytes: UInt64, wrongPasswordOnError: Bool) throws {
+            self.maxOutputBytes = maxOutputBytes
+            self.wrongPasswordOnError = wrongPasswordOnError
+            self.producedBytes = 0
+            self.reachedStreamEnd = false
+            self.stream.next_in = nil
+            self.stream.avail_in = 0
+            if initialized {
+                if inflateReset(&stream) == Z_OK {
+                    return
+                }
+                inflateEnd(&stream)
+                initialized = false
+            }
+            stream = z_stream()
+            let status = inflateInit2_(&stream, -MAX_WBITS, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size))
+            guard status == Z_OK else {
+                throw ArchiveEngineError.unsupportedOperation("zlib inflateInit2 failed (\(status)).")
+            }
+            initialized = true
+        }
+
+        func wipeBuffer() {
+            outBuf.withUnsafeMutableBytes { ptr in
+                if let base = ptr.baseAddress, ptr.count > 0 {
+                    _ = memset_s(base, ptr.count, 0, ptr.count)
+                }
+            }
         }
 
         func feed(
@@ -1541,48 +1650,33 @@ public final class FastZipExtractor: @unchecked Sendable {
     }
 
     private struct ZipCryptoState {
-        private var key0: UInt32 = 0x12345678
-        private var key1: UInt32 = 0x23456789
-        private var key2: UInt32 = 0x34567890
-
-        private static let crcTable: [UInt32] = {
-            var table = [UInt32](repeating: 0, count: 256)
-            for i in 0..<256 {
-                var c = UInt32(i)
-                for _ in 0..<8 {
-                    c = (c & 1) != 0 ? (0xEDB88320 ^ (c >> 1)) : (c >> 1)
-                }
-                table[i] = c
-            }
-            return table
-        }()
+        private var keys: (UInt32, UInt32, UInt32) = (0x12345678, 0x23456789, 0x34567890)
 
         init(password: String) {
-            for b in password.utf8 {
-                updateKeys(b)
+            var pwBytes = Array(password.utf8)
+            defer {
+                pwBytes.withUnsafeMutableBytes { ptr in
+                    if let base = ptr.baseAddress, ptr.count > 0 {
+                        _ = memset_s(base, ptr.count, 0, ptr.count)
+                    }
+                }
             }
-        }
-
-        @inline(__always)
-        private mutating func updateKeys(_ b: UInt8) {
-            key0 = (key0 >> 8) ^ Self.crcTable[Int((key0 ^ UInt32(b)) & 0xFF)]
-            key1 = (key1 &+ (key0 & 0xFF)) &* 134775813 &+ 1
-            key2 = (key2 >> 8) ^ Self.crcTable[Int((key2 ^ (key1 >> 24)) & 0xFF)]
-        }
-
-        @inline(__always)
-        private func decryptByte() -> UInt8 {
-            let temp = (key2 & 0xFFFF) | 2
-            return UInt8(((temp &* (temp ^ 1)) >> 8) & 0xFF)
+            pwBytes.withUnsafeBufferPointer { ptr in
+                withUnsafeMutablePointer(to: &keys) { keyPtr in
+                    keyPtr.withMemoryRebound(to: UInt32.self, capacity: 3) { k in
+                        pz_zipcrypto_update_keys(ptr.baseAddress, ptr.count, k)
+                    }
+                }
+            }
         }
 
         mutating func decryptInPlace(_ buffer: inout [UInt8], count: Int) {
+            guard count > 0 else { return }
             buffer.withUnsafeMutableBufferPointer { ptr in
-                guard let base = ptr.baseAddress else { return }
-                for i in 0..<count {
-                    let c = base[i] ^ decryptByte()
-                    updateKeys(c)
-                    base[i] = c
+                withUnsafeMutablePointer(to: &keys) { keyPtr in
+                    keyPtr.withMemoryRebound(to: UInt32.self, capacity: 3) { k in
+                        pz_zipcrypto_decrypt_inplace(ptr.baseAddress, count, k)
+                    }
                 }
             }
         }
@@ -1643,15 +1737,28 @@ public final class FastZipExtractor: @unchecked Sendable {
         }
     }
 
-    private func applyMetadata(for validated: ValidatedEntry, to url: URL) {
-        var attrs: [FileAttributeKey: Any] = [:]
-        if let mdate = validated.effectiveMTime { attrs[.modificationDate] = mdate }
+    private func applyMetadata(for validated: ValidatedEntry, to fd: Int32) {
         if let perms = validated.record.unixPermissions {
             let safePerms = (perms & 0o755) | 0o600
-            attrs[.posixPermissions] = NSNumber(value: safePerms)
+            _ = fchmod(fd, mode_t(safePerms))
         }
-        if !attrs.isEmpty {
-            try? FileManager.default.setAttributes(attrs, ofItemAtPath: url.path)
+        if let mdate = validated.effectiveMTime {
+            let interval = mdate.timeIntervalSince1970
+            if interval.isFinite {
+                let wholeSeconds = floor(interval)
+                if wholeSeconds >= Double(Int.min) && wholeSeconds <= Double(Int.max) {
+                    let nanos = min(999_999_999, max(0, Int((interval - wholeSeconds) * 1_000_000_000)))
+                    var times = (
+                        timespec(tv_sec: 0, tv_nsec: Int(UTIME_OMIT)),
+                        timespec(tv_sec: Int(wholeSeconds), tv_nsec: nanos)
+                    )
+                    withUnsafePointer(to: &times) { ptr in
+                        ptr.withMemoryRebound(to: timespec.self, capacity: 2) { tsPtr in
+                            _ = futimens(fd, tsPtr)
+                        }
+                    }
+                }
+            }
         }
     }
 

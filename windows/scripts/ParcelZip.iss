@@ -1,6 +1,6 @@
 #define MyAppName "ParcelZip"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.3.6"
+  #define MyAppVersion "1.3.7"
 #endif
 #define MyAppPublisher "ParcelZip"
 #define MyAppURL "https://github.com/ArtoriaShu/ParcelZip"

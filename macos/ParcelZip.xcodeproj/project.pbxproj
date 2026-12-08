@@ -228,6 +228,18 @@
 			path = ParcelZip/ViewModels/ArchiveDocumentViewModel.swift;
 			sourceTree = SOURCE_ROOT;
 		};
+		0447D9744FFF48FBBAC5DADD = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = ParcelZip/Core/FastZipAccel.c;
+			sourceTree = SOURCE_ROOT;
+		};
+		E631A7F3A8F5538211AD81A7 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.h;
+			path = ParcelZip/Core/FastZipAccel.h;
+			sourceTree = SOURCE_ROOT;
+		};
 		1A8B99D5FAFA2936D9D87240 = {
 			isa = PBXFileReference;
 			lastKnownFileType = text.plist.xml;
@@ -273,6 +285,8 @@
 				C6A1AB21E71B3E8F19FB4B12,
 				335B93FB246CC60BC51EBA45,
 				3A0793C900F070E940328B6E,
+				0447D9744FFF48FBBAC5DADD,
+				E631A7F3A8F5538211AD81A7,
 				1A8B99D5FAFA2936D9D87240,
 				0BDD6CBB933E98D5CC1BC43C,
 			);
@@ -662,6 +676,10 @@
 			isa = PBXBuildFile;
 			fileRef = 3A0793C900F070E940328B6E;
 		};
+		3EA2FF1B6CF34BF85CAE06CA = {
+			isa = PBXBuildFile;
+			fileRef = 0447D9744FFF48FBBAC5DADD;
+		};
 		1EFDA4CA4DB3A8E9A91DB462 = {
 			isa = PBXBuildFile;
 			fileRef = CFF66AE6849B879A0800DCD1;
@@ -727,6 +745,7 @@
 				89D5B2754849756B02FCE573,
 				8A1B3F595D30C0A7AB885160,
 				2358417684DD73620118E7D8,
+				3EA2FF1B6CF34BF85CAE06CA,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -852,6 +871,7 @@
 					"$(inherited)",
 					"-lz",
 				);
+				SWIFT_OBJC_BRIDGING_HEADER = ParcelZip/Core/FastZipAccel.h;
 			};
 			name = Debug;
 		};
@@ -875,6 +895,7 @@
 					"$(inherited)",
 					"-lz",
 				);
+				SWIFT_OBJC_BRIDGING_HEADER = ParcelZip/Core/FastZipAccel.h;
 			};
 			name = Release;
 		};
