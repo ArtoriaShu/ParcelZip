@@ -143,7 +143,8 @@ public final class ArchiveRepairService: @unchecked Sendable {
                 let isDir = (try? item.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
                 let ext = isDir ? "" : item.pathExtension
                 let stem = ext.isEmpty ? item.lastPathComponent : item.deletingPathExtension().lastPathComponent
-                while fileManager.fileExists(atPath: target.path) || SmartExtractService.isSameFile(sourceURL, target) {
+                var info = stat()
+                while lstat(target.path, &info) == 0 {
                     let candidate = ext.isEmpty ? "\(stem) (\(suffix))" : "\(stem) (\(suffix)).\(ext)"
                     target = targetDir.appendingPathComponent(candidate)
                     suffix += 1
@@ -315,7 +316,9 @@ private struct ZIPDirectory {
     ) throws -> ZIPDirectory? {
         let eocd = tailStart + UInt64(index)
         let minimumOffset = isStripped ? 0 : prefix
-        guard eocd >= minimumOffset, readLE(tail, index + 4, 4) == 0 else { return nil }
+        guard eocd >= minimumOffset else { return nil }
+        let disk = readLE(tail, index + 4, 2)
+        let directoryDisk = readLE(tail, index + 6, 2)
         let end = eocd + UInt64(22 + commentSize)
         let offset32 = readLE(tail, index + 16, 4)
         var centralSize = readLE(tail, index + 12, 4)
@@ -327,7 +330,9 @@ private struct ZIPDirectory {
 
         if index >= 20, UInt32(readLE(tail, index - 20, 4)) == zip64Locator {
             let locator = eocd - 20
-            guard readLE(tail, index - 16, 4) == 0, readLE(tail, index - 4, 4) <= 1 else { return nil }
+            guard disk == 0 || disk == UInt64(UInt16.max),
+                  directoryDisk == 0 || directoryDisk == UInt64(UInt16.max),
+                  readLE(tail, index - 16, 4) == 0, readLE(tail, index - 4, 4) <= 1 else { return nil }
             let stored = readLE(tail, index - 12, 8)
             guard let record = try findZIP64Record(from: file, tail: tail, tailStart: tailStart,
                                                    locator: locator, stored: stored, prefix: prefix) else { return nil }
@@ -337,7 +342,8 @@ private struct ZIPDirectory {
             centralSize = readLE(record.bytes, 40, 8)
             entries = readLE(record.bytes, 32, 8)
             anchor = record.offset
-        } else if centralSize == missing32 || offset32 == missing32 {
+        } else if disk != 0 || directoryDisk != 0 || entries == UInt64(UInt16.max) ||
+                    centralSize == missing32 || offset32 == missing32 {
             return nil
         }
 

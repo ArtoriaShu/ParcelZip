@@ -195,10 +195,29 @@ inline bool QuickDetectDisguisedArchive(const std::wstring& path) {
                     uint64_t cdAnchor = eocdAbs;
 
                     if (i >= 20 && tail[i - 20] == 0x50 && tail[i - 19] == 0x4B && tail[i - 18] == 0x06 && tail[i - 17] == 0x07) {
-                        if (i >= 76 && tail[i - 76] == 0x50 && tail[i - 75] == 0x4B && tail[i - 74] == 0x06 && tail[i - 73] == 0x06) {
-                            cdAnchor = tailStart + static_cast<uint64_t>(i - 76);
-                            cdSize = ReadU64LE(&tail[i - 76 + 40]);
-                            cdOff = ReadU64LE(&tail[i - 76 + 48]);
+                        int locIdx = i - 20;
+                        uint64_t locAbs = tailStart + static_cast<uint64_t>(locIdx);
+                        bool foundZ64 = false;
+                        if (locIdx >= 56 && tail[locIdx - 56] == 0x50 && tail[locIdx - 55] == 0x4B && tail[locIdx - 54] == 0x06 && tail[locIdx - 53] == 0x06) {
+                            cdAnchor = tailStart + static_cast<uint64_t>(locIdx - 56);
+                            cdSize = ReadU64LE(&tail[locIdx - 56 + 40]);
+                            cdOff = ReadU64LE(&tail[locIdx - 56 + 48]);
+                            foundZ64 = true;
+                        }
+                        if (!foundZ64 && locIdx >= 56) {
+                            int scanMin = locIdx > 4096 ? locIdx - 4096 : 0;
+                            for (int z = locIdx - 56; z >= scanMin; --z) {
+                                if (tail[z] == 0x50 && tail[z + 1] == 0x4B && tail[z + 2] == 0x06 && tail[z + 3] == 0x06) {
+                                    uint64_t recSize = ReadU64LE(&tail[z + 4]);
+                                    uint64_t candAbs = tailStart + static_cast<uint64_t>(z);
+                                    if (candAbs <= locAbs && locAbs - candAbs >= 12 && (locAbs - candAbs - 12) == recSize) {
+                                        cdAnchor = candAbs;
+                                        cdSize = ReadU64LE(&tail[z + 40]);
+                                        cdOff = ReadU64LE(&tail[z + 48]);
+                                        break;
+                                    }
+                                }
+                            }
                         }
                     }
 

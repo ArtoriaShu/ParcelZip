@@ -197,8 +197,9 @@ private struct CompactProgressBody: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Spacer(minLength: 4)
-                    if let speed = progress.bytesPerSecond, speed > 0 {
-                        Text("\(formatByteCount(UInt64(speed)))/s")
+                    if let speed = progress.bytesPerSecond, speed.isFinite, speed > 0 {
+                        let bytesPerSecond = speed >= Double(UInt64.max) ? UInt64.max : UInt64(speed)
+                        Text("\(formatByteCount(bytesPerSecond))/s")
                             .font(.system(size: 11).monospacedDigit())
                             .foregroundStyle(.tertiary)
                     }

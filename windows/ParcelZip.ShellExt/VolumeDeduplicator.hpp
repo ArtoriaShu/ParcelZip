@@ -34,7 +34,8 @@ inline std::vector<std::wstring> PrimaryCandidates(const std::wstring& path) {
                 std::wstring stem = base.substr(0, dot2);
                 std::wstring prefix = part.substr(0, 4);
                 std::vector<std::wstring> res;
-                for (size_t w = digits.size(); w >= 1; --w) {
+                size_t maxW = digits.size() > 8 ? 8 : digits.size();
+                for (size_t w = maxW; w >= 1; --w) {
                     res.push_back(stem + L"." + prefix + std::wstring(w - 1, L'0') + L"1." + ext);
                 }
                 return res;
@@ -71,8 +72,6 @@ inline std::vector<std::wstring> PrimaryVolumes(const std::vector<std::wstring>&
                 }
             }
         }
-        if (!matched && !candidates.empty()) chosen = candidates[0];
-
         auto key = ToLowerW(chosen);
         if (seenLower.insert(key).second) {
             result.push_back(chosen);

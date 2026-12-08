@@ -25,29 +25,74 @@ public sealed class CoreEngineTests : IDisposable
     [Fact]
     public void Localization_LoadsAll8Languages_AndFormatsPrintf()
     {
-        L10n.SetLanguage(AppLanguage.En);
-        Assert.Equal("Standard 40%", L10n.S("标准 40%"));
-        Assert.Equal("1.50 s", L10n.F("%.2f 秒", 1.5));
+        var previous = L10n.CurrentLanguage;
+        try
+        {
+            L10n.SetLanguage(AppLanguage.En);
+            Assert.Equal("Standard 40%", L10n.S("标准 40%"));
+            Assert.Equal("1.50 s", L10n.F("%.2f 秒", 1.5));
 
-        L10n.SetLanguage(AppLanguage.Ja);
-        Assert.Contains("秒", L10n.F("%.2f 秒", 2.25));
+            L10n.SetLanguage(AppLanguage.Ja);
+            Assert.Contains("秒", L10n.F("%.2f 秒", 2.25));
 
-        L10n.SetLanguage(AppLanguage.ZhHans);
-        Assert.Equal("标准 40%", L10n.S("标准 40%"));
+            L10n.SetLanguage(AppLanguage.ZhHans);
+            Assert.Equal("标准 40%", L10n.S("标准 40%"));
+        }
+        finally
+        {
+            L10n.SetLanguage(previous);
+        }
     }
 
     [Fact]
     public void WindowsPathSanitizer_HandlesIllegalCharsReservedNamesAndTraversal()
     {
         Assert.False(WindowsPathSanitizer.IsSafeArchiveRelativePath("../escape.txt", false));
+        Assert.False(WindowsPathSanitizer.IsSafeArchiveRelativePath(".. /escape.txt", false));
+        Assert.False(WindowsPathSanitizer.IsSafeArchiveRelativePath("a/.. /b.txt", false));
+        Assert.False(WindowsPathSanitizer.IsSafeArchiveRelativePath(".../escape.txt", false));
         Assert.False(WindowsPathSanitizer.IsSafeArchiveRelativePath("/etc/passwd", false));
         Assert.False(WindowsPathSanitizer.IsSafeArchiveRelativePath("C:/Windows/win.ini", false));
         Assert.True(WindowsPathSanitizer.IsSafeArchiveRelativePath("folder/file.txt", false));
 
         Assert.Equal("_CON", WindowsPathSanitizer.SanitizeSegment("CON"));
         Assert.Equal("_NUL.txt", WindowsPathSanitizer.SanitizeSegment("NUL.txt"));
+        Assert.Equal("_COM\u00B9", WindowsPathSanitizer.SanitizeSegment("COM\u00B9"));
+        Assert.Equal("_LPT\u00B2.log", WindowsPathSanitizer.SanitizeSegment("LPT\u00B2.log"));
         Assert.Equal("a_b_c", WindowsPathSanitizer.SanitizeSegment("a:b?c"));
         Assert.Equal("trailing", WindowsPathSanitizer.SanitizeSegment("trailing...  "));
+    }
+
+    [Fact]
+    public void SafeDeleteDirectory_DoesNotFollowDirectorySymlinks()
+    {
+        var outsideDir = Path.Combine(_workDir, "outside-target");
+        Directory.CreateDirectory(outsideDir);
+        var outsideFile = Path.Combine(outsideDir, "precious.txt");
+        File.WriteAllText(outsideFile, "do-not-delete");
+
+        var stagingDir = Path.Combine(_workDir, "staging-with-link");
+        Directory.CreateDirectory(stagingDir);
+        var linkPath = Path.Combine(stagingDir, "escape-link");
+        try
+        {
+            Directory.CreateSymbolicLink(linkPath, outsideDir);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // Non-elevated Windows without Developer Mode may disallow symlink creation
+            return;
+        }
+        catch (IOException)
+        {
+            return;
+        }
+
+        WindowsPathSanitizer.SafeDeleteDirectory(stagingDir);
+
+        Assert.False(Directory.Exists(stagingDir));
+        Assert.True(File.Exists(outsideFile));
+        Assert.Equal("do-not-delete", File.ReadAllText(outsideFile));
     }
 
     [Fact]
@@ -289,11 +334,12 @@ public sealed class CoreEngineTests : IDisposable
         });
 
         var (_, entries) = await SevenZipEngine.Shared.ListArchiveAsync(zip);
-        var bytes = await PreviewCacheManager.Shared.ReadCachedBytesAsync(zip, entries[0], null, CodePageOption.Auto, null);
+        var previewCache = new PreviewCacheManager(cacheDirectory: Path.Combine(_workDir, "preview-cache"));
+        var bytes = await previewCache.ReadCachedBytesAsync(zip, entries[0], null, CodePageOption.Auto, null);
         Assert.Equal(payload, bytes);
 
         // Clearing cache immediately must succeed with zero file-lock errors
-        PreviewCacheManager.Shared.ClearCache();
+        previewCache.ClearCache();
     }
 
     [Theory]

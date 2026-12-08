@@ -240,12 +240,11 @@ public:
     HRESULT STDMETHODCALLTYPE Invoke(IShellItemArray* psiItemArray, IBindCtx*) override {
         try {
             if (m_spec.action.empty()) return S_OK;
-            auto targetPaths = ExtractPathsFromItemArray(psiItemArray);
-            if (targetPaths.empty()) {
-                targetPaths = m_spec.paths;
-            }
+            auto targetPaths = !m_spec.paths.empty() ? m_spec.paths : ExtractPathsFromItemArray(psiItemArray);
             DispatchActionToApp(m_spec.action, targetPaths, m_exePath);
             return S_OK;
+        } catch (const std::bad_alloc&) {
+            return E_OUTOFMEMORY;
         } catch (...) {
             return E_FAIL;
         }
@@ -294,10 +293,11 @@ public:
     }
 
     HRESULT STDMETHODCALLTYPE Next(ULONG celt, IExplorerCommand** pUICommand, ULONG* pceltFetched) override {
+        if (!pUICommand) return E_POINTER;
+        if (celt > 1 && !pceltFetched) return E_INVALIDARG;
+        ULONG fetched = 0;
+        const size_t startIndex = m_index;
         try {
-            if (!pUICommand) return E_POINTER;
-            if (celt > 1 && !pceltFetched) return E_INVALIDARG;
-            ULONG fetched = 0;
             while (fetched < celt && m_index < m_specs.size()) {
                 pUICommand[fetched] = new LeafExplorerCommand(m_specs[m_index], m_exePath);
                 ++m_index;
@@ -305,7 +305,21 @@ public:
             }
             if (pceltFetched) *pceltFetched = fetched;
             return fetched == celt ? S_OK : S_FALSE;
+        } catch (const std::bad_alloc&) {
+            for (ULONG i = 0; i < fetched; ++i) {
+                pUICommand[i]->Release();
+                pUICommand[i] = nullptr;
+            }
+            m_index = startIndex;
+            if (pceltFetched) *pceltFetched = 0;
+            return E_OUTOFMEMORY;
         } catch (...) {
+            for (ULONG i = 0; i < fetched; ++i) {
+                pUICommand[i]->Release();
+                pUICommand[i] = nullptr;
+            }
+            m_index = startIndex;
+            if (pceltFetched) *pceltFetched = 0;
             return E_FAIL;
         }
     }
@@ -324,10 +338,17 @@ public:
     }
     HRESULT STDMETHODCALLTYPE Clone(IEnumExplorerCommand** ppenum) override {
         if (!ppenum) return E_POINTER;
-        auto* clone = new CommandEnumerator(m_specs, m_exePath);
-        clone->m_index = m_index;
-        *ppenum = clone;
-        return S_OK;
+        *ppenum = nullptr;
+        try {
+            auto* clone = new CommandEnumerator(m_specs, m_exePath);
+            clone->m_index = m_index;
+            *ppenum = clone;
+            return S_OK;
+        } catch (const std::bad_alloc&) {
+            return E_OUTOFMEMORY;
+        } catch (...) {
+            return E_FAIL;
+        }
     }
 
 private:
@@ -364,12 +385,18 @@ public:
     }
     HRESULT STDMETHODCALLTYPE GetIcon(IShellItemArray*, LPWSTR* ppszIcon) override {
         if (!ppszIcon) return E_POINTER;
-        auto prefs = parcelzip::shell::LoadShellPreferences(g_hModule);
-        if (prefs.appExecutablePath.empty()) {
-            *ppszIcon = nullptr;
-            return E_NOTIMPL;
+        *ppszIcon = nullptr;
+        try {
+            auto prefs = parcelzip::shell::LoadShellPreferences(g_hModule);
+            if (prefs.appExecutablePath.empty()) {
+                return E_NOTIMPL;
+            }
+            return AllocCoTaskMemString(prefs.appExecutablePath + L",0", ppszIcon);
+        } catch (const std::bad_alloc&) {
+            return E_OUTOFMEMORY;
+        } catch (...) {
+            return E_FAIL;
         }
-        return AllocCoTaskMemString(prefs.appExecutablePath + L",0", ppszIcon);
     }
     HRESULT STDMETHODCALLTYPE GetToolTip(IShellItemArray*, LPWSTR* ppszInfotip) override {
         if (!ppszInfotip) return E_POINTER;
@@ -383,15 +410,23 @@ public:
     }
     HRESULT STDMETHODCALLTYPE GetState(IShellItemArray* psiItemArray, BOOL fOkToBeSlow, EXPCMDSTATE* pCmdState) override {
         if (!pCmdState) return E_POINTER;
-        m_lastPaths = ExtractPathsFromItemArray(psiItemArray);
-        if (m_lastPaths.empty()) {
-            *pCmdState = ECS_HIDDEN;
+        try {
+            m_lastPaths = ExtractPathsFromItemArray(psiItemArray);
+            if (m_lastPaths.empty()) {
+                *pCmdState = ECS_HIDDEN;
+                return S_OK;
+            }
+            // Cache selection for EnumSubCommands
+            (void)fOkToBeSlow;
+            *pCmdState = ECS_ENABLED;
             return S_OK;
+        } catch (const std::bad_alloc&) {
+            *pCmdState = ECS_HIDDEN;
+            return E_OUTOFMEMORY;
+        } catch (...) {
+            *pCmdState = ECS_HIDDEN;
+            return E_FAIL;
         }
-        // Cache selection for EnumSubCommands
-        (void)fOkToBeSlow;
-        *pCmdState = ECS_ENABLED;
-        return S_OK;
     }
     HRESULT STDMETHODCALLTYPE Invoke(IShellItemArray*, IBindCtx*) override { return S_OK; }
     HRESULT STDMETHODCALLTYPE GetFlags(EXPCMDFLAGS* pFlags) override {
@@ -430,7 +465,7 @@ public:
 
             if (!primaryArchives.empty()) {
                 if (disguised) {
-                    specs.push_back({ str.open, "open", primaryArchives, {} });
+                    specs.push_back({ str.open_disguised, "open", primaryArchives, {} });
                     specs.push_back({ str.smart_extract_disguised, "smart_extract", primaryArchives, {} });
                     specs.push_back({ str.repair_disguised, "repair_archive", primaryArchives, {} });
                     specs.push_back({ str.test_disguised, "test_integrity", primaryArchives, {} });
@@ -488,11 +523,19 @@ public:
     }
 
     HRESULT STDMETHODCALLTYPE CreateInstance(IUnknown* pUnkOuter, REFIID riid, void** ppv) override {
+        if (!ppv) return E_POINTER;
+        *ppv = nullptr;
         if (pUnkOuter) return CLASS_E_NOAGGREGATION;
-        auto* cmd = new RootParcelZipCommand();
-        HRESULT hr = cmd->QueryInterface(riid, ppv);
-        cmd->Release();
-        return hr;
+        try {
+            auto* cmd = new RootParcelZipCommand();
+            HRESULT hr = cmd->QueryInterface(riid, ppv);
+            cmd->Release();
+            return hr;
+        } catch (const std::bad_alloc&) {
+            return E_OUTOFMEMORY;
+        } catch (...) {
+            return E_FAIL;
+        }
     }
     HRESULT STDMETHODCALLTYPE LockServer(BOOL fLock) override {
         if (fLock) g_dllRefCount.fetch_add(1);
@@ -515,11 +558,19 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID) {
 }
 
 STDAPI DllGetClassObject(REFCLSID rclsid, REFIID riid, LPVOID* ppv) {
+    if (!ppv) return E_POINTER;
+    *ppv = nullptr;
     if (rclsid != CLSID_ParcelZipExplorerCommand) return CLASS_E_CLASSNOTAVAILABLE;
-    auto* factory = new ClassFactory();
-    HRESULT hr = factory->QueryInterface(riid, ppv);
-    factory->Release();
-    return hr;
+    try {
+        auto* factory = new ClassFactory();
+        HRESULT hr = factory->QueryInterface(riid, ppv);
+        factory->Release();
+        return hr;
+    } catch (const std::bad_alloc&) {
+        return E_OUTOFMEMORY;
+    } catch (...) {
+        return E_FAIL;
+    }
 }
 
 STDAPI DllCanUnloadNow() {

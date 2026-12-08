@@ -23,6 +23,22 @@ public enum SharedConstants {
         sharedConfigDirectoryURL.appendingPathComponent("ipc_secret", isDirectory: false)
     }
 
+    static func prepareSharedConfigDirectory() throws {
+        let directory = sharedConfigDirectoryURL
+        let fileManager = FileManager.default
+        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true,
+                                        attributes: [.posixPermissions: 0o700])
+        let fd = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        guard info.st_uid == getuid() else { throw POSIXError(.EACCES) }
+        if info.st_mode & 0o777 != 0o700, fchmod(fd, 0o700) != 0 {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+    }
+
     /// Returns the real user's home directory even when called inside a sandboxed extension.
     public static func realUserHomeDirectoryURL() -> URL {
         if let pw = getpwuid(getuid()), let homeDir = pw.pointee.pw_dir {
@@ -224,10 +240,8 @@ public struct SharedFinderPreferences: Codable, Equatable, Sendable {
     }
 
     public func save() {
-        let fm = FileManager.default
-        let dir = SharedConstants.sharedConfigDirectoryURL
-        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        if let data = try? JSONEncoder().encode(self) {
+        if (try? SharedConstants.prepareSharedConfigDirectory()) != nil,
+           let data = try? JSONEncoder().encode(self) {
             try? data.write(to: SharedConstants.sharedPrefsFileURL, options: .atomic)
         }
         if let defaults = UserDefaults(suiteName: SharedConstants.appBundleID) {

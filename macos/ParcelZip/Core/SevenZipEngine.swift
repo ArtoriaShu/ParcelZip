@@ -39,6 +39,10 @@ public final class ArchiveTaskHandle: @unchecked Sendable {
 
 public final class SevenZipEngine: @unchecked Sendable {
     public static let shared = SevenZipEngine()
+    private let listingLock = NSLock()
+    private var recentZipListing: (
+        url: URL, identity: FastZipExtractor.IndexIdentity, metadata: ArchiveMetadata, entries: [ArchiveEntry]
+    )?
 
     public var binaryURL: URL? {
         let bundle = Bundle.main
@@ -82,6 +86,13 @@ public final class SevenZipEngine: @unchecked Sendable {
         at url: URL, password: String?, codePage: CodePageOption,
         explicitType: DetectedArchiveType?, handle: ArchiveTaskHandle
     ) throws -> (metadata: ArchiveMetadata, entries: [ArchiveEntry]) {
+        let identity = explicitType == nil && codePage == .auto && (password?.isEmpty ?? true)
+            && FastZipExtractor.previewExtensions.contains(url.pathExtension.lowercased())
+            ? FastZipExtractor.IndexIdentity.readArchive(at: url) : nil
+        if let identity, let cached = listingLock.withLock({ recentZipListing }),
+           cached.url == url, cached.identity == identity {
+            return (cached.metadata, cached.entries)
+        }
         let detection = explicitType == nil ? PolyglotDetector.detect(url: url) : nil
         let switches = ["l", "-slt"] + Self.codePageArguments(codePage)
         let result = try readArchive(password: password, explicitType: explicitType, detection: detection, handle: handle) {
@@ -116,6 +127,15 @@ public final class SevenZipEngine: @unchecked Sendable {
             isHeaderEncrypted: headerEncrypted,
             polyglotDetection: detection
         )
+        if let identity, let file = try? FileHandle(forReadingFrom: url) {
+            defer { try? file.close() }
+            if (try? file.read(upToCount: 4)) == Data([0x50, 0x4b, 0x03, 0x04]),
+               identity == FastZipExtractor.IndexIdentity.readArchive(at: url),
+               metadata.archiveType.caseInsensitiveCompare("zip") == .orderedSame,
+               metadata.payloadOffset == 0, listing.entries.count <= 200_000 {
+                listingLock.withLock { recentZipListing = (url, identity, metadata, listing.entries) }
+            }
+        }
         return (metadata, listing.entries)
     }
 
@@ -126,6 +146,8 @@ public final class SevenZipEngine: @unchecked Sendable {
         taskHandle: ArchiveTaskHandle? = nil, onProgress: (@Sendable (ArchiveTaskProgress) -> Void)? = nil
     ) async throws {
         try await ArchiveProcess.perform(handle: taskHandle) { handle in
+            // nil selects the full archive. An explicit empty selection has no work.
+            guard entries?.isEmpty != true else { return }
             let list = try Self.makeListFile(entries ?? [])
             defer { if let list { try? FileManager.default.removeItem(at: list) } }
             let progress = ArchiveProgressReporter(title: L10n.s("正在解压"), totalBytes: totalExpectedBytes, callback: onProgress)
@@ -187,12 +209,19 @@ public final class SevenZipEngine: @unchecked Sendable {
     public func extractSingleFileToTemp(
         from url: URL, entryPath: String, destinationFile: URL, password: String? = nil,
         codePage: CodePageOption = .auto, explicitType: DetectedArchiveType? = nil,
-        maxBytes: UInt64? = nil
+        maxBytes: UInt64? = nil, taskHandle: ArchiveTaskHandle? = nil
     ) async throws -> URL {
-        try await ArchiveProcess.perform { handle in
+        try await ArchiveProcess.perform(handle: taskHandle) { handle in
             guard !SmartExtractService.isSameFile(url, destinationFile) else {
                 throw ArchiveEngineError.unsupportedOperation(L10n.s("请选择不同于原压缩包的临时文件位置。"))
             }
+            if let maxBytes, try FastZipExtractor.shared.tryExtractPreview(
+                archiveURL: url, entryPath: entryPath, destination: destinationFile, password: password,
+                codePage: codePage, explicitType: explicitType, maxBytes: maxBytes, taskHandle: handle
+            ) {
+                return destinationFile
+            }
+            try handle.checkCancellation()
             try Data().write(to: destinationFile, options: .atomic)
             var extracted = false
             defer { if !extracted { try? FileManager.default.removeItem(at: destinationFile) } }
@@ -253,7 +282,12 @@ public final class SevenZipEngine: @unchecked Sendable {
             guard !sources.isEmpty else {
                 throw ArchiveEngineError.unsupportedOperation(L10n.s("请选择要压缩的文件。"))
             }
-            let output = options.outputURL
+            let fileManager = FileManager.default
+            let requestedOutput = options.outputURL.standardizedFileURL
+            let temporary = try fileManager.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                                appropriateFor: requestedOutput.deletingLastPathComponent(), create: true)
+            defer { try? fileManager.removeItem(at: temporary) }
+            let output = temporary.appendingPathComponent(requestedOutput.lastPathComponent)
             let progress = ArchiveProgressReporter(title: L10n.s("正在压缩"), callback: onProgress)
             if options.format == .tarGz || options.format == .tarBz2 || options.format == .tarXz {
                 let temporary = try ArchiveProcess.makeTemporaryDirectory()
@@ -270,8 +304,10 @@ public final class SevenZipEngine: @unchecked Sendable {
                 let second = ArchiveProgressReporter(title: progress.title, range: 0.5...1, callback: onProgress)
                 try self.addSources([tar], to: output, switches: ["-t\(type)", "-mx=\(outerLevel)"],
                                     password: nil, handle: handle, progress: second)
+                let published = try Self.publishCreatedArchive(output, to: requestedOutput, format: options.format,
+                                                               isSplit: false, handle: handle)
                 second.finish()
-                return output
+                return published
             }
 
             let password = options.password.flatMap { $0.isEmpty ? nil : $0 }
@@ -284,8 +320,78 @@ public final class SevenZipEngine: @unchecked Sendable {
             if let split { switches.append("-v\(split)m") }
             if options.excludeMacJunk { switches += Self.macJunkExclusions }
             try self.addSources(sources, to: output, switches: switches, password: password, handle: handle, progress: progress)
+            let published = try Self.publishCreatedArchive(output, to: requestedOutput, format: options.format,
+                                                           isSplit: split != nil, handle: handle)
             progress.finish()
-            return split == nil ? output : output.appendingPathExtension("001")
+            return published
+        }
+    }
+
+    private static func publishCreatedArchive(_ staged: URL, to requested: URL, format: OutputArchiveFormat,
+                                              isSplit: Bool, handle: ArchiveTaskHandle) throws -> URL {
+        let fileManager = FileManager.default
+        let stagedParent = staged.deletingLastPathComponent()
+        let volumeSuffixes: [String]
+        if isSplit {
+            let prefix = staged.lastPathComponent + "."
+            let volumes = try fileManager.contentsOfDirectory(atPath: stagedParent.path)
+                .filter { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count - 1)) }
+            guard volumes.contains(".001") else { throw CocoaError(.fileReadNoSuchFile) }
+            // Publish the primary volume last, after all of its siblings are available.
+            volumeSuffixes = volumes.filter { $0 != ".001" }.sorted() + [".001"]
+        } else {
+            volumeSuffixes = [""]
+        }
+        let parent = requested.deletingLastPathComponent()
+        let name = requested.lastPathComponent
+        let formatExtension = ".\(format.fileExtension)"
+        let ext = name.lowercased().hasSuffix(formatExtension) ? String(name.suffix(formatExtension.count)) :
+            (requested.pathExtension.isEmpty ? "" : ".\(requested.pathExtension)")
+        let stem = String(name.dropLast(ext.count))
+        let reservedSuffixes = isSplit ? [""] + volumeSuffixes : ["", ".001"]
+        var suffix = 1
+        while true {
+            try handle.checkCancellation()
+            let candidate = suffix == 1 ? name : "\(stem) (\(suffix))\(ext)"
+            var info = stat()
+            let collision = reservedSuffixes.contains { volume in
+                lstat(parent.appendingPathComponent(candidate + volume).path, &info) == 0
+            }
+            if collision {
+                suffix += 1
+                continue
+            }
+            var published: [URL] = []
+            do {
+                for volume in volumeSuffixes {
+                    try handle.checkCancellation()
+                    let source = stagedParent.appendingPathComponent(staged.lastPathComponent + volume)
+                    let target = parent.appendingPathComponent(candidate + volume)
+                    try publishNewFile(source, to: target)
+                    published.append(target)
+                }
+                return parent.appendingPathComponent(candidate + (isSplit ? ".001" : ""))
+            } catch {
+                for target in published { try? fileManager.removeItem(at: target) }
+                throw error
+            }
+        }
+    }
+
+    private static func publishNewFile(_ source: URL, to target: URL) throws {
+        if renamex_np(source.path, target.path, UInt32(RENAME_EXCL)) == 0 { return }
+        let error = errno
+        guard error == ENOTSUP || error == EINVAL else {
+            throw POSIXError(POSIXErrorCode(rawValue: error) ?? .EIO)
+        }
+        // Reserve the name before renaming on volumes without RENAME_EXCL support.
+        let fd = open(target.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        close(fd)
+        if rename(source.path, target.path) != 0 {
+            let renameError = errno
+            _ = unlink(target.path)
+            throw POSIXError(POSIXErrorCode(rawValue: renameError) ?? .EIO)
         }
     }
 
@@ -457,6 +563,8 @@ public final class SevenZipEngine: @unchecked Sendable {
         dateParser.locale = Locale(identifier: "en_US_POSIX")
         dateParser.calendar = Calendar(identifier: .gregorian)
         dateParser.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        var previousDateText: String?
+        var previousDate: Date?
 
         func finishEntry() {
             defer { fields.removeAll(keepingCapacity: true) }
@@ -466,11 +574,15 @@ public final class SevenZipEngine: @unchecked Sendable {
                 attributes?.split(separator: " ").first?.first == "D" || attributes?.hasPrefix("d") == true ||
                     path.hasSuffix("/")
             )
-            let date = fields["Modified"].flatMap { value -> Date? in
-                guard let date = dateParser.date(from: String(value.prefix(19))) else { return nil }
-                let suffix = value.dropFirst(19)
-                guard suffix.first == ".", let fraction = Double("0" + suffix) else { return date }
-                return date.addingTimeInterval(fraction)
+            let modifiedText = fields["Modified"]
+            if modifiedText != previousDateText {
+                previousDateText = modifiedText
+                previousDate = modifiedText.flatMap { value -> Date? in
+                    guard let date = dateParser.date(from: String(value.prefix(19))) else { return nil }
+                    let suffix = value.dropFirst(19)
+                    guard suffix.first == ".", let fraction = Double("0" + suffix) else { return date }
+                    return date.addingTimeInterval(fraction)
+                }
             }
             let normalized = path.trimmingCharacters(in: slashes)
             var count = seenCounts[normalized, default: 0] + 1
@@ -485,7 +597,7 @@ public final class SevenZipEngine: @unchecked Sendable {
             seenCounts[normalized] = count
             entries.append(ArchiveEntry(
                 id: uniqueID, path: path, isDirectory: isDirectory, size: UInt64(fields["Size"] ?? "") ?? 0,
-                packedSize: UInt64(fields["Packed Size"] ?? "") ?? 0, modifiedDate: date,
+                packedSize: UInt64(fields["Packed Size"] ?? "") ?? 0, modifiedDate: previousDate,
                 isEncrypted: fields["Encrypted"] == "+", crc: fields["CRC"].flatMap { $0.isEmpty ? nil : $0 },
                 method: fields["Method"].flatMap { $0.isEmpty ? nil : $0 }, attributes: attributes
             ))
@@ -575,7 +687,7 @@ struct ArchiveProcessResult: Sendable {
     }
 
     func checkPassword(_ password: String?) throws {
-        if passwordFailure { throw password == nil ? ArchiveEngineError.passwordRequired : ArchiveEngineError.wrongPassword }
+        if passwordFailure { throw (password?.isEmpty ?? true) ? ArchiveEngineError.passwordRequired : ArchiveEngineError.wrongPassword }
     }
 
     func checkSuccess(password: String?) throws {
@@ -628,25 +740,29 @@ enum ArchiveProcess {
         process.standardError = stderr
         try process.run()
         handle.attach(process: process)
-        defer { handle.detach(process: process) }
         try? stdout?.fileHandleForWriting.close()
         try? stderr.fileHandleForWriting.close()
 
         let errorReader = PipeReader(isProgressStream: false)
         let group = DispatchGroup()
         DispatchQueue.global(qos: .userInitiated).async(group: group) {
-            errorReader.read(from: stderr.fileHandleForReading)
+            errorReader.drain(from: stderr.fileHandleForReading)
+        }
+        defer {
+            if process.isRunning { process.terminate() }
+            try? stdout?.fileHandleForReading.close()
+            process.waitUntilExit()
+            group.wait()
+            try? stderr.fileHandleForReading.close()
+            handle.detach(process: process)
         }
         let outputReader = PipeReader(isProgressStream: progress != nil)
         var exceededLimit = false
         if let stdout {
             if let destination = output, let limit = maxOutputBytes {
                 let reader = stdout.fileHandleForReading
-                defer { try? reader.close() }
                 var written: UInt64 = 0
-                while true {
-                    let chunk = reader.availableData
-                    if chunk.isEmpty { break }
+                while let chunk = try reader.read(upToCount: 65_536), !chunk.isEmpty {
                     let (next, overflow) = written.addingReportingOverflow(UInt64(chunk.count))
                     if overflow || next > limit {
                         exceededLimit = true
@@ -657,7 +773,7 @@ enum ArchiveProcess {
                     written = next
                 }
             } else {
-                outputReader.read(from: stdout.fileHandleForReading, progress: progress)
+                try outputReader.read(from: stdout.fileHandleForReading, progress: progress)
             }
         }
         process.waitUntilExit()
@@ -666,12 +782,14 @@ enum ArchiveProcess {
             throw ArchiveEngineError.unsupportedOperation(L10n.s("此文件超过 512 MB 的预览大小上限。"))
         }
         try handle.checkCancellation()
+        if let error = errorReader.readError { throw error }
         return ArchiveProcessResult(exitCode: process.terminationStatus, stdout: outputReader.output, stderr: errorReader.output)
     }
 
     private final class PipeReader: @unchecked Sendable {
         private let isProgressStream: Bool
         private var captured = Data()
+        private(set) var readError: Error?
 
         init(isProgressStream: Bool) {
             self.isProgressStream = isProgressStream
@@ -681,31 +799,35 @@ enum ArchiveProcess {
             String(decoding: captured, as: UTF8.self).replacingOccurrences(of: "\r\n", with: "\n")
         }
 
-        // Each reader is confined to a single worker until that worker finishes.
-        func read(from file: FileHandle, progress: ArchiveProgressReporter? = nil) {
+        func drain(from file: FileHandle) {
             defer { try? file.close() }
+            do { try read(from: file) } catch { readError = error }
+        }
+
+        // Each reader is confined to a single worker until that worker finishes.
+        func read(from file: FileHandle, progress: ArchiveProgressReporter? = nil) throws {
             var pending = Data()
-            while true {
-                let data = file.availableData
-                if data.isEmpty { break }
+            while let data = try file.read(upToCount: 65_536), !data.isEmpty {
                 if !isProgressStream {
                     captured.append(data)
                     continue
                 }
-                for byte in data {
-                    switch byte {
-                    case 8, 10, 13:
-                        if !pending.isEmpty {
-                            let line = String(decoding: pending, as: UTF8.self)
-                            if progress?.consume(line) != true && !line.trimmingCharacters(in: .whitespaces).isEmpty {
-                                captured.append(pending)
-                                captured.append(10)
-                            }
-                            pending.removeAll(keepingCapacity: true)
+                var start = data.startIndex
+                for index in data.indices {
+                    let byte = data[index]
+                    guard byte == 8 || byte == 10 || byte == 13 else { continue }
+                    pending.append(contentsOf: data[start..<index])
+                    start = index + 1
+                    if !pending.isEmpty {
+                        let line = String(decoding: pending, as: UTF8.self)
+                        if progress?.consume(line) != true && !line.trimmingCharacters(in: .whitespaces).isEmpty {
+                            captured.append(pending)
+                            captured.append(10)
                         }
-                    default: pending.append(byte)
+                        pending.removeAll(keepingCapacity: true)
                     }
                 }
+                pending.append(contentsOf: data[start...])
             }
             captured.append(pending)
         }

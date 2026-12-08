@@ -102,7 +102,9 @@ public sealed partial class SmartExtractService
             {
                 await SevenZipEngine.Shared.ExtractEntriesAsync(
                     archivePath, entries: null, destinationDirectory: payload,
-                    password: password, codePage: codePage, skipMacJunk: skipMacJunk,
+                    password: password, codePage: codePage,
+                    explicitType: metadata.PolyglotDetection?.ArchiveType,
+                    skipMacJunk: skipMacJunk,
                     totalExpectedBytes: expectedBytes, taskHandle: taskHandle, onProgress: onProgress,
                     cancellationToken: cancellationToken);
             }
@@ -264,7 +266,7 @@ public sealed partial class SmartExtractService
                 bool isReparse = (attrs & FileAttributes.ReparsePoint) != 0;
                 if (isReparse)
                 {
-                    ValidateReparsePoint(entryPath, scopeFull, item.IsDirectory);
+                    ValidateReparsePoint(entryPath, attrs, scopeFull, item.IsDirectory);
                     return;
                 }
                 if ((attrs & FileAttributes.Directory) != 0)
@@ -305,7 +307,7 @@ public sealed partial class SmartExtractService
         _ = ValidateStagedItems([item], taskHandle, cancellationToken);
     }
 
-    private static void ValidateReparsePoint(string entryPath, string scopeFull, bool rootIsDirectory)
+    private static void ValidateReparsePoint(string entryPath, FileAttributes attrs, string scopeFull, bool rootIsDirectory)
     {
         var stripped = WindowsPathSanitizer.StripLongPathPrefix(entryPath);
         if (!rootIsDirectory || string.Equals(Path.GetFullPath(stripped), scopeFull, StringComparison.OrdinalIgnoreCase))
@@ -313,7 +315,7 @@ public sealed partial class SmartExtractService
             throw UnsafePath(Path.GetFileName(stripped));
         }
 
-        FileSystemInfo info = Directory.Exists(entryPath) ? new DirectoryInfo(entryPath) : new FileInfo(entryPath);
+        FileSystemInfo info = (attrs & FileAttributes.Directory) != 0 ? new DirectoryInfo(entryPath) : new FileInfo(entryPath);
         var linkTarget = info.LinkTarget;
         if (string.IsNullOrEmpty(linkTarget) || Path.IsPathRooted(linkTarget))
         {
@@ -374,6 +376,10 @@ public sealed partial class SmartExtractService
             throw ArchiveEngineException.UnsupportedOperation(L10n.S("没有可提取的条目。"));
 
         ValidateEntryPaths(selectedEntries);
+        if (string.IsNullOrEmpty(password) && selectedEntries.Any(e => !e.IsDirectory && e.IsEncrypted))
+        {
+            throw ArchiveEngineException.PasswordRequired();
+        }
         var totalBytes = selectedEntries.Aggregate(0UL, (acc, e) => acc > ulong.MaxValue - e.Size ? ulong.MaxValue : acc + e.Size);
         var fullDest = Path.GetFullPath(destinationDirectory);
         Directory.CreateDirectory(WindowsPathSanitizer.ToLongPath(fullDest));
@@ -405,10 +411,15 @@ public sealed partial class SmartExtractService
             CheckCancellation(taskHandle, cancellationToken);
 
             var topEntries = Directory.EnumerateFileSystemEntries(WindowsPathSanitizer.ToLongPath(payload))
-                .Select(p => new PublicationItem(
-                    WindowsPathSanitizer.StripLongPathPrefix(p),
-                    Path.GetFileName(WindowsPathSanitizer.StripLongPathPrefix(p)),
-                    Directory.Exists(p)))
+                .Select(p =>
+                {
+                    var strippedPath = WindowsPathSanitizer.StripLongPathPrefix(p);
+                    var rawName = Path.GetFileName(strippedPath);
+                    return new PublicationItem(
+                        strippedPath,
+                        WindowsPathSanitizer.SanitizeSegment(rawName),
+                        Directory.Exists(p));
+                })
                 .ToList();
 
             _ = ValidateStagedItems(topEntries, taskHandle, cancellationToken);
@@ -476,7 +487,16 @@ public sealed partial class SmartExtractService
         PublicationItem item, string parent, ExtractConflictPolicy policy, string? protectedSourcePath)
     {
         var ext = item.IsDirectory ? string.Empty : Path.GetExtension(item.Name);
-        var stem = string.IsNullOrEmpty(ext) ? item.Name : Path.GetFileNameWithoutExtension(item.Name);
+        string stem;
+        if (string.IsNullOrEmpty(ext) || (!item.IsDirectory && item.Name.StartsWith('.') && item.Name.IndexOf('.', 1) < 0))
+        {
+            ext = string.Empty;
+            stem = item.Name;
+        }
+        else
+        {
+            stem = Path.GetFileNameWithoutExtension(item.Name);
+        }
         var name = item.Name;
         int index = 2;
 

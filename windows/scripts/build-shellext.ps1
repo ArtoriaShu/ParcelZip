@@ -5,15 +5,26 @@ $ExtDir = Join-Path $WinRoot "ParcelZip.ShellExt"
 $OutDir = Join-Path $ExtDir "bin\Release\x64"
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 
-# Locate vcvars64.bat from VS 2022 or VS Build Tools
-$vcvarsCandidates = @(
-    "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat",
-    "C:\Program Files\Microsoft Visual Studio\2022\Professional\VC\Auxiliary\Build\vcvars64.bat",
-    "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat",
-    "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat",
-    "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
-)
-$vcvars = $vcvarsCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+# Locate vcvars64.bat via vswhere first, then known install paths
+$vcvars = $null
+$vswhere = Join-Path "${env:ProgramFiles(x86)}" "Microsoft Visual Studio\Installer\vswhere.exe"
+if (Test-Path $vswhere) {
+    $vsInstall = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath 2>$null | Select-Object -First 1
+    if ($vsInstall) {
+        $cand = Join-Path $vsInstall "VC\Auxiliary\Build\vcvars64.bat"
+        if (Test-Path $cand) { $vcvars = $cand }
+    }
+}
+if (-not $vcvars) {
+    $vcvarsCandidates = @(
+        "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat",
+        "C:\Program Files\Microsoft Visual Studio\2022\Professional\VC\Auxiliary\Build\vcvars64.bat",
+        "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat",
+        "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat",
+        "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
+    )
+    $vcvars = $vcvarsCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+}
 if (-not $vcvars) {
     throw "Could not locate vcvars64.bat (Visual Studio C++ Build Tools required)."
 }
@@ -33,7 +44,10 @@ Write-Host "Built $dllOut"
 
 # Build Win11 External Location Sparse Package (.msix) using Windows SDK makeappx.exe
 $makeappx = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\makeappx.exe" -ErrorAction SilentlyContinue |
-    Sort-Object FullName -Descending | Select-Object -First 1
+    Sort-Object {
+        $verText = Split-Path -Leaf (Split-Path -Parent (Split-Path -Parent $_.FullName))
+        try { [version]$verText } catch { [version]"0.0.0.0" }
+    } -Descending | Select-Object -First 1
 
 if ($makeappx) {
     $sparseDir = Join-Path $ExtDir "SparsePackage"

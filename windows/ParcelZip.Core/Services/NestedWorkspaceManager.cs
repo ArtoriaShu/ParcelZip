@@ -78,9 +78,9 @@ public sealed class NestedWorkspaceManager
 
         lock (_lock)
         {
-            WindowsPathSanitizer.SafeDeleteDirectory(full);
             _activeDirectories.Remove(full);
         }
+        WindowsPathSanitizer.SafeDeleteDirectory(full);
     }
 
     /// <summary>
@@ -88,13 +88,15 @@ public sealed class NestedWorkspaceManager
     /// </summary>
     public void ReleaseAllScratchDirectories()
     {
+        List<string> dirs;
         lock (_lock)
         {
-            foreach (var dir in _activeDirectories.ToList())
-            {
-                WindowsPathSanitizer.SafeDeleteDirectory(dir);
-            }
+            dirs = _activeDirectories.ToList();
             _activeDirectories.Clear();
+        }
+        foreach (var dir in dirs)
+        {
+            WindowsPathSanitizer.SafeDeleteDirectory(dir);
         }
     }
 
@@ -103,17 +105,24 @@ public sealed class NestedWorkspaceManager
     /// </summary>
     public void ClearInactiveScratchDirectories()
     {
+        if (!Directory.Exists(RootDirectory)) return;
+        HashSet<string> activeSnapshot;
         lock (_lock)
         {
-            if (!Directory.Exists(RootDirectory)) return;
+            activeSnapshot = new HashSet<string>(_activeDirectories, StringComparer.OrdinalIgnoreCase);
+        }
+
+        try
+        {
             foreach (var dir in Directory.EnumerateDirectories(RootDirectory))
             {
                 var full = Path.GetFullPath(dir);
-                if (_activeDirectories.Contains(full)) continue;
+                if (activeSnapshot.Contains(full)) continue;
                 if (IsOwnedByRunningProcess(Path.GetFileName(full))) continue;
                 WindowsPathSanitizer.SafeDeleteDirectory(full);
             }
         }
+        catch { }
     }
 
     public void SweepAbandonedWorkspacesOnLaunch()
@@ -132,6 +141,19 @@ public sealed class NestedWorkspaceManager
         {
             using var proc = System.Diagnostics.Process.GetProcessById(pid);
             return !proc.HasExited;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            // Access denied implies the process still exists (e.g. elevated or another user session).
+            return true;
         }
         catch
         {
@@ -222,6 +244,7 @@ public sealed class NestedWorkspaceManager
                     if (verification == FastZipVerifyResult.Verified) break;
                     if (verification == FastZipVerifyResult.FallbackToSevenZip)
                     {
+                        if (Math.Max(smallest.Size, smallest.PackedSize) > 32UL * 1024 * 1024) break;
                         try
                         {
                             await engine.VerifyEntryPasswordAsync(
@@ -250,6 +273,25 @@ public sealed class NestedWorkspaceManager
             return await passwordProvider(name, retry) ?? throw ArchiveEngineException.Cancelled();
         }
 
+        async Task<T> RunWithPasswordRetryAsync<T>(string layerName, Func<string?, Task<T>> operation)
+        {
+            bool prompted = false;
+            while (true)
+            {
+                SmartExtractService.CheckCancellation(taskHandle, cancellationToken);
+                try
+                {
+                    return await operation(sessionPassword);
+                }
+                catch (ArchiveEngineException ex) when (ex.Kind is ArchiveEngineErrorKind.PasswordRequired or ArchiveEngineErrorKind.WrongPassword)
+                {
+                    bool isRetry = ex.Kind == ArchiveEngineErrorKind.WrongPassword && (prompted || !string.IsNullOrEmpty(sessionPassword));
+                    sessionPassword = await PromptAsync(layerName, retry: isRetry);
+                    prompted = true;
+                }
+            }
+        }
+
         try
         {
             var (metadata, entries) = await ListLayerAsync(currentPath, layers[0]);
@@ -272,16 +314,20 @@ public sealed class NestedWorkspaceManager
 
                     var primaryName = splitGroup.PrimaryEntry.Name;
                     var title = L10n.F("正在穿透第 %d 层：%@", layers.Count, primaryName);
-                    await engine.ExtractEntriesAsync(
-                        currentPath,
-                        entries: splitGroup.Entries.Select(e => e.Path).ToList(),
-                        destinationDirectory: scratch,
-                        password: sessionPassword, codePage: codePage, skipMacJunk: skipMacJunk,
-                        keepDirectoryStructure: false, totalExpectedBytes: totalSize,
-                        taskHandle: taskHandle,
-                        onProgress: p => onProgress?.Invoke(new ArchiveTaskProgress(
-                            title, p.FractionCompleted, primaryName, p.BytesPerSecond, p.EstimatedRemainingSeconds)),
-                        cancellationToken: cancellationToken);
+                    await RunWithPasswordRetryAsync(layers[^1], async pwd =>
+                    {
+                        await engine.ExtractEntriesAsync(
+                            currentPath,
+                            entries: splitGroup.Entries.Select(e => e.Path).ToList(),
+                            destinationDirectory: scratch,
+                            password: pwd, codePage: codePage, skipMacJunk: skipMacJunk,
+                            keepDirectoryStructure: false, totalExpectedBytes: totalSize,
+                            taskHandle: taskHandle,
+                            onProgress: p => onProgress?.Invoke(new ArchiveTaskProgress(
+                                title, p.FractionCompleted, primaryName, p.BytesPerSecond, p.EstimatedRemainingSeconds)),
+                            cancellationToken: cancellationToken);
+                        return true;
+                    });
 
                     SmartExtractService.CheckCancellation(taskHandle, cancellationToken);
                     var allEntries = Directory.GetFileSystemEntries(scratch);
@@ -316,14 +362,18 @@ public sealed class NestedWorkspaceManager
                 cleanupDirs.Add(scratchDir);
 
                 var layerTitle = L10n.F("正在穿透第 %d 层：%@", layers.Count, entry.Name);
-                await engine.ExtractEntriesAsync(
-                    currentPath, entries: [entry.Path], destinationDirectory: scratchDir,
-                    password: sessionPassword, codePage: codePage, skipMacJunk: skipMacJunk,
-                    keepDirectoryStructure: false, totalExpectedBytes: entry.Size,
-                    taskHandle: taskHandle,
-                    onProgress: p => onProgress?.Invoke(new ArchiveTaskProgress(
-                        layerTitle, p.FractionCompleted, entry.Name, p.BytesPerSecond, p.EstimatedRemainingSeconds)),
-                    cancellationToken: cancellationToken);
+                await RunWithPasswordRetryAsync(layers[^1], async pwd =>
+                {
+                    await engine.ExtractEntriesAsync(
+                        currentPath, entries: [entry.Path], destinationDirectory: scratchDir,
+                        password: pwd, codePage: codePage, skipMacJunk: skipMacJunk,
+                        keepDirectoryStructure: false, totalExpectedBytes: entry.Size,
+                        taskHandle: taskHandle,
+                        onProgress: p => onProgress?.Invoke(new ArchiveTaskProgress(
+                            layerTitle, p.FractionCompleted, entry.Name, p.BytesPerSecond, p.EstimatedRemainingSeconds)),
+                        cancellationToken: cancellationToken);
+                    return true;
+                });
 
                 SmartExtractService.CheckCancellation(taskHandle, cancellationToken);
                 var contents = Directory.GetFileSystemEntries(scratchDir);
@@ -364,10 +414,11 @@ public sealed class NestedWorkspaceManager
                 layers.Add(entry.Name);
             }
 
-            var (outputPath, count) = await smartExtract.ExtractPayloadAsync(
-                currentPath, metadata, entries, effectiveMode, destinationParent,
-                sessionPassword, codePage, skipMacJunk, conflictPolicy, taskHandle, onProgress, preparedFile, cancellationToken,
-                namingArchivePath: archivePath);
+            var (outputPath, count) = await RunWithPasswordRetryAsync(layers[^1], pwd =>
+                smartExtract.ExtractPayloadAsync(
+                    currentPath, metadata, entries, effectiveMode, destinationParent,
+                    pwd, codePage, skipMacJunk, conflictPolicy, taskHandle, onProgress, preparedFile, cancellationToken,
+                    namingArchivePath: archivePath));
 
             return new RecursiveExtractReport(layers, outputPath, count);
         }

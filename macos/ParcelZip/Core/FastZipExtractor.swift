@@ -18,6 +18,8 @@ public enum FastZipVerifyResult: Sendable {
 /// `false` / `.fallbackToSevenZip` for unsupported layouts so SevenZipEngine handles them seamlessly.
 public final class FastZipExtractor: @unchecked Sendable {
     public static let shared = FastZipExtractor()
+    static let previewExtensions: Set<String> = ["zip", "cbz", "jar", "epub", "apk"]
+    private static let fullPasswordVerificationLimit: UInt64 = 16 * 1024 * 1024
 
     private struct ZipEntryRecord: Sendable {
         let rawName: String
@@ -55,11 +57,47 @@ public final class FastZipExtractor: @unchecked Sendable {
         let cdOffset: UInt64
         let fileSize: UInt64
         let entries: [ZipEntryRecord]
+        let entryPositions: [String: Int]
+        let startsAtFirstHeader: Bool
+        let includedWithoutMacJunk: Int
     }
+
+    struct IndexIdentity: Equatable {
+        let device: dev_t
+        let inode: ino_t
+        let size: off_t
+        let modifiedSeconds: Int
+        let modifiedNanos: Int
+        let changedSeconds: Int
+        let changedNanos: Int
+        let physicalSize: UInt64
+        let payloadOffset: UInt64
+
+        init(_ info: stat, metadata: ArchiveMetadata?) {
+            device = info.st_dev
+            inode = info.st_ino
+            size = info.st_size
+            modifiedSeconds = info.st_mtimespec.tv_sec
+            modifiedNanos = info.st_mtimespec.tv_nsec
+            changedSeconds = info.st_ctimespec.tv_sec
+            changedNanos = info.st_ctimespec.tv_nsec
+            physicalSize = metadata?.physicalSize ?? 0
+            payloadOffset = metadata?.payloadOffset ?? 0
+        }
+
+        static func readArchive(at url: URL) -> Self? {
+            var info = stat()
+            guard stat(url.path, &info) == 0 else { return nil }
+            return Self(info, metadata: nil)
+        }
+    }
+
+    private let indexLock = NSLock()
+    private var recentIndex: (identity: IndexIdentity, index: ParsedZipIndex)?
 
     // MARK: - Public API
 
-    /// Instant single-entry password verification (checks only the smallest encrypted entry in milliseconds).
+    /// Checks the smallest encrypted entry. Large entries are fully verified during extraction.
     public func tryVerifyPassword(
         archiveURL: URL,
         password: String?,
@@ -67,6 +105,18 @@ public final class FastZipExtractor: @unchecked Sendable {
         skipMacJunk: Bool = true,
         listedMetadata: ArchiveMetadata? = nil,
         taskHandle: ArchiveTaskHandle? = nil
+    ) async throws -> FastZipVerifyResult {
+        try await ArchiveProcess.perform(handle: taskHandle) { handle in
+            let result = self.verifyPassword(archiveURL: archiveURL, password: password, codePage: codePage,
+                                             skipMacJunk: skipMacJunk, listedMetadata: listedMetadata, taskHandle: handle)
+            try handle.checkCancellation()
+            return result
+        }
+    }
+
+    private func verifyPassword(
+        archiveURL: URL, password: String?, codePage: CodePageOption, skipMacJunk: Bool,
+        listedMetadata: ArchiveMetadata?, taskHandle: ArchiveTaskHandle
     ) -> FastZipVerifyResult {
         guard canUseFastPath(codePage: codePage, listedMetadata: listedMetadata) else {
             return .fallbackToSevenZip
@@ -78,13 +128,14 @@ public final class FastZipExtractor: @unchecked Sendable {
         guard let index = parseZipIndex(
             fd: fd,
             archiveURL: archiveURL,
-            skipMacJunk: skipMacJunk,
             listedMetadata: listedMetadata,
             taskHandle: taskHandle
         ) else {
             return .fallbackToSevenZip
         }
-        let encryptedFiles = index.entries.filter { !$0.isDirectory && $0.isEncrypted }
+        let encryptedFiles = index.entries.lazy.filter {
+            !$0.isDirectory && $0.isEncrypted && (!skipMacJunk || !SmartExtractService.isMacJunk(components: $0.pathComponents))
+        }
         guard let smallest = encryptedFiles.min(by: { ($0.uncompressedSize, $0.compressedSize) < ($1.uncompressedSize, $1.compressedSize) }) else {
             return .notEncrypted
         }
@@ -95,19 +146,63 @@ public final class FastZipExtractor: @unchecked Sendable {
             return .fallbackToSevenZip
         }
         do {
-            try extractSingleEntry(
-                fd: fd,
-                validated: validated,
-                password: password,
-                destinationURL: nil,
-                taskHandle: taskHandle,
-                onBytesDecoded: nil
-            )
+            if max(smallest.compressedSize, smallest.uncompressedSize) <= Self.fullPasswordVerificationLimit {
+                try extractSingleEntry(fd: fd, validated: validated, password: password, destinationURL: nil,
+                                       taskHandle: taskHandle, onBytesDecoded: nil)
+            } else if smallest.isAES {
+                try extractAESEntry(fd: fd, dataOffset: validated.dataOffset, entry: smallest, password: password,
+                                    outFD: -1, taskHandle: taskHandle, verifyHeaderOnly: true, onBytesDecoded: nil)
+            } else {
+                try extractZipCryptoEntry(fd: fd, dataOffset: validated.dataOffset, entry: smallest, password: password,
+                                          outFD: -1, taskHandle: taskHandle, verifyHeaderOnly: true, onBytesDecoded: nil)
+            }
             return .verified
         } catch ArchiveEngineError.wrongPassword, ArchiveEngineError.passwordRequired {
             return .wrongPassword
         } catch {
             return .fallbackToSevenZip
+        }
+    }
+
+    /// Use the same validated ZIP index for repeated previews and whole-archive extraction.
+    /// The normal engine remains responsible for ambiguous, wrapped, or unsupported layouts.
+    func tryExtractPreview(
+        archiveURL: URL, entryPath: String, destination: URL, password: String?,
+        codePage: CodePageOption, explicitType: DetectedArchiveType?, maxBytes: UInt64,
+        taskHandle: ArchiveTaskHandle
+    ) throws -> Bool {
+        guard codePage == .auto, explicitType == nil || explicitType == .zip,
+              Self.previewExtensions.contains(archiveURL.pathExtension.lowercased()) else { return false }
+        let fd = open(archiveURL.standardizedFileURL.path, O_RDONLY | O_CLOEXEC)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+
+        var source = stat()
+        var target = stat()
+        guard lstat(destination.path, &target) != 0, errno == ENOENT,
+              fstat(fd, &source) == 0, source.st_size > 0,
+              readExact(fd: fd, offset: 0, length: 4) == [0x50, 0x4b, 0x03, 0x04] else { return false }
+
+        let metadata = ArchiveMetadata(url: archiveURL, archiveType: "zip", physicalSize: UInt64(source.st_size), payloadOffset: 0)
+        guard let index = parseZipIndex(fd: fd, archiveURL: archiveURL, listedMetadata: metadata, taskHandle: taskHandle),
+              index.startsAtFirstHeader,
+              let position = index.entryPositions[entryPath], position >= 0 else { return false }
+        let entry = index.entries[position]
+        guard !entry.isDirectory, entry.rawName.utf8.elementsEqual(entryPath.utf8), entry.uncompressedSize <= maxBytes,
+              let validated = preflightLocalHeader(fd: fd, index: index, entry: entry) else { return false }
+        if entry.isEncrypted, password == nil || password?.isEmpty == true { throw ArchiveEngineError.passwordRequired }
+
+        do {
+            try extractSingleEntry(fd: fd, validated: validated, password: password, destinationURL: destination,
+                                   taskHandle: taskHandle, applyArchiveMetadata: false, onBytesDecoded: nil)
+            return true
+        } catch ArchiveEngineError.cancelled {
+            throw ArchiveEngineError.cancelled
+        } catch ArchiveEngineError.wrongPassword {
+            throw ArchiveEngineError.wrongPassword
+        } catch {
+            // Let 7-Zip supply the usual diagnostics for a failed native decode.
+            return false
         }
     }
 
@@ -125,237 +220,238 @@ public final class FastZipExtractor: @unchecked Sendable {
         taskHandle: ArchiveTaskHandle? = nil,
         onProgress: (@Sendable (ArchiveTaskProgress) -> Void)? = nil
     ) async throws -> Bool {
-        guard canUseFastPath(codePage: codePage, listedMetadata: listedMetadata) else { return false }
+        try await ArchiveProcess.perform(handle: taskHandle) { [self] effectiveHandle in
+            guard canUseFastPath(codePage: codePage, listedMetadata: listedMetadata) else { return false }
+            let fd = open(archiveURL.standardizedFileURL.path, O_RDONLY | O_CLOEXEC)
+            guard fd >= 0 else { return false }
+            defer { close(fd) }
 
-        let effectiveHandle = taskHandle ?? ArchiveTaskHandle()
-        return try await withTaskCancellationHandler {
-            try await Task.detached(priority: .userInitiated) { [self] in
+            guard let index = self.parseZipIndex(
+                fd: fd,
+                archiveURL: archiveURL,
+                listedMetadata: listedMetadata,
+                taskHandle: effectiveHandle
+            ) else {
                 try SmartExtractService.checkCancellation(effectiveHandle)
-                let fd = open(archiveURL.standardizedFileURL.path, O_RDONLY | O_CLOEXEC)
-                guard fd >= 0 else { return false }
-                defer { close(fd) }
+                return false
+            }
 
-                guard let index = self.parseZipIndex(
-                    fd: fd,
-                    archiveURL: archiveURL,
-                    skipMacJunk: skipMacJunk,
-                    listedMetadata: listedMetadata,
-                    taskHandle: effectiveHandle
-                ) else {
-                    return false
-                }
+            // Ensure the native ZIP entry inventory matches the listing used by SmartExtractService.
+            let includedCount = skipMacJunk ? index.includedWithoutMacJunk : index.entries.count
+            if let expectedIncludedCount, includedCount != expectedIncludedCount {
+                try SmartExtractService.checkCancellation(effectiveHandle)
+                return false
+            }
 
-                // Ensure the native ZIP entry inventory matches the listing used by SmartExtractService.
-                if let expectedIncludedCount, index.entries.count != expectedIncludedCount {
-                    return false
-                }
+            // Preflight ALL local headers, non-overlapping ranges, and case-insensitive file/dir collisions
+            // BEFORE creating a single file or directory on disk!
+            guard let (validatedFiles, dirEntries, nativeTotalBytes) = self.preflightExtractionPlan(
+                fd: fd,
+                index: index,
+                skipMacJunk: skipMacJunk,
+                taskHandle: effectiveHandle
+            ) else {
+                try SmartExtractService.checkCancellation(effectiveHandle)
+                return false
+            }
 
-                // Preflight ALL local headers, non-overlapping ranges, and case-insensitive file/dir collisions
-                // BEFORE creating a single file or directory on disk!
-                guard let (validatedFiles, dirEntries, nativeTotalBytes) = self.preflightExtractionPlan(
-                    fd: fd,
-                    index: index,
-                    taskHandle: effectiveHandle
-                ) else {
-                    return false
-                }
+            let hasEncrypted = validatedFiles.contains { $0.record.isEncrypted }
+            if hasEncrypted && (password == nil || password?.isEmpty == true) {
+                throw ArchiveEngineError.passwordRequired
+            }
 
-                let hasEncrypted = validatedFiles.contains { $0.record.isEncrypted }
-                if hasEncrypted && (password == nil || password?.isEmpty == true) {
-                    throw ArchiveEngineError.passwordRequired
-                }
-
-                // Verify disk space against the validated native plan before writing.
-                let space = NestedWorkspaceManager.shared.checkDiskSpace(
-                    requiredBytes: nativeTotalBytes,
-                    at: destinationDirectory
+            // Verify disk space against the validated native plan before writing.
+            let space = NestedWorkspaceManager.shared.checkDiskSpace(
+                requiredBytes: nativeTotalBytes,
+                at: destinationDirectory
+            )
+            guard space.isSufficient else {
+                throw ArchiveEngineError.insufficientDiskSpace(
+                    required: space.requiredBytes,
+                    available: space.availableBytes
                 )
-                guard space.isSufficient else {
-                    throw ArchiveEngineError.insufficientDiskSpace(
-                        required: space.requiredBytes,
-                        available: space.availableBytes
-                    )
+            }
+
+            let fileManager = FileManager.default
+            var createdDirs: [URL] = []
+            final class CreatedFileTracker: @unchecked Sendable {
+                private let lock = NSLock()
+                private var files: [URL] = []
+                func record(_ url: URL) { lock.withLock { files.append(url) } }
+                func snapshot() -> [URL] { lock.withLock { files } }
+            }
+            let createdFiles = CreatedFileTracker()
+
+            func rollbackAttemptOwned() {
+                for fileURL in createdFiles.snapshot() {
+                    try? fileManager.removeItem(at: fileURL)
                 }
-
-                let fileManager = FileManager.default
-                var createdDirs: [URL] = []
-                final class CreatedFileTracker: @unchecked Sendable {
-                    private let lock = NSLock()
-                    private var files: [URL] = []
-                    func record(_ url: URL) { lock.withLock { files.append(url) } }
-                    func snapshot() -> [URL] { lock.withLock { files } }
+                for dirURL in createdDirs.reversed() {
+                    // Only remove empty directories created by this attempt
+                    _ = Darwin.rmdir(dirURL.path)
                 }
-                let createdFiles = CreatedFileTracker()
+            }
 
-                func rollbackAttemptOwned() {
-                    for fileURL in createdFiles.snapshot() {
-                        try? fileManager.removeItem(at: fileURL)
-                    }
-                    for dirURL in createdDirs.reversed() {
-                        // Only remove empty directories created by this attempt
-                        _ = Darwin.rmdir(dirURL.path)
+            do {
+                try fileManager.createDirectory(at: destinationDirectory, withIntermediateDirectories: true)
+
+                // Pre-create all needed directories (shortest path first) tracking only dirs created by this attempt.
+                var uniqueDirPaths = Set<String>()
+                var sortedRelDirs: [String] = []
+                for rel in dirEntries.keys {
+                    var accum: [String] = []
+                    for comp in rel.split(separator: "/") {
+                        accum.append(String(comp))
+                        let joined = accum.joined(separator: "/")
+                        if uniqueDirPaths.insert(joined).inserted {
+                            sortedRelDirs.append(joined)
+                        }
                     }
                 }
-
-                do {
-                    try fileManager.createDirectory(at: destinationDirectory, withIntermediateDirectories: true)
-
-                    // Pre-create all needed directories (shortest path first) tracking only dirs created by this attempt.
-                    var uniqueDirPaths = Set<String>()
-                    var sortedRelDirs: [String] = []
-                    for rel in dirEntries.keys {
-                        var accum: [String] = []
-                        for comp in rel.split(separator: "/") {
-                            accum.append(String(comp))
-                            let joined = accum.joined(separator: "/")
-                            if uniqueDirPaths.insert(joined).inserted {
-                                sortedRelDirs.append(joined)
-                            }
+                for item in validatedFiles where item.record.pathComponents.count > 1 {
+                    var accum: [String] = []
+                    for comp in item.record.pathComponents.dropLast() {
+                        accum.append(comp)
+                        let joined = accum.joined(separator: "/")
+                        if uniqueDirPaths.insert(joined).inserted {
+                            sortedRelDirs.append(joined)
                         }
                     }
-                    for item in validatedFiles where item.record.pathComponents.count > 1 {
-                        var accum: [String] = []
-                        for comp in item.record.pathComponents.dropLast() {
-                            accum.append(comp)
-                            let joined = accum.joined(separator: "/")
-                            if uniqueDirPaths.insert(joined).inserted {
-                                sortedRelDirs.append(joined)
-                            }
-                        }
-                    }
-                    sortedRelDirs.sort { $0.count < $1.count }
+                }
+                sortedRelDirs.sort { $0.count < $1.count }
 
-                    for relDir in sortedRelDirs {
-                        try SmartExtractService.checkCancellation(effectiveHandle)
-                        let dirURL = destinationDirectory.appendingPathComponent(relDir, isDirectory: true)
-                        var st = stat()
-                        if lstat(dirURL.path, &st) == 0 {
-                            // Reject symlink or non-directory at target directory location
-                            guard (st.st_mode & S_IFMT) == S_IFDIR else {
-                                throw ArchiveEngineError.unsupportedOperation(L10n.f("压缩包包含不安全的路径或链接「%@」。", relDir))
-                            }
-                        } else {
-                            guard Darwin.mkdir(dirURL.path, 0o755) == 0 else {
-                                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-                            }
-                            createdDirs.append(dirURL)
-                        }
-                    }
-
-                    if validatedFiles.isEmpty {
-                        onProgress?(ArchiveTaskProgress(title: L10n.s("正在解压"), fractionCompleted: 1))
-                        return true
-                    }
-
-                    let totalBytes = max(expectedBytes, nativeTotalBytes)
-                    // Sort largest files first so dynamic work-stealing maximizes multi-core utilization.
-                    let sortedFiles = validatedFiles.sorted { $0.record.compressedSize > $1.record.compressedSize }
-                    let workerCount = min(max(ProcessInfo.processInfo.activeProcessorCount, 2), min(8, sortedFiles.count))
-
-                    final class ParallelExtractState: @unchecked Sendable {
-                        let lock = NSLock()
-                        var nextIndex = 0
-                        var completedBytes: UInt64 = 0
-                        var lastProgressReportUptime: TimeInterval = 0
-                        var firstError: Error?
-                        let startUptime = ProcessInfo.processInfo.systemUptime
-                    }
-
-                    let state = ParallelExtractState()
-                    let title = L10n.s("正在解压")
-
-                    @Sendable func reportProgress(item: String, addedBytes: UInt64, force: Bool = false) {
-                        guard let onProgress else { return }
-                        let now = ProcessInfo.processInfo.systemUptime
-                        var snapshotBytes: UInt64 = 0
-                        var shouldEmit = false
-                        state.lock.withLock {
-                            state.completedBytes &+= addedBytes
-                            snapshotBytes = state.completedBytes
-                            if force || (now - state.lastProgressReportUptime) >= 0.045 {
-                                state.lastProgressReportUptime = now
-                                shouldEmit = true
-                            }
-                        }
-                        guard shouldEmit else { return }
-                        let elapsed = max(0.001, now - state.startUptime)
-                        let fraction = totalBytes > 0 ? min(1.0, Double(snapshotBytes) / Double(totalBytes)) : -1
-                        let speed = snapshotBytes > 0 ? Double(snapshotBytes) / elapsed : nil
-                        let remaining = (speed != nil && speed! > 0 && totalBytes > snapshotBytes)
-                            ? Double(totalBytes - snapshotBytes) / speed!
-                            : nil
-                        onProgress(ArchiveTaskProgress(
-                            title: title,
-                            fractionCompleted: fraction,
-                            currentItem: item,
-                            bytesPerSecond: speed,
-                            estimatedRemainingSeconds: remaining
-                        ))
-                    }
-
-                    reportProgress(item: sortedFiles[0].record.normalizedPath, addedBytes: 0, force: true)
-
-                    DispatchQueue.concurrentPerform(iterations: workerCount) { _ in
-                        while true {
-                            let item: ValidatedEntry? = state.lock.withLock {
-                                if state.firstError != nil { return nil }
-                                if effectiveHandle.isCancelled {
-                                    state.firstError = ArchiveEngineError.cancelled
-                                    return nil
-                                }
-                                guard state.nextIndex < sortedFiles.count else { return nil }
-                                let next = sortedFiles[state.nextIndex]
-                                state.nextIndex += 1
-                                return next
-                            }
-                            guard let item else { break }
-
-                            let destURL = destinationDirectory.appendingPathComponent(item.record.normalizedPath, isDirectory: false)
-                            do {
-                                try self.extractSingleEntry(
-                                    fd: fd,
-                                    validated: item,
-                                    password: password,
-                                    destinationURL: destURL,
-                                    taskHandle: effectiveHandle,
-                                    onCreatedFile: { url in
-                                        createdFiles.record(url)
-                                    },
-                                    onBytesDecoded: { delta in
-                                        reportProgress(item: item.record.normalizedPath, addedBytes: delta, force: false)
-                                    }
-                                )
-                            } catch {
-                                state.lock.withLock {
-                                    if state.firstError == nil { state.firstError = error }
-                                }
-                                break
-                            }
-                        }
-                    }
-
-                    if let error = state.lock.withLock({ state.firstError }) {
-                        throw error
-                    }
+                for relDir in sortedRelDirs {
                     try SmartExtractService.checkCancellation(effectiveHandle)
+                    let dirURL = destinationDirectory.appendingPathComponent(relDir, isDirectory: true)
+                    var st = stat()
+                    if lstat(dirURL.path, &st) == 0 {
+                        // Reject symlink or non-directory at target directory location
+                        guard (st.st_mode & S_IFMT) == S_IFDIR else {
+                            throw ArchiveEngineError.unsupportedOperation(L10n.f("压缩包包含不安全的路径或链接「%@」。", relDir))
+                        }
+                    } else {
+                        guard Darwin.mkdir(dirURL.path, 0o755) == 0 else {
+                            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                        }
+                        createdDirs.append(dirURL)
+                    }
+                }
 
-                    // Apply directory timestamps bottom-up
-                    for (relDir, mtime) in dirEntries.sorted(by: { $0.key.count > $1.key.count }) {
-                        if let mtime {
-                            let dirURL = destinationDirectory.appendingPathComponent(relDir, isDirectory: true)
-                            try? fileManager.setAttributes([.modificationDate: mtime], ofItemAtPath: dirURL.path)
+                if validatedFiles.isEmpty {
+                    onProgress?(ArchiveTaskProgress(title: L10n.s("正在解压"), fractionCompleted: 1))
+                    return true
+                }
+
+                let totalBytes = max(expectedBytes, nativeTotalBytes)
+                // Sort largest files first so dynamic work-stealing maximizes multi-core utilization.
+                let sortedFiles = validatedFiles.sorted { $0.record.compressedSize > $1.record.compressedSize }
+                let sourceInternal = try? archiveURL.resourceValues(forKeys: [.volumeIsInternalKey]).volumeIsInternal
+                let targetInternal = try? destinationDirectory.resourceValues(forKeys: [.volumeIsInternalKey]).volumeIsInternal
+                let smallEntries = nativeTotalBytes / UInt64(sortedFiles.count) <= 128 * 1024
+                let workerLimit = sourceInternal == false || targetInternal == false ? 2 : (smallEntries ? 4 : 8)
+                let workerCount = min(ProcessInfo.processInfo.activeProcessorCount, workerLimit, sortedFiles.count)
+
+                final class ParallelExtractState: @unchecked Sendable {
+                    let lock = NSLock()
+                    var nextIndex = 0
+                    var completedBytes: UInt64 = 0
+                    var lastProgressReportUptime: TimeInterval = 0
+                    var firstError: Error?
+                    let startUptime = ProcessInfo.processInfo.systemUptime
+                }
+
+                let state = ParallelExtractState()
+                let title = L10n.s("正在解压")
+
+                @Sendable func reportProgress(item: String, addedBytes: UInt64, force: Bool = false) {
+                    guard let onProgress else { return }
+                    let now = ProcessInfo.processInfo.systemUptime
+                    var snapshotBytes: UInt64 = 0
+                    var shouldEmit = false
+                    state.lock.withLock {
+                        state.completedBytes &+= addedBytes
+                        snapshotBytes = state.completedBytes
+                        if force || (now - state.lastProgressReportUptime) >= 0.045 {
+                            state.lastProgressReportUptime = now
+                            shouldEmit = true
                         }
                     }
+                    guard shouldEmit else { return }
+                    let elapsed = max(0.001, now - state.startUptime)
+                    let fraction = totalBytes > 0 ? min(1.0, Double(snapshotBytes) / Double(totalBytes)) : -1
+                    let speed = snapshotBytes > 0 ? Double(snapshotBytes) / elapsed : nil
+                    let remaining = (speed != nil && speed! > 0 && totalBytes > snapshotBytes)
+                        ? Double(totalBytes - snapshotBytes) / speed!
+                        : nil
+                    onProgress(ArchiveTaskProgress(
+                        title: title,
+                        fractionCompleted: fraction,
+                        currentItem: item,
+                        bytesPerSecond: speed,
+                        estimatedRemainingSeconds: remaining
+                    ))
+                }
 
-                    reportProgress(item: "", addedBytes: 0, force: true)
-                    return true
-                } catch {
-                    rollbackAttemptOwned()
+                reportProgress(item: sortedFiles[0].record.normalizedPath, addedBytes: 0, force: true)
+
+                DispatchQueue.concurrentPerform(iterations: workerCount) { _ in
+                    while true {
+                        let item: ValidatedEntry? = state.lock.withLock {
+                            if state.firstError != nil { return nil }
+                            if effectiveHandle.isCancelled {
+                                state.firstError = ArchiveEngineError.cancelled
+                                return nil
+                            }
+                            guard state.nextIndex < sortedFiles.count else { return nil }
+                            let next = sortedFiles[state.nextIndex]
+                            state.nextIndex += 1
+                            return next
+                        }
+                        guard let item else { break }
+
+                        let destURL = destinationDirectory.appendingPathComponent(item.record.normalizedPath, isDirectory: false)
+                        do {
+                            try self.extractSingleEntry(
+                                fd: fd,
+                                validated: item,
+                                password: password,
+                                destinationURL: destURL,
+                                taskHandle: effectiveHandle,
+                                onCreatedFile: { url in
+                                    createdFiles.record(url)
+                                },
+                                onBytesDecoded: { delta in
+                                    reportProgress(item: item.record.normalizedPath, addedBytes: delta, force: false)
+                                }
+                            )
+                        } catch {
+                            state.lock.withLock {
+                                if state.firstError == nil { state.firstError = error }
+                            }
+                            break
+                        }
+                    }
+                }
+
+                if let error = state.lock.withLock({ state.firstError }) {
                     throw error
                 }
-            }.value
-        } onCancel: {
-            effectiveHandle.cancel()
+                try SmartExtractService.checkCancellation(effectiveHandle)
+
+                // Apply directory timestamps bottom-up
+                for (relDir, mtime) in dirEntries.sorted(by: { $0.key.count > $1.key.count }) {
+                    if let mtime {
+                        let dirURL = destinationDirectory.appendingPathComponent(relDir, isDirectory: true)
+                        try? fileManager.setAttributes([.modificationDate: mtime], ofItemAtPath: dirURL.path)
+                    }
+                }
+
+                reportProgress(item: "", addedBytes: 0, force: true)
+                return true
+            } catch {
+                rollbackAttemptOwned()
+                throw error
+            }
         }
     }
 
@@ -373,12 +469,13 @@ public final class FastZipExtractor: @unchecked Sendable {
     private func parseZipIndex(
         fd: Int32,
         archiveURL: URL,
-        skipMacJunk: Bool,
         listedMetadata: ArchiveMetadata?,
         taskHandle: ArchiveTaskHandle?
     ) -> ParsedZipIndex? {
         var st = stat()
         guard fstat(fd, &st) == 0, st.st_size >= 22 else { return nil }
+        let identity = IndexIdentity(st, metadata: listedMetadata)
+        if let cached = indexLock.withLock({ recentIndex }), cached.identity == identity { return cached.index }
         let fileSize = UInt64(st.st_size)
 
         // Read tail window (up to 70,000 bytes to cover max comment + modest trailing bytes)
@@ -401,10 +498,13 @@ public final class FastZipExtractor: @unchecked Sendable {
                        eocdFileOffset: tailStart + UInt64(pos),
                        fileSize: fileSize,
                        archiveURL: archiveURL,
-                       skipMacJunk: skipMacJunk,
                        listedMetadata: listedMetadata,
                        taskHandle: taskHandle
                    ) {
+                    guard fstat(fd, &st) == 0, IndexIdentity(st, metadata: listedMetadata) == identity else { return nil }
+                    if parsed.entries.count <= 200_000 {
+                        indexLock.withLock { recentIndex = (identity, parsed) }
+                    }
                     return parsed
                 }
             }
@@ -421,7 +521,6 @@ public final class FastZipExtractor: @unchecked Sendable {
         eocdFileOffset: UInt64,
         fileSize: UInt64,
         archiveURL: URL,
-        skipMacJunk: Bool,
         listedMetadata: ArchiveMetadata?,
         taskHandle: ArchiveTaskHandle?
     ) -> ParsedZipIndex? {
@@ -571,7 +670,7 @@ public final class FastZipExtractor: @unchecked Sendable {
 
             var unixPerms: UInt16?
             var isDirFromAttr = (externalAttr & 0x10) != 0 // DOS directory bit
-            if creatorOS == 3 {
+            if creatorOS == 3 || creatorOS == 19 {
                 let mode = UInt16((externalAttr >> 16) & 0xFFFF)
                 let fileType = mode & 0xF000
                 if fileType == 0xA000 { return nil } // Symlink -> let 7zz + SmartExtract reject/validate
@@ -676,10 +775,6 @@ public final class FastZipExtractor: @unchecked Sendable {
                 return nil
             }
             if components.isEmpty { continue }
-            if skipMacJunk && SmartExtractService.isMacJunk(components: components) {
-                continue
-            }
-
             let normalized = components.joined(separator: "/")
             entries.append(ZipEntryRecord(
                 rawName: rawName,
@@ -704,7 +799,19 @@ public final class FastZipExtractor: @unchecked Sendable {
 
         // Require exact consumption of Central Directory bytes
         guard cursor == cdData.count else { return nil }
-        return ParsedZipIndex(baseOffset: baseOffset, cdOffset: actualCdOffset, fileSize: fileSize, entries: entries)
+        var positions: [String: Int] = [:]
+        positions.reserveCapacity(entries.count)
+        var containsFirstHeader = false
+        var includedWithoutMacJunk = 0
+        for (position, entry) in entries.enumerated() {
+            positions[entry.rawName] = positions[entry.rawName] == nil ? position : -1
+            containsFirstHeader = containsFirstHeader || entry.localHeaderOffset == 0
+            if !SmartExtractService.isMacJunk(components: entry.pathComponents) { includedWithoutMacJunk += 1 }
+        }
+        return ParsedZipIndex(baseOffset: baseOffset, cdOffset: actualCdOffset, fileSize: fileSize,
+                              entries: entries, entryPositions: positions,
+                              startsAtFirstHeader: baseOffset == 0 && containsFirstHeader,
+                              includedWithoutMacJunk: includedWithoutMacJunk)
     }
 
     private func preflightLocalHeader(fd: Int32, index: ParsedZipIndex, entry: ZipEntryRecord) -> ValidatedEntry? {
@@ -807,6 +914,7 @@ public final class FastZipExtractor: @unchecked Sendable {
     private func preflightExtractionPlan(
         fd: Int32,
         index: ParsedZipIndex,
+        skipMacJunk: Bool,
         taskHandle: ArchiveTaskHandle?
     ) -> (files: [ValidatedEntry], dirs: [String: Date?], totalBytes: UInt64)? {
         var files: [ValidatedEntry] = []
@@ -819,6 +927,7 @@ public final class FastZipExtractor: @unchecked Sendable {
 
         for entry in index.entries {
             if taskHandle?.isCancelled == true { return nil }
+            if skipMacJunk && SmartExtractService.isMacJunk(components: entry.pathComponents) { continue }
             guard let validated = preflightLocalHeader(fd: fd, index: index, entry: entry) else {
                 return nil
             }
@@ -872,6 +981,7 @@ public final class FastZipExtractor: @unchecked Sendable {
         password: String?,
         destinationURL: URL?,
         taskHandle: ArchiveTaskHandle?,
+        applyArchiveMetadata: Bool = true,
         onCreatedFile: ((URL) -> Void)? = nil,
         onBytesDecoded: ((UInt64) -> Void)?
     ) throws {
@@ -931,7 +1041,7 @@ public final class FastZipExtractor: @unchecked Sendable {
             close(outFD)
             outFD = -1
         }
-        if let destinationURL {
+        if applyArchiveMetadata, let destinationURL {
             applyMetadata(for: validated, to: destinationURL)
         }
         succeeded = true
@@ -991,7 +1101,7 @@ public final class FastZipExtractor: @unchecked Sendable {
                 offset &+= UInt64(toRead)
                 remaining -= UInt64(toRead)
             }
-            guard inflater.reachedStreamEnd || entry.uncompressedSize == 0 else {
+            guard inflater.reachedStreamEnd else {
                 throw ArchiveEngineError.unsupportedOperation(L10n.s("解压数据流不完整。"))
             }
         }
@@ -1010,6 +1120,7 @@ public final class FastZipExtractor: @unchecked Sendable {
         password: String,
         outFD: Int32,
         taskHandle: ArchiveTaskHandle?,
+        verifyHeaderOnly: Bool = false,
         onBytesDecoded: ((UInt64) -> Void)?
     ) throws {
         guard entry.compressedSize >= 12 else { throw ArchiveEngineError.wrongPassword }
@@ -1025,6 +1136,20 @@ public final class FastZipExtractor: @unchecked Sendable {
             : UInt8((entry.crc32 >> 24) & 0xFF)
         guard header[11] == expectedCheckByte else {
             throw ArchiveEngineError.wrongPassword
+        }
+
+        if verifyHeaderOnly {
+            // Stored data has no structure to check. Extraction will verify its full CRC.
+            if entry.compressionMethod == 8 {
+                let count = Int(min(entry.compressedSize - 12, 4_096))
+                guard count > 0, var prefix = readExact(fd: fd, offset: dataOffset + 12, length: count) else {
+                    throw ArchiveEngineError.wrongPassword
+                }
+                crypto.decryptInPlace(&prefix, count: count)
+                let inflater = try StreamingInflater(maxOutputBytes: entry.uncompressedSize, wrongPasswordOnError: true)
+                try inflater.feed(prefix, count: count, taskHandle: taskHandle, stopAfterOutput: true) { _, _ in }
+            }
+            return
         }
 
         var crcVal: uLong = crc32(0, nil, 0)
@@ -1069,7 +1194,7 @@ public final class FastZipExtractor: @unchecked Sendable {
                 offset &+= UInt64(toRead)
                 remaining -= UInt64(toRead)
             }
-            guard inflater.reachedStreamEnd || entry.uncompressedSize == 0 else {
+            guard inflater.reachedStreamEnd else {
                 throw ArchiveEngineError.wrongPassword
             }
         }
@@ -1088,6 +1213,7 @@ public final class FastZipExtractor: @unchecked Sendable {
         password: String,
         outFD: Int32,
         taskHandle: ArchiveTaskHandle?,
+        verifyHeaderOnly: Bool = false,
         onBytesDecoded: ((UInt64) -> Void)?
     ) throws {
         guard let strength = entry.aesStrength,
@@ -1153,6 +1279,7 @@ public final class FastZipExtractor: @unchecked Sendable {
         guard verifyDiff == 0 else {
             throw ArchiveEngineError.wrongPassword
         }
+        if verifyHeaderOnly { return }
 
         // Initialize AES-ECB cryptor for batched WinZip little-endian CTR keystream generation
         var cryptorRef: CCCryptorRef?
@@ -1278,7 +1405,7 @@ public final class FastZipExtractor: @unchecked Sendable {
             throw ArchiveEngineError.wrongPassword
         }
 
-        if let inflater, !inflater.reachedStreamEnd && entry.uncompressedSize > 0 {
+        if let inflater, !inflater.reachedStreamEnd {
             throw ArchiveEngineError.wrongPassword
         }
         guard writtenTotal == entry.uncompressedSize else {
@@ -1318,6 +1445,7 @@ public final class FastZipExtractor: @unchecked Sendable {
             _ input: [UInt8],
             count: Int,
             taskHandle: ArchiveTaskHandle?,
+            stopAfterOutput: Bool = false,
             onOutput: (UnsafePointer<UInt8>, Int) throws -> Void
         ) throws {
             guard count > 0, !reachedStreamEnd else { return }
@@ -1355,6 +1483,7 @@ public final class FastZipExtractor: @unchecked Sendable {
                         try outBuf.withUnsafeBufferPointer { outPtr in
                             try onOutput(outPtr.baseAddress!, outCount)
                         }
+                        if stopAfterOutput { break }
                     }
                     if stream.avail_in == 0 && availOutAfter > 0 {
                         break

@@ -1,20 +1,35 @@
+import CryptoKit
 import Foundation
 
 // Standalone end-to-end verification runner compiled against macos/Shared/*.swift + macos/ParcelZip/Core/*.swift
 // Tests:
-// 1. PolyglotDetector millisecond speed & accuracy on synthetic and optional local polyglot samples
-// 2. PolyglotDetector on unrenamed .mp4 polyglot symlink
-// 3. SevenZipEngine listing + single-file streaming preview extraction on encrypted ZIP64 polyglot
-// 4. Integrity test on synthetic & real samples
-// 5. SmartExtract (single root folder vs loose multi-file folder + __MACOSX/.DS_Store skipping)
-// 6. Archive creation (zip Store, zip AES-256, 7z -mhe=on, tar.gz, tar.bz2, split volumes) + edit (add/rename/delete)
-// 7. Disguised image-seed (JPG + ZIP, PNG + 7z) + nested archive detection
-// 8. ArchiveRepairService Mode 1 (strip disguise + verify standard ZIP with offset 0) & Mode 2 (salvage damaged ZIP)
+// 1. Bundled 7zz verification
+// 2. Archive creation (ZIP Store, AES-256, 7z -mhe=on, tar.gz) + edit (add/rename/delete)
+// 3. SmartExtract (single root + conflict policies + multi-item) & NestedWorkspaceManager recursive unpack
+// 4. Disguised image-seed polyglots (JPG+ZIP, PNG+7z) + Mode 1 & Mode 2 repair
+// 5. Multi-threaded FastZipExtractor (Deflate, AES-256, ZipCrypto, disguised pre-check)
+// 6. Portable shared synthetic corpus (harmless sample, explicit ZIP64, disguised MP4+ZIP64,
+//    optional conflict policies, cancellation cleanup, and password fixtures)
+// 7. Optional user-supplied real disguised archive sample via PARCELZIP_TEST_DISGUISED_SAMPLE
+//
+// Also supports `--benchmark <archive-path> <preview-entry-path>` for opt-in perf measurements.
 
 @main
 struct ParcelZipVerifier {
     static func main() async {
         do {
+            let args = Array(CommandLine.arguments.dropFirst())
+            if let benchIdx = args.firstIndex(of: "--benchmark") {
+                guard benchIdx + 2 < args.count else {
+                    throw fail("Usage: verify_parcelzip --benchmark <archivePath> <previewEntryPath>")
+                }
+                try await runCoreBenchmark(
+                    archivePath: args[benchIdx + 1],
+                    previewEntryPath: args[benchIdx + 2]
+                )
+                exit(0)
+            }
+
             try await runAllTests()
             print("\n🎉 ALL PARCELZIP END-TO-END TESTS PASSED!")
             exit(0)
@@ -24,10 +39,18 @@ struct ParcelZipVerifier {
         }
     }
 
+    static func fail(_ message: String, code: Int = 1) -> NSError {
+        NSError(domain: "ParcelZipVerifier", code: code, userInfo: [NSLocalizedDescriptionKey: message])
+    }
+
     static func assert(_ condition: Bool, _ message: String) throws {
         if !condition {
-            throw NSError(domain: "ParcelZipVerifier", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
+            throw fail(message)
         }
+    }
+
+    static func sha256Hex(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
     static func runAllTests() async throws {
@@ -38,7 +61,7 @@ struct ParcelZipVerifier {
 
         print("===[1/7] Verify bundled 7zz engine ===")
         guard let bin = SevenZipEngine.shared.binaryURL else {
-            throw NSError(domain: "ParcelZipVerifier", code: 2, userInfo: [NSLocalizedDescriptionKey: "7zz binary not found"])
+            throw fail("7zz binary not found", code: 2)
         }
         print("  7zz path: \(bin.path)")
 
@@ -106,7 +129,6 @@ struct ParcelZipVerifier {
 
         // MARK: - Test 3: Smart Extract (single root with keepBoth/skip/overwrite + multi-item)
         print("\n===[3/7] Smart Extract (conflict policies & single root vs multi-item) ===")
-        // Note: `src` already exists in workDir, so default `.keepBoth` must safely produce `src (2)` without overwriting!
         let smartOut1 = try await SmartExtractService.shared.extract(archiveURL: storeZip, mode: .smart, conflictPolicy: .keepBoth)
         try assert(smartOut1.lastPathComponent == "src (2)", "Single root archive with existing 'src' and keepBoth should extract as 'src (2)', got \(smartOut1.lastPathComponent)")
         print("  Single-root smart extract (keepBoth collision-safe) -> \(smartOut1.lastPathComponent) ✓")
@@ -121,7 +143,7 @@ struct ParcelZipVerifier {
         print("  Multi-item smart extract -> \(smartOut2.lastPathComponent) ✓")
 
         // MARK: - Test 3.5: NestedWorkspaceManager disk check & Recursive Unpack (.7z -> disguised .jpg ZIP -> files)
-        print("\n===[3.5/7] NestedWorkspaceManager & Recursive Unpack (一键穿透解压到底) ===")
+        print("\n===[3.5/7] NestedWorkspaceManager & Recursive Unpack ===")
         let spaceCheck = NestedWorkspaceManager.shared.checkDiskSpace(requiredBytes: 1024 * 1024)
         try assert(spaceCheck.isSufficient && spaceCheck.availableBytes > 0, "Disk space check should succeed for 1 MB")
         let fakeNestedJpg = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01]) + Data(repeating: 0xCC, count: 1024) + (try Data(contentsOf: looseZip))
@@ -177,7 +199,7 @@ struct ParcelZipVerifier {
         try assert(pngDet?.archiveType == .sevenZip && pngDet?.payloadOffset == UInt64(fakePngHeader.count), "PNG+7z polyglot must detect 7z")
         print("  PNG+7z polyglot detected (offset=\(pngDet!.payloadOffset)) ✓")
 
-        // Mode 2: Salvage damaged ZIP (corrupt 1 byte inside compressed stream of a multi-file zip)
+        // Mode 2: Salvage damaged ZIP
         let goodFileA = workDir.appendingPathComponent("intact.txt")
         let badFileB = workDir.appendingPathComponent("corrupt_me.bin")
         try String(repeating: "Intact file content line.\n", count: 200).write(to: goodFileA, atomically: true, encoding: .utf8)
@@ -188,15 +210,20 @@ struct ParcelZipVerifier {
             options: CompressionOptions(outputURL: damageZip, format: .zip, level: .store)
         )
         var dmgBytes = try Data(contentsOf: damageZip)
-        // Corrupt middle of second file payload
         let corruptIdx = dmgBytes.count / 2
         dmgBytes[corruptIdx] ^= 0xFF
         try dmgBytes.write(to: damageZip)
 
         let salvageDir = workDir.appendingPathComponent("salvaged", isDirectory: true)
+        try fm.createDirectory(at: salvageDir, withIntermediateDirectories: true)
+        let dangling = salvageDir.appendingPathComponent("intact.txt")
+        try fm.createSymbolicLink(atPath: dangling.path, withDestinationPath: "missing.txt")
         let repair2 = try await ArchiveRepairService.shared.salvageDamagedArchive(sourceURL: damageZip, destinationDirectory: salvageDir)
         try assert(repair2.salvagedFileCount >= 1, "Mode 2 salvage should recover at least 1 intact file")
         try assert(!repair2.damagedEntries.isEmpty, "Mode 2 salvage should report damaged entry")
+        try assert(fm.fileExists(atPath: salvageDir.appendingPathComponent("intact (2).txt").path) &&
+                   (try fm.destinationOfSymbolicLink(atPath: dangling.path)) == "missing.txt",
+                   "Salvage must treat a dangling link as an occupied name")
         print("  Mode 2 salvage verified (salvaged=\(repair2.salvagedFileCount), damaged=\(repair2.damagedEntries.count)) ✓")
 
         // MARK: - Test 4.5: Multi-Threaded FastZipExtractor (Deflate, ZipCrypto, WinZip AES-256, Polyglot & Pre-Check)
@@ -238,6 +265,17 @@ struct ParcelZipVerifier {
         }
         print(String(format: "  Plain Deflate ZIP (32 files, 8 MB): %.1f MB/s (fast path ✓)", 8.0 / max(plainSec, 0.0001)))
 
+        for name in ["img_000.bin", "img_031.bin"] {
+            let preview = workDir.appendingPathComponent("preview-\(name)")
+            let usedNativePreview = try FastZipExtractor.shared.tryExtractPreview(
+                archiveURL: plainFastZip, entryPath: "bench_src/\(name)", destination: preview,
+                password: nil, codePage: .auto, explicitType: .zip, maxBytes: 256 * 1024,
+                taskHandle: ArchiveTaskHandle()
+            )
+            let previewBytes = try Data(contentsOf: preview)
+            try assert(usedNativePreview && previewBytes == referencePayloads[name], "Native preview must extract the requested ZIP entry")
+        }
+
         // 2) WinZip AES-256 encrypted ZIP (wrong password fast reject + multi-threaded decrypt)
         let aesZip = workDir.appendingPathComponent("fast_aes256.zip")
         _ = try await SevenZipEngine.shared.createArchive(
@@ -245,12 +283,12 @@ struct ParcelZipVerifier {
             options: CompressionOptions(outputURL: aesZip, format: .zip, level: .normal, password: "AesSecret#2026", useAES256: true)
         )
         let tVerifyBad = CFAbsoluteTimeGetCurrent()
-        let badVerify = FastZipExtractor.shared.tryVerifyPassword(archiveURL: aesZip, password: "wrong_password")
+        let badVerify = try await FastZipExtractor.shared.tryVerifyPassword(archiveURL: aesZip, password: "wrong_password")
         let badVerifyMs = (CFAbsoluteTimeGetCurrent() - tVerifyBad) * 1000
         if case .wrongPassword = badVerify {} else {
             try assert(false, "AES-256 wrong password must return .wrongPassword, got \(badVerify)")
         }
-        let okVerify = FastZipExtractor.shared.tryVerifyPassword(archiveURL: aesZip, password: "AesSecret#2026")
+        let okVerify = try await FastZipExtractor.shared.tryVerifyPassword(archiveURL: aesZip, password: "AesSecret#2026")
         if case .verified = okVerify {} else {
             try assert(false, "AES-256 right password must return .verified, got \(okVerify)")
         }
@@ -276,7 +314,7 @@ struct ParcelZipVerifier {
             sources: [benchSrcDir],
             options: CompressionOptions(outputURL: zipCryptoZip, format: .zip, level: .normal, password: "ZipCryptoPass99", useAES256: false)
         )
-        let badZC = FastZipExtractor.shared.tryVerifyPassword(archiveURL: zipCryptoZip, password: "nope")
+        let badZC = try await FastZipExtractor.shared.tryVerifyPassword(archiveURL: zipCryptoZip, password: "nope")
         if case .wrongPassword = badZC {} else {
             try assert(false, "ZipCrypto wrong password must fail, got \(badZC)")
         }
@@ -327,100 +365,809 @@ struct ParcelZipVerifier {
         try assert(precheckReport.extractedFileCount == 32, "Expected 32 extracted files from disguised AES polyglot")
         print("  Disguised JPG+AES256 ZIP pre-check & retry password flow verified ✓")
 
-        // MARK: - Test 5, 6, 7: Optional Real Large Encrypted MP4+ZIP64 Polyglot via env vars
+        // MARK: - Test 5: Portable Shared Synthetic Corpus (ZIP64, harmless sample, conflict, cancel, password)
+        print("\n===[5/7] Portable Shared Synthetic Corpus ===")
+        try await runSharedCorpusTests(workDir: workDir, sevenZipURL: bin)
+
+        print("\n===[6/7] macOS Regression Tests ===")
+        let corpus = try resolveOrGenerateCorpus(workDir: workDir, sevenZipURL: bin)
+        try await verifyZIPRegressions(workDir: workDir, corpus: corpus)
+        try await verifyBoundedPasswordChecks(workDir: workDir)
+        try verifyStagingAndProcessCleanup(workDir: workDir)
+
+        // MARK: - Test 6 & 7: Optional User-Supplied Disguised Sample via Env Vars
+        try await runOptionalRealSampleTests(workDir: workDir)
+    }
+
+    static func readZIPField<T: FixedWidthInteger>(_ data: Data, at offset: Int, as type: T.Type) -> T {
+        data.withUnsafeBytes { T(littleEndian: $0.loadUnaligned(fromByteOffset: offset, as: type)) }
+    }
+
+    static func writeZIPField<T: FixedWidthInteger>(_ value: T, in data: inout Data, at offset: Int) {
+        withUnsafeBytes(of: value.littleEndian) {
+            data.replaceSubrange(offset..<(offset + $0.count), with: $0)
+        }
+    }
+
+    static func verifyZIPRegressions(workDir: URL, corpus: URL) async throws {
+        let engine = SevenZipEngine.shared
+        let fast = FastZipExtractor.shared
+        let fm = FileManager.default
+
+        let zip64Bytes = try Data(contentsOf: corpus.appendingPathComponent("zip64-explicit.zip"))
+        let end = zip64Bytes.count - 22
+        let locator = end - 20
+        let zip64Record = Int(readZIPField(zip64Bytes, at: locator + 8, as: UInt64.self))
+        let central = Int(readZIPField(zip64Bytes, at: zip64Record + 48, as: UInt64.self))
+        let firstNameSize = Int(readZIPField(zip64Bytes, at: central + 28, as: UInt16.self))
+        var invalidOffset = zip64Bytes
+        writeZIPField(UInt64.max, in: &invalidOffset, at: locator + 8)
+        writeZIPField(UInt64.max, in: &invalidOffset, at: zip64Record + 48)
+        writeZIPField(UInt64.max, in: &invalidOffset, at: central + 46 + firstNameSize + 4 + 16)
+        let disguised = workDir.appendingPathComponent("invalid-offset.jpg")
+        let jpgHeader = Data([0xff, 0xd8, 0xff, 0xe0]) + Data(repeating: 0, count: 60)
+        try (jpgHeader + invalidOffset).write(to: disguised)
+        try assert(PolyglotDetector.detect(url: disguised, maxForwardScanBytes: 0) == nil,
+                   "ZIP64 local header offset must be checked without overflowing")
+        try assert(PolyglotDetector.detect(url: disguised, maxForwardScanBytes: -1) == nil,
+                   "Negative scan limits must disable forward scanning")
+
+        var sentinelDisks = zip64Bytes
+        writeZIPField(UInt32.max, in: &sentinelDisks, at: end + 4)
+        let sentinelArchive = workDir.appendingPathComponent("zip64-sentinel.zip")
+        try sentinelDisks.write(to: sentinelArchive)
+        let repair = try await ArchiveRepairService.shared.stripDisguiseAndRepair(
+            sourceURL: sentinelArchive, destinationURL: workDir.appendingPathComponent("zip64-repaired.zip")
+        )
+        try assert(repair.succeeded, "ZIP64 locator must allow legacy EOCD disk sentinels")
+
+        let source = workDir.appendingPathComponent("mode-test.txt")
+        let content = Data("Executable ZIP entry".utf8)
+        try content.write(to: source)
+        let output = workDir.appendingPathComponent("mode-test.zip")
+        let options = CompressionOptions(outputURL: output, format: .zip, level: .store)
+        _ = try await engine.createArchive(sources: [source], options: options)
+        let unchanged = try Data(contentsOf: output)
+        let emptySelection = workDir.appendingPathComponent("empty-selection")
+        try await engine.extractEntries(from: output, entries: [], destination: emptySelection)
+        try assert(!fm.fileExists(atPath: emptySelection.path), "An empty selection must not extract the entire archive")
+        let duplicate = try await engine.createArchive(sources: [workDir.appendingPathComponent("extra.txt")], options: options)
+        let (_, freshEntries) = try await engine.listArchive(at: duplicate)
+        try assert(duplicate != output && freshEntries.map(\.name) == ["extra.txt"] &&
+                   (try Data(contentsOf: output)) == unchanged, "Creating at an occupied path must publish a fresh archive")
+
+        let splitOutput = workDir.appendingPathComponent("split.zip")
+        let occupiedVolume = splitOutput.appendingPathExtension("001")
+        try fm.createSymbolicLink(atPath: occupiedVolume.path, withDestinationPath: "missing-volume")
+        let split = try await engine.createArchive(sources: [source], options: CompressionOptions(
+            outputURL: splitOutput, format: .zip, level: .store, splitVolumeSizeMB: 1
+        ))
+        try assert(split.lastPathComponent == "split (2).zip.001" &&
+                   (try fm.destinationOfSymbolicLink(atPath: occupiedVolume.path)) == "missing-volume",
+                   "Split creation must preserve an occupied volume path")
+
+        var darwin = unchanged
+        let directory = try zipDirectoryOffset(in: darwin)
+        darwin[directory + 5] = 19
+        writeZIPField(UInt32(S_IFREG | 0o755) << 16, in: &darwin, at: directory + 38)
+        for ext in ["cbz", "jar", "epub", "apk"] {
+            let archive = workDir.appendingPathComponent("container.\(ext)")
+            try darwin.write(to: archive)
+            let preview = workDir.appendingPathComponent("preview-\(ext)")
+            let usedNative = try fast.tryExtractPreview(
+                archiveURL: archive, entryPath: source.lastPathComponent, destination: preview, password: nil,
+                codePage: .auto, explicitType: nil, maxBytes: 1024, taskHandle: ArchiveTaskHandle()
+            )
+            try assert(usedNative && (try Data(contentsOf: preview)) == content, "Native preview should work for \(ext)")
+            let (_, entries) = try await engine.listArchive(at: archive)
+            try assert(entries.map(\.name) == [source.lastPathComponent], "Container listing should work for \(ext)")
+        }
+        let darwinZIP = workDir.appendingPathComponent("darwin-mode.zip")
+        try darwin.write(to: darwinZIP)
+        let extracted = workDir.appendingPathComponent("darwin-output")
+        let usedNative = try await fast.tryExtractAll(archiveURL: darwinZIP, destinationDirectory: extracted, password: nil)
+        let attributes = try fm.attributesOfItem(atPath: extracted.appendingPathComponent(source.lastPathComponent).path)
+        try assert(usedNative && (attributes[.posixPermissions] as? NSNumber)?.uint16Value == 0o755,
+                   "Native ZIP extraction should preserve Darwin file mode")
+
+        writeZIPField(UInt32(S_IFLNK | 0o777) << 16, in: &darwin, at: directory + 38)
+        try darwin.write(to: darwinZIP)
+        let handledLink = try await fast.tryExtractAll(
+            archiveURL: darwinZIP, destinationDirectory: workDir.appendingPathComponent("darwin-link"), password: nil
+        )
+        try assert(!handledLink, "Native ZIP extraction should defer Darwin symlinks to 7zz")
+
+        let cancelled = ArchiveTaskHandle()
+        cancelled.cancel()
+        do {
+            _ = try await fast.tryExtractAll(
+                archiveURL: darwinZIP, destinationDirectory: extracted, password: nil, taskHandle: cancelled
+            )
+            throw fail("Cancelled native plan returned to the fallback path")
+        } catch ArchiveEngineError.cancelled {}
+
+        let cache = PreviewCacheManager(directory: workDir.appendingPathComponent("regression-cache"))
+        guard let modeEntry = try await engine.listArchive(at: output).entries.first else { throw fail("Missing mode test entry") }
+        let cached = try await cache.cachedFileURL(for: output, entry: modeEntry, password: nil, codePage: .auto, explicitType: nil)
+        cache.clearCache()
+        try assert(!fm.fileExists(atPath: cached.path), "Cache clear must retire the old pathname immediately")
+        let newPreview = try await cache.cachedFileURL(for: output, entry: modeEntry, password: nil, codePage: .auto, explicitType: nil)
+        try assert(try Data(contentsOf: newPreview) == content, "Cache clear must permit republishing previews")
+
+        print("  ZIP64 bounds and repair, clean archive creation, Darwin modes, ZIP containers and cache rotation verified ✓")
+    }
+
+    static func zipDirectoryOffset(in data: Data) throws -> Int {
+        guard let eocd = data.range(of: Data([0x50, 0x4b, 0x05, 0x06]), options: .backwards) else {
+            throw fail("Missing EOCD in test archive")
+        }
+        return Int(readZIPField(data, at: eocd.lowerBound + 16, as: UInt32.self))
+    }
+
+    static func verifyBoundedPasswordChecks(workDir: URL) async throws {
+        let large = workDir.appendingPathComponent("large-password-check.bin")
+        let password = "ZipCheck2026"
+        try Data(repeating: 0x42, count: 18 * 1024 * 1024).write(to: large)
+        let fast = FastZipExtractor.shared
+
+        for useAES in [true, false] {
+            let archive = workDir.appendingPathComponent(useAES ? "large-aes.zip" : "large-zipcrypto.zip")
+            _ = try await SevenZipEngine.shared.createArchive(sources: [large], options: CompressionOptions(
+                outputURL: archive, format: .zip, level: useAES ? .store : .normal, password: password, useAES256: useAES
+            ))
+            let wrong = try await fast.tryVerifyPassword(archiveURL: archive, password: "wrong-password")
+            guard case .wrongPassword = wrong else { throw fail("Large ZIP must reject the wrong password") }
+
+            var corrupted = try Data(contentsOf: archive)
+            let dir = try zipDirectoryOffset(in: corrupted)
+            let nameSize = Int(readZIPField(corrupted, at: 26, as: UInt16.self))
+            let extraSize = Int(readZIPField(corrupted, at: 28, as: UInt16.self))
+            let packedSize = Int(readZIPField(corrupted, at: dir + 20, as: UInt32.self))
+            let dataStart = 30 + nameSize + extraSize
+            // Damage the AES tag or a byte near the end of the ZipCrypto payload.
+            let corruption = dataStart + packedSize - (useAES ? 1 : 30)
+            try assert(corruption > dataStart + 4096, "Expected a payload beyond the verification prefix")
+            corrupted[corruption] ^= 0xff
+            try corrupted.write(to: archive)
+            let headerCheck = try await fast.tryVerifyPassword(archiveURL: archive, password: password)
+            guard case .verified = headerCheck else { throw fail("Large ZIP pre-check should only read the header and bounded prefix") }
+
+            let destination = workDir.appendingPathComponent(useAES ? "corrupt-aes-out" : "corrupt-zipcrypto-out")
+            do {
+                _ = try await fast.tryExtractAll(archiveURL: archive, destinationDirectory: destination, password: password)
+                throw fail("Full extraction accepted damaged encrypted data")
+            } catch ArchiveEngineError.wrongPassword {}
+            try assert(!FileManager.default.fileExists(atPath: destination.appendingPathComponent(large.lastPathComponent).path),
+                       "Failed encrypted extraction must leave no output file")
+        }
+
+        let empty = workDir.appendingPathComponent("empty-password-check.txt")
+        try Data().write(to: empty)
+        let emptyZIP = workDir.appendingPathComponent("empty-password-check.zip")
+        _ = try await SevenZipEngine.shared.createArchive(sources: [empty], options: CompressionOptions(
+            outputURL: emptyZIP, format: .zip, level: .store
+        ))
+        var missingStream = try Data(contentsOf: emptyZIP)
+        let payloadStart = try zipDirectoryOffset(in: missingStream)
+        // ZipCrypto under ZipCheck2026 with a zero check byte and two bytes of an incomplete Deflate block.
+        let encryptedPrefix: [UInt8] = [0xf7, 0x42, 0xec, 0x28, 0x21, 0xcb, 0xfb, 0xd5, 0xab, 0x05, 0x4d, 0x05, 0xd1, 0x3e]
+        missingStream.insert(contentsOf: encryptedPrefix, at: payloadStart)
+        let directory = payloadStart + encryptedPrefix.count
+        let eocd = missingStream.count - 22
+        writeZIPField(UInt32(directory), in: &missingStream, at: eocd + 16)
+        writeZIPField(UInt16(20), in: &missingStream, at: 4)
+        writeZIPField(UInt16(20), in: &missingStream, at: directory + 6)
+        writeZIPField(UInt16(1), in: &missingStream, at: 6)
+        writeZIPField(UInt16(1), in: &missingStream, at: directory + 8)
+        writeZIPField(UInt16(8), in: &missingStream, at: 8)
+        writeZIPField(UInt16(8), in: &missingStream, at: directory + 10)
+        writeZIPField(UInt32(encryptedPrefix.count), in: &missingStream, at: 18)
+        writeZIPField(UInt32(encryptedPrefix.count), in: &missingStream, at: directory + 20)
+        try missingStream.write(to: emptyZIP)
+        let verification = try await fast.tryVerifyPassword(archiveURL: emptyZIP, password: password)
+        guard case .wrongPassword = verification else { throw fail("An empty Deflate entry still needs a complete stream (\(verification))") }
+
+        let passwordFailure = ArchiveProcessResult(exitCode: 2, stdout: "", stderr: "ERROR: Wrong password")
+        do {
+            try passwordFailure.checkPassword("")
+            throw fail("An empty password must be classified as missing")
+        } catch ArchiveEngineError.passwordRequired {}
+        print("  Bounded AES and ZipCrypto checks, full-body validation and empty-password handling verified ✓")
+    }
+
+    static func verifyStagingAndProcessCleanup(workDir: URL) throws {
+        let fm = FileManager.default
+        try assert(SmartExtractService.safeUTF8PathComponents(of: "photo//1:1_ratio.jpg") == ["photo", "1:1_ratio.jpg"] &&
+                   SmartExtractService.safeUTF8PathComponents(of: "Q: Notes.md") == ["Q: Notes.md"] &&
+                   SmartExtractService.safeUTF8PathComponents(of: "Q:/unsafe.txt") == nil &&
+                   SmartExtractService.safeUTF8PathComponents(of: "photo//../outside.txt") == nil,
+                   "Path validation must handle colons and redundant separators safely")
+
+        let staging = workDir.appendingPathComponent("salvage-staging")
+        let group = staging.appendingPathComponent("group")
+        try fm.createDirectory(at: group, withIntermediateDirectories: true)
+        let outside = workDir.appendingPathComponent("external-file")
+        let local = group.appendingPathComponent("local")
+        let internalHardLink = group.appendingPathComponent("hard-link")
+        let externalHardLink = group.appendingPathComponent("external-hard-link")
+        let safeLink = group.appendingPathComponent("safe-link")
+        let unsafeLink = group.appendingPathComponent("other-root-link")
+        try Data([1]).write(to: outside)
+        try Data([2]).write(to: local)
+        try fm.linkItem(at: local, to: internalHardLink)
+        try fm.linkItem(at: outside, to: externalHardLink)
+        try fm.createSymbolicLink(atPath: safeLink.path, withDestinationPath: "local")
+        try Data([3]).write(to: staging.appendingPathComponent("other-root"))
+        try fm.createSymbolicLink(atPath: unsafeLink.path, withDestinationPath: "../other-root")
+        try SmartExtractService.stripUnsafeStagedNodes(in: staging)
+        try assert(fm.fileExists(atPath: internalHardLink.path) && fm.fileExists(atPath: safeLink.path) &&
+                   !fm.fileExists(atPath: unsafeLink.path) && !fm.fileExists(atPath: externalHardLink.path),
+                   "Salvage must retain internal links and remove external hardlinks and cross-root symlinks")
+        try SmartExtractService.validateStagedDirectory(staging)
+
+        let target = workDir.appendingPathComponent("drop-target")
+        try Data([4]).write(to: target)
+        do {
+            try SmartExtractService.copyAndReplace(externalHardLink, at: target, taskHandle: ArchiveTaskHandle())
+            throw fail("A missing staged item should fail to copy")
+        } catch is CocoaError {}
+        try assert(try Data(contentsOf: target) == Data([4]), "A failed copy must preserve the existing destination")
+        try SmartExtractService.copyAndReplace(local, at: target, taskHandle: ArchiveTaskHandle())
+        try assert(try Data(contentsOf: target) == Data([2]), "A completed copy should replace the existing destination")
+
+        let scratch = try NestedWorkspaceManager.shared.allocateScratchDirectory()
+        let scratchAlias = workDir.appendingPathComponent("scratch-alias")
+        try fm.createSymbolicLink(at: scratchAlias, withDestinationURL: scratch.deletingLastPathComponent())
+        NestedWorkspaceManager.shared.releaseScratchDirectory(scratchAlias.appendingPathComponent(scratch.lastPathComponent))
+        try assert(!fm.fileExists(atPath: scratch.path), "Release must recognize a symlink alias of the scratch directory")
+
+        let pidFile = workDir.appendingPathComponent("archive-child.pid")
+        let closedOutput = try FileHandle(forWritingTo: target)
+        try closedOutput.close()
+        do {
+            _ = try ArchiveProcess.run(
+                URL(fileURLWithPath: "/bin/sh"),
+                arguments: ["-c", #"echo "$$" > "$1"; printf '%65536s' ''; exec /bin/sleep 10"#, "pipe-test", pidFile.path],
+                handle: ArchiveTaskHandle(), output: closedOutput, maxOutputBytes: 131_072
+            )
+            throw fail("A closed preview output must fail to write")
+        } catch is CocoaError {}
+        let pidText = try String(contentsOf: pidFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let pid = Int32(pidText), pid > 0 else { throw fail("Missing archive child PID") }
+        try assert(kill(pid, 0) == -1 && errno == ESRCH, "Failed preview output must terminate and reap the process")
+        print("  Safe staging, atomic copy and replacement, scratch aliases and failed process cleanup verified ✓")
+    }
+
+    // MARK: - Shared Synthetic Corpus Tests
+
+    static func resolveOrGenerateCorpus(workDir: URL, sevenZipURL: URL) throws -> URL {
+        let fm = FileManager.default
+        if let envDir = ProcessInfo.processInfo.environment["PARCELZIP_CORPUS_DIR"], !envDir.isEmpty {
+            let url = URL(fileURLWithPath: envDir, isDirectory: true)
+            let manifest = url.appendingPathComponent("manifest.json")
+            try assert(fm.fileExists(atPath: manifest.path), "PARCELZIP_CORPUS_DIR missing manifest.json at \(manifest.path)")
+            return url
+        }
+
+        let sourceGenerator = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("shared/tools/generate-test-corpus.py")
+        let cwdGenerator = URL(fileURLWithPath: fm.currentDirectoryPath)
+            .appendingPathComponent("shared/tools/generate-test-corpus.py")
+        let generator = fm.fileExists(atPath: sourceGenerator.path) ? sourceGenerator : cwdGenerator
+        try assert(fm.fileExists(atPath: generator.path), "Could not locate shared/tools/generate-test-corpus.py")
+
+        let outDir = workDir.appendingPathComponent("shared_corpus", isDirectory: true)
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        proc.currentDirectoryURL = workDir
+        proc.arguments = ["python3", generator.path, "--out", outDir.lastPathComponent, "--7z", sevenZipURL.path]
+        let errPipe = Pipe()
+        proc.standardError = errPipe
+        try proc.run()
+        proc.waitUntilExit()
+        if proc.terminationStatus != 0 {
+            let errText = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            throw fail("Shared corpus generator failed (exit \(proc.terminationStatus)): \(errText)")
+        }
+        return outDir
+    }
+
+    static func verifyExpectedFiles(
+        in directory: URL,
+        expectedFiles: [String: [String: Any]]
+    ) throws {
+        let fm = FileManager.default
+        for (relPath, info) in expectedFiles {
+            let fileURL = directory.appendingPathComponent(relPath)
+            try assert(fm.fileExists(atPath: fileURL.path), "Expected extracted file missing: \(relPath)")
+            let data = try Data(contentsOf: fileURL)
+            if let expectedSize = info["size"] as? Int {
+                try assert(data.count == expectedSize, "Size mismatch for \(relPath): got \(data.count), expected \(expectedSize)")
+            }
+            if let expectedSha = info["sha256"] as? String {
+                let actualSha = sha256Hex(data)
+                try assert(actualSha == expectedSha, "SHA-256 mismatch for \(relPath): got \(actualSha), expected \(expectedSha)")
+            }
+        }
+    }
+
+    static func runSharedCorpusTests(workDir: URL, sevenZipURL: URL) async throws {
+        let fm = FileManager.default
+        let previewCache = PreviewCacheManager(directory: workDir.appendingPathComponent("shared-preview-cache"))
+        let corpusDir = try resolveOrGenerateCorpus(workDir: workDir, sevenZipURL: sevenZipURL)
+        let manifestData = try Data(contentsOf: corpusDir.appendingPathComponent("manifest.json"))
+        guard let root = try JSONSerialization.jsonObject(with: manifestData) as? [String: Any],
+              let fixtures = root["fixtures"] as? [String: Any] else {
+            throw fail("Invalid corpus manifest.json structure")
+        }
+
+        // 5.1 Harmless sample (UTF-8/CJK, JPEG/PNG, empty folder, mac junk filtering, preview)
+        if let harmless = fixtures["harmless_sample"] as? [String: Any],
+           let fileName = harmless["file"] as? String,
+           let expectedFiles = harmless["expectedFiles"] as? [String: [String: Any]] {
+            let archiveURL = corpusDir.appendingPathComponent(fileName)
+            let outDir = workDir.appendingPathComponent("corpus_harmless_out", isDirectory: true)
+            let usedFast = try await FastZipExtractor.shared.tryExtractAll(
+                archiveURL: archiveURL,
+                destinationDirectory: outDir,
+                password: nil,
+                skipMacJunk: true
+            )
+            try assert(usedFast, "harmless-sample.zip must extract via FastZipExtractor")
+            try verifyExpectedFiles(in: outDir, expectedFiles: expectedFiles)
+
+            if let emptyDirs = harmless["emptyDirs"] as? [String] {
+                for dir in emptyDirs {
+                    var isDir: ObjCBool = false
+                    let exists = fm.fileExists(atPath: outDir.appendingPathComponent(dir).path, isDirectory: &isDir)
+                    try assert(exists && isDir.boolValue, "Expected empty dir missing: \(dir)")
+                }
+            }
+            if let junk = harmless["macJunkEntries"] as? [String] {
+                for j in junk {
+                    try assert(!fm.fileExists(atPath: outDir.appendingPathComponent(j).path), "mac junk should be skipped: \(j)")
+                }
+            }
+            if let previewPath = harmless["previewEntry"] as? String,
+               let expectedPreview = expectedFiles[previewPath],
+               let expectedSha = expectedPreview["sha256"] as? String {
+                let (meta, entries) = try await SevenZipEngine.shared.listArchive(at: archiveURL)
+                guard let entry = entries.first(where: { $0.normalizedPath == previewPath }) else {
+                    throw fail("Preview entry \(previewPath) not found in \(fileName)")
+                }
+                let cached = try await previewCache.cachedFileURL(
+                    for: archiveURL,
+                    entry: entry,
+                    password: nil,
+                    codePage: .auto,
+                    explicitType: meta.polyglotDetection?.archiveType
+                )
+                let previewData = try Data(contentsOf: cached)
+                try assert(sha256Hex(previewData) == expectedSha, "Preview SHA-256 mismatch for \(previewPath)")
+            }
+            print("  Shared harmless-sample.zip verified (fast path + junk filter + preview ✓)")
+        } else {
+            throw fail("manifest.json missing harmless_sample")
+        }
+
+        // 5.2 Explicit ZIP64 fixture
+        if let zip64 = fixtures["zip64_explicit"] as? [String: Any],
+           let fileName = zip64["file"] as? String,
+           let expectedFiles = zip64["expectedFiles"] as? [String: [String: Any]] {
+            let archiveURL = corpusDir.appendingPathComponent(fileName)
+            let det = PolyglotDetector.detect(url: archiveURL)
+            try assert(det?.archiveType == .zip, "zip64-explicit.zip must detect ZIP")
+            try assert(det?.isZip64 == true, "zip64-explicit.zip must be detected as ZIP64")
+            try assert(det?.isDisguised == false && det?.payloadOffset == 0, "zip64-explicit.zip must have offset 0")
+
+            let outDir = workDir.appendingPathComponent("corpus_zip64_out", isDirectory: true)
+            let usedFast = try await FastZipExtractor.shared.tryExtractAll(
+                archiveURL: archiveURL,
+                destinationDirectory: outDir,
+                password: nil
+            )
+            try assert(usedFast, "zip64-explicit.zip must extract via FastZipExtractor")
+            try verifyExpectedFiles(in: outDir, expectedFiles: expectedFiles)
+
+            let integrity = try await SevenZipEngine.shared.testIntegrity(at: archiveURL)
+            try assert(integrity.passed, "zip64-explicit.zip must pass 7zz integrity test")
+            print("  Shared zip64-explicit.zip verified (ZIP64 detect + fast extract + integrity ✓)")
+        } else {
+            throw fail("manifest.json missing zip64_explicit")
+        }
+
+        // 5.3 Disguised MP4 + explicit ZIP64 polyglot (portable harmless sample)
+        if let disguised = fixtures["disguised_video_zip64"] as? [String: Any],
+           let fileName = disguised["file"] as? String,
+           let expectedOffset = disguised["payloadOffset"] as? Int,
+           let expectedTrailing = disguised["trailingGarbageBytes"] as? Int,
+           let expectedFiles = disguised["expectedFiles"] as? [String: [String: Any]] {
+            let archiveURL = corpusDir.appendingPathComponent(fileName)
+            let det = PolyglotDetector.quickDetect(url: archiveURL)
+            try assert(det?.archiveType == .zip, "disguised-video-zip64.mp4 must detect ZIP")
+            try assert(det?.isDisguised == true && det?.isZip64 == true, "disguised-video-zip64.mp4 must detect disguised ZIP64")
+            try assert(det?.payloadOffset == UInt64(expectedOffset), "disguised-video-zip64.mp4 offset mismatch")
+            try assert(det?.trailingGarbageBytes == UInt64(expectedTrailing), "disguised-video-zip64.mp4 trailing mismatch")
+
+            let (meta, entries) = try await SevenZipEngine.shared.listArchive(at: archiveURL)
+            if let previewPath = disguised["previewEntry"] as? String,
+               let expectedSha = expectedFiles[previewPath]?["sha256"] as? String,
+               let entry = entries.first(where: { $0.normalizedPath == previewPath }) {
+                let cached = try await previewCache.cachedFileURL(
+                    for: archiveURL,
+                    entry: entry,
+                    password: nil,
+                    codePage: .auto,
+                    explicitType: meta.polyglotDetection?.archiveType
+                )
+                try assert(sha256Hex(try Data(contentsOf: cached)) == expectedSha, "Disguised ZIP64 preview SHA-256 mismatch")
+            }
+
+            let outDir = workDir.appendingPathComponent("corpus_disguised_out", isDirectory: true)
+            let usedFast = try await FastZipExtractor.shared.tryExtractAll(
+                archiveURL: archiveURL,
+                destinationDirectory: outDir,
+                password: nil,
+                listedMetadata: meta
+            )
+            try assert(usedFast, "disguised-video-zip64.mp4 must extract via FastZipExtractor")
+            try verifyExpectedFiles(in: outDir, expectedFiles: expectedFiles)
+
+            let repairedURL = workDir.appendingPathComponent("corpus_disguised_repaired.zip")
+            let repair = try await ArchiveRepairService.shared.stripDisguiseAndRepair(
+                sourceURL: archiveURL,
+                destinationURL: repairedURL
+            )
+            try assert(repair.succeeded, "Disguised ZIP64 Mode 1 repair must succeed")
+            try assert(repair.strippedPrefixBytes == UInt64(expectedOffset), "Disguised ZIP64 stripped prefix mismatch")
+            let cleanDet = PolyglotDetector.detect(url: repairedURL)
+            try assert(cleanDet?.payloadOffset == 0 && cleanDet?.isDisguised == false && cleanDet?.isZip64 == true,
+                       "Repaired corpus ZIP64 must be clean ZIP64 at offset 0")
+            let repIntegrity = try await SevenZipEngine.shared.testIntegrity(at: repairedURL)
+            try assert(repIntegrity.passed, "Repaired corpus ZIP64 must pass integrity")
+            print("  Shared disguised-video-zip64.mp4 verified (detect + preview + fast extract + Mode 1 repair ✓)")
+        } else {
+            throw fail("manifest.json missing disguised_video_zip64")
+        }
+
+        // 5.4 Optional conflict fixture (KeepBoth, Skip, Overwrite)
+        if let conflict = fixtures["conflict_sample"] as? [String: Any],
+           let fileName = conflict["file"] as? String,
+           let rootFolder = conflict["singleRootFolder"] as? String {
+            let archiveURL = corpusDir.appendingPathComponent(fileName)
+
+            // KeepBoth
+            let kbParent = workDir.appendingPathComponent("corpus_conflict_keepboth", isDirectory: true)
+            let kbExisting = kbParent.appendingPathComponent(rootFolder, isDirectory: true)
+            try fm.createDirectory(at: kbExisting, withIntermediateDirectories: true)
+            try "existing-keepboth".write(to: kbExisting.appendingPathComponent("item.txt"), atomically: true, encoding: .utf8)
+            let kbOut = try await SmartExtractService.shared.extract(
+                archiveURL: archiveURL, mode: .smart, destinationOverrideParent: kbParent, conflictPolicy: .keepBoth
+            )
+            try assert(kbOut.lastPathComponent == "\(rootFolder) (2)", "KeepBoth should create '\(rootFolder) (2)', got \(kbOut.lastPathComponent)")
+            try assert(try String(contentsOf: kbExisting.appendingPathComponent("item.txt"), encoding: .utf8) == "existing-keepboth", "KeepBoth must preserve existing")
+            try assert(try String(contentsOf: kbOut.appendingPathComponent("item.txt"), encoding: .utf8) == "archive-conflict-payload-v1\n", "KeepBoth new copy payload mismatch")
+
+            // Skip
+            let skipParent = workDir.appendingPathComponent("corpus_conflict_skip", isDirectory: true)
+            let skipExisting = skipParent.appendingPathComponent(rootFolder, isDirectory: true)
+            try fm.createDirectory(at: skipExisting, withIntermediateDirectories: true)
+            try "existing-skip".write(to: skipExisting.appendingPathComponent("item.txt"), atomically: true, encoding: .utf8)
+            _ = try await SmartExtractService.shared.extract(
+                archiveURL: archiveURL, mode: .smart, destinationOverrideParent: skipParent, conflictPolicy: .skip
+            )
+            try assert(try String(contentsOf: skipExisting.appendingPathComponent("item.txt"), encoding: .utf8) == "existing-skip", "Skip must leave existing file untouched")
+
+            // Overwrite
+            let owParent = workDir.appendingPathComponent("corpus_conflict_overwrite", isDirectory: true)
+            let owExisting = owParent.appendingPathComponent(rootFolder, isDirectory: true)
+            try fm.createDirectory(at: owExisting, withIntermediateDirectories: true)
+            try "existing-overwrite".write(to: owExisting.appendingPathComponent("item.txt"), atomically: true, encoding: .utf8)
+            _ = try await SmartExtractService.shared.extract(
+                archiveURL: archiveURL, mode: .smart, destinationOverrideParent: owParent, conflictPolicy: .overwrite
+            )
+            try assert(try String(contentsOf: owExisting.appendingPathComponent("item.txt"), encoding: .utf8) == "archive-conflict-payload-v1\n", "Overwrite must replace existing folder payload")
+            print("  Shared conflict-sample.zip verified (KeepBoth / Skip / Overwrite ✓)")
+        }
+
+        // 5.5 Optional cancellation fixture
+        if let cancel = fixtures["cancel_sample"] as? [String: Any],
+           let fileName = cancel["file"] as? String {
+            let archiveURL = corpusDir.appendingPathComponent(fileName)
+            let cancelOut = workDir.appendingPathComponent("corpus_cancel_out", isDirectory: true)
+            let handle = ArchiveTaskHandle()
+            do {
+                _ = try await FastZipExtractor.shared.tryExtractAll(
+                    archiveURL: archiveURL,
+                    destinationDirectory: cancelOut,
+                    password: nil,
+                    taskHandle: handle,
+                    onProgress: { _ in handle.cancel() }
+                )
+                try assert(false, "Cancelled extraction must throw ArchiveEngineError.cancelled")
+            } catch ArchiveEngineError.cancelled {
+                let remaining = (try? fm.contentsOfDirectory(atPath: cancelOut.path)) ?? []
+                try assert(remaining.isEmpty, "Cancelled extraction must leave no partial files, found: \(remaining)")
+                print("  Shared cancel-sample.zip verified (cancelled cleanly with zero residue ✓)")
+            }
+        }
+
+        // 5.6 Optional password fixtures
+        if let pwFixtures = fixtures["password_fixtures"] as? [String: [String: Any]] {
+            var verifiedNames: [String] = []
+            for key in pwFixtures.keys.sorted() {
+                guard let spec = pwFixtures[key],
+                      let fileName = spec["file"] as? String,
+                      let password = spec["password"] as? String,
+                      let archiveType = spec["archiveType"] as? String,
+                      let expectedFiles = spec["expectedFiles"] as? [String: [String: Any]] else {
+                    continue
+                }
+                let archiveURL = corpusDir.appendingPathComponent(fileName)
+                let outDir = workDir.appendingPathComponent("corpus_pw_\(key)", isDirectory: true)
+
+                if archiveType == "zip" {
+                    let missingRes = try await FastZipExtractor.shared.tryVerifyPassword(archiveURL: archiveURL, password: nil)
+                    if case .passwordRequired = missingRes {} else {
+                        try assert(false, "\(fileName) missing password expected .passwordRequired, got \(missingRes)")
+                    }
+                    let wrongRes = try await FastZipExtractor.shared.tryVerifyPassword(archiveURL: archiveURL, password: "definitely-wrong-password")
+                    if case .wrongPassword = wrongRes {} else {
+                        try assert(false, "\(fileName) wrong password expected .wrongPassword, got \(wrongRes)")
+                    }
+                    let okRes = try await FastZipExtractor.shared.tryVerifyPassword(archiveURL: archiveURL, password: password)
+                    if case .verified = okRes {} else {
+                        try assert(false, "\(fileName) valid password expected .verified, got \(okRes)")
+                    }
+
+                    let usedFast = try await FastZipExtractor.shared.tryExtractAll(
+                        archiveURL: archiveURL,
+                        destinationDirectory: outDir,
+                        password: password
+                    )
+                    try assert(usedFast, "\(fileName) must extract via FastZipExtractor")
+                    try verifyExpectedFiles(in: outDir, expectedFiles: expectedFiles)
+                } else {
+                    do {
+                        _ = try await SevenZipEngine.shared.listArchive(at: archiveURL, password: nil)
+                        try assert(false, "\(fileName) without password must fail")
+                    } catch ArchiveEngineError.passwordRequired, ArchiveEngineError.wrongPassword {}
+
+                    _ = try await SmartExtractService.shared.extract(
+                        archiveURL: archiveURL,
+                        mode: .here,
+                        destinationOverrideParent: outDir,
+                        password: password
+                    )
+                    try verifyExpectedFiles(in: outDir, expectedFiles: expectedFiles)
+                }
+                verifiedNames.append(fileName)
+            }
+            print("  Shared password fixtures verified (\(verifiedNames.joined(separator: ", ")) ✓)")
+        }
+    }
+
+    // MARK: - Optional User-Supplied Real Sample Test (no hardcoded private paths or sizes)
+
+    static func runOptionalRealSampleTests(workDir: URL) async throws {
+        let fm = FileManager.default
+        let previewCache = PreviewCacheManager(directory: workDir.appendingPathComponent("sample-preview-cache"))
         guard let samplePath = ProcessInfo.processInfo.environment["PARCELZIP_TEST_DISGUISED_SAMPLE"],
               !samplePath.isEmpty else {
-            print("\nℹ️ Skipping optional real large polyglot sample test (set PARCELZIP_TEST_DISGUISED_SAMPLE to run)")
+            print("\nℹ️ Skipping optional user-supplied disguised sample test (set PARCELZIP_TEST_DISGUISED_SAMPLE to run)")
             return
         }
         let samplePassword = ProcessInfo.processInfo.environment["PARCELZIP_TEST_DISGUISED_PASSWORD"] ?? ""
         let realSample = URL(fileURLWithPath: samplePath)
         guard fm.fileExists(atPath: realSample.path) else {
-            print("\n⚠️ Skipping real polyglot sample tests (not found at \(realSample.path))")
+            print("\n⚠️ Skipping optional disguised sample test (not found at \(realSample.path))")
             return
         }
 
-        print("\n===[5/7] Real Video-Seed Polyglot (.zip & unrenamed .mp4 symlink) ===")
-        let tQuick1 = CFAbsoluteTimeGetCurrent()
-        let realDet = PolyglotDetector.quickDetect(url: realSample)
-        let quickMs1 = (CFAbsoluteTimeGetCurrent() - tQuick1) * 1000
-        try assert(realDet?.archiveType == .zip, "Sample must detect ZIP")
-        try assert((realDet?.payloadOffset ?? 0) > 0, "Sample offset must be > 0")
-        try assert(realDet?.isDisguised == true, "Sample must be marked disguised")
-        print(String(format: "  Sample quickDetect: %.3f ms | offset=%llu | container=%@ | ZIP64=%@ ✓",
-                     quickMs1, realDet!.payloadOffset, realDet!.disguiseContainer ?? "nil", realDet!.isZip64 ? "YES" : "NO"))
+        let origAttrsBefore = try fm.attributesOfItem(atPath: realSample.path)
+        let origSizeBefore = origAttrsBefore[.size] as? UInt64 ?? 0
+        let origMtimeBefore = origAttrsBefore[.modificationDate] as? Date
+        try assert(origSizeBefore > 0, "Sample file must be non-empty")
 
-        // Test unrenamed .mp4 symlink (NEVER touches original!)
+        print("\n===[6/7] Optional Disguised Sample Detection, Listing & Preview ===")
+        let tQuick1 = CFAbsoluteTimeGetCurrent()
+        guard let realDet = PolyglotDetector.quickDetect(url: realSample) else {
+            throw fail("Sample \(realSample.lastPathComponent) was not detected as a polyglot archive")
+        }
+        let quickMs1 = (CFAbsoluteTimeGetCurrent() - tQuick1) * 1000
+        try assert(realDet.payloadOffset > 0 && realDet.isDisguised, "Sample must be detected as disguised with payloadOffset > 0")
+        print(String(format: "  Sample quickDetect: %.3f ms | type=%@ | offset=%llu | container=%@ | ZIP64=%@ ✓",
+                     quickMs1, realDet.archiveType.rawValue, realDet.payloadOffset, realDet.disguiseContainer ?? "nil", realDet.isZip64 ? "YES" : "NO"))
+
+        // Test unrenamed .mp4 symlink (never modifies original!)
         let mp4Symlink = workDir.appendingPathComponent("disguised_unrenamed.mp4")
         try fm.createSymbolicLink(at: mp4Symlink, withDestinationURL: realSample)
         let tQuick2 = CFAbsoluteTimeGetCurrent()
         let mp4Det = PolyglotDetector.quickDetect(url: mp4Symlink)
         let quickMs2 = (CFAbsoluteTimeGetCurrent() - tQuick2) * 1000
-        try assert(mp4Det?.archiveType == .zip && mp4Det?.payloadOffset == realDet?.payloadOffset && mp4Det?.isDisguised == true,
-                   "Unrenamed .mp4 symlink must auto-detect hidden ZIP")
+        try assert(mp4Det?.archiveType == realDet.archiveType && mp4Det?.payloadOffset == realDet.payloadOffset && mp4Det?.isDisguised == true,
+                   "Unrenamed .mp4 symlink must match original detection")
         print(String(format: "  Unrenamed .mp4 symlink quickDetect: %.3f ms | badge=%@ ✓",
-                     quickMs2, mp4Det!.statusBadgeText ?? ""))
+                     quickMs2, mp4Det?.statusBadgeText ?? ""))
 
-        print("\n===[6/7] Browse & Instant Preview Extraction on .mp4 Polyglot ===")
-        let (meta, realEntries) = try await SevenZipEngine.shared.listArchive(at: mp4Symlink)
-        let jpgFiles = realEntries.filter { !$0.isDirectory && $0.fileExtension == "jpg" }
-        try assert(!jpgFiles.isEmpty, "Expected jpgs in sample archive")
-        print("  Listed unrenamed .mp4 directly: \(realEntries.count) entries (\(jpgFiles.count) jpgs), type=\(meta.archiveType), offset=\(meta.payloadOffset) ✓")
+        let effectivePassword: String? = samplePassword.isEmpty ? nil : samplePassword
+        let (meta, realEntries) = try await SevenZipEngine.shared.listArchive(at: mp4Symlink, password: effectivePassword)
+        let previewCandidates = realEntries.filter { !$0.isDirectory && $0.size > 0 && $0.size <= 16 * 1024 * 1024 }
+        try assert(!realEntries.isEmpty, "Expected entries in sample archive")
+        print("  Listed unrenamed .mp4 directly: \(realEntries.count) entries, type=\(meta.archiveType), offset=\(meta.payloadOffset) ✓")
 
-        if !samplePassword.isEmpty {
-            let firstJpg = jpgFiles[0]
-            do {
-                _ = try await PreviewCacheManager.shared.cachedFileURL(
+        if let previewTarget = previewCandidates.first(where: { $0.isImageFile }) ?? previewCandidates.first {
+            if previewTarget.isEncrypted && effectivePassword == nil {
+                print("  Skipping preview extraction (entry is encrypted and PARCELZIP_TEST_DISGUISED_PASSWORD is unset)")
+            } else {
+                if previewTarget.isEncrypted {
+                    do {
+                        _ = try await previewCache.cachedFileURL(
+                            for: mp4Symlink,
+                            entry: previewTarget,
+                            password: "wrong_password_\(UUID().uuidString)",
+                            codePage: .auto,
+                            explicitType: meta.polyglotDetection?.archiveType
+                        )
+                        try assert(false, "Wrong password must fail")
+                    } catch ArchiveEngineError.wrongPassword, ArchiveEngineError.passwordRequired {
+                        print("  Wrong password rejection verified ✓")
+                    }
+                }
+
+                let tPrev = CFAbsoluteTimeGetCurrent()
+                let cachedFile = try await previewCache.cachedFileURL(
                     for: mp4Symlink,
-                    entry: firstJpg,
-                    password: "wrong_password_123",
+                    entry: previewTarget,
+                    password: effectivePassword,
                     codePage: .auto,
                     explicitType: meta.polyglotDetection?.archiveType
                 )
-                try assert(false, "Wrong password must fail")
-            } catch ArchiveEngineError.wrongPassword, ArchiveEngineError.passwordRequired {
-                print("  Wrong password rejection verified ✓")
+                let prevMs = (CFAbsoluteTimeGetCurrent() - tPrev) * 1000
+                let cachedData = try Data(contentsOf: cachedFile)
+                try assert(UInt64(cachedData.count) == previewTarget.size,
+                           "Extracted preview size mismatch: \(cachedData.count) vs \(previewTarget.size)")
+                print(String(format: "  Single-file preview extract of %@ (%d bytes): %.1f ms ✓",
+                             previewTarget.name, cachedData.count, prevMs))
             }
-
-            let tPrev = CFAbsoluteTimeGetCurrent()
-            let cachedImg = try await PreviewCacheManager.shared.cachedFileURL(
-                for: mp4Symlink,
-                entry: firstJpg,
-                password: samplePassword,
-                codePage: .auto,
-                explicitType: meta.polyglotDetection?.archiveType
-            )
-            let prevMs = (CFAbsoluteTimeGetCurrent() - tPrev) * 1000
-            let cachedData = try Data(contentsOf: cachedImg)
-            try assert(cachedData.count == Int(firstJpg.size), "Extracted JPG size mismatch: \(cachedData.count) vs \(firstJpg.size)")
-            try assert(cachedData.starts(with: [0xFF, 0xD8, 0xFF]), "Extracted file must be valid JPEG")
-            print(String(format: "  Single-file preview extract of %@ (%d bytes): %.1f ms ✓",
-                         firstJpg.name, cachedData.count, prevMs))
         }
 
-        print("\n===[7/7] Strip Disguise Header on Real Video-Seed & Verify Standard ZIP ===")
-        let repaired5GB = workDir.appendingPathComponent("stripped_clean.zip")
-        let tRepair = CFAbsoluteTimeGetCurrent()
-        let realRepair = try await ArchiveRepairService.shared.stripDisguiseAndRepair(
-            sourceURL: mp4Symlink,
-            destinationURL: repaired5GB
+        print("\n===[7/7] Strip Disguise Header on Optional Sample & Verify Original Untouched ===")
+        if realDet.archiveType == .zip {
+            let repairedOut = workDir.appendingPathComponent("stripped_clean.zip")
+            let tRepair = CFAbsoluteTimeGetCurrent()
+            let realRepair = try await ArchiveRepairService.shared.stripDisguiseAndRepair(
+                sourceURL: mp4Symlink,
+                destinationURL: repairedOut
+            )
+            let repairSec = CFAbsoluteTimeGetCurrent() - tRepair
+            try assert(realRepair.succeeded, "Disguised sample repair must succeed")
+            try assert(realRepair.strippedPrefixBytes == realDet.payloadOffset,
+                       "Stripped prefix bytes (\(realRepair.strippedPrefixBytes)) must match detected offset (\(realDet.payloadOffset))")
+
+            let cleanDet = PolyglotDetector.detect(url: repairedOut)
+            try assert(cleanDet?.payloadOffset == 0 && cleanDet?.isDisguised == false,
+                       "Repaired archive must be a clean standard archive at offset 0")
+            if realDet.isZip64 {
+                try assert(cleanDet?.isZip64 == true, "Repaired ZIP64 archive must preserve ZIP64 structure")
+            }
+            let (cleanMeta, cleanEntries) = try await SevenZipEngine.shared.listArchive(at: repairedOut, password: effectivePassword)
+            try assert(cleanMeta.payloadOffset == 0 && cleanEntries.count == realEntries.count,
+                       "Repaired archive must open cleanly at offset 0 with all \(realEntries.count) entries")
+            print(String(format: "  Stripped %llu prefix bytes in %.2f s -> clean archive (offset=0, %d entries) ✓",
+                         realRepair.strippedPrefixBytes, repairSec, cleanEntries.count))
+        } else {
+            print("  Skipping ZIP strip-repair verification (detected archive type: \(realDet.archiveType.rawValue))")
+        }
+
+        let origAttrsAfter = try fm.attributesOfItem(atPath: realSample.path)
+        let origSizeAfter = origAttrsAfter[.size] as? UInt64 ?? 0
+        let origMtimeAfter = origAttrsAfter[.modificationDate] as? Date
+        try assert(origSizeAfter == origSizeBefore, "Original file size changed (\(origSizeBefore) -> \(origSizeAfter))")
+        try assert(origMtimeAfter == origMtimeBefore, "Original file modification date changed")
+        print("  Verified original sample '\(realSample.lastPathComponent)' untouched (\(origSizeAfter) bytes) ✓")
+    }
+
+    // MARK: - Opt-in Core Benchmark Mode (invoked by run-perf-benchmark.py / run-perf-benchmark.sh)
+
+    static func runCoreBenchmark(archivePath: String, previewEntryPath: String) async throws {
+        let fm = FileManager.default
+        let archiveURL = URL(fileURLWithPath: archivePath)
+        try assert(fm.fileExists(atPath: archiveURL.path), "Benchmark archive not found: \(archivePath)")
+
+        let workDir = fm.temporaryDirectory.appendingPathComponent("ParcelZipBench-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: workDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: workDir) }
+
+        // 1. Polyglot quickDetect
+        let tDetect0 = CFAbsoluteTimeGetCurrent()
+        let det = PolyglotDetector.quickDetect(url: archiveURL)
+        let detectMs = (CFAbsoluteTimeGetCurrent() - tDetect0) * 1000.0
+
+        // 2. Listing via SevenZipEngine
+        let tList0 = CFAbsoluteTimeGetCurrent()
+        let (meta, entries) = try await SevenZipEngine.shared.listArchive(at: archiveURL)
+        let listMs = (CFAbsoluteTimeGetCurrent() - tList0) * 1000.0
+
+        guard let previewEntry = entries.first(where: { $0.normalizedPath == previewEntryPath }) else {
+            throw fail("Benchmark preview entry not found: \(previewEntryPath)")
+        }
+
+        // 3. Cold single-entry preview extraction in an isolated cache.
+        let previewCache = PreviewCacheManager(directory: workDir.appendingPathComponent("preview-cache"))
+        let tPrevCold0 = CFAbsoluteTimeGetCurrent()
+        let coldURL = try await previewCache.cachedFileURL(
+            for: archiveURL,
+            entry: previewEntry,
+            password: nil,
+            codePage: .auto,
+            explicitType: meta.polyglotDetection?.archiveType
         )
-        let repairSec = CFAbsoluteTimeGetCurrent() - tRepair
-        try assert(realRepair.succeeded, "5.73GB polyglot repair must succeed")
-        try assert(realRepair.strippedPrefixBytes == 1_452_668, "Must strip exact 1,452,668 prefix bytes")
+        let previewColdMs = (CFAbsoluteTimeGetCurrent() - tPrevCold0) * 1000.0
+        let coldBytes = (try? Data(contentsOf: coldURL).count) ?? 0
 
-        let cleanDet = PolyglotDetector.detect(url: repaired5GB)
-        try assert(cleanDet?.payloadOffset == 0 && cleanDet?.isDisguised == false && cleanDet?.isZip64 == true,
-                   "Repaired 5.73GB file must be a clean standard ZIP64 at offset 0")
-        let (cleanMeta, cleanEntries) = try await SevenZipEngine.shared.listArchive(at: repaired5GB)
-        try assert(cleanMeta.payloadOffset == 0 && cleanEntries.count == realEntries.count,
-                   "Repaired clean ZIP64 must open natively at offset 0 with all \(realEntries.count) entries")
-        print(String(format: "  Stripped 1,452,668 bytes from 5.73GB video-seed in %.2f s -> clean ZIP64 (offset=0, %d entries) ✓",
-                     repairSec, cleanEntries.count))
+        let tHit0 = CFAbsoluteTimeGetCurrent()
+        let cacheHit = previewCache.existingCachedFileURL(
+            for: archiveURL, entry: previewEntry, password: nil, codePage: .auto,
+            explicitType: meta.polyglotDetection?.archiveType
+        )
+        let previewCacheHitMs = (CFAbsoluteTimeGetCurrent() - tHit0) * 1000.0
+        try assert(cacheHit == coldURL, "Expected a hit in the isolated preview cache")
 
-        // Verify original user file is completely untouched!
-        let origSize = try fm.attributesOfItem(atPath: realSample.path)[.size] as? UInt64
-        try assert(origSize == 6_147_985_656, "Original file must remain untouched!")
-        print("  Verified original /Users/shu/Downloads/圣诞树.zip completely untouched (6,147,985,656 bytes) ✓")
+        // 4. Warm single-entry preview extraction (different entry after index is warm, or cache hit cleared on disk)
+        let secondCandidate = entries.last(where: { !$0.isDirectory && $0.normalizedPath != previewEntryPath && $0.size > 0 }) ?? previewEntry
+        let tPrevWarm0 = CFAbsoluteTimeGetCurrent()
+        let warmURL = try await previewCache.cachedFileURL(
+            for: archiveURL,
+            entry: secondCandidate,
+            password: nil,
+            codePage: .auto,
+            explicitType: meta.polyglotDetection?.archiveType
+        )
+        let previewWarmMs = (CFAbsoluteTimeGetCurrent() - tPrevWarm0) * 1000.0
+        let warmBytes = (try? Data(contentsOf: warmURL).count) ?? 0
+
+        // 5. Full archive extraction via FastZipExtractor
+        let extractOut = workDir.appendingPathComponent("extract_out", isDirectory: true)
+        let tExt0 = CFAbsoluteTimeGetCurrent()
+        let usedFast = try await FastZipExtractor.shared.tryExtractAll(
+            archiveURL: archiveURL,
+            destinationDirectory: extractOut,
+            password: nil,
+            listedMetadata: meta
+        )
+        let extractMs = (CFAbsoluteTimeGetCurrent() - tExt0) * 1000.0
+
+        let smartOut = workDir.appendingPathComponent("smart_out", isDirectory: true)
+        let tSmart0 = CFAbsoluteTimeGetCurrent()
+        let published = try await SmartExtractService.shared.extract(
+            archiveURL: archiveURL, mode: .smart, destinationOverrideParent: smartOut
+        )
+        let smartExtractMs = (CFAbsoluteTimeGetCurrent() - tSmart0) * 1000.0
+        try assert(fm.fileExists(atPath: published.path), "Smart extraction did not publish its output")
+
+        let report: [String: Any] = [
+            "archivePath": archiveURL.path,
+            "entryCount": entries.count,
+            "isZip64": det?.isZip64 ?? false,
+            "isDisguised": det?.isDisguised ?? false,
+            "quickDetectMs": detectMs,
+            "listArchiveMs": listMs,
+            "previewColdMs": previewColdMs,
+            "previewColdBytes": coldBytes,
+            "previewCacheHitMs": previewCacheHitMs,
+            "previewWarmIndexMs": previewWarmMs,
+            "previewWarmBytes": warmBytes,
+            "fastExtractMs": extractMs,
+            "smartExtractMs": smartExtractMs,
+            "usedFastPath": usedFast
+        ]
+        let jsonData = try JSONSerialization.data(withJSONObject: report, options: [.sortedKeys])
+        if let jsonString = String(data: jsonData, encoding: .utf8) {
+            print(jsonString)
+        }
     }
 }

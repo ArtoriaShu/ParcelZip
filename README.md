@@ -38,10 +38,11 @@ Prebuilt binaries for both **macOS** and **Windows** are published on [GitHub Re
 | **Windows 10/11 (Portable)** | `ParcelZip-<version>-windows-x64-portable.zip` | Self-contained portable archive (unzip & run) |
 | **Windows 10/11 (Lightweight)** | `ParcelZip-<version>-windows-x64-lightweight.zip` | ~8 MB portable archive (requires .NET 10 Desktop Runtime) |
 
-> **macOS Gatekeeper note**: Releases are ad-hoc signed. If macOS warns on first launch, run:
+> **macOS Gatekeeper note**: Prebuilt community DMGs default to local ad-hoc signing (`CODE_SIGN_IDENTITY="-"`). If macOS warns on first launch for an ad-hoc build, run:
 > ```bash
 > xattr -dr com.apple.quarantine /Applications/ParcelZip.app
 > ```
+> Maintainers can also build signed and notarized DMGs with Hardened Runtime using a Developer ID identity and `notarytool` keychain profile—see [macOS Release DMG, Hardened Runtime & Notarization](#macos-release-dmg-hardened-runtime--notarization).
 
 ---
 
@@ -52,8 +53,8 @@ ParcelZip is engineered natively for both **macOS (Apple Silicon)** and **Window
 | Standout Capability | What It Does for You |
 | --- | --- |
 | **One-Click Nested Unpack** | Drill seamlessly into multi-layer nested archives (e.g. `.7z` → disguised `.mp4` → encrypted `ZIP64`) and unwrap straight through all layers directly to the final payload—zero leftover temp files. |
-| **Zero-Rename Disguised Archives** | Automatically detects hidden `ZIP / ZIP64 / 7z / RAR` payloads appended to `.mp4`, `.jpg`, `.png`, `.gif`, `.bin`, or extensionless files in `< 0.5 ms` (while never misclassifying `.docx`/`.xlsx`/`.pptx`/`.odt`)—browse, extract, or strip back to a clean archive without renaming extensions. |
-| **Instant In-Archive Preview** | Preview high-res photos, Camera RAW, Office docs, PDFs, lyrics/subtitles, fonts, video/audio, code, and binary hex inside 5 GB+ encrypted archives without extracting the whole archive (~10 ms single-file stream extraction + bottom filmstrip + Quick Look / Lightbox + drag-out extraction). |
+| **Zero-Rename Disguised Archives** | Automatically detects hidden `ZIP / ZIP64 / 7z / RAR` payloads appended to `.mp4`, `.jpg`, `.png`, `.gif`, `.bin`, or extensionless files via O(1) tail-byte EOCD scanning (typically sub-millisecond on local SSDs for ZIP/ZIP64; varies by format and storage—see [Benchmarks](docs/BENCHMARKS.md)) while never misclassifying `.docx`/`.xlsx`/`.pptx`/`.odt`—browse, extract, or strip back to a clean archive without renaming extensions. |
+| **Instant In-Archive Preview** | Preview high-res photos, Camera RAW, Office docs, PDFs, lyrics/subtitles, fonts, video/audio, code, and binary hex inside large encrypted archives without extracting the whole archive (low-latency single-file stream extraction on indexed ZIP/ZIP64 archives; depends on format, encryption, and storage—see [Benchmarks](docs/BENCHMARKS.md), plus bottom filmstrip, Quick Look / Lightbox, and drag-out extraction). |
 | **Smart Extract & Double-Click Actions** | Prevents nested duplicate folders and desktop clutter, strips `__MACOSX` / `.DS_Store`, switches garbled encodings (`UTF-8 / GBK / Shift-JIS / Big5 / EUC-KR`) in one click, and lets you choose whether double-clicking an archive opens the UI or extracts silently in place. |
 | **Native Shell Integration & 8 Languages** | Native macOS **Finder Sync** extension and pure C++20 **Windows 11 Explorer (`IExplorerCommand`)** context menu with millisecond polyglot pre-check, split-volume deduplication, and 8 live-switchable languages. |
 
@@ -71,7 +72,7 @@ ParcelZip is engineered natively for both **macOS (Apple Silicon)** and **Window
 </p>
 
 ### Zero-Rename Polyglot Detection & Dual-Mode Repair
-- **Millisecond disguise detection**: Opens disguised `.mp4`, `.jpg`, `.png`, `.gif`, `.webp`, `.bin`, or extensionless files by locating ZIP/ZIP64 EOCD offsets in `< 0.5 ms` (independent of prepended video size) and scanning embedded `7z` / `RAR4` / `RAR5` signatures—while safely skipping cloud-offloaded iCloud / OneDrive placeholders and Office OpenXML containers.
+- **Fast tail-byte disguise detection**: Opens disguised `.mp4`, `.jpg`, `.png`, `.gif`, `.webp`, `.bin`, or extensionless files by locating ZIP/ZIP64 EOCD offsets from the file tail (typically sub-millisecond on local SSDs, independent of prepended video size; forward signature scans for embedded `7z` / `RAR4` / `RAR5` depend on prefix size and storage—see [docs/BENCHMARKS.md](docs/BENCHMARKS.md))—while safely skipping cloud-offloaded iCloud / OneDrive placeholders and Office OpenXML containers.
 - **Mode 1 — Strip Disguise & Fix Structure**: Streams off prepended video/image bytes and trailing garbage, normalizes ZIP/ZIP64 central directory offsets (with `/usr/bin/zip -FF` fallback on macOS and a zero-dependency pure-C# ZIP/ZIP64 Local Header Reconstructor on Windows), and offers one-click CRC integrity verification.
 - **Mode 2 — Salvage Damaged Archives**: Recovers intact files from incomplete downloads or CRC-corrupted archives through an isolated staging pass and generates a copyable per-entry damage report.
 
@@ -80,7 +81,7 @@ ParcelZip is engineered natively for both **macOS (Apple Silicon)** and **Window
 </p>
 
 ### Instant In-Archive Preview, Filmstrip, Quick Look & Lightbox (macOS & Windows)
-- **Built-in right preview inspector, bottom filmstrip & metadata footer**: Stream-extracts individual entries on demand (opening a single photo inside a 5 GB+ encrypted archive in ~10 ms) with auto-fit viewing, double-click `1:1` / Fit zoom toggle, jitter-free **thumbnail filmstrip**, **file properties footer** (resolution, EXIF camera model, original/packed size, compression ratio, method, CRC32), and large-file safety guard.
+- **Built-in right preview inspector, bottom filmstrip & metadata footer**: Stream-extracts individual entries on demand without unpacking the whole archive (typically tens of milliseconds on local SSDs for indexed ZIP/ZIP64 archives; solid `.7z`/`.rar` blocks, encryption, and slower storage take longer—see [docs/BENCHMARKS.md](docs/BENCHMARKS.md)) with auto-fit viewing, double-click `1:1` / Fit zoom toggle, jitter-free **thumbnail filmstrip**, **file properties footer** (resolution, EXIF camera model, original/packed size, compression ratio, method, CRC32), and large-file safety guard.
 - **Comprehensive cross-platform format preview**:
   - **Images & Camera RAW**: `JPG/JFIF`, `PNG/APNG`, `GIF` (animated), `WebP` (animated), `HEIC/HEIF`, `AVIF`, `BMP`, `TIFF`, `ICO/CUR/ICNS`, `SVG/SVGZ`, `PSD/PSB`, `TGA`, `DDS`, `EXR`, `PPM/PGM/PBM`, and Camera RAW (`DNG`, `CR2/CR3`, `NEF`, `ARW`, `RAF`, `ORF`, `RW2`, `PEF`, `SRW`, etc.) on **both** macOS (ImageIO) and Windows (WIC + built-in RAW/PSD/TGA/PPM/ICNS decoders).
   - **Documents, Spreadsheets, Slides & Rich Text**: `PDF`, `DOCX/XLSX/PPTX` (interactive multi-sheet tabs & slide cards), `ODT/ODS/ODP`, `RTF`, `CSV/TSV` (sticky-header table + raw source toggle), strictly sandboxed offline `HTML/HTM`, `Markdown`, and **Lyrics/Subtitles** (`.lrc`, `.srt`, `.vtt`, `.ass`, `.ssa`, `.sbv`, `.sub`, `.smi`, `.ttml`).
@@ -135,13 +136,41 @@ cd ParcelZip
 ```
 This verifies the bundled official `7zz` 26.02 arm64 binary against its SHA-256 checksum, generates `AppIcon.icns` and `ParcelZip.xcodeproj`, builds Release targets (`ParcelZip.app` + `ParcelZipFinderSync.appex`), installs `/Applications/ParcelZip.app`, and activates the Finder Sync extension via `pluginkit`.
 
+#### macOS Release DMG, Hardened Runtime & Notarization
+```bash
+# Default: ad-hoc signed DMG (no Apple Developer account required)
+./macos/scripts/build-dmg.sh
+
+# Opt-in: Developer ID signing + Hardened Runtime + Apple notarization & stapling
+# (first store credentials once via `xcrun notarytool store-credentials <profile> ...`)
+CODE_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" \
+DEVELOPMENT_TEAM="TEAMID" \
+ENABLE_HARDENED_RUNTIME=1 \
+NOTARY_KEYCHAIN_PROFILE="parcelzip-notary" \
+./macos/scripts/build-dmg.sh
+```
+With `NOTARY_KEYCHAIN_PROFILE` set, `build-dmg.sh` signs `7zz`, the FinderSync extension, and the app with Hardened Runtime and secure timestamps. It then signs the DMG, submits it to Apple, staples and validates the ticket, and writes the final SHA-256 checksum. Local builds default to ad-hoc signing.
+
 ### Windows
 ```powershell
 git clone https://github.com/ArtoriaShu/ParcelZip.git
 cd ParcelZip
-powershell -ExecutionPolicy Bypass -File windows\scripts\build-release.ps1 -Version 1.3.4 -IncludeFrameworkDependent
+powershell -ExecutionPolicy Bypass -File windows\scripts\build-release.ps1 -Version 1.3.5 -IncludeFrameworkDependent
 ```
 This verifies bundled official `7z.exe` / `7z.dll` 26.02 x64 binaries, runs all xUnit tests, compiles the C++20 `ParcelZip.ShellExt.dll` and Win11 Sparse Package, publishes self-contained & framework-dependent builds, and packages the Inno Setup installer and portable ZIPs with `.sha256` files.
+
+### Testing & Performance Benchmarks
+Both platforms share a deterministic, portable synthetic test corpus (`shared/tools/generate-test-corpus.py`) covering harmless samples, explicit ZIP64, disguised MP4+ZIP64 polyglots, conflict policies, cancellation cleanup, and optional password-protected fixtures:
+
+```bash
+# macOS end-to-end + shared corpus test suite
+./macos/scripts/run-tests.sh
+
+# Windows xUnit + shared corpus test suite
+pwsh -File windows/scripts/run-tests.ps1 -Configuration Release
+```
+
+For reproducible **opt-in 10k / 100k large directory and archive benchmarks**, timing qualifications, and optional local real-sample smoke tests, see [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
 ### First-Time Setup
 Open **Settings** (`⌘,` on macOS / `Ctrl+,` or toolbar gear on Windows):
@@ -174,23 +203,24 @@ Open **Settings** (`⌘,` on macOS / `Ctrl+,` or toolbar gear on Windows):
 
 ```text
 ParcelZip/
+├── .github/workflows/           # Native macOS & Windows CI workflows
 ├── macos/                       # Native macOS app (SwiftUI + AppKit)
 │   ├── ParcelZip/               # Main app (App/, Core/, ViewModels/, UI/)
 │   ├── ParcelZipFinderSync/     # Sandboxed Finder Sync context menu extension
 │   ├── Shared/                  # Shared between main app & FinderSync
 │   ├── Resources/               # AppIcon.icns, bundled 7zz binary, 8 .lproj bundles
 │   ├── Tests/                   # End-to-end Swift verification suite
-│   └── scripts/                 # 7zz fetcher, xcodeproj generator, build & DMG scripts
+│   └── scripts/                 # 7zz fetcher, xcodeproj generator, tests, perf & DMG scripts
 ├── windows/                     # Native Windows 10/11 app (.NET 10 + WebView2 + C++20)
 │   ├── ParcelZip.Core/          # Core 7z engine, polyglot/repair, preview transcoders
 │   ├── ParcelZip.App/           # Frameless Win32/WebView2 host & desktop UI
 │   ├── ParcelZip.ShellExt/      # Pure C++20 Win11 IExplorerCommand COM DLL + Sparse Package
-│   ├── ParcelZip.Tests/         # xUnit automated test suite
-│   └── scripts/                 # Asset generator, 7z verifier, Inno Setup & release scripts
+│   ├── ParcelZip.Tests/         # xUnit automated test suite (including shared corpus tests)
+│   └── scripts/                 # Asset generator, 7z verifier, test runner, Inno Setup & release scripts
 ├── shared/                      # Cross-platform single sources of truth
 │   ├── assets/AppIcon.svg       # Master vector icon
-│   └── tools/                   # Shared icon renderer & 8-language catalog generator
-└── docs/images/                 # Bilingual SVG visual guides for READMEs
+│   └── tools/                   # Icon/lproj generators, shared test corpus & opt-in perf harness
+└── docs/                        # Benchmark guide (BENCHMARKS.md) & bilingual SVG visual guides
 ```
 
 ---

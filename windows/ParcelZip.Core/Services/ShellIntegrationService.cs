@@ -281,6 +281,7 @@ public static class ShellIntegrationService
     {
         if (string.IsNullOrWhiteSpace(path)) return;
         var full = WindowsPathSanitizer.StripLongPathPrefix(Path.GetFullPath(path));
+        if (full.Length > 3) full = full.TrimEnd('\\', '/');
         try
         {
             if (File.Exists(full) || Directory.Exists(full))
@@ -294,6 +295,7 @@ public static class ShellIntegrationService
             }
             else if (Path.GetDirectoryName(full) is { } parent && Directory.Exists(parent))
             {
+                if (parent.Length > 3) parent = parent.TrimEnd('\\', '/');
                 Process.Start(new ProcessStartInfo
                 {
                     FileName = "explorer.exe",
@@ -307,9 +309,22 @@ public static class ShellIntegrationService
 
     public static void OpenWithDefaultApp(string filePath)
     {
+        if (string.IsNullOrWhiteSpace(filePath)) return;
+        if (Uri.TryCreate(filePath, UriKind.Absolute, out var uri) &&
+            (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+            }
+            catch { }
+            return;
+        }
+        var full = WindowsPathSanitizer.StripLongPathPrefix(Path.GetFullPath(filePath));
+        if (!File.Exists(full)) return;
         try
         {
-            Process.Start(new ProcessStartInfo(filePath) { UseShellExecute = true });
+            Process.Start(new ProcessStartInfo(full) { UseShellExecute = true });
         }
         catch { }
     }
@@ -337,6 +352,7 @@ public static class ShellIntegrationService
 
     private static void RegisterClassicContextMenuPerUser(string appExePath)
     {
+        appExePath = Path.GetFullPath(appExePath);
         var iconSpec = $"\"{appExePath}\",0";
 
         // Files: extract + preview + compress actions
@@ -422,11 +438,12 @@ public static class ShellIntegrationService
         }
         using var proc = Process.Start(psi);
         if (proc is null) return (-1, string.Empty);
-        var stdoutTask = proc.StandardOutput.ReadToEndAsync();
-        var stderrTask = proc.StandardError.ReadToEndAsync();
+        var stdoutTask = Task.Run(() => { try { return proc.StandardOutput.ReadToEnd(); } catch { return string.Empty; } });
+        var stderrTask = Task.Run(() => { try { return proc.StandardError.ReadToEnd(); } catch { return string.Empty; } });
         if (!proc.WaitForExit(15000))
         {
             try { proc.Kill(entireProcessTree: true); } catch { }
+            try { Task.WhenAll(stdoutTask, stderrTask).Wait(1000); } catch { }
             return (-1, "PowerShell command timed out.");
         }
         var stdout = stdoutTask.GetAwaiter().GetResult();

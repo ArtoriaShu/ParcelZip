@@ -50,8 +50,9 @@ public final class NestedWorkspaceManager: @unchecked Sendable {
     }
 
     public func releaseScratchDirectory(_ url: URL) {
-        let directory = url.standardizedFileURL
-        guard directory.deletingLastPathComponent().path == rootDirectory.standardizedFileURL.path else { return }
+        let directory = url.resolvingSymlinksInPath().standardizedFileURL
+        let root = rootDirectory.resolvingSymlinksInPath().standardizedFileURL
+        guard directory.deletingLastPathComponent().path == root.path else { return }
         lock.withLock {
             let registeredURL = rootDirectory.appendingPathComponent(directory.lastPathComponent, isDirectory: true)
             if Self.isDirectory(rootDirectory) {
@@ -157,9 +158,7 @@ public final class NestedWorkspaceManager: @unchecked Sendable {
                     promptedThisLayer = true
                 }
 
-                // Instant single-entry password check: try native ZIP fast verifier (<5ms),
-                // otherwise run `7zz t` on just the single smallest encrypted entry (~20ms).
-                let fastResult = FastZipExtractor.shared.tryVerifyPassword(
+                let fastResult = try await FastZipExtractor.shared.tryVerifyPassword(
                     archiveURL: url,
                     password: sessionPassword,
                     codePage: codePage,
@@ -177,6 +176,8 @@ public final class NestedWorkspaceManager: @unchecked Sendable {
                     sessionPassword = supplied
                     promptedThisLayer = true
                 case .fallbackToSevenZip:
+                    // Extraction checks the password itself. Avoid decoding a large entry twice.
+                    guard max(smallest.size, smallest.packedSize) <= 32 * 1024 * 1024 else { return }
                     do {
                         try await engine.verifyEntryPassword(
                             at: url,

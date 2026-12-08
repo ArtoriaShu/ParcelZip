@@ -50,11 +50,15 @@ public static class PreviewImageTranscoder
         if (ext == "svgz")
         {
             var outSvg = cachedFilePath + ".preview.svg";
-            if (!File.Exists(outSvg))
+            if (File.Exists(outSvg))
+            {
+                Touch(outSvg);
+            }
+            else
             {
                 try
                 {
-                    using var fs = File.OpenRead(cachedFilePath);
+                    using var fs = OpenSharedRead(cachedFilePath);
                     using var gz = new GZipStream(fs, CompressionMode.Decompress);
                     using var ms = new MemoryStream();
                     CopyBounded(gz, ms, 16 * 1024 * 1024);
@@ -73,11 +77,13 @@ public static class PreviewImageTranscoder
         var jpgOut = cachedFilePath + ".preview.jpg";
         if (File.Exists(pngOut))
         {
+            Touch(pngOut);
             var (pw, ph) = TryReadPngDimensions(pngOut);
             return new ImagePreviewResult(pngOut, exifW ?? pw, exifH ?? ph, exifCamera, IsTranscoded: true, Supported: true);
         }
         if (File.Exists(jpgOut))
         {
+            Touch(jpgOut);
             var (jw, jh) = TryReadJpegDimensions(jpgOut);
             return new ImagePreviewResult(jpgOut, exifW ?? jw, exifH ?? jh, exifCamera, IsTranscoded: true, Supported: true);
         }
@@ -117,6 +123,167 @@ public static class PreviewImageTranscoder
 
         // Fallback: hand original path back (Chromium may still render if a future codec supports it, else clean error card)
         return new ImagePreviewResult(cachedFilePath, exifW, exifH, exifCamera, IsTranscoded: false, Supported: false);
+    }
+
+    /// <summary>
+    /// Produces a genuinely small thumbnail (bounded to <paramref name="maxDimension"/> px on its longest edge)
+    /// for filmstrip rendering without forcing WebView2 to decode multi-megapixel originals.
+    /// </summary>
+    public static ImagePreviewResult PrepareThumbnailForWeb(string cachedFilePath, string originalExtension, int maxDimension = 160)
+    {
+        maxDimension = Math.Clamp(maxDimension, 32, 512);
+        var ext = originalExtension.TrimStart('.').ToLowerInvariant();
+
+        // Vector SVGs are already lightweight and resolution-independent
+        if (ext == "svg")
+        {
+            return new ImagePreviewResult(cachedFilePath, null, null, null, IsTranscoded: false, Supported: true);
+        }
+        if (ext == "svgz")
+        {
+            return PrepareForWebPreview(cachedFilePath, ext);
+        }
+
+        // Check existing thumbnail cache hit first
+        var thumbPng = $"{cachedFilePath}.thumb{maxDimension}.png";
+        var thumbJpg = $"{cachedFilePath}.thumb{maxDimension}.jpg";
+        if (File.Exists(thumbPng))
+        {
+            Touch(thumbPng);
+            var (pw, ph) = TryReadPngDimensions(thumbPng);
+            return new ImagePreviewResult(thumbPng, pw, ph, null, IsTranscoded: true, Supported: true);
+        }
+        if (File.Exists(thumbJpg))
+        {
+            Touch(thumbJpg);
+            var (jw, jh) = TryReadJpegDimensions(thumbJpg);
+            return new ImagePreviewResult(thumbJpg, jw, jh, null, IsTranscoded: true, Supported: true);
+        }
+
+        var (_, quickW, quickH) = TryReadQuickMetadata(cachedFilePath, ext);
+
+        // 1. Browser-native formats: reuse original only if already within thumbnail bounds;
+        //    otherwise downscale via WIC on Windows to avoid decoding multi-megapixel originals in filmstrip.
+        if (BrowserNativeImageExts.Contains(ext))
+        {
+            if (quickW is > 0 && quickH is > 0 && quickW.Value <= maxDimension && quickH.Value <= maxDimension)
+            {
+                return new ImagePreviewResult(cachedFilePath, quickW, quickH, null, IsTranscoded: false, Supported: true);
+            }
+
+            if (OperatingSystem.IsWindows() &&
+                TryDecodeViaWic(cachedFilePath, thumbPng, maxDimension, out _, out _, out int outW, out int outH))
+            {
+                return new ImagePreviewResult(thumbPng, outW, outH, null, IsTranscoded: true, Supported: true);
+            }
+
+            // Fallback when WIC lacks a codec (e.g., AVIF without OS extension) or on non-Windows hosts
+            return new ImagePreviewResult(cachedFilePath, quickW, quickH, null, IsTranscoded: false, Supported: true);
+        }
+
+        // 2. If a full transcoded preview already exists on disk, downscale from it via WIC (much faster than re-decoding RAW/TIFF)
+        if (OperatingSystem.IsWindows())
+        {
+            var existingPreviewPng = cachedFilePath + ".preview.png";
+            var existingPreviewJpg = cachedFilePath + ".preview.jpg";
+            var previewSource = File.Exists(existingPreviewPng)
+                ? existingPreviewPng
+                : (File.Exists(existingPreviewJpg) ? existingPreviewJpg : null);
+            if (previewSource is not null &&
+                TryDecodeViaWic(previewSource, thumbPng, maxDimension, out _, out _, out int outW, out int outH))
+            {
+                return new ImagePreviewResult(thumbPng, outW, outH, null, IsTranscoded: true, Supported: true);
+            }
+        }
+
+        // 3. Pure-C# thumbnail decoders (downscaled to <= maxDimension; use isolated temp files to avoid concurrent read/delete races)
+        if (ext == "icns")
+        {
+            var tempPng = $"{thumbPng}.tmp.{Guid.NewGuid():N}";
+            try
+            {
+                if (TryExtractIcnsPng(cachedFilePath, tempPng, out int icW, out int icH, preferredMaxDimension: maxDimension))
+                {
+                    if (OperatingSystem.IsWindows() && (icW > maxDimension || icH > maxDimension) &&
+                        TryDecodeViaWic(tempPng, thumbPng, maxDimension, out _, out _, out int scaledW, out int scaledH))
+                    {
+                        return new ImagePreviewResult(thumbPng, scaledW, scaledH, null, IsTranscoded: true, Supported: true);
+                    }
+                    PublishTempFile(tempPng, thumbPng);
+                    return new ImagePreviewResult(thumbPng, icW > 0 ? icW : null, icH > 0 ? icH : null, null, IsTranscoded: true, Supported: true);
+                }
+            }
+            finally
+            {
+                WindowsPathSanitizer.SafeDeleteFile(tempPng, maxRetries: 1);
+            }
+        }
+
+        if (ext is "psd" or "psb")
+        {
+            var tempJpg = $"{thumbJpg}.tmp.{Guid.NewGuid():N}";
+            try
+            {
+                if (TryExtractPsdPreview(cachedFilePath, tempJpg, out _, out _))
+                {
+                    var (jw, jh) = TryReadJpegDimensions(tempJpg);
+                    if (OperatingSystem.IsWindows() && (jw > maxDimension || jh > maxDimension) &&
+                        TryDecodeViaWic(tempJpg, thumbPng, maxDimension, out _, out _, out int scaledW, out int scaledH))
+                    {
+                        return new ImagePreviewResult(thumbPng, scaledW, scaledH, null, IsTranscoded: true, Supported: true);
+                    }
+                    PublishTempFile(tempJpg, thumbJpg);
+                    return new ImagePreviewResult(thumbJpg, jw, jh, null, IsTranscoded: true, Supported: true);
+                }
+            }
+            finally
+            {
+                WindowsPathSanitizer.SafeDeleteFile(tempJpg, maxRetries: 1);
+            }
+        }
+
+        if (ext == "tga" && TryDecodeTgaToPng(cachedFilePath, thumbPng, out int tgaW, out int tgaH, maxDimension: maxDimension))
+        {
+            return new ImagePreviewResult(thumbPng, tgaW, tgaH, null, IsTranscoded: true, Supported: true);
+        }
+
+        if (ext is "ppm" or "pgm" or "pbm" or "pnm" &&
+            TryDecodeNetpbmToPng(cachedFilePath, thumbPng, out int pnmW, out int pnmH, maxDimension: maxDimension))
+        {
+            return new ImagePreviewResult(thumbPng, pnmW, pnmH, null, IsTranscoded: true, Supported: true);
+        }
+
+        // 4. WIC native decode directly to thumbnail size (TIFF, WDP/JXR, DDS, CUR, HEIC/RAW codecs)
+        if (OperatingSystem.IsWindows() &&
+            TryDecodeViaWic(cachedFilePath, thumbPng, maxDimension, out _, out _, out int wicOutW, out int wicOutH))
+        {
+            return new ImagePreviewResult(thumbPng, wicOutW, wicOutH, null, IsTranscoded: true, Supported: true);
+        }
+
+        // 5. Camera RAW embedded thumbnail JPEG (prefer smallest suitable embedded JPEG instead of multi-megapixel preview)
+        if (CameraRawExts.Contains(ext))
+        {
+            var tempJpg = $"{thumbJpg}.tmp.{Guid.NewGuid():N}";
+            try
+            {
+                if (TryExtractEmbeddedJpeg(cachedFilePath, tempJpg, preferredMaxDimension: maxDimension, out int rawW, out int rawH))
+                {
+                    if (OperatingSystem.IsWindows() && (rawW > maxDimension || rawH > maxDimension) &&
+                        TryDecodeViaWic(tempJpg, thumbPng, maxDimension, out _, out _, out int scaledW, out int scaledH))
+                    {
+                        return new ImagePreviewResult(thumbPng, scaledW, scaledH, null, IsTranscoded: true, Supported: true);
+                    }
+                    PublishTempFile(tempJpg, thumbJpg);
+                    return new ImagePreviewResult(thumbJpg, rawW > 0 ? rawW : null, rawH > 0 ? rawH : null, null, IsTranscoded: true, Supported: true);
+                }
+            }
+            finally
+            {
+                WindowsPathSanitizer.SafeDeleteFile(tempJpg, maxRetries: 1);
+            }
+        }
+
+        return new ImagePreviewResult(cachedFilePath, quickW, quickH, null, IsTranscoded: false, Supported: false);
     }
 
     /// <summary>
@@ -190,10 +357,10 @@ public static class PreviewImageTranscoder
         {
             using var fs = File.OpenRead(path);
             int headerLen = (int)Math.Min(fs.Length, 256 * 1024);
-            if (headerLen < 16) return (null, null, null);
+            if (headerLen < 10) return (null, null, null);
             var buf = new byte[headerLen];
             int read = fs.Read(buf, 0, headerLen);
-            if (read < 16) return (null, null, null);
+            if (read < 10) return (null, null, null);
 
             // JPEG: scan APP1 (Exif) and SOF0/SOF2
             if (buf[0] == 0xFF && buf[1] == 0xD8)
@@ -245,6 +412,54 @@ public static class PreviewImageTranscoder
                 int w = BinaryPrimitives.ReadInt32BigEndian(buf.AsSpan(16, 4));
                 int h = BinaryPrimitives.ReadInt32BigEndian(buf.AsSpan(20, 4));
                 return (null, w > 0 ? w : null, h > 0 ? h : null);
+            }
+
+            // GIF (GIF87a / GIF89a)
+            if (read >= 10 && buf[0] == (byte)'G' && buf[1] == (byte)'I' && buf[2] == (byte)'F' && buf[3] == (byte)'8')
+            {
+                int w = BinaryPrimitives.ReadUInt16LittleEndian(buf.AsSpan(6, 2));
+                int h = BinaryPrimitives.ReadUInt16LittleEndian(buf.AsSpan(8, 2));
+                return (null, w > 0 ? w : null, h > 0 ? h : null);
+            }
+
+            // BMP (BITMAPINFOHEADER and newer)
+            if (read >= 26 && buf[0] == (byte)'B' && buf[1] == (byte)'M')
+            {
+                int dibSize = BinaryPrimitives.ReadInt32LittleEndian(buf.AsSpan(14, 4));
+                if (dibSize >= 40)
+                {
+                    int w = BinaryPrimitives.ReadInt32LittleEndian(buf.AsSpan(18, 4));
+                    int h = Math.Abs(BinaryPrimitives.ReadInt32LittleEndian(buf.AsSpan(22, 4)));
+                    return (null, w > 0 ? w : null, h > 0 ? h : null);
+                }
+            }
+
+            // WebP (VP8 / VP8L / VP8X)
+            if (read >= 30 &&
+                buf[0] == (byte)'R' && buf[1] == (byte)'I' && buf[2] == (byte)'F' && buf[3] == (byte)'F' &&
+                buf[8] == (byte)'W' && buf[9] == (byte)'E' && buf[10] == (byte)'B' && buf[11] == (byte)'P')
+            {
+                if (buf[12] == (byte)'V' && buf[13] == (byte)'P' && buf[14] == (byte)'8' && buf[15] == (byte)' ' &&
+                    buf[23] == 0x9D && buf[24] == 0x01 && buf[25] == 0x2A)
+                {
+                    int w = BinaryPrimitives.ReadUInt16LittleEndian(buf.AsSpan(26, 2)) & 0x3FFF;
+                    int h = BinaryPrimitives.ReadUInt16LittleEndian(buf.AsSpan(28, 2)) & 0x3FFF;
+                    return (null, w > 0 ? w : null, h > 0 ? h : null);
+                }
+                if (buf[12] == (byte)'V' && buf[13] == (byte)'P' && buf[14] == (byte)'8' && buf[15] == (byte)'L' &&
+                    buf[20] == 0x2F)
+                {
+                    uint bits = BinaryPrimitives.ReadUInt32LittleEndian(buf.AsSpan(21, 4));
+                    int w = (int)(bits & 0x3FFF) + 1;
+                    int h = (int)((bits >> 14) & 0x3FFF) + 1;
+                    return (null, w > 0 ? w : null, h > 0 ? h : null);
+                }
+                if (buf[12] == (byte)'V' && buf[13] == (byte)'P' && buf[14] == (byte)'8' && buf[15] == (byte)'X')
+                {
+                    int w = 1 + (buf[24] | (buf[25] << 8) | (buf[26] << 16));
+                    int h = 1 + (buf[27] | (buf[28] << 8) | (buf[29] << 16));
+                    return (null, w > 0 ? w : null, h > 0 ? h : null);
+                }
             }
 
             // PSD / PSB
@@ -349,7 +564,10 @@ public static class PreviewImageTranscoder
     // Embedded JPEG Extractor for Camera RAW (CR2/CR3/NEF/ARW/DNG/RAF/ORF/RW2...)
     // =========================================================================
 
-    private static bool TryExtractLargestEmbeddedJpeg(string rawPath, string outJpgPath, out int width, out int height)
+    private static bool TryExtractLargestEmbeddedJpeg(string rawPath, string outJpgPath, out int width, out int height) =>
+        TryExtractEmbeddedJpeg(rawPath, outJpgPath, preferredMaxDimension: null, out width, out height);
+
+    private static bool TryExtractEmbeddedJpeg(string rawPath, string outJpgPath, int? preferredMaxDimension, out int width, out int height)
     {
         width = 0;
         height = 0;
@@ -359,7 +577,9 @@ public static class PreviewImageTranscoder
             if (!info.Exists || info.Length > 180L * 1024 * 1024) return false;
             var data = File.ReadAllBytes(rawPath);
 
-            int bestStart = -1, bestLen = 0;
+            int bestStart = -1, bestLen = 0, bestMaxDim = 0;
+            bool bestMeetsMinDim = false;
+            int minLength = preferredMaxDimension.HasValue ? 1024 : 8192;
             int searchPos = 0;
             while (searchPos + 16 < data.Length)
             {
@@ -376,10 +596,36 @@ public static class PreviewImageTranscoder
                 if (end > soi)
                 {
                     int len = end - soi;
-                    if (len >= 8192 && len > bestLen)
+                    if (len >= minLength)
                     {
-                        bestStart = soi;
-                        bestLen = len;
+                        if (!preferredMaxDimension.HasValue)
+                        {
+                            if (len > bestLen)
+                            {
+                                bestStart = soi;
+                                bestLen = len;
+                            }
+                        }
+                        else
+                        {
+                            var (cw, ch) = TryReadJpegDimensionsFromSpan(data.AsSpan(soi, len));
+                            int candMaxDim = Math.Max(cw ?? 0, ch ?? 0);
+                            bool candMeets = candMaxDim >= preferredMaxDimension.Value;
+                            bool take = bestStart < 0;
+                            if (!take)
+                            {
+                                if (candMeets && !bestMeetsMinDim) take = true;
+                                else if (candMeets && bestMeetsMinDim) take = candMaxDim < bestMaxDim || (candMaxDim == bestMaxDim && len < bestLen);
+                                else if (!candMeets && !bestMeetsMinDim) take = candMaxDim > bestMaxDim || (candMaxDim == bestMaxDim && len > bestLen);
+                            }
+                            if (take)
+                            {
+                                bestStart = soi;
+                                bestLen = len;
+                                bestMaxDim = candMaxDim;
+                                bestMeetsMinDim = candMeets;
+                            }
+                        }
                     }
                     searchPos = end;
                 }
@@ -389,11 +635,9 @@ public static class PreviewImageTranscoder
                 }
             }
 
-            if (bestStart >= 0 && bestLen >= 8192)
+            if (bestStart >= 0 && bestLen >= minLength)
             {
-                var slice = new byte[bestLen];
-                Buffer.BlockCopy(data, bestStart, slice, 0, bestLen);
-                WriteAtomic(outJpgPath, slice);
+                WriteAtomicSpan(outJpgPath, data.AsSpan(bestStart, bestLen));
                 var (w, h) = TryReadJpegDimensions(outJpgPath);
                 width = w ?? 0;
                 height = h ?? 0;
@@ -402,6 +646,35 @@ public static class PreviewImageTranscoder
         }
         catch { }
         return false;
+    }
+
+    private static (int? W, int? H) TryReadJpegDimensionsFromSpan(ReadOnlySpan<byte> buf)
+    {
+        if (buf.Length < 16 || buf[0] != 0xFF || buf[1] != 0xD8) return (null, null);
+        int pos = 2;
+        int limit = Math.Min(buf.Length, 256 * 1024);
+        while (pos + 4 < limit)
+        {
+            if (buf[pos] != 0xFF) break;
+            while (pos < limit && buf[pos] == 0xFF) pos++;
+            if (pos >= limit) break;
+            byte marker = buf[pos++];
+            if (marker is 0xD9 or 0xDA) break;
+            if (pos + 2 > limit) break;
+            int segLen = (buf[pos] << 8) | buf[pos + 1];
+            if (segLen < 2 || pos + segLen > limit) break;
+            if ((marker is >= 0xC0 and <= 0xC3) || (marker is >= 0xC5 and <= 0xC7) || (marker is >= 0xC9 and <= 0xCB))
+            {
+                if (segLen >= 7)
+                {
+                    int h = (buf[pos + 3] << 8) | buf[pos + 4];
+                    int w = (buf[pos + 5] << 8) | buf[pos + 6];
+                    return (w > 0 ? w : null, h > 0 ? h : null);
+                }
+            }
+            pos += segLen;
+        }
+        return (null, null);
     }
 
     private static int WalkJpegEnd(byte[] data, int soi)
@@ -419,7 +692,7 @@ public static class PreviewImageTranscoder
             if (pos + 2 > data.Length) return -1;
             int segLen = (data[pos] << 8) | data[pos + 1];
             if (segLen < 2 || pos + segLen > data.Length) return -1;
-            if ((marker is >= 0xC0 and <= 0xC3) || (marker is >= 0xC5 and <= 0xC7)) sawSof = true;
+            if ((marker is >= 0xC0 and <= 0xC3) || (marker is >= 0xC5 and <= 0xC7) || (marker is >= 0xC9 and <= 0xCB)) sawSof = true;
             pos += segLen;
             if (marker == 0xDA) // Start of Scan: scan entropy-coded data until non-stuffed FF D9
             {
@@ -465,7 +738,7 @@ public static class PreviewImageTranscoder
         height = 0;
         try
         {
-            using var fs = File.OpenRead(psdPath);
+            using var fs = OpenSharedRead(psdPath);
             using var br = new BinaryReader(fs);
             var sig = br.ReadBytes(4);
             if (sig.Length < 4 || sig[0] != (byte)'8' || sig[1] != (byte)'B' || sig[2] != (byte)'P' || sig[3] != (byte)'S')
@@ -520,7 +793,7 @@ public static class PreviewImageTranscoder
     // macOS ICNS Embedded PNG Extractor
     // =========================================================================
 
-    private static bool TryExtractIcnsPng(string icnsPath, string outPngPath, out int width, out int height)
+    private static bool TryExtractIcnsPng(string icnsPath, string outPngPath, out int width, out int height, int? preferredMaxDimension = null)
     {
         width = 0;
         height = 0;
@@ -532,6 +805,8 @@ public static class PreviewImageTranscoder
                 return false;
 
             byte[]? bestPng = null;
+            int bestDim = 0;
+            bool bestMeetsTarget = false;
             int pos = 8;
             while (pos + 8 <= data.Length)
             {
@@ -541,10 +816,30 @@ public static class PreviewImageTranscoder
                 if (payloadLen >= 24 &&
                     data[pos + 8] == 0x89 && data[pos + 9] == 0x50 && data[pos + 10] == 0x4E && data[pos + 11] == 0x47)
                 {
-                    if (bestPng is null || payloadLen > bestPng.Length)
+                    int cw = BinaryPrimitives.ReadInt32BigEndian(data.AsSpan(pos + 24, 4));
+                    int ch = BinaryPrimitives.ReadInt32BigEndian(data.AsSpan(pos + 28, 4));
+                    int candDim = Math.Max(cw, ch);
+                    bool take;
+                    if (!preferredMaxDimension.HasValue)
+                    {
+                        take = bestPng is null || payloadLen > bestPng.Length;
+                    }
+                    else
+                    {
+                        bool candMeets = candDim >= preferredMaxDimension.Value;
+                        if (bestPng is null) take = true;
+                        else if (candMeets && !bestMeetsTarget) take = true;
+                        else if (candMeets && bestMeetsTarget) take = candDim < bestDim || (candDim == bestDim && payloadLen < bestPng.Length);
+                        else if (!candMeets && !bestMeetsTarget) take = candDim > bestDim || (candDim == bestDim && payloadLen > bestPng.Length);
+                        else take = false;
+                    }
+
+                    if (take)
                     {
                         bestPng = new byte[payloadLen];
                         Buffer.BlockCopy(data, pos + 8, bestPng, 0, payloadLen);
+                        bestDim = candDim;
+                        bestMeetsTarget = preferredMaxDimension.HasValue && candDim >= preferredMaxDimension.Value;
                     }
                 }
                 pos += chunkLen;
@@ -565,7 +860,7 @@ public static class PreviewImageTranscoder
     // Pure-C# TGA Decoder (Uncompressed & RLE, 8/24/32-bit) -> PNG
     // =========================================================================
 
-    private static bool TryDecodeTgaToPng(string tgaPath, string outPngPath, out int width, out int height)
+    private static bool TryDecodeTgaToPng(string tgaPath, string outPngPath, out int width, out int height, int? maxDimension = null)
     {
         width = 0;
         height = 0;
@@ -585,7 +880,7 @@ public static class PreviewImageTranscoder
             byte desc = data[17];
             bool topOrigin = (desc & 0x20) != 0;
 
-            if (width <= 0 || height <= 0 || width > 8192 || height > 8192) return false;
+            if (width <= 0 || height <= 0 || width > 8192 || height > 8192 || (long)width * height > 25_000_000L) return false;
             if (colorMapType != 0) return false;
             if (imageType is not (2 or 3 or 10 or 11)) return false;
             if (bpp is not (8 or 24 or 32)) return false;
@@ -596,8 +891,9 @@ public static class PreviewImageTranscoder
             if (pos >= data.Length) return false;
 
             int pixelCount = width * height;
-            var rgba = new byte[pixelCount * 4];
             bool rle = imageType is 10 or 11;
+            if (!rle && (long)pos + (long)pixelCount * bytesPerPixel > data.Length) return false;
+            var rgba = new byte[pixelCount * 4];
 
             void WritePixel(int idx, int srcOff)
             {
@@ -653,9 +949,14 @@ public static class PreviewImageTranscoder
                         }
                     }
                 }
+                if (i < pixelCount) return false;
             }
 
             if (!topOrigin) FlipVerticalRgba(rgba, width, height);
+            if (maxDimension is { } limit && (width > limit || height > limit))
+            {
+                (rgba, width, height) = DownscaleRgba(rgba, width, height, limit);
+            }
             var png = EncodeRgbaToPng(rgba, width, height);
             WriteAtomic(outPngPath, png);
             return true;
@@ -667,7 +968,7 @@ public static class PreviewImageTranscoder
     // Pure-C# Netpbm Decoder (P1-P6: PBM / PGM / PPM) -> PNG
     // =========================================================================
 
-    private static bool TryDecodeNetpbmToPng(string path, string outPngPath, out int width, out int height)
+    private static bool TryDecodeNetpbmToPng(string path, string outPngPath, out int width, out int height, int? maxDimension = null)
     {
         width = 0;
         height = 0;
@@ -700,7 +1001,7 @@ public static class PreviewImageTranscoder
             }
 
             if (!int.TryParse(NextToken(), out width) || !int.TryParse(NextToken(), out height)) return false;
-            if (width <= 0 || height <= 0 || width > 8192 || height > 8192) return false;
+            if (width <= 0 || height <= 0 || width > 8192 || height > 8192 || (long)width * height > 25_000_000L) return false;
             int maxVal = 1;
             if (magic is '2' or '3' or '5' or '6')
             {
@@ -720,10 +1021,15 @@ public static class PreviewImageTranscoder
                 }
             }
 
-            var rgba = new byte[width * height * 4];
+            int totalPixels = width * height;
+            if (magic == '6' && maxVal <= 255 && (long)pos + (long)totalPixels * 3 > data.Length) return false;
+            if (magic == '5' && maxVal <= 255 && (long)pos + totalPixels > data.Length) return false;
+            if (magic == '4' && (long)pos + (long)((width + 7) / 8) * height > data.Length) return false;
+
+            var rgba = new byte[totalPixels * 4];
             if (magic == '6' && maxVal <= 255)
             {
-                for (int i = 0; i < width * height && pos + 3 <= data.Length; i++, pos += 3)
+                for (int i = 0; i < totalPixels; i++, pos += 3)
                 {
                     rgba[i * 4] = (byte)(data[pos] * 255 / maxVal);
                     rgba[i * 4 + 1] = (byte)(data[pos + 1] * 255 / maxVal);
@@ -733,7 +1039,7 @@ public static class PreviewImageTranscoder
             }
             else if (magic == '5' && maxVal <= 255)
             {
-                for (int i = 0; i < width * height && pos < data.Length; i++, pos++)
+                for (int i = 0; i < totalPixels; i++, pos++)
                 {
                     byte g = (byte)(data[pos] * 255 / maxVal);
                     rgba[i * 4] = g; rgba[i * 4 + 1] = g; rgba[i * 4 + 2] = g; rgba[i * 4 + 3] = 255;
@@ -741,9 +1047,9 @@ public static class PreviewImageTranscoder
             }
             else if (magic == '3')
             {
-                for (int i = 0; i < width * height; i++)
+                for (int i = 0; i < totalPixels; i++)
                 {
-                    if (!int.TryParse(NextToken(), out int r) || !int.TryParse(NextToken(), out int g) || !int.TryParse(NextToken(), out int b)) break;
+                    if (!int.TryParse(NextToken(), out int r) || !int.TryParse(NextToken(), out int g) || !int.TryParse(NextToken(), out int b)) return false;
                     rgba[i * 4] = (byte)Math.Clamp(r * 255 / maxVal, 0, 255);
                     rgba[i * 4 + 1] = (byte)Math.Clamp(g * 255 / maxVal, 0, 255);
                     rgba[i * 4 + 2] = (byte)Math.Clamp(b * 255 / maxVal, 0, 255);
@@ -752,9 +1058,9 @@ public static class PreviewImageTranscoder
             }
             else if (magic == '2')
             {
-                for (int i = 0; i < width * height; i++)
+                for (int i = 0; i < totalPixels; i++)
                 {
-                    if (!int.TryParse(NextToken(), out int v)) break;
+                    if (!int.TryParse(NextToken(), out int v)) return false;
                     byte g = (byte)Math.Clamp(v * 255 / maxVal, 0, 255);
                     rgba[i * 4] = g; rgba[i * 4 + 1] = g; rgba[i * 4 + 2] = g; rgba[i * 4 + 3] = 255;
                 }
@@ -762,7 +1068,7 @@ public static class PreviewImageTranscoder
             else if (magic == '4')
             {
                 int rowBytes = (width + 7) / 8;
-                for (int y = 0; y < height && pos + rowBytes <= data.Length; y++, pos += rowBytes)
+                for (int y = 0; y < height; y++, pos += rowBytes)
                 {
                     for (int x = 0; x < width; x++)
                     {
@@ -776,7 +1082,7 @@ public static class PreviewImageTranscoder
             else if (magic == '1')
             {
                 // P1 ASCII bitmap allows dense rows like "010101" without spaces
-                for (int i = 0; i < width * height; i++)
+                for (int i = 0; i < totalPixels; i++)
                 {
                     while (pos < data.Length)
                     {
@@ -789,7 +1095,7 @@ public static class PreviewImageTranscoder
                         if (c is (byte)'0' or (byte)'1') break;
                         pos++;
                     }
-                    if (pos >= data.Length) break;
+                    if (pos >= data.Length) return false;
                     byte g = data[pos++] == (byte)'1' ? (byte)0 : (byte)255;
                     rgba[i * 4] = g; rgba[i * 4 + 1] = g; rgba[i * 4 + 2] = g; rgba[i * 4 + 3] = 255;
                 }
@@ -797,6 +1103,11 @@ public static class PreviewImageTranscoder
             else
             {
                 return false;
+            }
+
+            if (maxDimension is { } limit && (width > limit || height > limit))
+            {
+                (rgba, width, height) = DownscaleRgba(rgba, width, height, limit);
             }
 
             WriteAtomic(outPngPath, EncodeRgbaToPng(rgba, width, height));
@@ -809,10 +1120,22 @@ public static class PreviewImageTranscoder
     // Windows Imaging Component (WIC) Native Transcoder -> PNG (Zero NuGet)
     // =========================================================================
 
-    private static bool TryDecodeViaWic(string inputPath, string outPngPath, int maxDimension, out int origWidth, out int origHeight)
+    private static bool TryDecodeViaWic(string inputPath, string outPngPath, int maxDimension, out int origWidth, out int origHeight) =>
+        TryDecodeViaWic(inputPath, outPngPath, maxDimension, out origWidth, out origHeight, out _, out _);
+
+    private static bool TryDecodeViaWic(
+        string inputPath,
+        string outPngPath,
+        int maxDimension,
+        out int origWidth,
+        out int origHeight,
+        out int outputWidth,
+        out int outputHeight)
     {
         origWidth = 0;
         origHeight = 0;
+        outputWidth = 0;
+        outputHeight = 0;
         if (!OperatingSystem.IsWindows()) return false;
 
         IWICImagingFactory? factory = null;
@@ -820,6 +1143,8 @@ public static class PreviewImageTranscoder
         IWICBitmapFrameDecode? frame = null;
         IWICFormatConverter? converter = null;
         IWICBitmapScaler? scaler = null;
+        byte[]? rgba = null;
+        uint targetW = 0, targetH = 0;
         try
         {
             var clsid = new Guid("CACAF262-9370-4615-A13B-9F5539DA4C0A"); // CLSID_WICImagingFactory
@@ -829,7 +1154,7 @@ public static class PreviewImageTranscoder
             if (factory is null) return false;
 
             const uint GENERIC_READ = 0x80000000;
-            int hr = factory.CreateDecoderFromFilename(inputPath, IntPtr.Zero, GENERIC_READ, 0 /*WICDecodeMetadataCacheOnDemand*/, out decoder);
+            int hr = factory.CreateDecoderFromFilename(WindowsPathSanitizer.ToLongPath(inputPath), IntPtr.Zero, GENERIC_READ, 0 /*WICDecodeMetadataCacheOnDemand*/, out decoder);
             if (hr != 0 || decoder is null) return false;
 
             hr = decoder.GetFrame(0, out frame);
@@ -840,42 +1165,40 @@ public static class PreviewImageTranscoder
             origWidth = (int)w;
             origHeight = (int)h;
 
-            IWICBitmapSource source = frame;
-            uint targetW = w, targetH = h;
-            if (w > (uint)maxDimension || h > (uint)maxDimension)
-            {
-                double scale = Math.Min((double)maxDimension / w, (double)maxDimension / h);
-                targetW = Math.Max(1u, (uint)Math.Round(w * scale));
-                targetH = Math.Max(1u, (uint)Math.Round(h * scale));
-                if (factory.CreateBitmapScaler(out scaler) == 0 && scaler is not null &&
-                    scaler.Initialize(source, targetW, targetH, 3 /*WICBitmapInterpolationModeFant*/) == 0)
-                {
-                    source = scaler;
-                }
-                else
-                {
-                    targetW = w;
-                    targetH = h;
-                }
-            }
-
+            // Convert to 32bppRGBA first so exotic pixel formats (CMYK/indexed/float) scale reliably.
             hr = factory.CreateFormatConverter(out converter);
             if (hr != 0 || converter is null) return false;
             var guidRgba32 = new Guid("F5C7AD2D-6A8D-43DD-A7A8-A29935261AE9"); // GUID_WICPixelFormat32bppRGBA
-            hr = converter.Initialize(source, ref guidRgba32, 0, IntPtr.Zero, 0.0, 0);
+            hr = converter.Initialize(frame, ref guidRgba32, 0, IntPtr.Zero, 0.0, 0);
             if (hr != 0) return false;
+
+            IWICBitmapSource outputSource = converter;
+            targetW = w;
+            targetH = h;
+            if (w > (uint)maxDimension || h > (uint)maxDimension)
+            {
+                var (scaledW, scaledH) = ComputeScaledDimensions((int)w, (int)h, maxDimension);
+                targetW = (uint)scaledW;
+                targetH = (uint)scaledH;
+                if (factory.CreateBitmapScaler(out scaler) == 0 && scaler is not null &&
+                    scaler.Initialize(converter, targetW, targetH, 3 /*WICBitmapInterpolationModeFant*/) == 0)
+                {
+                    outputSource = scaler;
+                }
+                else
+                {
+                    return false;
+                }
+            }
 
             ulong stride64 = (ulong)targetW * 4UL;
             ulong bufferSize64 = stride64 * (ulong)targetH;
             if (bufferSize64 == 0 || bufferSize64 > 128UL * 1024UL * 1024UL) return false;
             uint stride = (uint)stride64;
             uint bufferSize = (uint)bufferSize64;
-            var rgba = new byte[bufferSize];
-            hr = converter.CopyPixels(IntPtr.Zero, stride, bufferSize, rgba);
+            rgba = new byte[bufferSize];
+            hr = outputSource.CopyPixels(IntPtr.Zero, stride, bufferSize, rgba);
             if (hr != 0) return false;
-
-            WriteAtomic(outPngPath, EncodeRgbaToPng(rgba, (int)targetW, (int)targetH));
-            return true;
         }
         catch
         {
@@ -888,6 +1211,20 @@ public static class PreviewImageTranscoder
             if (frame is not null) Marshal.ReleaseComObject(frame);
             if (decoder is not null) Marshal.ReleaseComObject(decoder);
             if (factory is not null) Marshal.ReleaseComObject(factory);
+        }
+
+        if (rgba is null || targetW == 0 || targetH == 0) return false;
+        try
+        {
+            // Write after releasing WIC COM handles so in-place replacement (inputPath == outPngPath) never hits a Windows lock
+            WriteAtomic(outPngPath, EncodeRgbaToPng(rgba, (int)targetW, (int)targetH));
+            outputWidth = (int)targetW;
+            outputHeight = (int)targetH;
+            return true;
+        }
+        catch
+        {
+            return false;
         }
     }
 
@@ -1072,6 +1409,39 @@ public static class PreviewImageTranscoder
         return b.Length == 4 ? BinaryPrimitives.ReadUInt32BigEndian(b) : 0u;
     }
 
+    private static FileStream OpenSharedRead(string path) =>
+        new(WindowsPathSanitizer.ToLongPath(path), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+
+    private static void PublishTempFile(string tempPath, string destPath)
+    {
+        try
+        {
+            File.Move(tempPath, destPath, overwrite: true);
+        }
+        catch (IOException)
+        {
+            if (!File.Exists(destPath)) throw;
+        }
+        PreviewCacheManager.Shared.NoteDerivedFileWritten(destPath);
+    }
+
+    private static void WriteAtomicSpan(string destPath, ReadOnlySpan<byte> data)
+    {
+        var tmp = destPath + $".tmp.{Guid.NewGuid():N}";
+        try
+        {
+            using (var fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                fs.Write(data);
+            }
+            PublishTempFile(tmp, destPath);
+        }
+        finally
+        {
+            WindowsPathSanitizer.SafeDeleteFile(tmp, maxRetries: 1);
+        }
+    }
+
     private static void CopyBounded(Stream src, Stream dst, int maxBytes)
     {
         var buf = new byte[16384];
@@ -1081,8 +1451,65 @@ public static class PreviewImageTranscoder
         {
             dst.Write(buf, 0, read);
             total += read;
-            if (total >= maxBytes) break;
+            if (total >= maxBytes)
+            {
+                if (src.ReadByte() >= 0)
+                    throw new InvalidOperationException("Decompressed preview exceeds safety limit.");
+                break;
+            }
         }
+    }
+
+    internal static (int Width, int Height) ComputeScaledDimensions(int width, int height, int maxDimension)
+    {
+        if (width <= 0 || height <= 0 || maxDimension <= 0) return (width, height);
+        if (width <= maxDimension && height <= maxDimension) return (width, height);
+        double scale = Math.Min((double)maxDimension / width, (double)maxDimension / height);
+        return (Math.Max(1, (int)Math.Round(width * scale)), Math.Max(1, (int)Math.Round(height * scale)));
+    }
+
+    internal static (byte[] Rgba, int Width, int Height) DownscaleRgba(byte[] src, int srcW, int srcH, int maxDimension)
+    {
+        var (dstW, dstH) = ComputeScaledDimensions(srcW, srcH, maxDimension);
+        if (dstW == srcW && dstH == srcH) return (src, srcW, srcH);
+
+        var dst = new byte[dstW * dstH * 4];
+        for (int dy = 0; dy < dstH; dy++)
+        {
+            int y0 = dy * srcH / dstH;
+            int y1 = Math.Min(srcH, Math.Max(y0 + 1, (dy + 1) * srcH / dstH));
+            for (int dx = 0; dx < dstW; dx++)
+            {
+                int x0 = dx * srcW / dstW;
+                int x1 = Math.Min(srcW, Math.Max(x0 + 1, (dx + 1) * srcW / dstW));
+                long r = 0, g = 0, b = 0, a = 0;
+                int count = 0;
+                for (int sy = y0; sy < y1; sy++)
+                {
+                    int rowOff = sy * srcW * 4;
+                    for (int sx = x0; sx < x1; sx++)
+                    {
+                        int off = rowOff + sx * 4;
+                        r += src[off];
+                        g += src[off + 1];
+                        b += src[off + 2];
+                        a += src[off + 3];
+                        count++;
+                    }
+                }
+                int dstOff = (dy * dstW + dx) * 4;
+                dst[dstOff] = (byte)(r / count);
+                dst[dstOff + 1] = (byte)(g / count);
+                dst[dstOff + 2] = (byte)(b / count);
+                dst[dstOff + 3] = (byte)(a / count);
+            }
+        }
+        return (dst, dstW, dstH);
+    }
+
+    private static void Touch(string path)
+    {
+        try { File.SetLastWriteTimeUtc(path, DateTime.UtcNow); } catch { }
     }
 
     private static void WriteAtomic(string path, byte[] bytes)
@@ -1095,5 +1522,6 @@ public static class PreviewImageTranscoder
             try { File.Delete(tmp); } catch { }
             if (!File.Exists(path)) throw;
         }
+        PreviewCacheManager.Shared.NoteDerivedFileWritten(path);
     }
 }

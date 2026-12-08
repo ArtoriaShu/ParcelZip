@@ -387,17 +387,81 @@ public sealed class FastZipExtractorTests : IDisposable
         var path = Path.Combine(_workDir, "cancel.zip");
         using (var zip = ZipFile.Open(path, ZipArchiveMode.Create))
         {
-            var entry = zip.CreateEntry("test.bin", ZipCompressionLevel.NoCompression);
-            using var stream = entry.Open();
-            stream.Write(new byte[256 * 1024]);
+            for (int i = 0; i < 8; i++)
+            {
+                var entry = zip.CreateEntry($"chunk_{i}.bin", ZipCompressionLevel.NoCompression);
+                using var stream = entry.Open();
+                stream.Write(new byte[128 * 1024]);
+            }
         }
 
         var destination = Path.Combine(_workDir, "out");
         var handle = new ArchiveTaskHandle();
+        bool cancelledMidRun = false;
         var error = await Assert.ThrowsAsync<ArchiveEngineException>(() => FastZipExtractor.Shared.TryExtractAllAsync(
-            path, destination, null, CodePageOption.Auto, true, 0, handle, _ => handle.Cancel(), default));
+            path, destination, null, CodePageOption.Auto, true, 0, handle,
+            p =>
+            {
+                if (p.FractionCompleted == 0)
+                {
+                    Thread.Sleep(60); // advance past 50ms throttle so first chunk emits mid-extraction progress
+                }
+                else if (p.FractionCompleted < 1.0)
+                {
+                    cancelledMidRun = true;
+                    handle.Cancel();
+                }
+            }, default));
+        Assert.True(cancelledMidRun);
         Assert.Equal(ArchiveEngineErrorKind.Cancelled, error.Kind);
         Assert.False(Directory.Exists(destination));
+    }
+
+    [Fact]
+    public void NativeSingleFilePreviewMatchesBackslashSubdirectoryPaths()
+    {
+        var path = Path.Combine(_workDir, "nested-preview.zip");
+        WritePreviewZip(path, "photos/sub/hello.txt", "FAST-BACKSLASH-HIT");
+        var outFile = Path.Combine(_workDir, "hit.txt");
+        var handle = new ArchiveTaskHandle();
+
+        // Simulate Windows 7z.exe `l -slt` backslash separator output
+        bool hit = FastZipExtractor.Shared.TryExtractPreview(
+            path, @"photos\sub\hello.txt", outFile,
+            password: null, codePage: CodePageOption.Auto,
+            explicitType: null, maxBytes: 1024, handle: handle);
+
+        Assert.True(hit);
+        Assert.Equal("FAST-BACKSLASH-HIT", File.ReadAllText(outFile));
+    }
+
+    [Fact]
+    public async Task NativeSingleFilePreviewUsesTheCurrentZipEvenAfterSameSizeReplacement()
+    {
+        var path = Path.Combine(_workDir, "view.zip");
+        WritePreviewZip(path, "first.txt", "ONE");
+        var timestamp = File.GetLastWriteTimeUtc(path);
+        var initialSize = new FileInfo(path).Length;
+        var first = Path.Combine(_workDir, "first-preview.txt");
+        await SevenZipEngine.Shared.ExtractSingleFileToTempAsync(path, "first.txt", first, maxOutputBytes: 3);
+        Assert.Equal("ONE", File.ReadAllText(first));
+
+        var replacement = Path.Combine(_workDir, "replacement.zip");
+        WritePreviewZip(replacement, "later.txt", "TWO");
+        Assert.Equal(initialSize, new FileInfo(replacement).Length);
+        File.SetLastWriteTimeUtc(replacement, timestamp);
+        File.Move(replacement, path, overwrite: true);
+
+        var later = Path.Combine(_workDir, "later-preview.txt");
+        await SevenZipEngine.Shared.ExtractSingleFileToTempAsync(path, "later.txt", later, maxOutputBytes: 3);
+        Assert.Equal("TWO", File.ReadAllText(later));
+    }
+
+    private static void WritePreviewZip(string path, string entryName, string text)
+    {
+        using var zip = ZipFile.Open(path, ZipArchiveMode.Create);
+        using var content = zip.CreateEntry(entryName, ZipCompressionLevel.NoCompression).Open();
+        content.Write(Encoding.ASCII.GetBytes(text));
     }
 
     private static Task<bool> ExtractAsync(

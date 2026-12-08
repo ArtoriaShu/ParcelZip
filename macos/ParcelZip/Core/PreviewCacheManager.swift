@@ -4,33 +4,44 @@ import Foundation
 public final class PreviewCacheManager: @unchecked Sendable {
     public static let shared = PreviewCacheManager()
 
-    private let directory = FileManager.default.temporaryDirectory
-        .appendingPathComponent("ParcelZipPreviewCache", isDirectory: true)
+    private let directory: URL
     private let sizeLimit: UInt64 = 512 * 1024 * 1024
     private let lock = NSLock()
     // Keep a password-derived cache key from becoming a reusable offline password check.
     private let passwordKey = SymmetricKey(size: .bits256)
-    private var generation = UUID()
+    private var cacheUsage: (directoryModified: Date, bytes: UInt64)?
+    private var lastUsageReconciliation: TimeInterval = 0
     private final class PendingEntry: @unchecked Sendable {
+        let id: UUID
         let task: Task<URL, Error>
-        var waiters: Int = 0
-        init(task: Task<URL, Error>) { self.task = task }
+        var waiters: Set<UUID>
+
+        init(id: UUID, task: Task<URL, Error>, waiter: UUID) {
+            self.id = id
+            self.task = task
+            self.waiters = [waiter]
+        }
     }
 
     private var pending: [String: PendingEntry] = [:]
+
+    init(directory: URL = FileManager.default.temporaryDirectory.appendingPathComponent("ParcelZipPreviewCache", isDirectory: true)) {
+        self.directory = directory
+    }
 
     private func cacheDescriptor(
         for archiveURL: URL, entry: ArchiveEntry, password: String?, codePage: CodePageOption,
         explicitType: DetectedArchiveType?
     ) throws -> (key: String, filename: String, destination: URL) {
-        let attributes = try FileManager.default.attributesOfItem(atPath: archiveURL.resolvingSymlinksInPath().path)
-        let modified = (attributes[.modificationDate] as? Date)?.timeIntervalSinceReferenceDate.bitPattern
-        let bytes = (attributes[.size] as? NSNumber)?.uint64Value
+        guard let archive = FastZipExtractor.IndexIdentity.readArchive(at: archiveURL) else {
+            throw CocoaError(.fileReadNoSuchFile)
+        }
         let credential = password.map {
             Self.hex(HMAC<SHA256>.authenticationCode(for: Data($0.utf8), using: passwordKey))
         }
         let components: [String?] = [
-            archiveURL.standardizedFileURL.path, modified.map(String.init), bytes.map(String.init),
+            archiveURL.standardizedFileURL.path, String(archive.device), String(archive.inode), String(archive.size),
+            String(archive.modifiedSeconds), String(archive.modifiedNanos), String(archive.changedSeconds), String(archive.changedNanos),
             entry.path, codePage.rawValue, explicitType?.rawValue, credential
         ]
         let key = Self.hex(SHA256.hash(data: try JSONEncoder().encode(components)))
@@ -69,10 +80,8 @@ public final class PreviewCacheManager: @unchecked Sendable {
         guard !entry.isDirectory else {
             throw ArchiveEngineError.unsupportedOperation(L10n.s("无法预览压缩包中的目录。"))
         }
-        if entry.size > sizeLimit {
-            try lock.withLock { try evictOldFiles() }
-            throw Self.previewTooLarge
-        }
+        guard entry.size <= sizeLimit else { throw Self.previewTooLarge }
+        try Task.checkCancellation()
         let (key, filename, destination) = try cacheDescriptor(
             for: archiveURL,
             entry: entry,
@@ -81,25 +90,25 @@ public final class PreviewCacheManager: @unchecked Sendable {
             explicitType: explicitType
         )
 
+        let waiter = UUID()
         let pendingEntry: PendingEntry? = try lock.withLock {
             if let size = try Self.fileSize(at: destination) {
                 if size <= sizeLimit {
                     Self.touch(destination)
-                    try evictOldFiles(keeping: destination)
                     return nil
                 }
                 try? FileManager.default.removeItem(at: destination)
             }
             if let active = pending[key] {
-                active.waiters += 1
+                active.waiters.insert(waiter)
                 return active
             }
 
-            let generation = self.generation
+            let id = UUID()
             let task = Task.detached { [self] in
                 defer {
                     lock.withLock {
-                        if self.generation == generation { pending[key] = nil }
+                        if pending[key]?.id == id { pending[key] = nil }
                     }
                 }
                 let staging = try ArchiveProcess.makeTemporaryDirectory()
@@ -113,29 +122,31 @@ public final class PreviewCacheManager: @unchecked Sendable {
                     throw Self.previewTooLarge
                 }
                 try lock.withLock {
-                    guard self.generation == generation else { throw ArchiveEngineError.cancelled }
-                    try evictOldFiles(reserving: size)
-                    try publish(temporaryFile, to: destination)
+                    guard pending[key]?.id == id else { throw ArchiveEngineError.cancelled }
+                    let previousBytes = try makeRoom(for: size)
+                    let published = try publish(temporaryFile, to: destination)
+                    if published, let stamp = try? directoryStamp() {
+                        cacheUsage = (stamp, previousBytes + size)
+                    } else {
+                        cacheUsage = nil
+                    }
                 }
                 return destination
             }
-            let entryBox = PendingEntry(task: task)
-            entryBox.waiters = 1
+            let entryBox = PendingEntry(id: id, task: task, waiter: waiter)
             pending[key] = entryBox
             return entryBox
         }
         if let pendingEntry {
             return try await withTaskCancellationHandler {
-                defer {
-                    lock.withLock {
-                        pendingEntry.waiters = max(0, pendingEntry.waiters - 1)
-                    }
-                }
-                return try await pendingEntry.task.value
+                let result = try await pendingEntry.task.value
+                try Task.checkCancellation()
+                return result
             } onCancel: {
                 lock.withLock {
-                    pendingEntry.waiters = max(0, pendingEntry.waiters - 1)
-                    if pendingEntry.waiters == 0 {
+                    pendingEntry.waiters.remove(waiter)
+                    if pendingEntry.waiters.isEmpty, pending[key]?.id == pendingEntry.id {
+                        pending[key] = nil
                         pendingEntry.task.cancel()
                     }
                 }
@@ -145,15 +156,24 @@ public final class PreviewCacheManager: @unchecked Sendable {
     }
 
     public func clearCache() {
-        lock.withLock {
-            generation = UUID()
+        let retiredDirectory: URL? = lock.withLock {
+            cacheUsage = nil
+            lastUsageReconciliation = 0
             for entry in pending.values { entry.task.cancel() }
             pending.removeAll()
-            try? FileManager.default.removeItem(at: directory)
+            let retired = directory.deletingLastPathComponent()
+                .appendingPathComponent(".ParcelZipPreviewCache-\(UUID().uuidString)", isDirectory: true)
+            guard rename(directory.path, retired.path) == 0 else { return nil }
+            return retired
+        }
+        if let retiredDirectory {
+            DispatchQueue.global(qos: .utility).async {
+                try? FileManager.default.removeItem(at: retiredDirectory)
+            }
         }
     }
 
-    private func publish(_ temporaryFile: URL, to destination: URL) throws {
+    private func publish(_ temporaryFile: URL, to destination: URL) throws -> Bool {
         let fileManager = FileManager.default
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true,
                                         attributes: [.posixPermissions: 0o700])
@@ -161,20 +181,40 @@ public final class PreviewCacheManager: @unchecked Sendable {
             try fileManager.moveItem(at: temporaryFile, to: destination)
         } catch let error as CocoaError where error.code == .fileWriteFileExists {
             // A second instance can publish the same complete preview first.
+            guard let size = try Self.fileSize(at: destination) else { throw error }
+            guard size <= sizeLimit else { throw Self.previewTooLarge }
+            Self.touch(destination)
+            return false
         }
         Self.touch(destination)
+        return true
     }
 
     private static func touch(_ file: URL) {
         try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
     }
 
-    private func evictOldFiles(keeping current: URL? = nil, reserving incomingBytes: UInt64 = 0) throws {
+    private func directoryStamp() throws -> Date? {
         let fileManager = FileManager.default
-        guard fileManager.fileExists(atPath: directory.path) else { return }
-        guard try fileManager.attributesOfItem(atPath: directory.path)[.type] as? FileAttributeType == .typeDirectory else {
+        guard fileManager.fileExists(atPath: directory.path) else { return nil }
+        let attributes = try fileManager.attributesOfItem(atPath: directory.path)
+        guard attributes[.type] as? FileAttributeType == .typeDirectory else {
             throw CocoaError(.fileWriteInvalidFileName)
         }
+        return attributes[.modificationDate] as? Date
+    }
+
+    private func makeRoom(for incomingBytes: UInt64) throws -> UInt64 {
+        let fileManager = FileManager.default
+        let now = ProcessInfo.processInfo.systemUptime
+        guard let stamp = try directoryStamp() else {
+            lastUsageReconciliation = now
+            return 0
+        }
+        let budget = sizeLimit - incomingBytes
+        if let cacheUsage, cacheUsage.directoryModified == stamp, cacheUsage.bytes <= budget,
+           now - lastUsageReconciliation < 30 { return cacheUsage.bytes }
+
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]
         let contents = try fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys))
         let files = try contents.compactMap { url -> (url: URL, size: UInt64, date: Date)? in
@@ -183,13 +223,13 @@ public final class PreviewCacheManager: @unchecked Sendable {
             return (url, size, values.contentModificationDate ?? .distantPast)
         }
         var total = files.reduce(UInt64(0)) { $0 + $1.size }
-        let budget = sizeLimit - incomingBytes
-        guard total > budget else { return }
+        lastUsageReconciliation = now
+        guard total > budget else { return total }
         let oldestFirst = files.sorted {
             if ($0.size > sizeLimit) != ($1.size > sizeLimit) { return $0.size > sizeLimit }
             return $0.date < $1.date
         }
-        for file in oldestFirst where file.url.lastPathComponent != current?.lastPathComponent {
+        for file in oldestFirst {
             do {
                 try fileManager.removeItem(at: file.url)
             } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
@@ -198,6 +238,7 @@ public final class PreviewCacheManager: @unchecked Sendable {
             total -= file.size
             if total <= budget { break }
         }
+        return total
     }
 
     private static func fileSize(at url: URL) throws -> UInt64? {

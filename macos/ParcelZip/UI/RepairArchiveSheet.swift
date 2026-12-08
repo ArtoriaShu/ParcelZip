@@ -276,6 +276,9 @@ public struct RepairArchiveSheet: View {
         .onDisappear {
             taskHandle?.cancel()
             taskHandle = nil
+            progress = nil
+            isRunning = false
+            isVerifyingRepaired = false
         }
     }
 
@@ -410,6 +413,10 @@ public struct RepairArchiveSheet: View {
     }
 
     private func startRepair() {
+        guard taskHandle == nil else { return }
+        let mode = selectedMode
+        let destination = outputURL
+        let suppliedPassword = password.isEmpty ? nil : password
         errorMessage = nil
         report = nil
         verifiedIntegrityReport = nil
@@ -421,48 +428,57 @@ public struct RepairArchiveSheet: View {
         progress = ArchiveTaskProgress(title: L10n.s("正在执行修复…"), fractionCompleted: -1)
 
         Task {
+            defer {
+                if taskHandle === handle {
+                    taskHandle = nil
+                    progress = nil
+                    isRunning = false
+                }
+            }
             do {
                 let result: RepairReport
-                switch selectedMode {
+                switch mode {
                 case .stripDisguiseAndFixStructure:
                     result = try await ArchiveRepairService.shared.stripDisguiseAndRepair(
                         sourceURL: sourceURL,
-                        destinationURL: outputURL,
+                        destinationURL: destination,
                         taskHandle: handle,
                         onProgress: { prog in
-                            Task { @MainActor in self.progress = prog }
+                            Task { @MainActor in
+                                guard self.taskHandle === handle, !handle.isCancelled else { return }
+                                self.progress = prog
+                            }
                         }
                     )
                 case .salvageDamagedArchive:
                     result = try await ArchiveRepairService.shared.salvageDamagedArchive(
                         sourceURL: sourceURL,
-                        destinationDirectory: outputURL,
-                        password: password.isEmpty ? nil : password,
+                        destinationDirectory: destination,
+                        password: suppliedPassword,
                         taskHandle: handle,
                         onProgress: { prog in
-                            Task { @MainActor in self.progress = prog }
+                            Task { @MainActor in
+                                guard self.taskHandle === handle, !handle.isCancelled else { return }
+                                self.progress = prog
+                            }
                         }
                     )
                 }
-                isRunning = false
-                taskHandle = nil
-                progress = nil
+                guard taskHandle === handle else { return }
                 report = result
             } catch ArchiveEngineError.cancelled {
-                isRunning = false
-                taskHandle = nil
-                progress = nil
+                guard taskHandle === handle else { return }
                 errorMessage = L10n.s("已取消修复操作")
             } catch {
-                isRunning = false
-                taskHandle = nil
-                progress = nil
+                guard taskHandle === handle else { return }
                 errorMessage = error.localizedDescription
             }
         }
     }
 
     private func verifyRepairedArchive(_ url: URL) {
+        guard taskHandle == nil else { return }
+        let suppliedPassword = password.isEmpty ? nil : password
         verifyErrorMessage = nil
         verifiedIntegrityReport = nil
         isVerifyingRepaired = true
@@ -471,28 +487,32 @@ public struct RepairArchiveSheet: View {
         progress = ArchiveTaskProgress(title: L10n.s("正在校验修复包完整性…"), fractionCompleted: -1)
 
         Task {
+            defer {
+                if taskHandle === handle {
+                    taskHandle = nil
+                    progress = nil
+                    isVerifyingRepaired = false
+                }
+            }
             do {
                 let rep = try await SevenZipEngine.shared.testIntegrity(
                     at: url,
-                    password: password.isEmpty ? nil : password,
+                    password: suppliedPassword,
                     taskHandle: handle,
                     onProgress: { prog in
-                        Task { @MainActor in self.progress = prog }
+                        Task { @MainActor in
+                            guard self.taskHandle === handle, !handle.isCancelled else { return }
+                            self.progress = prog
+                        }
                     }
                 )
-                isVerifyingRepaired = false
-                taskHandle = nil
-                progress = nil
+                guard taskHandle === handle else { return }
                 verifiedIntegrityReport = rep
             } catch ArchiveEngineError.cancelled {
-                isVerifyingRepaired = false
-                taskHandle = nil
-                progress = nil
+                guard taskHandle === handle else { return }
                 verifyErrorMessage = L10n.s("已取消校验")
             } catch {
-                isVerifyingRepaired = false
-                taskHandle = nil
-                progress = nil
+                guard taskHandle === handle else { return }
                 verifyErrorMessage = error.localizedDescription
             }
         }

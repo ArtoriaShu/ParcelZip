@@ -1,5 +1,5 @@
 param(
-    [string]$Version = "1.3.4",
+    [string]$Version = "1.3.5",
     [switch]$SkipTests,
     [switch]$IncludeFrameworkDependent
 )
@@ -14,11 +14,10 @@ New-Item -ItemType Directory -Force -Path $ReleaseDir | Out-Null
 # 1. Verify official 7-Zip 26.02 Windows x64 binaries
 & (Join-Path $PSScriptRoot "fetch-7z-win.ps1")
 
-# 2. Run automated Core engine tests
+# 2. Run automated Core engine + shared corpus tests
 if (-not $SkipTests) {
     Write-Host "Running ParcelZip.Tests..."
-    dotnet test (Join-Path $WinRoot "ParcelZip.Tests\ParcelZip.Tests.csproj") -c Release
-    if ($LASTEXITCODE -ne 0) { throw "ParcelZip.Tests failed!" }
+    & (Join-Path $PSScriptRoot "run-tests.ps1") -Configuration Release -SkipFetch7z
 }
 
 # 3. Compile native C++ Win11 Explorer Shell Extension & Sparse Package
@@ -66,7 +65,8 @@ Write-Host "Creating $portableZip..."
 $sevenZip = Join-Path $WinRoot "ParcelZip.App\Bin\7z.exe"
 & $sevenZip a -tzip -mx=9 $portableZip "$scDir\*" | Out-Null
 if ($LASTEXITCODE -ne 0) {
-    Compress-Archive -Path "$scDir\*" -DestinationPath $portableZip -CompressionLevel Optimal
+    if (Test-Path $portableZip) { Remove-Item -Force $portableZip }
+    Compress-Archive -Path "$scDir\*" -DestinationPath $portableZip -CompressionLevel Optimal -Force
 }
 Write-Sha256 $portableZip
 
@@ -87,7 +87,8 @@ if ($IncludeFrameworkDependent) {
     if (Test-Path $lightZip) { Remove-Item -Force $lightZip }
     & $sevenZip a -tzip -mx=9 $lightZip "$fdDir\*" | Out-Null
     if ($LASTEXITCODE -ne 0) {
-        Compress-Archive -Path "$fdDir\*" -DestinationPath $lightZip -CompressionLevel Optimal
+        if (Test-Path $lightZip) { Remove-Item -Force $lightZip }
+        Compress-Archive -Path "$fdDir\*" -DestinationPath $lightZip -CompressionLevel Optimal -Force
     }
     Write-Sha256 $lightZip
 }

@@ -251,15 +251,15 @@ internal sealed class ArchiveProgressReporter
 
         lock (_progressLock)
         {
-            if (_lastFraction < 0) Publish(0, "");
+            if (_lastFraction < 0) PublishLocked(0, "");
             if (fraction < _lastFraction ||
                 (fraction == _lastFraction && (currentItem.Length == 0 || currentItem == _lastItem))) return;
             if (fraction < 1 && _stopwatch.ElapsedTicks < _nextUpdate) return;
-            Publish(fraction, currentItem);
+            PublishLocked(fraction, currentItem);
         }
     }
 
-    private void Publish(double fraction, string currentItem)
+    private void PublishLocked(double fraction, string currentItem)
     {
         _lastFraction = fraction;
         _lastItem = currentItem;
@@ -283,6 +283,8 @@ internal sealed class ArchiveProgressReporter
 public sealed class SevenZipEngine
 {
     public static readonly SevenZipEngine Shared = new();
+    private readonly object _listingLock = new();
+    private (FastZipExtractor.ArchiveFileStamp Stamp, ArchiveMetadata Metadata, ArchiveEntry[] Entries)? _recentZipListing;
 
     private static readonly string[] MacJunkExclusions =
     {
@@ -326,6 +328,18 @@ public sealed class SevenZipEngine
         ArchiveTaskHandle handle)
     {
         var fullPath = Path.GetFullPath(archivePath);
+        var stamp = explicitType is null && codePage == CodePageOption.Auto && string.IsNullOrEmpty(password) &&
+            Path.GetExtension(fullPath).Equals(".zip", StringComparison.OrdinalIgnoreCase)
+            ? FastZipExtractor.GetArchiveStamp(fullPath) : null;
+        if (stamp is { } current)
+        {
+            lock (_listingLock)
+            {
+                if (_recentZipListing is { } cached && cached.Stamp == current &&
+                    string.Equals(cached.Metadata.FilePath, fullPath, StringComparison.Ordinal))
+                    return (cached.Metadata, new List<ArchiveEntry>(cached.Entries));
+            }
+        }
         var detection = explicitType is null ? PolyglotDetector.Detect(fullPath) : null;
         var switches = new List<string> { "l", "-slt" };
         AddCodePage(switches, codePage);
@@ -385,6 +399,11 @@ public sealed class SevenZipEngine
             IsHeaderEncrypted: headerEncrypted,
             PolyglotDetection: detection);
 
+        if (stamp is { } observed && type.Equals("zip", StringComparison.OrdinalIgnoreCase) &&
+            payloadOffset == 0 && entries.Count <= 200_000 && FastZipExtractor.GetArchiveStamp(fullPath) == observed)
+        {
+            lock (_listingLock) _recentZipListing = (observed, metadata, entries.ToArray());
+        }
         return (metadata, entries);
     }
 
@@ -500,6 +519,14 @@ public sealed class SevenZipEngine
             }
 
             Directory.CreateDirectory(Path.GetDirectoryName(fullDest)!);
+            if (maxOutputBytes is { } maxBytes && FastZipExtractor.Shared.TryExtractPreview(
+                fullArchive, entryPath, WindowsPathSanitizer.ToLongPath(fullDest), password,
+                codePage, explicitType, maxBytes, handle))
+            {
+                if (OperatingSystem.IsWindows()) TryPropagateZoneIdentifier(fullArchive, fullDest);
+                return fullDest;
+            }
+            handle.CheckCancellation();
             bool extracted = false;
             string? listFile = MakeListFile([entryPath]);
             try
@@ -1002,11 +1029,16 @@ public sealed class SevenZipEngine
         using var process = new Process { StartInfo = psi };
         process.Start();
         handle.Attach(process);
+        Task<string>? stderrTask = null;
         try
         {
             process.StandardInput.Close();
 
-            var stderrTask = Task.Run(() => process.StandardError.ReadToEnd());
+            stderrTask = Task.Run(() =>
+            {
+                try { return process.StandardError.ReadToEnd(); }
+                catch { return string.Empty; }
+            });
 
             string stdoutText = string.Empty;
             if (binaryStdout is not null)
@@ -1020,7 +1052,10 @@ public sealed class SevenZipEngine
                     if (maxOutputBytes is { } cap && (ulong)bytesRead > cap - totalWritten)
                     {
                         try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { }
-                        throw ArchiveEngineException.UnsupportedOperation(L10n.S("此文件超过 512 MB 的预览大小上限。"));
+                        var msg = cap == 512UL * 1024 * 1024
+                            ? L10n.S("此文件超过 512 MB 的预览大小上限。")
+                            : L10n.F("此文件超过 %@ 的预览大小上限。", ByteCountFormatter.Format(cap));
+                        throw ArchiveEngineException.UnsupportedOperation(msg);
                     }
                     binaryStdout.Write(buffer, 0, bytesRead);
                     totalWritten += (ulong)bytesRead;
@@ -1049,6 +1084,10 @@ public sealed class SevenZipEngine
         finally
         {
             try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { }
+            if (stderrTask is not null)
+            {
+                try { stderrTask.Wait(1000); } catch { }
+            }
             handle.Detach(process);
         }
     }
@@ -1057,13 +1096,13 @@ public sealed class SevenZipEngine
     {
         try
         {
-            var srcAds = sourceFile + ":Zone.Identifier";
+            var srcAds = WindowsPathSanitizer.ToLongPath(sourceFile) + ":Zone.Identifier";
             if (!File.Exists(srcAds)) return;
             using var reader = new FileStream(srcAds, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
             var buf = new byte[(int)Math.Min(reader.Length, 4096)];
             int read = reader.Read(buf, 0, buf.Length);
             if (read <= 0) return;
-            using var writer = new FileStream(destinationFile + ":Zone.Identifier", FileMode.Create, FileAccess.Write, FileShare.None);
+            using var writer = new FileStream(WindowsPathSanitizer.ToLongPath(destinationFile) + ":Zone.Identifier", FileMode.Create, FileAccess.Write, FileShare.None);
             writer.Write(buf, 0, read);
         }
         catch
@@ -1126,9 +1165,9 @@ public sealed class SevenZipEngine
         if (paths is null || paths.Count == 0) return null;
         foreach (var p in paths)
         {
-            if (string.IsNullOrEmpty(p) || p.Contains('\r') || p.Contains('\n'))
+            if (string.IsNullOrEmpty(p) || p.Contains('\r') || p.Contains('\n') || p.Contains('"'))
             {
-                throw ArchiveEngineException.UnsupportedOperation(L10n.S("文件列表不能包含空路径或换行符。"));
+                throw ArchiveEngineException.UnsupportedOperation(L10n.S("文件列表不能包含空路径、引号或换行符。"));
             }
         }
         var tempFile = Path.Combine(Path.GetTempPath(), $"pz-list-{Guid.NewGuid():N}.txt");
@@ -1163,7 +1202,7 @@ public sealed class SevenZipEngine
             {
                 reg.Dispose();
             }
-        }, cancellationToken);
+        });
     }
 
     private static (Dictionary<string, string> Properties, List<ArchiveEntry> Entries) ParseListing(string output)
@@ -1173,6 +1212,8 @@ public sealed class SevenZipEngine
         var fields = new Dictionary<string, string>(StringComparer.Ordinal);
         var entries = new List<ArchiveEntry>();
         var seenCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+        string? previousDateText = null;
+        DateTime? previousDate = null;
         var lines = output.Split('\n');
 
         var naturalIds = new HashSet<string>(StringComparer.Ordinal);
@@ -1211,14 +1252,13 @@ public sealed class SevenZipEngine
                         path.EndsWith('/') || path.EndsWith('\\');
             }
 
-            DateTime? modified = null;
-            if (fields.TryGetValue("Modified", out var modStr) && modStr.Length >= 19)
+            var modifiedText = fields.GetValueOrDefault("Modified");
+            if (!string.Equals(previousDateText, modifiedText, StringComparison.Ordinal))
             {
-                if (DateTime.TryParseExact(modStr[..19], "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture,
-                        DateTimeStyles.None, out var parsed))
-                {
-                    modified = parsed;
-                }
+                previousDateText = modifiedText;
+                previousDate = modifiedText is { Length: >= 19 } &&
+                    DateTime.TryParseExact(modifiedText.AsSpan(0, 19), "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture,
+                        DateTimeStyles.None, out var parsed) ? parsed : null;
             }
 
             var normalized = path.Replace('\\', '/').Trim('/');
@@ -1245,7 +1285,7 @@ public sealed class SevenZipEngine
                 isDirectory: isDir,
                 size: size,
                 packedSize: packedSize,
-                modifiedDate: modified,
+                modifiedDate: previousDate,
                 isEncrypted: fields.GetValueOrDefault("Encrypted") == "+",
                 id: uniqueId,
                 crc: string.IsNullOrEmpty(crc) ? null : crc,

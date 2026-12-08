@@ -271,8 +271,19 @@ public static class PolyglotDetector
                 }
             }
 
-            if (finalCdSize <= eocdAbs)
+            ulong anchorAbs = z64EocdActualPos ?? eocdAbs;
+            if (finalCdSize <= anchorAbs)
             {
+                if (finalCdSize > 0)
+                {
+                    ulong cdStartAbs = anchorAbs - finalCdSize;
+                    var cdSig = new byte[4];
+                    if (ReadExactAtMost(stream, (long)cdStartAbs, cdSig) < 4 ||
+                        cdSig[0] != 0x50 || cdSig[1] != 0x4B || cdSig[2] != 0x01 || cdSig[3] != 0x02)
+                    {
+                        continue;
+                    }
+                }
                 return new ZipTailInfo(
                     eocdAbs, archiveEnd, trailing, finalCdSize, finalCdOffset,
                     isZip64, z64EocdActualPos, z64EocdOffsetField);

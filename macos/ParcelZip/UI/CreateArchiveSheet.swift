@@ -289,6 +289,8 @@ public struct CreateArchiveSheet: View {
         .onDisappear {
             taskHandle?.cancel()
             taskHandle = nil
+            progress = nil
+            isCreating = false
         }
         .onAppear {
             sources = initialSources
@@ -355,6 +357,8 @@ public struct CreateArchiveSheet: View {
     }
 
     private func startCompression() {
+        guard taskHandle == nil, canStart else { return }
+        let selectedSources = sources
         errorMessage = nil
         isCreating = true
         let cleanName = archiveName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -374,30 +378,32 @@ public struct CreateArchiveSheet: View {
         progress = ArchiveTaskProgress(title: L10n.f("正在创建 %@", outputURL.lastPathComponent), fractionCompleted: -1)
 
         Task {
+            defer {
+                if taskHandle === handle {
+                    taskHandle = nil
+                    progress = nil
+                    isCreating = false
+                }
+            }
             do {
                 let finalURL = try await SevenZipEngine.shared.createArchive(
-                    sources: sources,
+                    sources: selectedSources,
                     options: options,
                     taskHandle: handle,
                     onProgress: { prog in
                         Task { @MainActor in
+                            guard self.taskHandle === handle, !handle.isCancelled else { return }
                             self.progress = prog
                         }
                     }
                 )
-                isCreating = false
-                taskHandle = nil
-                progress = nil
+                guard taskHandle === handle else { return }
                 onCreated(finalURL)
             } catch ArchiveEngineError.cancelled {
-                isCreating = false
-                taskHandle = nil
-                progress = nil
+                guard taskHandle === handle else { return }
                 errorMessage = L10n.s("已取消压缩")
             } catch {
-                isCreating = false
-                taskHandle = nil
-                progress = nil
+                guard taskHandle === handle else { return }
                 errorMessage = error.localizedDescription
             }
         }

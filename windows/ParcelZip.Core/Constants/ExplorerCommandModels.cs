@@ -136,11 +136,19 @@ public sealed class ExplorerCommandPayload
                     var listFile = args[++i];
                     if (File.Exists(listFile))
                     {
-                        foreach (var line in File.ReadAllLines(listFile, Encoding.UTF8))
+                        try
                         {
-                            var cleaned = line.TrimEnd('\r', '\n');
-                            if (!string.IsNullOrWhiteSpace(cleaned)) paths.Add(cleaned);
+                            var info = new FileInfo(listFile);
+                            if (info.Length <= 4L * 1024 * 1024)
+                            {
+                                foreach (var line in File.ReadAllLines(listFile, Encoding.UTF8))
+                                {
+                                    var cleaned = line.TrimEnd('\r', '\n');
+                                    if (!string.IsNullOrWhiteSpace(cleaned)) paths.Add(cleaned);
+                                }
+                            }
                         }
+                        catch { }
                         if (IsOwnedTempPathsListFile(listFile))
                         {
                             try { File.Delete(listFile); } catch { }

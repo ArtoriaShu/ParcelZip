@@ -17,7 +17,9 @@ public static class WindowsPathSanitizer
     {
         "CON", "PRN", "AUX", "NUL",
         "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
-        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+        "COM\u00B9", "COM\u00B2", "COM\u00B3",
+        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+        "LPT\u00B9", "LPT\u00B2", "LPT\u00B3"
     };
 
     /// <summary>
@@ -29,7 +31,7 @@ public static class WindowsPathSanitizer
         if (path.StartsWith(@"\\?\", StringComparison.Ordinal)) return path;
 
         var full = Path.GetFullPath(path);
-        if (full.Length < 240) return full;
+        if (!OperatingSystem.IsWindows() || full.Length < 240) return full;
 
         if (full.StartsWith(@"\\", StringComparison.Ordinal))
         {
@@ -63,10 +65,22 @@ public static class WindowsPathSanitizer
         int meaningful = 0;
         foreach (var part in parts)
         {
-            if (part == "..") return false;
+            if (part == ".." || part.TrimEnd(' ') == "..") return false;
+            if (IsDotSpaceTraversalSegment(part)) return false;
             if (part != ".") meaningful++;
         }
         return isDirectory || meaningful > 0;
+    }
+
+    private static bool IsDotSpaceTraversalSegment(string part)
+    {
+        int dots = 0;
+        foreach (var ch in part)
+        {
+            if (ch == '.') dots++;
+            else if (ch != ' ') return false;
+        }
+        return dots >= 2;
     }
 
     /// <summary>
@@ -123,11 +137,25 @@ public static class WindowsPathSanitizer
 
     /// <summary>
     /// Deletes a directory tree, clearing ReadOnly attributes and retrying briefly on transient Windows file locks.
+    /// Never follows directory symlinks or NTFS junctions.
     /// </summary>
     public static void SafeDeleteDirectory(string path, int maxRetries = 4)
     {
         var longPath = ToLongPath(path);
         if (!Directory.Exists(longPath)) return;
+
+        try
+        {
+            var rootAttrs = File.GetAttributes(longPath);
+            if ((rootAttrs & FileAttributes.ReparsePoint) != 0)
+            {
+                if ((rootAttrs & FileAttributes.ReadOnly) != 0)
+                    File.SetAttributes(longPath, rootAttrs & ~FileAttributes.ReadOnly);
+                Directory.Delete(longPath, recursive: false);
+                return;
+            }
+        }
+        catch { }
 
         for (int attempt = 0; attempt < maxRetries; attempt++)
         {
@@ -159,22 +187,60 @@ public static class WindowsPathSanitizer
     {
         try
         {
-            foreach (var file in Directory.EnumerateFiles(longDir, "*", SearchOption.AllDirectories))
+            var stack = new Stack<string>();
+            var dirsToDelete = new List<string>();
+            stack.Push(longDir);
+
+            while (stack.Count > 0)
             {
+                var current = stack.Pop();
+                dirsToDelete.Add(current);
+
+                IEnumerable<string> entries;
                 try
                 {
-                    var attrs = File.GetAttributes(file);
-                    if ((attrs & FileAttributes.ReadOnly) != 0)
-                        File.SetAttributes(file, attrs & ~FileAttributes.ReadOnly);
-                    File.Delete(file);
+                    entries = Directory.EnumerateFileSystemEntries(current);
                 }
-                catch { }
+                catch
+                {
+                    continue;
+                }
+
+                foreach (var entry in entries)
+                {
+                    try
+                    {
+                        var attrs = File.GetAttributes(entry);
+                        bool isDir = (attrs & FileAttributes.Directory) != 0;
+                        bool isReparse = (attrs & FileAttributes.ReparsePoint) != 0;
+
+                        if ((attrs & FileAttributes.ReadOnly) != 0)
+                        {
+                            try { File.SetAttributes(entry, attrs & ~FileAttributes.ReadOnly); } catch { }
+                        }
+
+                        if (isDir && !isReparse)
+                        {
+                            stack.Push(entry);
+                        }
+                        else if (isDir)
+                        {
+                            // Remove symlink/junction directory entry itself without descending into its target
+                            Directory.Delete(entry, recursive: false);
+                        }
+                        else
+                        {
+                            File.Delete(entry);
+                        }
+                    }
+                    catch { }
+                }
             }
-            foreach (var dir in Directory.EnumerateDirectories(longDir, "*", SearchOption.AllDirectories).OrderByDescending(d => d.Length))
+
+            for (int i = dirsToDelete.Count - 1; i >= 0; i--)
             {
-                try { Directory.Delete(dir, recursive: false); } catch { }
+                try { Directory.Delete(dirsToDelete[i], recursive: false); } catch { }
             }
-            try { Directory.Delete(longDir, recursive: false); } catch { }
         }
         catch { }
     }
@@ -215,17 +281,41 @@ public static class WindowsPathSanitizer
     {
         try
         {
-            foreach (var entry in Directory.EnumerateFileSystemEntries(dirPath, "*", SearchOption.AllDirectories))
+            var stack = new Stack<string>();
+            stack.Push(dirPath);
+            while (stack.Count > 0)
             {
+                var current = stack.Pop();
+                IEnumerable<string> entries;
                 try
                 {
-                    var attrs = File.GetAttributes(entry);
-                    if ((attrs & FileAttributes.ReadOnly) != 0)
-                    {
-                        File.SetAttributes(entry, attrs & ~FileAttributes.ReadOnly);
-                    }
+                    entries = Directory.EnumerateFileSystemEntries(current);
                 }
-                catch { }
+                catch
+                {
+                    continue;
+                }
+
+                foreach (var entry in entries)
+                {
+                    try
+                    {
+                        var attrs = File.GetAttributes(entry);
+                        bool isDir = (attrs & FileAttributes.Directory) != 0;
+                        bool isReparse = (attrs & FileAttributes.ReparsePoint) != 0;
+
+                        if ((attrs & FileAttributes.ReadOnly) != 0 && !isReparse)
+                        {
+                            File.SetAttributes(entry, attrs & ~FileAttributes.ReadOnly);
+                        }
+
+                        if (isDir && !isReparse)
+                        {
+                            stack.Push(entry);
+                        }
+                    }
+                    catch { }
+                }
             }
         }
         catch { }

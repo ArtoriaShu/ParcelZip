@@ -27,6 +27,12 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
 {
     private readonly List<NestedArchiveFrame> _archiveStack = new();
     private List<ArchiveEntry> _allEntries = new();
+    private ILookup<string, ArchiveEntry> _entriesByParent = Array.Empty<ArchiveEntry>().ToLookup(e => e.ParentPath);
+    private Dictionary<string, int> _visiblePositions = new(StringComparer.Ordinal);
+    private int _fileCount;
+    private ulong _totalFileSize;
+    private bool _recursiveCandidateWithJunk;
+    private bool _recursiveCandidateWithoutJunk;
     private ArchiveMetadata? _metadata;
     private ArchiveDirectoryNode? _rootDirectory;
     private string _currentDirectoryPath = string.Empty;
@@ -34,15 +40,20 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
     private CodePageOption _codePage = CodePageOption.Auto;
     private ArchiveSortColumn _sortColumn = ArchiveSortColumn.Name;
     private bool _sortAscending = true;
+    private readonly object _taskLock = new();
+    private long _activeTaskId;
+    private long _loadGeneration;
     private ArchiveTaskProgress? _activeTask;
     private ArchiveTaskHandle? _activeHandle;
     private string? _toastMessage;
+    private readonly object _toastLock = new();
     private CancellationTokenSource? _toastCts;
 
     public event PropertyChangedEventHandler? PropertyChanged;
     public event Action? ArchiveStateChanged;
 
-    public ObservableCollection<ArchiveEntry> VisibleEntries { get; } = new();
+    public IReadOnlyList<ArchiveEntry> VisibleEntries { get; private set; } = Array.Empty<ArchiveEntry>();
+    public long VisibleEntriesRevision { get; private set; }
     public ObservableCollection<BreadcrumbSegment> Breadcrumbs { get; } = new();
 
     public Func<string, string, bool, Task<string?>>? PasswordPromptHandler { get; set; }
@@ -56,16 +67,8 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
     public bool CanNavigateUp => !string.IsNullOrEmpty(_currentDirectoryPath) || _archiveStack.Count > 1;
     public int NestedDepth => Math.Max(0, _archiveStack.Count - 1);
 
-    public bool CanQuickRecursiveUnpack
-    {
-        get
-        {
-            if (!IsArchiveOpen) return false;
-            var included = SmartExtractService.IncludedEntries(_allEntries, AppSettingsStore.Shared.SkipMacJunkOnExtract);
-            var files = included.Where(e => !e.IsDirectory).ToList();
-            return files.Count == 1 && files[0].IsPotentiallyNestedArchive;
-        }
-    }
+    public bool CanQuickRecursiveUnpack => IsArchiveOpen && (AppSettingsStore.Shared.SkipMacJunkOnExtract
+        ? _recursiveCandidateWithoutJunk : _recursiveCandidateWithJunk);
 
     public string CurrentDirectoryPath
     {
@@ -138,15 +141,9 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
         get
         {
             if (!IsArchiveOpen || _metadata is null) return string.Empty;
-            int fileCount = _allEntries.Count(e => !e.IsDirectory);
-            int dirCount = _allEntries.Count(e => e.IsDirectory);
-            ulong totalSize = 0;
-            foreach (var e in _allEntries)
-            {
-                if (!e.IsDirectory) totalSize += e.Size;
-            }
+            int dirCount = _allEntries.Count - _fileCount;
             var fmt = _metadata.ArchiveType.ToUpperInvariant() + (_metadata.IsZip64 ? " · ZIP64" : "");
-            return $"{fileCount} {L10n.S("个文件")} · {dirCount} {L10n.S("个文件夹")} · {ByteCountFormatter.Format(totalSize)} · {fmt}";
+            return $"{_fileCount} {L10n.S("个文件")} · {dirCount} {L10n.S("个文件夹")} · {ByteCountFormatter.Format(_totalFileSize)} · {fmt}";
         }
     }
 
@@ -154,11 +151,15 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
 
     public void ShowToast(string message, int durationMs = 3000)
     {
-        var previous = _toastCts;
-        previous?.Cancel();
-        previous?.Dispose();
-        _toastCts = new CancellationTokenSource();
-        var token = _toastCts.Token;
+        CancellationToken token;
+        lock (_toastLock)
+        {
+            var previous = _toastCts;
+            previous?.Cancel();
+            previous?.Dispose();
+            _toastCts = new CancellationTokenSource();
+            token = _toastCts.Token;
+        }
         ToastMessage = message;
         _ = Task.Run(async () =>
         {
@@ -176,7 +177,57 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
 
     public void CancelActiveTask()
     {
-        _activeHandle?.Cancel();
+        ArchiveTaskHandle? handle;
+        lock (_taskLock)
+        {
+            handle = _activeHandle;
+        }
+        handle?.Cancel();
+    }
+
+    private bool TryBeginTask(string title, double initialFraction, string currentItem, out ArchiveTaskHandle handle, out long taskId)
+    {
+        lock (_taskLock)
+        {
+            if (_activeHandle is not null)
+            {
+                handle = null!;
+                taskId = 0;
+                return false;
+            }
+            handle = new ArchiveTaskHandle();
+            _activeHandle = handle;
+            taskId = ++_activeTaskId;
+        }
+        ActiveTask = new ArchiveTaskProgress(title, initialFraction, currentItem);
+        return true;
+    }
+
+    private void ReportTaskProgress(long taskId, ArchiveTaskProgress progress)
+    {
+        lock (_taskLock)
+        {
+            if (taskId != _activeTaskId || _activeHandle is null) return;
+        }
+        ActiveTask = progress;
+    }
+
+    private void EndTask(long taskId)
+    {
+        lock (_taskLock)
+        {
+            if (taskId != _activeTaskId) return;
+            _activeTaskId++;
+            _activeHandle = null;
+        }
+        ActiveTask = null;
+    }
+
+    public void RefreshForSettingsChange()
+    {
+        if (!IsArchiveOpen) return;
+        RefreshVisibleEntries();
+        OnPropertyChanged(nameof(CanQuickRecursiveUnpack));
     }
 
     public void ToggleSort(ArchiveSortColumn column)
@@ -197,11 +248,13 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
             return false;
         }
 
+        long gen = Interlocked.Increment(ref _loadGeneration);
         var loaded = await LoadArchiveWithPasswordAsync(fullPath, Path.GetFileName(fullPath), initialPassword);
-        if (loaded is null) return false;
+        if (loaded is null || gen != Volatile.Read(ref _loadGeneration)) return false;
 
         ReleaseAllNestedScratch();
         _archiveStack.Clear();
+        _searchQuery = string.Empty;
 
         var (meta, entries, usedPassword) = loaded.Value;
         var frame = new NestedArchiveFrame(
@@ -219,11 +272,13 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
 
     public async Task ReloadCurrentArchiveAsync()
     {
-        if (CurrentFrame is null) return;
+        var originalFrame = CurrentFrame;
+        if (originalFrame is null) return;
         var savedDir = _currentDirectoryPath;
-        var loaded = await LoadArchiveWithPasswordAsync(CurrentFrame.ArchivePath, CurrentFrame.DisplayName, CurrentFrame.Password);
-        if (loaded is null) return;
-        CurrentFrame.Password = loaded.Value.UsedPassword;
+        long gen = Interlocked.Increment(ref _loadGeneration);
+        var loaded = await LoadArchiveWithPasswordAsync(originalFrame.ArchivePath, originalFrame.DisplayName, originalFrame.Password);
+        if (loaded is null || gen != Volatile.Read(ref _loadGeneration) || !ReferenceEquals(CurrentFrame, originalFrame)) return;
+        originalFrame.Password = loaded.Value.UsedPassword;
         ApplyLoadedFrame(loaded.Value.Metadata, loaded.Value.Entries, savedDir);
     }
 
@@ -264,17 +319,19 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
 
     public async Task<bool> DrillIntoNestedEntryAsync(ArchiveEntry entry)
     {
-        if (CurrentFrame is null || entry.IsDirectory) return false;
+        var originalFrame = CurrentFrame;
+        if (originalFrame is null || entry.IsDirectory) return false;
+        if (!TryBeginTask(L10n.F("正在进入嵌套压缩包：%@", entry.Name), 0, entry.Name, out var handle, out var taskId))
+        {
+            return false;
+        }
 
+        long gen = Interlocked.Increment(ref _loadGeneration);
         string? scratch = null;
         try
         {
             scratch = NestedWorkspaceManager.Shared.AllocateScratchDirectory(entry.Size);
-            var handle = new ArchiveTaskHandle();
-            _activeHandle = handle;
-            ActiveTask = new ArchiveTaskProgress(L10n.F("正在进入嵌套压缩包：%@", entry.Name), 0, entry.Name);
-
-            var currentArchivePath = CurrentFrame.ArchivePath;
+            var currentArchivePath = originalFrame.ArchivePath;
             await ExecuteWithPasswordRetryAsync(entry.Name, async pwd =>
             {
                 await SevenZipEngine.Shared.ExtractEntriesAsync(
@@ -287,7 +344,7 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
                     keepDirectoryStructure: false,
                     totalExpectedBytes: entry.Size,
                     taskHandle: handle,
-                    onProgress: p => ActiveTask = p);
+                    onProgress: p => ReportTaskProgress(taskId, p));
                 return true;
             });
 
@@ -306,17 +363,23 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
                 ShowToast(L10n.F("压缩包包含不安全的路径或链接「%@」。", entry.Name));
                 return false;
             }
-            ActiveTask = null;
-            _activeHandle = null;
+            EndTask(taskId);
 
-            var loaded = await LoadArchiveWithPasswordAsync(innerPath, entry.Name, CurrentFrame.Password);
-            if (loaded is null)
+            if (gen != Volatile.Read(ref _loadGeneration) || !ReferenceEquals(CurrentFrame, originalFrame))
             {
                 NestedWorkspaceManager.Shared.ReleaseScratchDirectory(scratch);
                 return false;
             }
 
-            CurrentFrame.SavedDirectoryPath = _currentDirectoryPath;
+            var loaded = await LoadArchiveWithPasswordAsync(innerPath, entry.Name, originalFrame.Password);
+            if (loaded is null || gen != Volatile.Read(ref _loadGeneration) || !ReferenceEquals(CurrentFrame, originalFrame))
+            {
+                NestedWorkspaceManager.Shared.ReleaseScratchDirectory(scratch);
+                return false;
+            }
+
+            originalFrame.SavedDirectoryPath = _currentDirectoryPath;
+            _searchQuery = string.Empty;
             var (meta, entries, usedPwd) = loaded.Value;
             _archiveStack.Add(new NestedArchiveFrame(
                 displayName: entry.Name,
@@ -344,8 +407,7 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
         }
         finally
         {
-            ActiveTask = null;
-            _activeHandle = null;
+            EndTask(taskId);
         }
     }
 
@@ -359,7 +421,13 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
             return;
         }
 
-        // Pop frames above target and free their temporary scratch workspaces
+        var target = _archiveStack[segment.FrameIndex];
+        long gen = Interlocked.Increment(ref _loadGeneration);
+        var loaded = await LoadArchiveWithPasswordAsync(target.ArchivePath, target.DisplayName, target.Password);
+        if (loaded is null || gen != Volatile.Read(ref _loadGeneration)) return;
+        if (segment.FrameIndex >= _archiveStack.Count || !ReferenceEquals(_archiveStack[segment.FrameIndex], target)) return;
+
+        // Pop frames above target and free their temporary scratch workspaces only after reload succeeds
         while (_archiveStack.Count - 1 > segment.FrameIndex)
         {
             var top = _archiveStack[^1];
@@ -370,12 +438,8 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
             }
         }
 
-        var target = _archiveStack[segment.FrameIndex];
-        var loaded = await LoadArchiveWithPasswordAsync(target.ArchivePath, target.DisplayName, target.Password);
-        if (loaded is not null)
-        {
-            ApplyLoadedFrame(loaded.Value.Metadata, loaded.Value.Entries, segment.DirectoryPath);
-        }
+        _searchQuery = string.Empty;
+        ApplyLoadedFrame(loaded.Value.Metadata, loaded.Value.Entries, segment.DirectoryPath);
     }
 
     public async Task NavigateUpAsync()
@@ -401,14 +465,13 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
     public async Task<string?> ExtractCurrentArchiveAsync(ExtractMode mode)
     {
         if (CurrentFrame is null) return null;
+        if (!TryBeginTask(L10n.S("正在解压"), 0, string.Empty, out var handle, out var taskId)) return null;
         var rootArchiveDir = Path.GetDirectoryName(_archiveStack[0].ArchivePath) ?? Environment.CurrentDirectory;
         var archivePath = CurrentFrame.ArchivePath;
         var displayName = CurrentFrame.DisplayName;
-        var handle = new ArchiveTaskHandle();
-        _activeHandle = handle;
+        var initialPassword = CurrentFrame.Password;
         try
         {
-            ActiveTask = new ArchiveTaskProgress(L10n.S("正在解压"), 0);
             var destinationParent = mode.Kind == ExtractModeKind.ToCustom && !string.IsNullOrEmpty(mode.CustomDirectory)
                 ? mode.CustomDirectory!
                 : rootArchiveDir;
@@ -429,12 +492,12 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
                     }
                     return entered;
                 },
-                initialPassword: CurrentFrame.Password,
+                initialPassword: initialPassword,
                 codePage: _codePage,
                 skipMacJunk: AppSettingsStore.Shared.SkipMacJunkOnExtract,
                 conflictPolicy: AppSettingsStore.Shared.ExtractConflictPolicy,
                 taskHandle: handle,
-                onProgress: p => ActiveTask = p,
+                onProgress: p => ReportTaskProgress(taskId, p),
                 mode: mode);
 
             var outPath = report.OutputPath;
@@ -460,14 +523,14 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
         }
         finally
         {
-            ActiveTask = null;
-            _activeHandle = null;
+            EndTask(taskId);
         }
     }
 
     public async Task<string?> ExtractSelectedEntriesAsync(IReadOnlyList<ArchiveEntry> selected, string destinationDirectory)
     {
         if (CurrentFrame is null || selected.Count == 0) return null;
+        if (!TryBeginTask(L10n.S("正在解压"), 0, string.Empty, out var handle, out var taskId)) return null;
         var archivePath = CurrentFrame.ArchivePath;
         var displayName = CurrentFrame.DisplayName;
 
@@ -476,11 +539,8 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
         var entriesToExtract = _allEntries.Where(e => expandedPaths.Contains(e.Path)).ToList();
         if (entriesToExtract.Count == 0) entriesToExtract = selected.ToList();
 
-        var handle = new ArchiveTaskHandle();
-        _activeHandle = handle;
         try
         {
-            ActiveTask = new ArchiveTaskProgress(L10n.S("正在解压"), 0);
             var outPath = await ExecuteWithPasswordRetryAsync(displayName, pwd =>
                 SmartExtractService.Shared.ExtractSelectedEntriesAsync(
                     archivePath,
@@ -491,7 +551,7 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
                     skipMacJunk: AppSettingsStore.Shared.SkipMacJunkOnExtract,
                     conflictPolicy: AppSettingsStore.Shared.ExtractConflictPolicy,
                     taskHandle: handle,
-                    onProgress: p => ActiveTask = p));
+                    onProgress: p => ReportTaskProgress(taskId, p)));
 
             ShowToast(L10n.F("已解压 %d 项到「%@」", selected.Count, Path.GetFileName(destinationDirectory)));
             if (AppSettingsStore.Shared.RevealInExplorerAfterExtract)
@@ -512,8 +572,7 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
         }
         finally
         {
-            ActiveTask = null;
-            _activeHandle = null;
+            EndTask(taskId);
         }
     }
 
@@ -564,15 +623,15 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
     public async Task<RecursiveExtractReport?> RecursiveExtractToBottomAsync(string? destinationParent = null)
     {
         if (CurrentFrame is null) return null;
+        if (!TryBeginTask(L10n.S("正在一键穿透解压到底"), 0, string.Empty, out var handle, out var taskId)) return null;
         var targetDir = destinationParent ?? Path.GetDirectoryName(_archiveStack[0].ArchivePath) ?? Environment.CurrentDirectory;
-        var handle = new ArchiveTaskHandle();
-        _activeHandle = handle;
+        var archivePath = CurrentFrame.ArchivePath;
+        var initialPassword = CurrentFrame.Password;
 
         try
         {
-            ActiveTask = new ArchiveTaskProgress(L10n.S("正在一键穿透解压到底"), 0);
             var report = await NestedWorkspaceManager.Shared.RecursiveExtractAsync(
-                CurrentFrame.ArchivePath,
+                archivePath,
                 targetDir,
                 passwordProvider: async (name, isRetry) =>
                 {
@@ -582,12 +641,12 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
                         L10n.F("正在穿透解压「%@」", name),
                         isRetry);
                 },
-                initialPassword: CurrentFrame.Password,
+                initialPassword: initialPassword,
                 codePage: _codePage,
                 skipMacJunk: AppSettingsStore.Shared.SkipMacJunkOnExtract,
                 conflictPolicy: AppSettingsStore.Shared.ExtractConflictPolicy,
                 taskHandle: handle,
-                onProgress: p => ActiveTask = p);
+                onProgress: p => ReportTaskProgress(taskId, p));
 
             ShowToast(L10n.F("已穿透 %d 层，解压 %d 个文件至「%@」",
                 report.LayersTraversed.Count, report.ExtractedFileCount, Path.GetFileName(report.OutputPath)));
@@ -610,18 +669,16 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
         }
         finally
         {
-            ActiveTask = null;
-            _activeHandle = null;
+            EndTask(taskId);
         }
     }
 
     public async Task<IntegrityTestReport?> TestIntegrityAsync()
     {
         if (CurrentFrame is null) return null;
+        if (!TryBeginTask(L10n.S("正在验证压缩包"), 0, string.Empty, out var handle, out var taskId)) return null;
         var archivePath = CurrentFrame.ArchivePath;
         var displayName = CurrentFrame.DisplayName;
-        var handle = new ArchiveTaskHandle();
-        _activeHandle = handle;
         try
         {
             ulong total = 0;
@@ -629,11 +686,10 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
             {
                 if (!e.IsDirectory) total = total > ulong.MaxValue - e.Size ? ulong.MaxValue : total + e.Size;
             }
-            ActiveTask = new ArchiveTaskProgress(L10n.S("正在验证压缩包"), 0);
             var report = await ExecuteWithPasswordRetryAsync(displayName, pwd =>
                 SevenZipEngine.Shared.TestIntegrityAsync(
                     archivePath, pwd, totalExpectedBytes: total,
-                    taskHandle: handle, onProgress: p => ActiveTask = p));
+                    taskHandle: handle, onProgress: p => ReportTaskProgress(taskId, p)));
 
             ShowToast(report.Passed
                 ? L10n.F("完整性校验通过（%d 个文件，耗时 %.2f 秒）", report.TestedFilesCount, report.DurationSeconds)
@@ -652,28 +708,26 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
         }
         finally
         {
-            ActiveTask = null;
-            _activeHandle = null;
+            EndTask(taskId);
         }
     }
 
     public async Task AddFilesToCurrentArchiveAsync(IReadOnlyList<string> filePaths)
     {
         if (!IsEditable || CurrentFrame is null || filePaths.Count == 0) return;
+        if (!TryBeginTask(L10n.S("正在添加文件"), 0, string.Empty, out var handle, out var taskId)) return;
         var archivePath = CurrentFrame.ArchivePath;
         var displayName = CurrentFrame.DisplayName;
-        var handle = new ArchiveTaskHandle();
-        _activeHandle = handle;
         try
         {
-            ActiveTask = new ArchiveTaskProgress(L10n.S("正在添加文件"), 0);
             await ExecuteWithPasswordRetryAsync(displayName, async pwd =>
             {
                 await SevenZipEngine.Shared.AddFilesAsync(
                     archivePath, filePaths, _currentDirectoryPath, pwd,
-                    taskHandle: handle, onProgress: p => ActiveTask = p);
+                    taskHandle: handle, onProgress: p => ReportTaskProgress(taskId, p));
                 return true;
             });
+            EndTask(taskId);
             await ReloadCurrentArchiveAsync();
             ShowToast(L10n.F("已添加 %d 项到压缩包", filePaths.Count));
         }
@@ -687,27 +741,25 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
         }
         finally
         {
-            ActiveTask = null;
-            _activeHandle = null;
+            EndTask(taskId);
         }
     }
 
     public async Task DeleteEntriesAsync(IReadOnlyList<ArchiveEntry> entries)
     {
         if (!IsEditable || CurrentFrame is null || entries.Count == 0) return;
+        if (!TryBeginTask(L10n.S("正在删除条目"), -1, string.Empty, out var handle, out var taskId)) return;
         var archivePath = CurrentFrame.ArchivePath;
         var displayName = CurrentFrame.DisplayName;
-        var handle = new ArchiveTaskHandle();
-        _activeHandle = handle;
         try
         {
-            ActiveTask = new ArchiveTaskProgress(L10n.S("正在删除条目"), -1);
             var paths = ExpandSelectedPaths(entries);
             await ExecuteWithPasswordRetryAsync(displayName, async pwd =>
             {
                 await SevenZipEngine.Shared.DeleteEntriesAsync(archivePath, paths, pwd, taskHandle: handle);
                 return true;
             });
+            EndTask(taskId);
             await ReloadCurrentArchiveAsync();
             ShowToast(L10n.F("已删除 %d 项", entries.Count));
         }
@@ -721,8 +773,7 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
         }
         finally
         {
-            ActiveTask = null;
-            _activeHandle = null;
+            EndTask(taskId);
         }
     }
 
@@ -738,18 +789,17 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
         var newPath = string.IsNullOrEmpty(entry.ParentPath) ? trimmed : $"{entry.ParentPath}/{trimmed}";
         if (string.Equals(newPath, entry.NormalizedPath, StringComparison.Ordinal)) return;
 
+        if (!TryBeginTask(L10n.S("正在重命名"), -1, string.Empty, out var handle, out var taskId)) return;
         var archivePath = CurrentFrame.ArchivePath;
         var displayName = CurrentFrame.DisplayName;
-        var handle = new ArchiveTaskHandle();
-        _activeHandle = handle;
         try
         {
-            ActiveTask = new ArchiveTaskProgress(L10n.S("正在重命名"), -1);
             await ExecuteWithPasswordRetryAsync(displayName, async pwd =>
             {
                 await SevenZipEngine.Shared.RenameEntryAsync(archivePath, entry.Path, newPath, pwd, taskHandle: handle);
                 return true;
             });
+            EndTask(taskId);
             await ReloadCurrentArchiveAsync();
             ShowToast(L10n.F("已重命名为「%@」", trimmed));
         }
@@ -763,8 +813,7 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
         }
         finally
         {
-            ActiveTask = null;
-            _activeHandle = null;
+            EndTask(taskId);
         }
     }
 
@@ -855,6 +904,19 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
     {
         _metadata = meta;
         _allEntries = entries;
+        _entriesByParent = entries.ToLookup(e => e.ParentPath, StringComparer.Ordinal);
+        _fileCount = 0;
+        _totalFileSize = 0;
+        foreach (var entry in entries)
+        {
+            if (entry.IsDirectory) continue;
+            _fileCount++;
+            _totalFileSize = ulong.MaxValue - _totalFileSize < entry.Size ? ulong.MaxValue : _totalFileSize + entry.Size;
+        }
+        _recursiveCandidateWithJunk = _fileCount == 1 && entries.First(e => !e.IsDirectory).IsPotentiallyNestedArchive;
+        var included = SmartExtractService.IncludedEntries(entries, skipMacJunk: true);
+        var includedFiles = included.Where(e => !e.IsDirectory).Take(2).ToArray();
+        _recursiveCandidateWithoutJunk = includedFiles.Length == 1 && includedFiles[0].IsPotentiallyNestedArchive;
         _rootDirectory = ArchiveDirectoryNode.BuildTree(entries, CurrentFrame?.DisplayName ?? Path.GetFileName(meta.FilePath));
         _currentDirectoryPath = targetDirectory;
 
@@ -866,8 +928,11 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
 
     private void RefreshVisibleEntries()
     {
-        VisibleEntries.Clear();
-        if (!IsArchiveOpen) return;
+        if (!IsArchiveOpen)
+        {
+            SetVisibleEntries(Array.Empty<ArchiveEntry>());
+            return;
+        }
 
         bool skipMacJunk = AppSettingsStore.Shared.SkipMacJunkOnExtract;
         var query = _searchQuery.Trim();
@@ -888,14 +953,11 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
         else
         {
             var explicitDirs = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var entry in _allEntries)
+            foreach (var entry in _entriesByParent[_currentDirectoryPath])
             {
                 if (skipMacJunk && IsMacJunk(entry)) continue;
-                if (string.Equals(entry.ParentPath, _currentDirectoryPath, StringComparison.Ordinal))
-                {
-                    items.Add(entry);
-                    if (entry.IsDirectory) explicitDirs.Add(entry.NormalizedPath);
-                }
+                items.Add(entry);
+                if (entry.IsDirectory) explicitDirs.Add(entry.NormalizedPath);
             }
 
             // Synthesize implicit subdirectories if archive omits explicit directory entries
@@ -933,7 +995,32 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
             return _sortAscending ? cmp : -cmp;
         });
 
-        foreach (var item in items) VisibleEntries.Add(item);
+        SetVisibleEntries(items);
+    }
+
+    private void SetVisibleEntries(IReadOnlyList<ArchiveEntry> entries)
+    {
+        var positions = new Dictionary<string, int>(entries.Count, StringComparer.Ordinal);
+        for (int i = 0; i < entries.Count; i++) positions.TryAdd(entries[i].Id, i);
+        _visiblePositions = positions;
+        VisibleEntries = entries;
+        VisibleEntriesRevision++;
+    }
+
+    public ArchiveEntry? FindVisibleEntry(string? id) =>
+        id is not null && _visiblePositions.TryGetValue(id, out var position) ? VisibleEntries[position] : null;
+
+    public List<ArchiveEntry> FindVisibleEntries(IReadOnlyList<string> ids)
+    {
+        if (_visiblePositions.Count != VisibleEntries.Count)
+        {
+            var lookup = ids.ToHashSet(StringComparer.Ordinal);
+            return VisibleEntries.Where(entry => lookup.Contains(entry.Id)).ToList();
+        }
+        var positions = new SortedSet<int>();
+        foreach (var id in ids)
+            if (_visiblePositions.TryGetValue(id, out var position)) positions.Add(position);
+        return positions.Select(position => VisibleEntries[position]).ToList();
     }
 
     private void RebuildBreadcrumbs()
@@ -974,7 +1061,7 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
     private static bool IsMacJunk(ArchiveEntry entry)
     {
         var segs = WindowsPathSanitizer.SplitArchiveSegments(entry.Path);
-        return segs.Any(s => s is "__MACOSX" or ".DS_Store");
+        return segs.Any(s => s is "__MACOSX" or ".DS_Store" || s.StartsWith("._", StringComparison.Ordinal));
     }
 
     private void NotifyAllHeaderProperties()

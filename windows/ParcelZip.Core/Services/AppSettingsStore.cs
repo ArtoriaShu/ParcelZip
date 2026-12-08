@@ -178,27 +178,27 @@ public sealed class AppSettingsStore
 
     private void SaveAll()
     {
-        AppSettingsData snapshot;
-        lock (_lock)
-        {
-            snapshot = new AppSettingsData
-            {
-                AppLanguage = _data.AppLanguage,
-                AppTheme = _data.AppTheme,
-                DoubleClickArchiveAction = _data.DoubleClickArchiveAction,
-                ExplorerMenuStyle = _data.ExplorerMenuStyle,
-                DetectDisguisedInExplorerMenu = _data.DetectDisguisedInExplorerMenu,
-                SkipMacJunkOnExtract = _data.SkipMacJunkOnExtract,
-                ExtractConflictPolicy = _data.ExtractConflictPolicy,
-                RevealInExplorerAfterExtract = _data.RevealInExplorerAfterExtract,
-                ShowSidebarByDefault = _data.ShowSidebarByDefault,
-                ShowPreviewInspectorByDefault = _data.ShowPreviewInspectorByDefault,
-                DefaultPreviewWidthFraction = _data.DefaultPreviewWidthFraction
-            };
-        }
-
         lock (_saveFileLock)
         {
+            AppSettingsData snapshot;
+            lock (_lock)
+            {
+                snapshot = new AppSettingsData
+                {
+                    AppLanguage = _data.AppLanguage,
+                    AppTheme = _data.AppTheme,
+                    DoubleClickArchiveAction = _data.DoubleClickArchiveAction,
+                    ExplorerMenuStyle = _data.ExplorerMenuStyle,
+                    DetectDisguisedInExplorerMenu = _data.DetectDisguisedInExplorerMenu,
+                    SkipMacJunkOnExtract = _data.SkipMacJunkOnExtract,
+                    ExtractConflictPolicy = _data.ExtractConflictPolicy,
+                    RevealInExplorerAfterExtract = _data.RevealInExplorerAfterExtract,
+                    ShowSidebarByDefault = _data.ShowSidebarByDefault,
+                    ShowPreviewInspectorByDefault = _data.ShowPreviewInspectorByDefault,
+                    DefaultPreviewWidthFraction = _data.DefaultPreviewWidthFraction
+                };
+            }
+
             var tmp = $"{SharedConstants.AppSettingsFilePath}.{Guid.NewGuid():N}.tmp";
             try
             {

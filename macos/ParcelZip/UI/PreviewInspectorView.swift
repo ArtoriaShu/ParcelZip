@@ -1562,67 +1562,27 @@ struct AnimatedGIFNSView: NSViewRepresentable {
 struct AnimatedCGImageView: NSViewRepresentable {
     let url: URL
 
-    @MainActor
-    final class Coordinator {
-        var currentURL: URL?
-        var imageSource: CGImageSource?
-        var frameCount: Int = 0
-        var frameIndex: Int = 0
-        nonisolated(unsafe) var timer: DispatchSourceTimer?
+    private final class FrameDecoder: @unchecked Sendable {
+        static let queue = DispatchQueue(label: "com.parcelzip.animated-preview", qos: .userInitiated)
+        private let url: URL
+        // ImageIO state stays on the decoding queue.
+        private lazy var imageSource = CGImageSourceCreateWithURL(url as CFURL, nil)
 
-        func start(url: URL, in imageView: NSImageView) {
-            stop()
-            currentURL = url
-            guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return }
-            let count = CGImageSourceGetCount(src)
-            guard count > 0 else { return }
-            imageSource = src
-            frameCount = count
-            frameIndex = 0
-            showCurrentFrame(in: imageView)
-        }
+        init(url: URL) { self.url = url }
 
-        private func showCurrentFrame(in imageView: NSImageView) {
-            guard let src = imageSource, frameCount > 0 else { return }
-            let idx = frameIndex % frameCount
+        func frame(at index: Int) -> (image: CGImage?, nextIndex: Int?, delay: Double) {
+            guard let imageSource else { return (nil, nil, 0) }
+            let count = CGImageSourceGetCount(imageSource)
+            guard index < count else { return (nil, nil, 0) }
             let options: [CFString: Any] = [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
                 kCGImageSourceThumbnailMaxPixelSize: 1600,
                 kCGImageSourceCreateThumbnailWithTransform: true,
                 kCGImageSourceShouldCacheImmediately: true
             ]
-            if let cg = CGImageSourceCreateThumbnailAtIndex(src, idx, options as CFDictionary) {
-                imageView.image = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
-            }
-            guard frameCount > 1 else { return }
-            let delay = Self.frameDelay(in: src, at: idx)
-            frameIndex = (idx + 1) % frameCount
-
-            let t = DispatchSource.makeTimerSource(queue: .main)
-            t.schedule(deadline: .now() + delay)
-            t.setEventHandler { [weak self, weak imageView] in
-                MainActor.assumeIsolated {
-                    guard let self, let imageView else { return }
-                    self.timer?.cancel()
-                    self.timer = nil
-                    self.showCurrentFrame(in: imageView)
-                }
-            }
-            timer = t
-            t.resume()
-        }
-
-        func stop() {
-            timer?.cancel()
-            timer = nil
-            imageSource = nil
-            frameCount = 0
-            frameIndex = 0
-            currentURL = nil
-        }
-
-        deinit {
-            timer?.cancel()
+            let image = CGImageSourceCreateThumbnailAtIndex(imageSource, index, options as CFDictionary)
+            guard count > 1 else { return (image, nil, 0) }
+            return (image, (index + 1) % count, Self.frameDelay(in: imageSource, at: index))
         }
 
         private static func frameDelay(in src: CGImageSource, at index: Int) -> Double {
@@ -1636,13 +1596,64 @@ struct AnimatedCGImageView: NSViewRepresentable {
             ]
             for (dictKey, unclampedKey, delayKey) in dicts {
                 if let sub = props[dictKey] as? [CFString: Any] {
-                    if let d = (sub[unclampedKey] as? NSNumber)?.doubleValue, d > 0.01 { return d }
-                    if let d = (sub[delayKey] as? NSNumber)?.doubleValue, d > 0.01 { return d }
+                    if let d = (sub[unclampedKey] as? NSNumber)?.doubleValue, d.isFinite, d > 0.01, d <= 86_400 { return d }
+                    if let d = (sub[delayKey] as? NSNumber)?.doubleValue, d.isFinite, d > 0.01, d <= 86_400 { return d }
                 }
             }
             return 0.1
         }
     }
+
+    @MainActor
+    final class Coordinator {
+        private(set) var currentURL: URL?
+        private var decoder: FrameDecoder?
+        nonisolated(unsafe) private var timer: DispatchSourceTimer?
+
+        func start(url: URL, in imageView: NSImageView) {
+            stop()
+            currentURL = url
+            imageView.image = nil
+            let decoder = FrameDecoder(url: url)
+            self.decoder = decoder
+            showFrame(at: 0, from: decoder, in: imageView)
+        }
+
+        private func showFrame(at index: Int, from decoder: FrameDecoder, in imageView: NSImageView) {
+            FrameDecoder.queue.async { [weak self, weak imageView] in
+                let frame = decoder.frame(at: index)
+                DispatchQueue.main.async { [weak self, weak imageView] in
+                    guard let self, let imageView, self.decoder === decoder else { return }
+                    if let image = frame.image {
+                        imageView.image = NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+                    }
+                    guard let next = frame.nextIndex else { return }
+                    let timer = DispatchSource.makeTimerSource(queue: .main)
+                    timer.schedule(deadline: .now() + frame.delay)
+                    timer.setEventHandler { [weak self, weak imageView] in
+                        MainActor.assumeIsolated {
+                            guard let self, let imageView, self.decoder === decoder else { return }
+                            self.timer?.cancel()
+                            self.timer = nil
+                            self.showFrame(at: next, from: decoder, in: imageView)
+                        }
+                    }
+                    self.timer = timer
+                    timer.resume()
+                }
+            }
+        }
+
+        func stop() {
+            timer?.cancel()
+            timer = nil
+            decoder = nil
+            currentURL = nil
+        }
+
+        deinit { timer?.cancel() }
+    }
+
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 

@@ -3,8 +3,6 @@
 #include <shlobj.h>
 #include <string>
 #include <string_view>
-#include <fstream>
-#include <sstream>
 
 namespace parcelzip::shell {
 
@@ -58,16 +56,58 @@ inline int HexDigitValue(char c) {
     return -1;
 }
 
+inline bool ParseHex4(const std::string& s, size_t pos, uint32_t& outVal) {
+    if (pos + 4 > s.size()) return false;
+    int h0 = HexDigitValue(s[pos]), h1 = HexDigitValue(s[pos + 1]),
+        h2 = HexDigitValue(s[pos + 2]), h3 = HexDigitValue(s[pos + 3]);
+    if (h0 < 0 || h1 < 0 || h2 < 0 || h3 < 0) return false;
+    outVal = (static_cast<uint32_t>(h0) << 12) | (static_cast<uint32_t>(h1) << 8) |
+             (static_cast<uint32_t>(h2) << 4) | static_cast<uint32_t>(h3);
+    return true;
+}
+
+inline size_t FindJsonKeyValueStart(const std::string& json, const std::string& key) {
+    size_t pos = 0;
+    int depth = 0;
+    while (pos < json.size()) {
+        char c = json[pos];
+        if (c == '{' || c == '[') {
+            ++depth;
+            ++pos;
+        } else if (c == '}' || c == ']') {
+            --depth;
+            ++pos;
+        } else if (c == '"') {
+            size_t start = ++pos;
+            std::string str;
+            while (pos < json.size()) {
+                char sc = json[pos++];
+                if (sc == '\\' && pos < json.size()) {
+                    str.push_back(json[pos++]);
+                } else if (sc == '"') {
+                    break;
+                } else {
+                    str.push_back(sc);
+                }
+            }
+            (void)start;
+            size_t look = pos;
+            while (look < json.size() && (json[look] == ' ' || json[look] == '\t' || json[look] == '\r' || json[look] == '\n')) ++look;
+            if (depth == 1 && look < json.size() && json[look] == ':' && str == key) {
+                ++look;
+                while (look < json.size() && (json[look] == ' ' || json[look] == '\t' || json[look] == '\r' || json[look] == '\n')) ++look;
+                return look;
+            }
+        } else {
+            ++pos;
+        }
+    }
+    return std::string::npos;
+}
+
 inline std::string ExtractJsonString(const std::string& json, const std::string& key) {
-    std::string needle = "\"" + key + "\"";
-    auto pos = json.find(needle);
-    if (pos == std::string::npos) return {};
-    pos = json.find(':', pos + needle.size());
-    if (pos == std::string::npos) return {};
-    ++pos;
-    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\r' || json[pos] == '\n')) ++pos;
-    // Reject non-string values such as null/bool/number instead of skipping into the next key!
-    if (pos >= json.size() || json[pos] != '"') return {};
+    auto pos = FindJsonKeyValueStart(json, key);
+    if (pos == std::string::npos || pos >= json.size() || json[pos] != '"') return {};
     ++pos;
     std::string val;
     while (pos < json.size()) {
@@ -78,13 +118,17 @@ inline std::string ExtractJsonString(const std::string& json, const std::string&
             else if (next == 'n') val.push_back('\n');
             else if (next == 'r') val.push_back('\r');
             else if (next == 't') val.push_back('\t');
-            else if (next == 'u' && pos + 4 <= json.size()) {
-                int h0 = HexDigitValue(json[pos]), h1 = HexDigitValue(json[pos + 1]),
-                    h2 = HexDigitValue(json[pos + 2]), h3 = HexDigitValue(json[pos + 3]);
-                if (h0 >= 0 && h1 >= 0 && h2 >= 0 && h3 >= 0) {
-                    uint32_t cp = (static_cast<uint32_t>(h0) << 12) | (static_cast<uint32_t>(h1) << 8) |
-                                  (static_cast<uint32_t>(h2) << 4) | static_cast<uint32_t>(h3);
+            else if (next == 'u') {
+                uint32_t cp = 0;
+                if (ParseHex4(json, pos, cp)) {
                     pos += 4;
+                    if (cp >= 0xD800 && cp <= 0xDBFF && pos + 6 <= json.size() && json[pos] == '\\' && json[pos + 1] == 'u') {
+                        uint32_t low = 0;
+                        if (ParseHex4(json, pos + 2, low) && low >= 0xDC00 && low <= 0xDFFF) {
+                            pos += 6;
+                            cp = 0x10000 + (((cp - 0xD800) << 10) | (low - 0xDC00));
+                        }
+                    }
                     AppendCodePointUtf8(val, cp);
                 }
             }
@@ -99,13 +143,8 @@ inline std::string ExtractJsonString(const std::string& json, const std::string&
 }
 
 inline bool ExtractJsonBool(const std::string& json, const std::string& key, bool defaultVal) {
-    std::string needle = "\"" + key + "\"";
-    auto pos = json.find(needle);
+    auto pos = FindJsonKeyValueStart(json, key);
     if (pos == std::string::npos) return defaultVal;
-    pos = json.find(':', pos + needle.size());
-    if (pos == std::string::npos) return defaultVal;
-    ++pos;
-    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\r' || json[pos] == '\n')) ++pos;
     if (json.compare(pos, 4, "true") == 0) return true;
     if (json.compare(pos, 5, "false") == 0) return false;
     return defaultVal;
@@ -132,7 +171,7 @@ inline std::string ResolveLanguageCode(const std::string& configured) {
 inline std::wstring GetDllDirectory(HMODULE hModule) {
     wchar_t buf[MAX_PATH * 4]{};
     DWORD len = GetModuleFileNameW(hModule, buf, static_cast<DWORD>(std::size(buf)));
-    if (len == 0) return {};
+    if (len == 0 || len >= std::size(buf)) return {};
     std::wstring full(buf, len);
     auto slash = full.find_last_of(L"\\/");
     return slash == std::wstring::npos ? std::wstring{} : full.substr(0, slash);
@@ -170,10 +209,12 @@ inline ShellPreferences LoadShellPreferences(HMODULE hModule) {
     // Fallback: locate ParcelZip.exe relative to ShellExt DLL directory
     if (prefs.appExecutablePath.empty() || GetFileAttributesW(prefs.appExecutablePath.c_str()) == INVALID_FILE_ATTRIBUTES) {
         auto dllDir = GetDllDirectory(hModule);
-        std::wstring cand1 = dllDir + L"\\ParcelZip.exe";
-        std::wstring cand2 = dllDir + L"\\..\\ParcelZip.exe";
-        if (GetFileAttributesW(cand1.c_str()) != INVALID_FILE_ATTRIBUTES) prefs.appExecutablePath = cand1;
-        else if (GetFileAttributesW(cand2.c_str()) != INVALID_FILE_ATTRIBUTES) prefs.appExecutablePath = cand2;
+        if (!dllDir.empty()) {
+            std::wstring cand1 = dllDir + L"\\ParcelZip.exe";
+            std::wstring cand2 = dllDir + L"\\..\\ParcelZip.exe";
+            if (GetFileAttributesW(cand1.c_str()) != INVALID_FILE_ATTRIBUTES) prefs.appExecutablePath = cand1;
+            else if (GetFileAttributesW(cand2.c_str()) != INVALID_FILE_ATTRIBUTES) prefs.appExecutablePath = cand2;
+        }
     }
 
     return prefs;

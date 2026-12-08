@@ -22,6 +22,7 @@ public enum FinderCommandAuthenticator {
     /// Called by the main app on launch to ensure a per-install 256-bit IPC secret exists (0o600).
     @discardableResult
     public static func ensureSecretExists() -> Data? {
+        guard (try? SharedConstants.prepareSharedConfigDirectory()) != nil else { return nil }
         if let existing = readSecret(), existing.count == 32 {
             return existing
         }
@@ -30,16 +31,18 @@ public enum FinderCommandAuthenticator {
             return nil
         }
         let secret = Data(bytes)
-        let dir = SharedConstants.sharedConfigDirectoryURL
         let file = SharedConstants.ipcSecretFileURL
+        let fd = open(file.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { return errno == EEXIST ? readSecret() : nil }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         do {
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
-                                                    attributes: [.posixPermissions: 0o700])
             let hex = secret.map { String(format: "%02x", $0) }.joined()
-            try Data(hex.utf8).write(to: file, options: .atomic)
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+            try handle.write(contentsOf: Data(hex.utf8))
+            try handle.close()
             return secret
         } catch {
+            try? handle.close()
+            _ = unlink(file.path)
             return nil
         }
     }

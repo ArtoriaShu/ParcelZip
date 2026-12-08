@@ -213,17 +213,20 @@ public sealed class ParcelZipAppContext : ApplicationContext
 
     private void ScheduleHeadlessIdleExit()
     {
-        _headlessExitCts?.Cancel();
+        var previous = _headlessExitCts;
+        previous?.Cancel();
+        previous?.Dispose();
         var cts = new CancellationTokenSource();
+        var token = cts.Token;
         _headlessExitCts = cts;
         _ = Task.Run(async () =>
         {
             try
             {
-                await Task.Delay(350, cts.Token);
+                await Task.Delay(350, token);
                 MarshalToUi(() =>
                 {
-                    if (!cts.IsCancellationRequested && _activeHeadlessOps == 0 && _windows.Count == 0 && !_userOpenedWindow)
+                    if (!token.IsCancellationRequested && _activeHeadlessOps == 0 && _windows.Count == 0 && !_userOpenedWindow)
                     {
                         ShutdownAndExit();
                     }
@@ -253,8 +256,15 @@ public sealed class ParcelZipAppContext : ApplicationContext
         _userOpenedWindow = true;
         var w = CreateNewWindow();
         w.Show();
-        await w.ReadyTask;
-        await w.ViewModel.OpenArchiveAsync(archivePath);
+        try
+        {
+            await w.ReadyTask;
+            if (!w.IsDisposed)
+            {
+                await w.ViewModel.OpenArchiveAsync(archivePath);
+            }
+        }
+        catch (OperationCanceledException) { }
     }
 
     private HostWindow GetOrCreatePrimaryWindow()
@@ -422,14 +432,15 @@ public sealed class ParcelZipAppContext : ApplicationContext
         }
 
         // Tiny archives (<250ms) extract silently with zero popup; larger archives show the sleek 440px mini HUD.
+        var revealToken = slowRevealCts.Token;
         _ = Task.Run(async () =>
         {
             try
             {
-                await Task.Delay(250, slowRevealCts.Token);
-                if (!slowRevealCts.IsCancellationRequested)
+                await Task.Delay(250, revealToken);
+                if (!revealToken.IsCancellationRequested)
                 {
-                    EnsureHudVisible(slowRevealCts.Token);
+                    EnsureHudVisible(revealToken);
                 }
             }
             catch (OperationCanceledException) { }
@@ -444,7 +455,6 @@ public sealed class ParcelZipAppContext : ApplicationContext
                 var destinationParent = mode.Kind == ExtractModeKind.ToCustom && !string.IsNullOrEmpty(mode.CustomDirectory)
                     ? mode.CustomDirectory!
                     : (Path.GetDirectoryName(Path.GetFullPath(archivePath)) ?? Environment.CurrentDirectory);
-                bool userCancelledAll = false;
                 bool userSkipped = false;
 
                 try
@@ -462,7 +472,6 @@ public sealed class ParcelZipAppContext : ApplicationContext
                                 subtitle, isRetry, archives.Count > 1, remaining > 1);
                             if (res.Cancelled)
                             {
-                                userCancelledAll = true;
                                 return null;
                             }
                             if (res.Skipped)
@@ -499,7 +508,6 @@ public sealed class ParcelZipAppContext : ApplicationContext
                     else
                     {
                         results.Add(new BatchItemResult(archivePath, false, L10n.S("已取消"), Skipped: true));
-                        if (userCancelledAll) goto HeadlessFinished;
                         goto HeadlessFinished;
                     }
                 }
@@ -544,6 +552,9 @@ public sealed class ParcelZipAppContext : ApplicationContext
     {
         var results = new List<BatchItemResult>();
         string? sessionPassword = null;
+        var batchHandle = new ArchiveTaskHandle();
+        int batchFinished = 0;
+        if (!host.IsDisposed) host.Bridge.RegisterExternalTaskHandle(batchHandle);
 
         try
         {
@@ -582,9 +593,10 @@ public sealed class ParcelZipAppContext : ApplicationContext
                         initialPassword: sessionPassword,
                         skipMacJunk: AppSettingsStore.Shared.SkipMacJunkOnExtract,
                         conflictPolicy: AppSettingsStore.Shared.ExtractConflictPolicy,
+                        taskHandle: batchHandle,
                         onProgress: prog =>
                         {
-                            if (!host.IsDisposed) host.Bridge.PushProgress(prog);
+                            if (Volatile.Read(ref batchFinished) == 0 && !host.IsDisposed) host.Bridge.PushProgress(prog);
                         },
                         mode: mode);
 
@@ -613,7 +625,12 @@ public sealed class ParcelZipAppContext : ApplicationContext
         }
         finally
         {
-            if (!host.IsDisposed) host.Bridge.PushProgress(null);
+            Interlocked.Exchange(ref batchFinished, 1);
+            if (!host.IsDisposed)
+            {
+                host.Bridge.UnregisterExternalTaskHandle(batchHandle);
+                host.Bridge.PushProgress(null);
+            }
         }
 
     Finished:
@@ -687,7 +704,7 @@ public sealed class ParcelZipAppContext : ApplicationContext
         }
 
     DoneTest:
-        host.Bridge.ShowBatchResults(L10n.S("完整性校验结果"), results);
+        if (!host.IsDisposed) host.Bridge.ShowBatchResults(L10n.S("完整性校验结果"), results);
     }
 
     private static async Task QuickCompressAsync(HostWindow host, IReadOnlyList<string> paths, OutputArchiveFormat fmt, CompressionLevel level)
@@ -710,12 +727,12 @@ public sealed class ParcelZipAppContext : ApplicationContext
             {
                 OutputPath = outPath, Format = fmt, Level = level, ExcludeMacJunk = AppSettingsStore.Shared.SkipMacJunkOnExtract
             });
-            host.Bridge.PushToast(L10n.F("已创建压缩包：%@", Path.GetFileName(created)));
+            if (!host.IsDisposed) host.Bridge.PushToast(L10n.F("已创建压缩包：%@", Path.GetFileName(created)));
             if (AppSettingsStore.Shared.RevealInExplorerAfterExtract) ShellIntegrationService.RevealInExplorer(created);
         }
         catch (Exception ex)
         {
-            host.Bridge.PushToast(ex.Message);
+            if (!host.IsDisposed) host.Bridge.PushToast(ex.Message);
         }
     }
 }

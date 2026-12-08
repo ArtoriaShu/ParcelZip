@@ -76,24 +76,35 @@ private actor ThumbnailExtractionLimiter {
     static let shared = ThumbnailExtractionLimiter(maxConcurrent: 3)
     private let maxConcurrent: Int
     private var running = 0
-    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var waiters: [(id: UUID, continuation: CheckedContinuation<Void, Error>)] = []
 
     init(maxConcurrent: Int) { self.maxConcurrent = maxConcurrent }
 
-    func acquire() async {
+    func acquire() async throws {
+        try Task.checkCancellation()
         if running < maxConcurrent {
             running += 1
             return
         }
-        await withCheckedContinuation { cont in
-            waiters.append(cont)
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                waiters.append((id, continuation))
+            }
+        } onCancel: {
+            Task { await self.cancelWaiter(id) }
         }
+    }
+
+    private func cancelWaiter(_ id: UUID) {
+        guard let index = waiters.firstIndex(where: { $0.id == id }) else { return }
+        waiters.remove(at: index).continuation.resume(throwing: CancellationError())
     }
 
     func release() {
         if !waiters.isEmpty {
             let next = waiters.removeFirst()
-            next.resume()
+            next.continuation.resume()
         } else {
             running = max(0, running - 1)
         }
@@ -315,6 +326,7 @@ private struct NativeFilmstripScrollView: NSViewRepresentable {
         private var indexByID: [String: Int] = [:]
         private var selectedID: String?
         private var archiveURL: URL?
+        private var archiveIdentity: FastZipExtractor.IndexIdentity?
         private var password: String?
         private var codePage: CodePageOption = .auto
         private var explicitType: DetectedArchiveType?
@@ -403,16 +415,19 @@ private struct NativeFilmstripScrollView: NSViewRepresentable {
         ) {
             self.onSelect = newOnSelect
 
+            let newIdentity = newArchiveURL.flatMap(FastZipExtractor.IndexIdentity.readArchive(at:))
             let listChanged = newImages.count != images.count || zip(newImages, images).contains { $0.id != $1.id }
             let contextChanged = newArchiveURL != archiveURL
-                || (newPassword?.isEmpty == false) != (password?.isEmpty == false)
+                || newIdentity != archiveIdentity
+                || newPassword != password
                 || newCodePage != codePage
                 || newExplicitType != explicitType
 
             if listChanged || contextChanged {
                 images = newImages
-                indexByID = Dictionary(uniqueKeysWithValues: newImages.enumerated().map { ($1.id, $0) })
+                indexByID = Dictionary(newImages.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
                 archiveURL = newArchiveURL
+                archiveIdentity = newIdentity
                 password = newPassword
                 codePage = newCodePage
                 explicitType = newExplicitType
@@ -518,7 +533,7 @@ private struct NativeFilmstripScrollView: NSViewRepresentable {
             let rawFirst = Int(floor((vis.minX - Self.horizontalPadding) / step))
             let rawLast = Int(ceil((vis.maxX - Self.horizontalPadding) / step))
             let buffer = 6
-            let lower = max(0, rawFirst - buffer)
+            let lower = min(images.count - 1, max(0, rawFirst - buffer))
             let upper = min(images.count - 1, max(lower, rawLast + buffer))
             let visibleRange = lower...upper
 
@@ -546,8 +561,8 @@ private struct NativeFilmstripScrollView: NSViewRepresentable {
                 documentView.addSubview(tile)
                 mountedTiles[idx] = tile
 
-                let cacheKey = "\(archiveURL?.path ?? "")|\(entry.id)|\(entry.size)"
-                if let hit = FilmstripThumbnailCache.shared.cachedImage(for: cacheKey) {
+                let cacheKey = thumbnailCacheKey(for: entry)
+                if let cacheKey, let hit = FilmstripThumbnailCache.shared.cachedImage(for: cacheKey) {
                     tile.setImage(hit)
                 } else {
                     startThumbnailLoad(for: tile, entry: entry, cacheKey: cacheKey)
@@ -555,17 +570,26 @@ private struct NativeFilmstripScrollView: NSViewRepresentable {
             }
         }
 
-        private func startThumbnailLoad(for tile: FilmstripTileNSView, entry: ArchiveEntry, cacheKey: String) {
+        private func thumbnailCacheKey(for entry: ArchiveEntry) -> String? {
+            // Encrypted entries go through the password-keyed on-disk preview cache.
+            guard !entry.isEncrypted, let archiveURL, let identity = archiveIdentity else { return nil }
+            return [archiveURL.path, entry.id, String(entry.size), codePage.rawValue, explicitType?.rawValue ?? "",
+                    String(identity.device), String(identity.inode), String(identity.size), String(identity.modifiedSeconds),
+                    String(identity.modifiedNanos), String(identity.changedSeconds), String(identity.changedNanos)]
+                .joined(separator: "\0")
+        }
+
+        private func startThumbnailLoad(for tile: FilmstripTileNSView, entry: ArchiveEntry, cacheKey: String?) {
             guard let archiveURL,
                   entry.size <= Self.maxAutoThumbBytes,
-                  (!entry.isEncrypted || (password != nil && password?.isEmpty == false)) else {
+                  (!entry.isEncrypted || !(password?.isEmpty ?? true)) else {
                 return
             }
             let pw = password
             let cp = codePage
             let explicit = explicitType
             tile.loadTask = Task { [weak tile] in
-                await ThumbnailExtractionLimiter.shared.acquire()
+                do { try await ThumbnailExtractionLimiter.shared.acquire() } catch { return }
                 defer { Task { await ThumbnailExtractionLimiter.shared.release() } }
                 guard !Task.isCancelled else { return }
                 guard let cached = try? await PreviewCacheManager.shared.cachedFileURL(
@@ -580,10 +604,8 @@ private struct NativeFilmstripScrollView: NSViewRepresentable {
                     FilmstripThumbnailCache.decodeThumbnail(at: cached, maxPixelSize: 140)
                 }.value
                 guard !Task.isCancelled, let img else { return }
-                FilmstripThumbnailCache.shared.store(img, for: cacheKey)
-                await MainActor.run {
-                    tile?.setImage(img)
-                }
+                if let cacheKey { FilmstripThumbnailCache.shared.store(img, for: cacheKey) }
+                tile?.setImage(img)
             }
         }
     }

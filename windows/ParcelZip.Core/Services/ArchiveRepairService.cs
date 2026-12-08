@@ -142,12 +142,19 @@ public sealed class ArchiveRepairService
             // Validate archive listing paths upfront when readable so malicious traversal entries cannot escape fullDestDir
             try
             {
-                var (_, listed) = engine.ListArchiveAsync(fullSource, password, codePage, null, taskHandle, cancellationToken).GetAwaiter().GetResult();
+                var (_, listed) = engine.ListArchiveAsync(fullSource, password, codePage, null, handle, cancellationToken).GetAwaiter().GetResult();
                 SmartExtractService.ValidateEntryPaths(listed);
             }
-            catch (ArchiveEngineException ex) when (ex.Kind == ArchiveEngineErrorKind.UnsupportedOperation)
+            catch (ArchiveEngineException ex) when (ex.Kind is ArchiveEngineErrorKind.UnsupportedOperation
+                or ArchiveEngineErrorKind.Cancelled
+                or ArchiveEngineErrorKind.PasswordRequired
+                or ArchiveEngineErrorKind.WrongPassword)
             {
                 throw;
+            }
+            catch (OperationCanceledException)
+            {
+                throw ArchiveEngineException.Cancelled();
             }
             catch
             {
@@ -341,14 +348,27 @@ public sealed class ArchiveRepairService
                         }
                         if (unsafeLink)
                         {
-                            if ((attrs & FileAttributes.Directory) != 0) Directory.Delete(child, recursive: false);
-                            else File.Delete(child);
+                            try
+                            {
+                                if ((attrs & FileAttributes.ReadOnly) != 0)
+                                    File.SetAttributes(child, attrs & ~FileAttributes.ReadOnly);
+                                if ((attrs & FileAttributes.Directory) != 0) Directory.Delete(child, recursive: false);
+                                else File.Delete(child);
+                            }
+                            catch
+                            {
+                                throw SmartExtractService.UnsafePath(Path.GetFileName(stripped));
+                            }
                         }
                     }
                     else if ((attrs & FileAttributes.Directory) != 0)
                     {
                         stack.Push(child);
                     }
+                }
+                catch (ArchiveEngineException)
+                {
+                    throw;
                 }
                 catch { }
             }
@@ -439,7 +459,13 @@ public sealed class ArchiveRepairService
         var intact = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var fullRoot = Path.GetFullPath(directory);
 
-        foreach (var file in Directory.EnumerateFiles(WindowsPathSanitizer.ToLongPath(fullRoot), "*", SearchOption.AllDirectories))
+        var enumOpts = new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            AttributesToSkip = FileAttributes.ReparsePoint,
+            IgnoreInaccessible = true
+        };
+        foreach (var file in Directory.EnumerateFiles(WindowsPathSanitizer.ToLongPath(fullRoot), "*", enumOpts))
         {
             handle.CheckCancellation();
             var rel = Path.GetRelativePath(fullRoot, WindowsPathSanitizer.StripLongPathPrefix(file)).Replace('\\', '/');
@@ -532,7 +558,7 @@ internal sealed class ZipDirectoryHelper
             entries = BinaryPrimitives.ReadUInt64LittleEndian(record.Value.Bytes.AsSpan(32, 8));
             anchor = record.Value.Offset;
         }
-        else if (centralSize == Missing32 || offset32 == Missing32 || entries == 0xFFFF)
+        else if (diskNum != 0 || cdDiskNum != 0 || centralSize == Missing32 || offset32 == Missing32 || entries == 0xFFFF)
         {
             return null;
         }

@@ -16,6 +16,6 @@ COPYFILE_DISABLE=1 tar -C "$ROOT" \
     --exclude='windows/.vs' \
     --exclude='windows/dist' \
     --exclude='*.user' \
-    -czf - windows | ssh -o BatchMode=yes "$REMOTE_HOST" "New-Item -ItemType Directory -Force -Path '$REMOTE_DIR' | Out-Null; Get-ChildItem -Path '$REMOTE_DIR/windows' -Recurse -Force -Filter '._*' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue; tar -xzf - -C '$REMOTE_DIR'"
+    -czf - windows shared | ssh -o BatchMode=yes "$REMOTE_HOST" "New-Item -ItemType Directory -Force -Path '$REMOTE_DIR' | Out-Null; Get-ChildItem -Path '$REMOTE_DIR/windows','$REMOTE_DIR/shared' -Recurse -Force -Filter '._*' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue; tar -xzf - -C '$REMOTE_DIR'"
 
-echo "Synced windows/ to $REMOTE_HOST:$REMOTE_DIR/windows"
+echo "Synced windows/ and shared/ to $REMOTE_HOST:$REMOTE_DIR"

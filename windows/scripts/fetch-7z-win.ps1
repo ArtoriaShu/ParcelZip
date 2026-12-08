@@ -37,8 +37,8 @@ try {
     $ExtractDir = Join-Path $Tmp "extract"
     New-Item -ItemType Directory -Force -Path $ExtractDir | Out-Null
 
-    # 7-Zip NSIS installer supports silent extraction to /D=<dir>
-    $proc = Start-Process -FilePath $InstallerPath -ArgumentList "/S", "/D=$ExtractDir" -Wait -PassThru
+    # 7-Zip NSIS installer requires /D=<dir> unquoted as the final argument (even when path contains spaces)
+    $proc = Start-Process -FilePath $InstallerPath -ArgumentList "/S /D=$ExtractDir" -Wait -PassThru
     if ($proc.ExitCode -ne 0) {
         throw "7-Zip installer extraction failed with exit code $($proc.ExitCode)"
     }

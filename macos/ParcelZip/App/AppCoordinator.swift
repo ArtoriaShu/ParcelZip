@@ -460,6 +460,7 @@ public final class AppCoordinator: ObservableObject {
                 panel.canChooseDirectories = true
                 panel.canCreateDirectories = true
                 panel.directoryURL = first.deletingLastPathComponent()
+                NSApp?.activate(ignoringOtherApps: true)
                 guard await panel.begin() == .OK, let directory = panel.url else { return }
                 mode = .toCustom(directory)
             }

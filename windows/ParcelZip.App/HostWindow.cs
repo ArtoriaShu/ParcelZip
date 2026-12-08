@@ -161,7 +161,14 @@ public sealed class HostWindow : Form
                 "parcelzip.preview", PreviewCacheManager.Shared.CacheDirectory, CoreWebView2HostResourceAccessKind.Allow);
 
             Bridge.Attach(core);
-            core.NavigationCompleted += (_, _) => _readyTcs.TrySetResult();
+            Bridge.FrontendReady += () => _readyTcs.TrySetResult();
+            core.NavigationCompleted += (_, args) =>
+            {
+                if (!args.IsSuccess)
+                {
+                    _readyTcs.TrySetResult();
+                }
+            };
             core.Navigate("https://parcelzip.app/index.html");
         }
         catch (Exception ex)

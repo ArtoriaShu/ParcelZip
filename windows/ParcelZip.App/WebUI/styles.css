@@ -13,6 +13,7 @@
   --bg-titlebar: #FFFFFF;
   --bg-toolbar: #FFFFFF;
   --bg-surface: #FFFFFF;
+  --bg-elevated: rgba(255, 255, 255, 0.92);
   --bg-pill: #F2F2F7;
   --bg-pill-hover: #E8E8ED;
   --bg-hover: #F5F5F7;
@@ -73,6 +74,7 @@
   --bg-titlebar: #1C1C1E;
   --bg-toolbar: #1C1C1E;
   --bg-surface: #2C2C2E;
+  --bg-elevated: rgba(44, 44, 46, 0.92);
   --bg-pill: #2C2C2E;
   --bg-pill-hover: #3A3A3C;
   --bg-hover: #2A2A2D;
@@ -985,6 +987,7 @@ body.is-file-dragover::after {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  overflow-anchor: none;
   outline: none;
   padding: 4px 6px;
 }
@@ -1766,6 +1769,7 @@ body.is-file-dragover::after {
   height: 100%;
   overflow-x: auto;
   overflow-y: hidden;
+  overflow-anchor: none;
   padding-bottom: 2px;
 }
 

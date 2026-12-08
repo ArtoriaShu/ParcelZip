@@ -38,10 +38,11 @@
 | **Windows 10/11（绿色便携版）** | `ParcelZip-<version>-windows-x64-portable.zip` | 独立运行库免安装压缩包，解压即用 |
 | **Windows 10/11（轻量便携版）** | `ParcelZip-<version>-windows-x64-lightweight.zip` | 约 8 MB 轻量版（需本机已安装 .NET 10 Desktop Runtime） |
 
-> **macOS 首次打开提示**：发布包使用本地 ad-hoc 签名，若首次启动触发系统 Gatekeeper 拦截，在终端执行一次即可：
+> **macOS 首次打开提示**：默认社区发布包使用本地 ad-hoc 签名（`CODE_SIGN_IDENTITY="-"`），若首次启动触发系统 Gatekeeper 拦截，在终端执行一次即可：
 > ```bash
 > xattr -dr com.apple.quarantine /Applications/ParcelZip.app
 > ```
+> 维护者也可选用 Developer ID 证书、Hardened Runtime 与 `notarytool` 钥匙串配置打签名并公证的 DMG——详见 [macOS 发布 DMG、Hardened Runtime 与公证](#macos-发布-dmghardened-runtime-与公证)。
 
 ---
 
@@ -52,8 +53,8 @@ ParcelZip 分别为 **macOS（Apple Silicon）** 与 **Windows 10/11（x64）** 
 | 核心特色 | 实际体验 |
 | --- | --- |
 | **多层套娃穿透 & 一键解压到底** | 压缩包里套压缩包（如 `.7z → 伪装 .mp4 → 加密 ZIP64`）无需手动一层层解压：支持直接双击逐层深入浏览，更支持**一键穿透解压到底**，直出最里层文件并自动清理所有中间缓存。 |
-| **视频种 / 图种免改后缀秒开与修复** | 自动识别伪装成 `.mp4` / `.jpg` / `.png` / `.gif` / `.bin` 或无后缀文件的隐藏 `ZIP / ZIP64 / 7z / RAR`（不会误判 `.docx`/`.xlsx`/`.pptx`/`.odt` 等文档容器），`< 0.5 ms` 尾字节探测，免改后缀直接浏览、解压或一键剥离还原。 |
-| **大包免解压全格式极速预览** | 无需解压整包即可在 5 GB+ 加密大包内流式预览高清图片、相机 RAW、Office 文档、PDF、歌词/字幕、字体、音视频、代码与十六进制（单图提取约 10 ms），搭配底部缩略图胶片条、Quick Look / 全窗灯箱与单文件直接拖出。 |
+| **视频种 / 图种免改后缀秒开与修复** | 自动识别伪装成 `.mp4` / `.jpg` / `.png` / `.gif` / `.bin` 或无后缀文件的隐藏 `ZIP / ZIP64 / 7z / RAR`（不会误判 `.docx`/`.xlsx`/`.pptx`/`.odt` 等文档容器），采用 O(1) 尾字节 EOCD 探测（在本地 SSD 上的 ZIP/ZIP64 场景通常为亚毫秒级，实际耗时视格式与存储介质而定，见 [基准说明](docs/BENCHMARKS.md)），免改后缀直接浏览、解压或一键剥离还原。 |
+| **大包免解压全格式极速预览** | 无需解压整包即可在大体积加密包内按需流式预览高清图片、相机 RAW、Office 文档、PDF、歌词/字幕、字体、音视频、代码与十六进制（本地 SSD 索引型 ZIP/ZIP64 单文件按需提取延迟低，固实 `.7z`/`.rar` 及加密/慢速存储耗时会增加，见 [基准说明](docs/BENCHMARKS.md)），搭配底部缩略图胶片条、Quick Look / 全窗灯箱与单文件直接拖出。 |
 | **智能解压与双击直解模式** | 自动避免“套两层文件夹”或“满桌面散落文件”，默认过滤 `__MACOSX` 与 `.DS_Store`，一键切换 `UTF-8 / GBK / Shift-JIS / Big5 / EUC-KR` 消除乱码，并可在设置中自由配置双击压缩包是打开界面还是静默直接解压。 |
 | **原生系统右键 & 8 种主流语言** | macOS 原生 **FinderSync** 与 Windows 11 纯 C++20 **`IExplorerCommand`** 右键扩展，自带毫秒级伪装包预检与分卷去重，内置 8 国主流语言实时切换并同步到系统右键菜单。 |
 
@@ -71,7 +72,7 @@ ParcelZip 分别为 **macOS（Apple Silicon）** 与 **Windows 10/11（x64）** 
 </p>
 
 ### 视频种 / 图种免改后缀识别与双模式修复
-- **毫秒级伪装探测**：无论是标准 `.zip`，还是未改后缀的 `.mp4` / `.jpg` / `.png` / `.gif` / `.webp` / `.bin` 或无后缀文件，通过尾字节 EOCD 定位（`< 0.5 ms`，无视前置几 GB 视频体积）与嵌入签名扫描，自动识别隐藏压缩包并直接打开；自动跳过 iCloud / OneDrive 离线占位文件与 Office ZIP 文档容器。
+- **高速尾字节伪装探测**：无论是标准 `.zip`，还是未改后缀的 `.mp4` / `.jpg` / `.png` / `.gif` / `.webp` / `.bin` 或无后缀文件，通过文件尾部 EOCD 定位（本地 SSD 上针对 ZIP/ZIP64 通常为亚毫秒级，与前置视频大小无关；嵌入式 `7z` / `RAR4` / `RAR5` 前向签名扫描耗时取决于前缀大小与磁盘性能，详见 [docs/BENCHMARKS.md](docs/BENCHMARKS.md)）自动识别隐藏压缩包并直接打开；自动跳过 iCloud / OneDrive 离线占位文件与 Office ZIP 文档容器。
 - **模式 1 · 剥离伪装头 / 修复结构偏移**：流式剥离前置 MP4/图片数据与尾部冗余字节、自动校正 ZIP/ZIP64 中央目录偏移（macOS 内置 `/usr/bin/zip -FF` 兜底，Windows 内置零外部依赖的纯 C# ZIP/ZIP64 本地文件头重建引擎），修复后支持一键 CRC 完整性校验与复制报告。
 - **模式 2 · 残缺 / 损坏包抢救提取**：针对下载不完整或局部 CRC 损坏的压缩包，经独立安全暂存区过滤危险路径后尽量抢救完好文件，并生成可复制的逐条损坏清单。
 
@@ -80,7 +81,7 @@ ParcelZip 分别为 **macOS（Apple Silicon）** 与 **Windows 10/11（x64）** 
 </p>
 
 ### 包内全格式极速预览、胶片条、Quick Look 与全窗灯箱（双端一致）
-- **右侧预览面板 + 底部胶片条 + 文件属性栏 + 大文件保护**：按需流式提取单个文件（5 GB+ 加密大包提取单张图片约 10 ms），支持自适应与双击 `1:1` 缩放、丝滑防跳动**底部缩略图胶片条**、**文件属性面板**（固定占位分辨率、EXIF 相机型号、原始大小、压缩后体积与压缩率、压缩方式、CRC32）以及大文件磁盘空间预检保护。
+- **右侧预览面板 + 底部胶片条 + 文件属性栏 + 大文件保护**：按需流式提取单个文件而无需解压整包（本地 SSD 上的索引型 ZIP/ZIP64 通常为数十毫秒级；固实 `.7z`/`.rar`、加密方式与外接/网络存储会显著影响耗时，详见 [docs/BENCHMARKS.md](docs/BENCHMARKS.md)），支持自适应与双击 `1:1` 缩放、丝滑防跳动**底部缩略图胶片条**、**文件属性面板**（固定占位分辨率、EXIF 相机型号、原始大小、压缩后体积与压缩率、压缩方式、CRC32）以及大文件磁盘空间预检保护。
 - **双端覆盖全部主流与专业预览格式**：
   - **图片与相机 RAW**：`JPG/JFIF`、`PNG/APNG`、`GIF`（动图）、`WebP`（动图）、`HEIC/HEIF`、`AVIF`、`BMP`、`TIFF`、`ICO/CUR/ICNS`、`SVG/SVGZ`、`PSD/PSB`、`TGA`、`DDS`、`EXR`、`PPM/PGM/PBM` 及全系列相机 RAW（`DNG/CR2/CR3/NEF/ARW/RAF/ORF/RW2/PEF/SRW` 等），macOS 原生 ImageIO 与 Windows WIC + 内置 RAW/PSD/TGA/PPM/ICNS 解码器双端全支持。
   - **文档、表格、演示与富文本**：`PDF`、`DOCX/XLSX/PPTX`（多工作表切换与幻灯片卡片）、`ODT/ODS/ODP`、`RTF`、`CSV/TSV`（交互式固定表头表格 + 源码切换）、严格断网沙盒 `HTML/HTM`、`Markdown` 及 **歌词/字幕**（`.lrc/.srt/.vtt/.ass/.ssa/.sbv/.sub/.smi/.ttml`）。
@@ -135,13 +136,41 @@ cd ParcelZip
 ```
 脚本会自动校验官方 `7zz` 26.02 arm64 哈希、按需生成 `AppIcon.icns` 与 `ParcelZip.xcodeproj`、编译 Release 主程序与 `ParcelZipFinderSync.appex`、安装至 `/Applications/ParcelZip.app` 并启用访达右键扩展。
 
+#### macOS 发布 DMG、Hardened Runtime 与公证
+```bash
+# 默认：本地 ad-hoc 签名 DMG（无需 Apple Developer 账号）
+./macos/scripts/build-dmg.sh
+
+# 可选：Developer ID 签名 + Hardened Runtime + Apple 公证与装订
+#（先通过 `xcrun notarytool store-credentials <profile> ...` 保存凭据配置）
+CODE_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" \
+DEVELOPMENT_TEAM="TEAMID" \
+ENABLE_HARDENED_RUNTIME=1 \
+NOTARY_KEYCHAIN_PROFILE="parcelzip-notary" \
+./macos/scripts/build-dmg.sh
+```
+设置 `NOTARY_KEYCHAIN_PROFILE` 后，`build-dmg.sh` 会为 `7zz`、FinderSync 扩展和主程序启用 Hardened Runtime，并使用安全时间戳签名。脚本随后签名 DMG、提交公证、装订并验证票据，最后生成 SHA-256 校验文件。本地构建默认使用 ad-hoc 签名。
+
 ### Windows
 ```powershell
 git clone https://github.com/ArtoriaShu/ParcelZip.git
 cd ParcelZip
-powershell -ExecutionPolicy Bypass -File windows\scripts\build-release.ps1 -Version 1.3.4 -IncludeFrameworkDependent
+powershell -ExecutionPolicy Bypass -File windows\scripts\build-release.ps1 -Version 1.3.5 -IncludeFrameworkDependent
 ```
 脚本会自动校验官方 `7z.exe` / `7z.dll` 26.02 x64 哈希、运行全量 xUnit 测试、编译纯 C++20 `ParcelZip.ShellExt.dll` 与 Win11 Sparse Package、发布独立版与轻量版，并打包 Inno Setup 8 语言安装包与便携版 ZIP（附 `.sha256` 校验文件）。
+
+### 自动化测试与性能基准
+双端共享同一份可移植确定性合成测试语料生成器（`shared/tools/generate-test-corpus.py`），覆盖无害样本、显式 ZIP64、伪装 MP4+ZIP64、冲突策略、取消清理与可选加密样本：
+
+```bash
+# macOS 端到端与共享语料测试
+./macos/scripts/run-tests.sh
+
+# Windows xUnit 与共享语料测试
+pwsh -File windows/scripts/run-tests.ps1 -Configuration Release
+```
+
+如需在本机复现**可选 10k / 100k 大目录与大压缩包性能基准**、查看耗时限定说明或运行可选本地真实样本测试，详见 [docs/BENCHMARKS.md](docs/BENCHMARKS.md)。
 
 ### 首次使用建议
 打开 **设置**（macOS 按 `⌘,`，Windows 按 `Ctrl+,` 或点击右上角齿轮）：
@@ -174,23 +203,24 @@ powershell -ExecutionPolicy Bypass -File windows\scripts\build-release.ps1 -Vers
 
 ```text
 ParcelZip/
+├── .github/workflows/           # 原生 macOS 与 Windows GitHub Actions CI 工作流
 ├── macos/                       # 原生 macOS 客户端（SwiftUI + AppKit）
 │   ├── ParcelZip/               # 主程序（App/、Core/、ViewModels/、UI/）
 │   ├── ParcelZipFinderSync/     # 沙盒访达右键同步扩展
 │   ├── Shared/                  # 主程序与 FinderSync 共享模块
 │   ├── Resources/               # AppIcon.icns、内置 7zz 引擎、8 套 .lproj 词库
 │   ├── Tests/                   # 端到端 Swift 自动化验收脚本
-│   └── scripts/                 # 引擎下载、工程生成、编译安装与 DMG 打包脚本
+│   └── scripts/                 # 引擎下载、工程生成、测试、性能基准与 DMG 打包脚本
 ├── windows/                     # 原生 Windows 10/11 客户端（.NET 10 + WebView2 + C++20）
 │   ├── ParcelZip.Core/          # 核心引擎、伪装识别修复、多格式预览解码器
 │   ├── ParcelZip.App/           # 无边框 Win32/WebView2 宿主与三栏桌面工作台
 │   ├── ParcelZip.ShellExt/      # 纯原生 C++20 Win11 右键扩展（IExplorerCommand）+ Sparse Package
-│   ├── ParcelZip.Tests/         # xUnit 自动化测试套件
-│   └── scripts/                 # 资源生成、引擎校验、Inno Setup 安装包与发布脚本
+│   ├── ParcelZip.Tests/         # xUnit 自动化测试套件（含共享语料测试）
+│   └── scripts/                 # 资源生成、引擎校验、测试脚本、Inno Setup 安装包与发布脚本
 ├── shared/                      # 双端共享单一真源
 │   ├── assets/AppIcon.svg       # 矢量主图标
-│   └── tools/                   # 双端图标渲染与 8 国多语言词库生成器
-└── docs/images/                 # 中英文 README 矢量配图
+│   └── tools/                   # 图标/多语言生成器、共享合成测试语料与可选性能基准脚本
+└── docs/                        # 基准与测试文档（BENCHMARKS.md）及中英文 README 矢量配图
 ```
 
 ---

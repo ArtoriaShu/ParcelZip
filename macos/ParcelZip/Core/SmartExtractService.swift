@@ -192,42 +192,103 @@ public final class SmartExtractService: @unchecked Sendable {
         _ = try validateStagedItems(items, taskHandle: taskHandle)
     }
 
+    static func stagedDirectory(at archivePath: String, in root: URL, taskHandle: ArchiveTaskHandle) throws -> URL {
+        guard let components = safeUTF8PathComponents(of: archivePath), !components.isEmpty else {
+            throw unsafePath(archivePath)
+        }
+        var candidate = root
+        for component in components {
+            try checkCancellation(taskHandle)
+            candidate.appendPathComponent(component, isDirectory: true)
+            var info = stat()
+            if lstat(candidate.path, &info) == 0 {
+                guard (info.st_mode & S_IFMT) == S_IFDIR else { throw unsafePath(archivePath) }
+            } else {
+                guard errno == ENOENT else { throw posixError(errno) }
+                try FileManager.default.createDirectory(at: candidate, withIntermediateDirectories: false)
+            }
+        }
+        // The selected directory itself moves as one unit, so links may span its children.
+        let item = PublicationItem(source: candidate, name: candidate.lastPathComponent, isDirectory: true)
+        _ = try validateStagedItems([item], taskHandle: taskHandle)
+        return candidate
+    }
+
+    static func copyAndReplace(_ source: URL, at destination: URL, taskHandle: ArchiveTaskHandle) throws {
+        try checkCancellation(taskHandle)
+        let fileManager = FileManager.default
+        let staging = destination.deletingLastPathComponent()
+            .appendingPathComponent(".ParcelZipPublish-\(UUID().uuidString)", isDirectory: true)
+        try fileManager.createDirectory(at: staging, withIntermediateDirectories: false,
+                                        attributes: [.posixPermissions: 0o700])
+        defer { try? fileManager.removeItem(at: staging) }
+        let copy = staging.appendingPathComponent("payload")
+        try fileManager.copyItem(at: source, to: copy)
+        try checkCancellation(taskHandle)
+        if rename(copy.path, destination.path) == 0 { return }
+        let error = errno
+        if error == EISDIR || error == ENOTDIR || error == ENOTEMPTY || error == EEXIST {
+            if renamex_np(copy.path, destination.path, UInt32(RENAME_SWAP)) == 0 { return }
+            throw posixError(errno)
+        }
+        throw posixError(error)
+    }
+
+    private struct FileIdentity: Hashable {
+        let device: dev_t
+        let inode: ino_t
+
+        init(_ info: stat) {
+            device = info.st_dev
+            inode = info.st_ino
+        }
+    }
+
     /// Removes any escaping symlinks, special device nodes, or external hardlinks from a salvage staging tree.
     public static func stripUnsafeStagedNodes(in rootDirectory: URL, taskHandle: ArchiveTaskHandle? = nil) throws {
         let fileManager = FileManager.default
-        var directories = [rootDirectory]
-        guard let resolvedRootPtr = realpath(rootDirectory.path, nil) else { return }
-        defer { free(resolvedRootPtr) }
-        let resolvedRoot = String(cString: resolvedRootPtr)
-
-        while let dir = directories.popLast() {
-            try checkCancellation(taskHandle)
-            let children = (try? fileManager.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
-            for url in children {
+        var hardLinks: [FileIdentity: (expected: UInt16, urls: [URL])] = [:]
+        var symbolicLinks: [(url: URL, scope: URL, scopeIsDirectory: Bool)] = []
+        for scope in try fileManager.contentsOfDirectory(at: rootDirectory, includingPropertiesForKeys: nil) {
+            var directories: [URL] = []
+            var scopeIsDirectory = false
+            func inspect(_ url: URL) throws {
+                try checkCancellation(taskHandle)
                 var info = stat()
-                guard lstat(url.path, &info) == 0 else { continue }
+                guard lstat(url.path, &info) == 0 else { throw posixError(errno) }
                 switch info.st_mode & S_IFMT {
                 case S_IFDIR:
+                    if url == scope { scopeIsDirectory = true }
                     directories.append(url)
                 case S_IFREG:
-                    break
+                    if info.st_nlink > 1 {
+                        hardLinks[FileIdentity(info), default: (info.st_nlink, [])].urls.append(url)
+                    }
                 case S_IFLNK:
-                    let safe: Bool
-                    if let target = try? fileManager.destinationOfSymbolicLink(atPath: url.path),
-                       !target.hasPrefix("/"),
-                       let resolvedTargetPtr = realpath("\(dir.path)/\(target)", nil) {
-                        defer { free(resolvedTargetPtr) }
-                        let resolvedTarget = String(cString: resolvedTargetPtr)
-                        safe = resolvedTarget == resolvedRoot || resolvedTarget.hasPrefix(resolvedRoot + "/")
-                    } else {
-                        safe = false
-                    }
-                    if !safe {
-                        try? fileManager.removeItem(at: url)
-                    }
+                    symbolicLinks.append((url, scope, scopeIsDirectory))
                 default:
-                    try? fileManager.removeItem(at: url)
+                    try fileManager.removeItem(at: url)
                 }
+            }
+            try inspect(scope)
+            while let directory = directories.popLast() {
+                for url in try fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) {
+                    try inspect(url)
+                }
+            }
+        }
+        for group in hardLinks.values where group.urls.count < Int(group.expected) {
+            for url in group.urls {
+                try checkCancellation(taskHandle)
+                try fileManager.removeItem(at: url)
+            }
+        }
+        for link in symbolicLinks {
+            try checkCancellation(taskHandle)
+            do {
+                try validateSymbolicLink(link.url, scope: link.scope, isDirectory: link.scopeIsDirectory)
+            } catch {
+                try fileManager.removeItem(at: link.url)
             }
         }
     }
@@ -275,15 +336,13 @@ public final class SmartExtractService: @unchecked Sendable {
             if atEnd || isSep {
                 let slice = bytes[segmentStart..<idx]
                 segmentStart = idx + 1
-                if slice.isEmpty {
-                    if atEnd { continue } // trailing slash on directory entry
-                    return nil
-                }
+                if slice.isEmpty { continue }
                 guard let part = String(bytes: slice, encoding: .utf8) else { return nil }
                 if part == ".." { return nil }
                 if part == "." { continue }
-                if result.isEmpty && slice.count >= 2 && slice[slice.index(slice.startIndex, offsetBy: 1)] == 0x3A {
-                    return nil // Windows drive prefix (e.g. C:)
+                if result.isEmpty, slice.count == 2, slice[slice.startIndex + 1] == 0x3A {
+                    let letter = slice[slice.startIndex] | 0x20
+                    if (0x61...0x7A).contains(letter) { return nil }
                 }
                 result.append(part)
             }
@@ -364,6 +423,7 @@ public final class SmartExtractService: @unchecked Sendable {
         let destination: URL
         var exchanged = false
         var skipped = false
+        var backup: URL?
     }
 
     private static func validateStagedItems(
@@ -371,7 +431,7 @@ public final class SmartExtractService: @unchecked Sendable {
     ) throws -> [URL: Int] {
         let fileManager = FileManager.default
         var counts: [URL: Int] = [:]
-        var hardLinks: [ino_t: (expected: UInt16, found: Int)] = [:]
+        var hardLinks: [FileIdentity: (expected: UInt16, found: Int)] = [:]
         for item in items {
             let scope = item.source
             var directories: [URL] = []
@@ -385,7 +445,7 @@ public final class SmartExtractService: @unchecked Sendable {
                 case S_IFREG:
                     counts[item.source, default: 0] += 1
                     if info.st_nlink > 1 {
-                        hardLinks[info.st_ino, default: (info.st_nlink, 0)].found += 1
+                        hardLinks[FileIdentity(info), default: (info.st_nlink, 0)].found += 1
                     }
                 case S_IFLNK:
                     try validateSymbolicLink(url, scope: scope, isDirectory: item.isDirectory)
@@ -437,18 +497,19 @@ public final class SmartExtractService: @unchecked Sendable {
         var published: [Publication] = []
         do {
             for item in items {
-                published.append(try publish(item, in: parent, policy: policy, sourceArchiveURL: sourceArchiveURL))
+                published.append(try publish(item, in: parent, policy: policy, sourceArchiveURL: sourceArchiveURL,
+                                             removeStaging: &removeStaging))
             }
         } catch {
             for item in published.reversed() where !item.skipped {
                 let flags = item.exchanged ? UInt32(RENAME_SWAP) : UInt32(RENAME_EXCL)
                 let rollbackRC = renameatx_np(AT_FDCWD, item.destination.path, AT_FDCWD, item.source.path, flags)
-                if rollbackRC != 0 && (errno == ENOTSUP || errno == EINVAL) {
-                    if !item.exchanged && rename(item.destination.path, item.source.path) == 0 {
-                        continue
-                    }
+                let movedBack = rollbackRC == 0 ||
+                    ((errno == ENOTSUP || errno == EINVAL) && !item.exchanged &&
+                     rename(item.destination.path, item.source.path) == 0)
+                if !movedBack {
                     removeStaging = false
-                } else if rollbackRC != 0 {
+                } else if let backup = item.backup, rename(backup.path, item.destination.path) != 0 {
                     removeStaging = false
                 }
             }
@@ -461,7 +522,8 @@ public final class SmartExtractService: @unchecked Sendable {
     }
 
     private static func publish(
-        _ item: PublicationItem, in parent: URL, policy: ExtractConflictPolicy, sourceArchiveURL: URL?
+        _ item: PublicationItem, in parent: URL, policy: ExtractConflictPolicy, sourceArchiveURL: URL?,
+        removeStaging: inout Bool
     ) throws -> Publication {
         let extensionPart = item.isDirectory ? "" : (item.name as NSString).pathExtension
         let stem = extensionPart.isEmpty ? item.name : (item.name as NSString).deletingPathExtension
@@ -498,11 +560,7 @@ public final class SmartExtractService: @unchecked Sendable {
                 case .skip:
                     return Publication(source: item.source, destination: destination, skipped: true)
                 case .overwrite:
-                    try FileManager.default.removeItem(at: destination)
-                    if rename(sourcePath, destinationPath) == 0 {
-                        return Publication(source: item.source, destination: destination)
-                    }
-                    throw posixError(errno)
+                    return try publishWithBackup(item, at: destination, removeStaging: &removeStaging)
                 }
             }
             guard conflict == EEXIST || conflict == ENOTEMPTY else { throw posixError(conflict) }
@@ -518,15 +576,25 @@ public final class SmartExtractService: @unchecked Sendable {
                 }
                 let swapError = errno
                 if swapError == ENOTSUP || swapError == EINVAL {
-                    try FileManager.default.removeItem(at: destination)
-                    if rename(sourcePath, destinationPath) == 0 {
-                        return Publication(source: item.source, destination: destination)
-                    }
-                    throw posixError(errno)
+                    return try publishWithBackup(item, at: destination, removeStaging: &removeStaging)
                 }
                 guard swapError == ENOENT else { throw posixError(swapError) }
             }
         }
+    }
+
+    private static func publishWithBackup(_ item: PublicationItem, at destination: URL,
+                                          removeStaging: inout Bool) throws -> Publication {
+        let backup = item.source.deletingLastPathComponent()
+            .appendingPathComponent(".ParcelZipBackup-\(UUID().uuidString)")
+        let movedAside = rename(destination.path, backup.path) == 0
+        if !movedAside && errno != ENOENT { throw posixError(errno) }
+        if rename(item.source.path, destination.path) == 0 {
+            return Publication(source: item.source, destination: destination, backup: movedAside ? backup : nil)
+        }
+        let error = errno
+        if movedAside && rename(backup.path, destination.path) != 0 { removeStaging = false }
+        throw posixError(error)
     }
 
     static func checkCancellation(_ handle: ArchiveTaskHandle?) throws {

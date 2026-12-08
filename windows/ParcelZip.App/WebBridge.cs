@@ -30,8 +30,35 @@ public sealed class WebBridge : IDisposable
 
     private readonly ConcurrentDictionary<string, TaskCompletionSource<PasswordPromptResponse>> _pendingPasswords = new();
     private ArchiveTaskHandle? _modalTaskHandle;
+    private readonly object _externalTasksLock = new();
+    private readonly HashSet<ArchiveTaskHandle> _externalTaskHandles = new();
     private volatile bool _isDraggingOut;
     private long _progressGen;
+    private ArchiveDirectoryNode? _sentDirectoryTree;
+    private long _sentEntriesRevision = -1;
+    private CancellationTokenSource? _foregroundPreviewCts;
+    private CancellationTokenSource? _officeSheetCts;
+    private CancellationTokenSource? _adjacentPrefetchCts;
+    private CancellationTokenSource? _thumbnailBatchCts;
+
+    public event Action? FrontendReady;
+
+    internal void RegisterExternalTaskHandle(ArchiveTaskHandle handle)
+    {
+        lock (_externalTasksLock) _externalTaskHandles.Add(handle);
+    }
+
+    internal void UnregisterExternalTaskHandle(ArchiveTaskHandle handle)
+    {
+        lock (_externalTasksLock) _externalTaskHandles.Remove(handle);
+    }
+
+    private void CancelExternalTaskHandles()
+    {
+        ArchiveTaskHandle[] handles;
+        lock (_externalTasksLock) handles = _externalTaskHandles.ToArray();
+        foreach (var handle in handles) handle.Cancel();
+    }
 
     public WebBridge(HostWindow window, WebView2 webView, ArchiveDocumentViewModel vm)
     {
@@ -60,6 +87,11 @@ public sealed class WebBridge : IDisposable
     public Task<PasswordPromptResponse> RequestPasswordAsync(
         string title, string subtitle, bool isRetry, bool showSessionReuseOption, bool showSkipButton)
     {
+        if (_core is null || _window.IsDisposed)
+        {
+            return Task.FromResult(new PasswordPromptResponse(string.Empty, false, false, true));
+        }
+
         var reqId = Guid.NewGuid().ToString("N");
         var tcs = new TaskCompletionSource<PasswordPromptResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
         _pendingPasswords[reqId] = tcs;
@@ -227,9 +259,10 @@ public sealed class WebBridge : IDisposable
         switch (method)
         {
             case "init":
+                FrontendReady?.Invoke();
                 return new
                 {
-                    state = BuildArchiveState(),
+                    state = BuildArchiveState(fullSnapshot: true),
                     settings = BuildSettingsDto(),
                     i18n = new { lang = L10n.ResolvedLanguageCode(), strings = L10n.GetCurrentCatalog() },
                     maximized = _window.WindowState == FormWindowState.Maximized
@@ -246,7 +279,8 @@ public sealed class WebBridge : IDisposable
                 return new { maximized = _window.WindowState == FormWindowState.Maximized };
 
             case "windowClose":
-                _window.Close();
+                // Defer out of WebView2 COM WebMessageReceived callback so WebView2 is not disposed re-entrantly
+                RunOnUiDeferred(() => _window.Close());
                 return null;
 
             case "windowStartDrag":
@@ -440,8 +474,11 @@ public sealed class WebBridge : IDisposable
             case "loadPreview":
                 return await LoadPreviewDtoAsync(GetString(p, "entryId"), GetBool(p, "force"));
 
+            case "loadOfficeSheet":
+                return await LoadOfficeSheetDtoAsync(GetString(p, "entryId"), GetInt(p, "sheetIndex", -1));
+
             case "preloadThumbnails":
-                return await PreloadThumbnailsAsync(GetStringArray(p, "entryIds"));
+                return await PreloadThumbnailsAsync(GetStringArray(p, "entryIds"), GetInt(p, "maxSize", 160));
 
             case "openExternal":
             {
@@ -467,6 +504,7 @@ public sealed class WebBridge : IDisposable
             case "cancelTask":
                 _vm.CancelActiveTask();
                 _modalTaskHandle?.Cancel();
+                CancelExternalTaskHandles();
                 return null;
 
             case "submitPassword":
@@ -618,6 +656,10 @@ public sealed class WebBridge : IDisposable
 
     private async Task<object?> LoadPreviewDtoAsync(string? entryId, bool force = false)
     {
+        using var fgScope = BeginForegroundPreviewScope();
+        var fgToken = fgScope.Token;
+        CancelManagedCts(ref _adjacentPrefetchCts);
+
         var entry = FindVisibleEntry(entryId);
         if (entry is null || _vm.CurrentFrame is null) return null;
 
@@ -653,25 +695,15 @@ public sealed class WebBridge : IDisposable
         if (entry.IsImageFile || entry.IsSvgFile)
         {
             var cached = await _vm.ExecuteWithPasswordRetryAsync(entry.Name, pwd =>
-                PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null));
+                PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null, PreviewPriority.Foreground, fgToken));
+            fgToken.ThrowIfCancellationRequested();
             var usedPwd = _vm.CurrentFrame?.Password;
-            var prepared = await Task.Run(() => PreviewImageTranscoder.PrepareForWebPreview(cached, entry.FileExtension));
+            var prepared = await Task.Run(() => PreviewImageTranscoder.PrepareForWebPreview(cached, entry.FileExtension), fgToken);
+            fgToken.ThrowIfCancellationRequested();
             var fileName = Path.GetFileName(prepared.DisplayFilePath);
             var url = $"https://parcelzip.preview/{Uri.EscapeDataString(fileName)}";
-            // Preload adjacent images in background
-            foreach (var adj in _vm.GetAdjacentImageEntries(entry, 2))
-            {
-                if (adj.Size > AutoPreviewLimitBytes(adj)) continue;
-                _ = Task.Run(async () =>
-                {
-                    try
-                    {
-                        var adjCached = await PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, adj, usedPwd, cp, null);
-                        _ = PreviewImageTranscoder.PrepareForWebPreview(adjCached, adj.FileExtension);
-                    }
-                    catch { }
-                });
-            }
+            // Preload adjacent images in background with cancellation and lower priority than foreground preview
+            StartAdjacentImagePrefetch(entry, archivePath, usedPwd, cp);
             return new
             {
                 kind = "image",
@@ -690,7 +722,7 @@ public sealed class WebBridge : IDisposable
         if (entry.IsFontFile)
         {
             var cached = await _vm.ExecuteWithPasswordRetryAsync(entry.Name, pwd =>
-                PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null));
+                PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null, PreviewPriority.Foreground, fgToken));
             var url = $"https://parcelzip.preview/{Uri.EscapeDataString(Path.GetFileName(cached))}";
             return new { kind = "font", entryId = entry.Id, name = entry.Name, url, sizeText = entry.FormattedSize, kindLabel = entry.KindLabel };
         }
@@ -698,8 +730,9 @@ public sealed class WebBridge : IDisposable
         if (entry.IsOfficeDocumentFile || entry.IsRtfFile)
         {
             var cached = await _vm.ExecuteWithPasswordRetryAsync(entry.Name, pwd =>
-                PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null));
-            var doc = await Task.Run(() => OfficeDocumentPreviewer.RenderDocument(cached, entry.FileExtension));
+                PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null, PreviewPriority.Foreground, fgToken));
+            fgToken.ThrowIfCancellationRequested();
+            var doc = await Task.Run(() => OfficeDocumentPreviewer.RenderDocument(cached, entry.FileExtension), fgToken);
             if (doc.Supported)
             {
                 string? rawSource = null;
@@ -707,9 +740,10 @@ public sealed class WebBridge : IDisposable
                 {
                     try
                     {
-                        var rawBytes = await PreviewCacheManager.Shared.ReadCachedBytesAsync(archivePath, entry, _vm.CurrentFrame?.Password, cp, null, 256 * 1024);
+                        var rawBytes = await PreviewCacheManager.Shared.ReadCachedBytesAsync(archivePath, entry, _vm.CurrentFrame?.Password, cp, null, 256 * 1024, fgToken);
                         rawSource = DecodeTextSmart(rawBytes, entry.Size > 256 * 1024, cp).Text;
                     }
+                    catch (OperationCanceledException) { throw; }
                     catch { }
                 }
                 return new
@@ -721,6 +755,8 @@ public sealed class WebBridge : IDisposable
                     text = rawSource ?? doc.PlainText,
                     hasRawSource = entry.IsRtfFile && !string.IsNullOrEmpty(rawSource),
                     formatSummary = doc.FormatSummary,
+                    lazySheets = doc.LazySheets,
+                    sheetNames = doc.SheetNames,
                     sizeText = entry.FormattedSize,
                     kindLabel = entry.KindLabel
                 };
@@ -732,14 +768,14 @@ public sealed class WebBridge : IDisposable
         if (entry.FileExtension is "ts" or "mts")
         {
             var probe = await _vm.ExecuteWithPasswordRetryAsync(entry.Name, pwd =>
-                PreviewCacheManager.Shared.ReadCachedBytesAsync(archivePath, entry, pwd, cp, null, 4096));
+                PreviewCacheManager.Shared.ReadCachedBytesAsync(archivePath, entry, pwd, cp, null, 4096, fgToken));
             treatAsTextTs = !IsLikelyBinaryData(probe);
         }
 
         if (entry.IsVideoFile && !treatAsTextTs)
         {
             var cached = await _vm.ExecuteWithPasswordRetryAsync(entry.Name, pwd =>
-                PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null));
+                PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null, PreviewPriority.Foreground, fgToken));
             var url = $"https://parcelzip.preview/{Uri.EscapeDataString(Path.GetFileName(cached))}";
             return new { kind = "video", entryId = entry.Id, name = entry.Name, url, sizeText = entry.FormattedSize, kindLabel = entry.KindLabel, canDrillIn = entry.IsPotentiallyNestedArchive };
         }
@@ -747,7 +783,7 @@ public sealed class WebBridge : IDisposable
         if (entry.IsAudioFile)
         {
             var cached = await _vm.ExecuteWithPasswordRetryAsync(entry.Name, pwd =>
-                PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null));
+                PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null, PreviewPriority.Foreground, fgToken));
             var url = $"https://parcelzip.preview/{Uri.EscapeDataString(Path.GetFileName(cached))}";
             return new { kind = "audio", entryId = entry.Id, name = entry.Name, url, sizeText = entry.FormattedSize, kindLabel = entry.KindLabel };
         }
@@ -755,7 +791,7 @@ public sealed class WebBridge : IDisposable
         if (entry.IsPdfFile)
         {
             var cached = await _vm.ExecuteWithPasswordRetryAsync(entry.Name, pwd =>
-                PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null));
+                PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null, PreviewPriority.Foreground, fgToken));
             var url = $"https://parcelzip.preview/{Uri.EscapeDataString(Path.GetFileName(cached))}";
             return new { kind = "pdf", entryId = entry.Id, name = entry.Name, url, sizeText = entry.FormattedSize, kindLabel = entry.KindLabel };
         }
@@ -764,7 +800,7 @@ public sealed class WebBridge : IDisposable
         {
             const int maxBytes = 512 * 1024;
             var bytes = await _vm.ExecuteWithPasswordRetryAsync(entry.Name, pwd =>
-                PreviewCacheManager.Shared.ReadCachedBytesAsync(archivePath, entry, pwd, cp, null, maxBytes));
+                PreviewCacheManager.Shared.ReadCachedBytesAsync(archivePath, entry, pwd, cp, null, maxBytes, fgToken));
             bool truncated = entry.Size > (ulong)maxBytes;
             if (IsLikelyBinaryData(bytes))
             {
@@ -799,7 +835,7 @@ public sealed class WebBridge : IDisposable
         try
         {
             var headBytes = await _vm.ExecuteWithPasswordRetryAsync(entry.Name, pwd =>
-                PreviewCacheManager.Shared.ReadCachedBytesAsync(archivePath, entry, pwd, cp, null, 8192));
+                PreviewCacheManager.Shared.ReadCachedBytesAsync(archivePath, entry, pwd, cp, null, 8192, fgToken));
             var (hexText, sig) = PreviewImageTranscoder.BuildHexPreview(headBytes, entry.Size);
             return new
             {
@@ -814,47 +850,245 @@ public sealed class WebBridge : IDisposable
                 canDrillIn = entry.IsPotentiallyNestedArchive
             };
         }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
         catch
         {
             return new { kind = "binary", entryId = entry.Id, name = entry.Name, sizeText = entry.FormattedSize, kindLabel = entry.KindLabel, canDrillIn = entry.IsPotentiallyNestedArchive };
         }
     }
 
-    private async Task<object> PreloadThumbnailsAsync(List<string> entryIds)
+    private async Task<object?> LoadOfficeSheetDtoAsync(string? entryId, int sheetIndex)
     {
-        if (_vm.CurrentFrame is null || entryIds.Count == 0) return new { items = Array.Empty<object>() };
+        if (sheetIndex < 0) return null;
+        var entry = FindVisibleEntry(entryId);
+        if (entry is null || _vm.CurrentFrame is null) return null;
+        if (!string.Equals(entry.FileExtension, "xlsx", StringComparison.OrdinalIgnoreCase)) return null;
+
+        var sheetCts = ReplaceManagedCts(ref _officeSheetCts);
+        var ct = sheetCts.Token;
+        try
+        {
+            var archivePath = _vm.CurrentFrame.ArchivePath;
+            var cp = _vm.CodePage;
+            var cached = await _vm.ExecuteWithPasswordRetryAsync(entry.Name, pwd =>
+                PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null, PreviewPriority.Foreground, ct));
+            ct.ThrowIfCancellationRequested();
+            var sheet = await Task.Run(() => OfficeDocumentPreviewer.RenderXlsxSheet(cached, sheetIndex), ct);
+            if (!sheet.Supported) return null;
+
+            return new
+            {
+                entryId = entry.Id,
+                sheetIndex = sheet.SheetIndex,
+                sheetName = sheet.SheetName,
+                html = sheet.PanelInnerHtml,
+                text = sheet.PlainText
+            };
+        }
+        finally
+        {
+            Interlocked.CompareExchange(ref _officeSheetCts, null, sheetCts);
+            try { sheetCts.Dispose(); } catch { }
+        }
+    }
+
+    private void StartAdjacentImagePrefetch(ArchiveEntry currentEntry, string archivePath, string? password, CodePageOption codePage)
+    {
+        var adjacent = _vm.GetAdjacentImageEntries(currentEntry, 2)
+            .Where(adj => adj.Size <= AutoPreviewLimitBytes(adj) && (!adj.IsEncrypted || !string.IsNullOrEmpty(password)))
+            .ToList();
+        if (adjacent.Count == 0) return;
+
+        var cts = ReplaceManagedCts(ref _adjacentPrefetchCts);
+        var ct = cts.Token;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                foreach (var adj in adjacent)
+                {
+                    if (ct.IsCancellationRequested) break;
+                    try
+                    {
+                        var adjCached = await PreviewCacheManager.Shared.GetCachedFilePathAsync(
+                            archivePath, adj, password, codePage, null, PreviewPriority.Background, ct).ConfigureAwait(false);
+                        if (ct.IsCancellationRequested) break;
+                        _ = PreviewImageTranscoder.PrepareForWebPreview(adjCached, adj.FileExtension);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        break;
+                    }
+                    catch { }
+                }
+            }
+            finally
+            {
+                Interlocked.CompareExchange(ref _adjacentPrefetchCts, null, cts);
+                try { cts.Dispose(); } catch { }
+            }
+        });
+    }
+
+    private async Task<object> PreloadThumbnailsAsync(List<string> entryIds, int maxSize = 160)
+    {
+        if (_vm.CurrentFrame is null || entryIds.Count == 0)
+        {
+            CancelManagedCts(ref _thumbnailBatchCts);
+            return new { items = Array.Empty<object>() };
+        }
+
+        using var thumbScope = BeginThumbnailBatchScope();
+        var ct = thumbScope.Token;
+
         var archivePath = _vm.CurrentFrame.ArchivePath;
         var pwd = _vm.CurrentFrame.Password;
         var cp = _vm.CodePage;
+        int maxDim = Math.Clamp(maxSize, 64, 320);
 
-        var items = new List<object>();
-        foreach (var id in entryIds.Take(24))
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var targets = new List<ArchiveEntry>();
+        var skippedIds = new ConcurrentBag<string>();
+        foreach (var id in entryIds)
         {
-            if (_vm.CurrentFrame is null || !string.Equals(_vm.CurrentFrame.ArchivePath, archivePath, StringComparison.OrdinalIgnoreCase))
-                break;
+            if (targets.Count >= 48) break;
+            if (!seen.Add(id)) continue;
             var entry = FindVisibleEntry(id);
             if (entry is null || (!entry.IsImageFile && !entry.IsSvgFile)) continue;
-            if (entry.Size > 50UL * 1024 * 1024) continue;
-            if (entry.IsEncrypted && string.IsNullOrEmpty(pwd)) continue;
-            try
+            if (entry.Size > 50UL * 1024 * 1024)
             {
-                var cached = await PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null);
-                var prepared = await Task.Run(() => PreviewImageTranscoder.PrepareForWebPreview(cached, entry.FileExtension));
-                if (prepared.Supported)
-                {
-                    items.Add(new { entryId = entry.Id, url = $"https://parcelzip.preview/{Uri.EscapeDataString(Path.GetFileName(prepared.DisplayFilePath))}" });
-                }
+                skippedIds.Add(entry.Id);
+                continue;
             }
-            catch { }
+            if (entry.IsEncrypted && string.IsNullOrEmpty(pwd))
+            {
+                skippedIds.Add(entry.Id);
+                continue;
+            }
+            targets.Add(entry);
         }
-        return new { items };
+
+        if (targets.Count == 0) return new { items = Array.Empty<object>(), skippedIds = skippedIds.ToArray() };
+
+        var results = new object?[targets.Count];
+        int nextIndex = -1;
+        int workerCount = Math.Min(2, targets.Count);
+        var workers = new Task[workerCount];
+        for (int w = 0; w < workerCount; w++)
+        {
+            workers[w] = Task.Run(async () =>
+            {
+                while (!ct.IsCancellationRequested)
+                {
+                    int idx = Interlocked.Increment(ref nextIndex);
+                    if (idx >= targets.Count) break;
+                    var entry = targets[idx];
+                    try
+                    {
+                        var cached = await PreviewCacheManager.Shared.GetCachedFilePathAsync(
+                            archivePath, entry, pwd, cp, null, PreviewPriority.Background, ct).ConfigureAwait(false);
+                        ct.ThrowIfCancellationRequested();
+                        var prepared = PreviewImageTranscoder.PrepareThumbnailForWeb(cached, entry.FileExtension, maxDim);
+                        if (prepared.Supported && !ct.IsCancellationRequested)
+                        {
+                            results[idx] = new
+                            {
+                                entryId = entry.Id,
+                                url = $"https://parcelzip.preview/{Uri.EscapeDataString(Path.GetFileName(prepared.DisplayFilePath))}"
+                            };
+                        }
+                        else if (!ct.IsCancellationRequested)
+                        {
+                            skippedIds.Add(entry.Id);
+                        }
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        break;
+                    }
+                    catch
+                    {
+                        if (!ct.IsCancellationRequested) skippedIds.Add(entry.Id);
+                    }
+                }
+            });
+        }
+
+        try
+        {
+            await Task.WhenAll(workers).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) { }
+
+        var items = new List<object>(targets.Count);
+        foreach (var item in results)
+        {
+            if (item is not null) items.Add(item);
+        }
+        return new { items, skippedIds = skippedIds.ToArray() };
+    }
+
+    private static CancellationTokenSource ReplaceManagedCts(ref CancellationTokenSource? slot)
+    {
+        var next = new CancellationTokenSource();
+        var prev = Interlocked.Exchange(ref slot, next);
+        if (prev is not null)
+        {
+            try { prev.Cancel(); } catch (ObjectDisposedException) { }
+        }
+        return next;
+    }
+
+    private static void CancelManagedCts(ref CancellationTokenSource? slot)
+    {
+        var prev = Interlocked.Exchange(ref slot, null);
+        if (prev is not null)
+        {
+            try { prev.Cancel(); } catch (ObjectDisposedException) { }
+        }
+    }
+
+    private CtsScope BeginForegroundPreviewScope()
+    {
+        var cts = ReplaceManagedCts(ref _foregroundPreviewCts);
+        return new CtsScope(cts, () => Interlocked.CompareExchange(ref _foregroundPreviewCts, null, cts));
+    }
+
+    private CtsScope BeginThumbnailBatchScope()
+    {
+        var cts = ReplaceManagedCts(ref _thumbnailBatchCts);
+        return new CtsScope(cts, () => Interlocked.CompareExchange(ref _thumbnailBatchCts, null, cts));
+    }
+
+    private readonly struct CtsScope : IDisposable
+    {
+        private readonly Action _clearSlot;
+        public CancellationTokenSource Cts { get; }
+        public CancellationToken Token => Cts.Token;
+
+        public CtsScope(CancellationTokenSource cts, Action clearSlot)
+        {
+            Cts = cts;
+            _clearSlot = clearSlot;
+        }
+
+        public void Dispose()
+        {
+            _clearSlot();
+            try { Cts.Dispose(); } catch { }
+        }
     }
 
     private async Task<object> RunCreateArchiveAsync(JsonElement p)
     {
         var sources = GetStringArray(p, "sources");
         var outputDir = GetString(p, "outputDir") ?? Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
-        var name = WindowsPathSanitizer.SanitizeSegment(GetString(p, "name") ?? "Archive");
+        var rawName = GetString(p, "name")?.Trim();
+        var name = WindowsPathSanitizer.SanitizeSegment(string.IsNullOrWhiteSpace(rawName) ? "Archive" : rawName);
+        if (string.IsNullOrWhiteSpace(name) || name == "_") name = "Archive";
         var fmt = GetString(p, "format") switch
         {
             "7z" => OutputArchiveFormat.SevenZip,
@@ -868,7 +1102,9 @@ public sealed class WebBridge : IDisposable
         var pwd = GetString(p, "password");
         int split = GetInt(p, "splitVolumeSizeMB", 0);
 
-        var outPath = Path.Combine(outputDir, $"{name}.{fmt.FileExtension()}");
+        var extSuffix = "." + fmt.FileExtension();
+        var fileName = name.EndsWith(extSuffix, StringComparison.OrdinalIgnoreCase) ? name : $"{name}{extSuffix}";
+        var outPath = Path.Combine(outputDir, fileName);
         _modalTaskHandle = new ArchiveTaskHandle();
         try
         {
@@ -983,12 +1219,21 @@ public sealed class WebBridge : IDisposable
         if (TryGetBool(p, "detectDisguisedInExplorerMenu", out var det)) s.DetectDisguisedInExplorerMenu = det;
         if (TryGetString(p, "doubleClickArchiveAction", out var dcAction))
             s.DoubleClickArchiveAction = DoubleClickArchiveActionExtensions.Parse(dcAction);
-        if (TryGetBool(p, "skipMacJunkOnExtract", out var junk)) s.SkipMacJunkOnExtract = junk;
+        if (TryGetBool(p, "skipMacJunkOnExtract", out var junk))
+        {
+            bool changed = s.SkipMacJunkOnExtract != junk;
+            s.SkipMacJunkOnExtract = junk;
+            if (changed && _vm.IsArchiveOpen)
+            {
+                _vm.RefreshForSettingsChange();
+                PushEvent("state", BuildArchiveState());
+            }
+        }
         if (TryGetString(p, "extractConflictPolicy", out var policy)) s.ExtractConflictPolicy = ExtractConflictPolicyExtensions.Parse(policy);
         if (TryGetBool(p, "revealInExplorerAfterExtract", out var rev)) s.RevealInExplorerAfterExtract = rev;
         if (TryGetBool(p, "showSidebarByDefault", out var sb)) s.ShowSidebarByDefault = sb;
         if (TryGetBool(p, "showPreviewInspectorByDefault", out var pv)) s.ShowPreviewInspectorByDefault = pv;
-        if (p.TryGetProperty("defaultPreviewWidthFraction", out var frac) && frac.TryGetDouble(out var fv))
+        if (p.TryGetProperty("defaultPreviewWidthFraction", out var frac) && frac.ValueKind == JsonValueKind.Number && frac.TryGetDouble(out var fv))
             s.DefaultPreviewWidthFraction = fv;
 
         return new
@@ -1018,30 +1263,47 @@ public sealed class WebBridge : IDisposable
         };
     }
 
-    private object BuildArchiveState() => new
+    private object BuildArchiveState(bool fullSnapshot = false)
     {
-        isOpen = _vm.IsArchiveOpen,
-        archivePath = _vm.CurrentFrame?.ArchivePath ?? string.Empty,
-        windowTitle = _vm.WindowTitle,
-        isEditable = _vm.IsEditable,
-        canNavigateUp = _vm.CanNavigateUp,
-        canQuickRecursiveUnpack = _vm.CanQuickRecursiveUnpack,
-        codePage = _vm.CodePage.WireValue(),
-        sortColumn = _vm.SortColumn.ToString().ToLowerInvariant(),
-        sortAscending = _vm.SortAscending,
-        currentDirectoryPath = _vm.CurrentDirectoryPath,
-        polyglotBadge = _vm.PolyglotBadgeText,
-        statusSummary = _vm.StatusSummary,
-        breadcrumbs = _vm.Breadcrumbs.Select(b => new
+        var state = new Dictionary<string, object?>
         {
-            label = b.Label,
-            frameIndex = b.FrameIndex,
-            directoryPath = b.DirectoryPath,
-            isArchiveFrame = b.IsArchiveFrame,
-            isDisguised = b.IsDisguised
-        }).ToList(),
-        directoryTree = _vm.RootDirectory is null ? null : MapTree(_vm.RootDirectory),
-        entries = _vm.VisibleEntries.Select(e => new
+            ["isOpen"] = _vm.IsArchiveOpen,
+            ["archivePath"] = _vm.CurrentFrame?.ArchivePath ?? string.Empty,
+            ["windowTitle"] = _vm.WindowTitle,
+            ["isEditable"] = _vm.IsEditable,
+            ["canNavigateUp"] = _vm.CanNavigateUp,
+            ["canQuickRecursiveUnpack"] = _vm.CanQuickRecursiveUnpack,
+            ["codePage"] = _vm.CodePage.WireValue(),
+            ["sortColumn"] = _vm.SortColumn.ToString().ToLowerInvariant(),
+            ["sortAscending"] = _vm.SortAscending,
+            ["currentDirectoryPath"] = _vm.CurrentDirectoryPath,
+            ["searchQuery"] = _vm.SearchQuery,
+            ["polyglotBadge"] = _vm.PolyglotBadgeText,
+            ["statusSummary"] = _vm.StatusSummary,
+            ["breadcrumbs"] = _vm.Breadcrumbs.Select(b => new
+            {
+                label = b.Label,
+                frameIndex = b.FrameIndex,
+                directoryPath = b.DirectoryPath,
+                isArchiveFrame = b.IsArchiveFrame,
+                isDisguised = b.IsDisguised
+            }).ToList()
+        };
+        var tree = _vm.RootDirectory;
+        if (fullSnapshot || !ReferenceEquals(tree, _sentDirectoryTree))
+        {
+            state["directoryTree"] = tree is null ? null : MapTree(tree);
+            _sentDirectoryTree = tree;
+        }
+        if (fullSnapshot || _sentEntriesRevision != _vm.VisibleEntriesRevision)
+        {
+            state["entries"] = _vm.VisibleEntries.Select(BuildEntryDto).ToArray();
+            _sentEntriesRevision = _vm.VisibleEntriesRevision;
+        }
+        return state;
+    }
+
+    private static object BuildEntryDto(ArchiveEntry e) => new
         {
             id = e.Id,
             path = e.Path,
@@ -1056,14 +1318,12 @@ public sealed class WebBridge : IDisposable
             formattedRatio = e.FormattedRatio,
             method = e.Method,
             crc = e.Crc,
-            attributes = e.Attributes,
             kindLabel = e.KindLabel,
             formattedModified = e.FormattedModified,
             isEncrypted = e.IsEncrypted,
             fileType = ClassifyFileType(e),
             isKnownArchive = e.IsKnownArchiveFile,
             isPotentiallyNestedArchive = e.IsPotentiallyNestedArchive
-        }).ToList()
     };
 
     private static object MapTree(ArchiveDirectoryNode node) => new
@@ -1117,8 +1377,12 @@ public sealed class WebBridge : IDisposable
                 title = p.Title,
                 fraction = p.FractionCompleted,
                 currentItem = p.CurrentItem,
-                speedText = p.BytesPerSecond is > 0 ? $"{ByteCountFormatter.Format((ulong)p.BytesPerSecond.Value)}/s" : string.Empty,
-                etaText = p.EstimatedRemainingSeconds is > 0.5 ? L10n.F("剩余 %@", ByteCountFormatter.FormatDuration(p.EstimatedRemainingSeconds.Value)) : string.Empty
+                speedText = p.BytesPerSecond is { } bps && double.IsFinite(bps) && bps > 0
+                    ? $"{ByteCountFormatter.Format((ulong)Math.Min(bps, (double)ulong.MaxValue / 2))}/s"
+                    : string.Empty,
+                etaText = p.EstimatedRemainingSeconds is { } eta && double.IsFinite(eta) && eta > 0.5
+                    ? L10n.F("剩余 %@", ByteCountFormatter.FormatDuration(eta))
+                    : string.Empty
             };
         var json = JsonSerializer.Serialize(new { type = "event", @event = "progress", data = payload }, JsonOptions);
         RunOnUi(() =>
@@ -1131,13 +1395,28 @@ public sealed class WebBridge : IDisposable
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(ArchiveDocumentViewModel.ActiveTask)) PushProgress(_vm.ActiveTask);
+        if (e.PropertyName is nameof(ArchiveDocumentViewModel.CurrentDirectoryPath)
+            or nameof(ArchiveDocumentViewModel.SearchQuery) or nameof(ArchiveDocumentViewModel.CodePage))
+        {
+            if (e.PropertyName != nameof(ArchiveDocumentViewModel.SearchQuery))
+            {
+                CancelManagedCts(ref _foregroundPreviewCts);
+                CancelManagedCts(ref _officeSheetCts);
+            }
+            CancelManagedCts(ref _adjacentPrefetchCts);
+            CancelManagedCts(ref _thumbnailBatchCts);
+        }
+        else if (e.PropertyName == nameof(ArchiveDocumentViewModel.ActiveTask)) PushProgress(_vm.ActiveTask);
         else if (e.PropertyName == nameof(ArchiveDocumentViewModel.ToastMessage) && !string.IsNullOrEmpty(_vm.ToastMessage))
             PushToast(_vm.ToastMessage);
     }
 
     private void OnArchiveStateChanged()
     {
+        CancelManagedCts(ref _foregroundPreviewCts);
+        CancelManagedCts(ref _officeSheetCts);
+        CancelManagedCts(ref _adjacentPrefetchCts);
+        CancelManagedCts(ref _thumbnailBatchCts);
         RunOnUi(() => _window.Text = _vm.WindowTitle);
         PushEvent("state", BuildArchiveState());
     }
@@ -1148,13 +1427,9 @@ public sealed class WebBridge : IDisposable
     }
 
     private ArchiveEntry? FindVisibleEntry(string? id) =>
-        string.IsNullOrEmpty(id) ? null : _vm.VisibleEntries.FirstOrDefault(e => e.Id == id);
+        _vm.FindVisibleEntry(id);
 
-    private List<ArchiveEntry> FindVisibleEntries(IReadOnlyList<string> ids)
-    {
-        var set = new HashSet<string>(ids, StringComparer.Ordinal);
-        return _vm.VisibleEntries.Where(e => set.Contains(e.Id)).ToList();
-    }
+    private List<ArchiveEntry> FindVisibleEntries(IReadOnlyList<string> ids) => _vm.FindVisibleEntries(ids);
 
     internal static bool IsLikelyBinaryData(byte[] bytes)
     {
@@ -1191,6 +1466,12 @@ public sealed class WebBridge : IDisposable
             int len = bytes.Length - 4;
             if (truncated) len -= len % 4;
             return (Encoding.UTF32.GetString(bytes, 4, len), "UTF-32 LE");
+        }
+        if (bytes.Length >= 4 && bytes[0] == 0x00 && bytes[1] == 0x00 && bytes[2] == 0xFE && bytes[3] == 0xFF)
+        {
+            int len = bytes.Length - 4;
+            if (truncated) len -= len % 4;
+            return (new UTF32Encoding(bigEndian: true, byteOrderMark: false).GetString(bytes, 4, len), "UTF-32 BE");
         }
         if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
         {
@@ -1346,7 +1627,7 @@ public sealed class WebBridge : IDisposable
     }
 
     private static int GetInt(JsonElement el, string name, int fallback = 0) =>
-        el.ValueKind == JsonValueKind.Object && el.TryGetProperty(name, out var v) && v.TryGetInt32(out var i) ? i : fallback;
+        el.ValueKind == JsonValueKind.Object && el.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var i) ? i : fallback;
 
     private static List<string> GetStringArray(JsonElement el, string name)
     {
@@ -1363,6 +1644,12 @@ public sealed class WebBridge : IDisposable
 
     public void Dispose()
     {
+        _modalTaskHandle?.Cancel();
+        CancelExternalTaskHandles();
+        CancelManagedCts(ref _foregroundPreviewCts);
+        CancelManagedCts(ref _officeSheetCts);
+        CancelManagedCts(ref _adjacentPrefetchCts);
+        CancelManagedCts(ref _thumbnailBatchCts);
         _vm.PropertyChanged -= OnViewModelPropertyChanged;
         _vm.ArchiveStateChanged -= OnArchiveStateChanged;
         L10n.LanguageChanged -= OnLanguageChanged;

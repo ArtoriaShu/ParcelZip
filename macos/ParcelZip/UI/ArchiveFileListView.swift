@@ -107,16 +107,15 @@ public struct ArchiveFileListView: NSViewRepresentable {
             }
         }
 
-        let newEntries = viewModel.displayedEntries
-        if coordinator.entries != newEntries || languageChanged {
-            coordinator.entries = newEntries
+        let revision = viewModel.displayedEntriesRevision
+        if coordinator.entriesRevision != revision || languageChanged {
+            coordinator.entriesRevision = revision
+            coordinator.entries = viewModel.displayedEntries
             coordinator.tableView?.reloadData()
         }
 
         if let tableView = coordinator.tableView, !coordinator.isUpdatingSelectionFromTable {
-            let desiredRows = IndexSet(newEntries.enumerated().compactMap { idx, entry in
-                viewModel.selectedEntryIDs.contains(entry.id) ? idx : nil
-            })
+            let desiredRows = IndexSet(viewModel.selectedEntryIDs.compactMap { viewModel.displayedRow(for: $0) })
             if tableView.selectedRowIndexes != desiredRows {
                 coordinator.isSyncingSelectionFromSwiftUI = true
                 tableView.selectRowIndexes(desiredRows, byExtendingSelection: false)
@@ -134,6 +133,7 @@ public struct ArchiveFileListView: NSViewRepresentable {
     public final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate, NSFilePromiseProviderDelegate {
         public var viewModel: ArchiveDocumentViewModel
         public var entries: [ArchiveEntry] = []
+        var entriesRevision: UUID?
         public weak var tableView: NSTableView?
         public var isUpdatingSelectionFromTable = false
         public var isSyncingSelectionFromSwiftUI = false

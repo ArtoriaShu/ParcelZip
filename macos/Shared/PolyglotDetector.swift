@@ -211,7 +211,7 @@ public enum PolyglotDetector {
         }
 
         // 3. Forward signature scan for 7z / RAR / shifted-ZIP polyglots (e.g. image-seed JPG/PNG/GIF + 7z/RAR)
-        let scanLimit = Int(min(UInt64(maxForwardScanBytes), fileSize))
+        let scanLimit = Int(min(UInt64(max(0, maxForwardScanBytes)), fileSize))
         if let embedded = scanForEmbeddedSignatures(
             fileHandle: fh,
             fileSize: fileSize,
@@ -477,7 +477,9 @@ public enum PolyglotDetector {
                 // Case C: Offsets in CD were already adjusted to absolute file offsets (prefix already added into CD)!
                 // Read first CD entry's local header offset directly from cdActualPos + 42!
                 if tail.cdSize >= 46,
-                   let firstLocalOffset = readFirstCentralDirLocalHeaderOffset(fileHandle: fileHandle, cdPos: cdActualPos),
+                   let firstLocalOffset = readFirstCentralDirLocalHeaderOffset(
+                       fileHandle: fileHandle, cdPos: cdActualPos, cdSize: tail.cdSize
+                   ),
                    verifyZipStart(fileHandle: fileHandle, at: firstLocalOffset, fileSize: fileSize) {
                     return firstLocalOffset
                 }
@@ -496,9 +498,9 @@ public enum PolyglotDetector {
         return nil
     }
 
-    private static func readFirstCentralDirLocalHeaderOffset(fileHandle: FileHandle, cdPos: UInt64) -> UInt64? {
-        try? fileHandle.seek(toOffset: cdPos)
-        guard let header = try? fileHandle.read(upToCount: 46), header.count == 46 else { return nil }
+    private static func readFirstCentralDirLocalHeaderOffset(fileHandle: FileHandle, cdPos: UInt64, cdSize: UInt64) -> UInt64? {
+        guard (try? fileHandle.seek(toOffset: cdPos)) != nil,
+              let header = try? fileHandle.read(upToCount: 46), header.count == 46 else { return nil }
         let b = [UInt8](header)
         guard b[0] == 0x50 && b[1] == 0x4B && b[2] == 0x01 && b[3] == 0x02 else { return nil }
         let relOffset32 = readUInt32LE(b, 42)
@@ -510,9 +512,9 @@ public enum PolyglotDetector {
         let extraLen = Int(readUInt16LE(b, 30))
         let uncomp32 = readUInt32LE(b, 24)
         let comp32 = readUInt32LE(b, 20)
-        guard extraLen >= 12 else { return nil }
-        try? fileHandle.seek(toOffset: cdPos + 46 + UInt64(nameLen))
-        guard let extraData = try? fileHandle.read(upToCount: extraLen), extraData.count == extraLen else { return nil }
+        guard extraLen >= 12, UInt64(46 + nameLen + extraLen) <= cdSize,
+              (try? fileHandle.seek(toOffset: cdPos + UInt64(46 + nameLen))) != nil,
+              let extraData = try? fileHandle.read(upToCount: extraLen), extraData.count == extraLen else { return nil }
         let eb = [UInt8](extraData)
         var pos = 0
         while pos + 4 <= eb.count {
@@ -532,9 +534,9 @@ public enum PolyglotDetector {
     }
 
     private static func verifyZipStart(fileHandle: FileHandle, at offset: UInt64, fileSize: UInt64) -> Bool {
-        guard offset + 4 <= fileSize else { return false }
-        try? fileHandle.seek(toOffset: offset)
-        guard let data = try? fileHandle.read(upToCount: 30), data.count >= 4 else { return false }
+        guard offset <= fileSize, fileSize - offset >= 4,
+              (try? fileHandle.seek(toOffset: offset)) != nil,
+              let data = try? fileHandle.read(upToCount: 30), data.count >= 4 else { return false }
         let b = [UInt8](data)
         if startsWith(b, zipEmptySig) { return true }
         guard startsWith(b, zipLocalSig), b.count >= 30 else { return false }
@@ -594,19 +596,16 @@ public enum PolyglotDetector {
     }
 
     private static func validate7zStartHeader(fileHandle: FileHandle, at offset: UInt64, fileSize: UInt64) -> Bool {
-        guard offset + 32 <= fileSize else { return false }
-        try? fileHandle.seek(toOffset: offset)
-        guard let data = try? fileHandle.read(upToCount: 32), data.count == 32 else { return false }
+        guard offset <= fileSize, fileSize - offset >= 32,
+              (try? fileHandle.seek(toOffset: offset)) != nil,
+              let data = try? fileHandle.read(upToCount: 32), data.count == 32 else { return false }
         let b = [UInt8](data)
         let majorVer = b[6]
         guard majorVer == 0 else { return false }
         let nextHeaderOffset = readUInt64LE(b, 12)
         let nextHeaderSize = readUInt64LE(b, 20)
-        // Must stay inside file bounds (with small tolerance)
-        let (sum1, ov1) = offset.addingReportingOverflow(32)
-        let (sum2, ov2) = sum1.addingReportingOverflow(nextHeaderOffset)
-        let (endPos, ov3) = sum2.addingReportingOverflow(nextHeaderSize)
-        return !ov1 && !ov2 && !ov3 && endPos <= fileSize && nextHeaderSize > 0
+        let remaining = fileSize - offset - 32
+        return nextHeaderOffset <= remaining && nextHeaderSize > 0 && nextHeaderSize <= remaining - nextHeaderOffset
     }
 
     private static func findSignatureInPrefix(fileHandle: FileHandle, sig: [UInt8], limit: Int) -> UInt64? {
