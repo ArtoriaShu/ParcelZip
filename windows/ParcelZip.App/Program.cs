@@ -24,8 +24,22 @@ internal static class Program
 
         var initialCommand = ExplorerCommandPayload.FromCommandLineArgs(args);
         var forwardPayload = initialCommand ?? new ExplorerCommandPayload(ExplorerCommandAction.Open, Array.Empty<string>());
-        if (SingleInstanceIpc.TryForwardToRunningInstance(forwardPayload))
+
+        using var instanceMutex = new Mutex(
+            initiallyOwned: true,
+            name: @"Local\ParcelZip.SingleInstance.Mutex.v1",
+            createdNew: out bool isPrimary);
+
+        if (!isPrimary)
         {
+            for (int attempt = 0; attempt < 6; attempt++)
+            {
+                if (SingleInstanceIpc.TryForwardToRunningInstance(forwardPayload, timeoutMs: 350))
+                {
+                    return;
+                }
+                Thread.Sleep(120);
+            }
             return;
         }
 
@@ -346,11 +360,16 @@ public sealed class ParcelZipAppContext : ApplicationContext
         string? sessionPassword = null;
         using var slowRevealCts = new CancellationTokenSource();
 
-        Task<HostWindow> EnsureWindowAsync(bool bringToFront)
+        Task<HostWindow> EnsureWindowAsync(bool bringToFront, CancellationToken revealGuard = default)
         {
             var tcs = new TaskCompletionSource<HostWindow>(TaskCreationOptions.RunContinuationsAsynchronously);
             MarshalToUi(async () =>
             {
+                if (revealGuard.IsCancellationRequested)
+                {
+                    tcs.TrySetCanceled(revealGuard);
+                    return;
+                }
                 try
                 {
                     if (autoHost is null || autoHost.IsDisposed)
@@ -378,7 +397,7 @@ public sealed class ParcelZipAppContext : ApplicationContext
                 await Task.Delay(900, slowRevealCts.Token);
                 if (!slowRevealCts.IsCancellationRequested)
                 {
-                    _ = EnsureWindowAsync(bringToFront: true);
+                    _ = EnsureWindowAsync(bringToFront: true, slowRevealCts.Token);
                 }
             }
             catch (OperationCanceledException) { }
@@ -443,7 +462,20 @@ public sealed class ParcelZipAppContext : ApplicationContext
             slowRevealCts.Cancel();
             if (autoHost is { IsDisposed: false }) autoHost.Bridge.PushProgress(null);
 
-            if (results.Count == 1 && results[0].Succeeded && results[0].OutputPath is { } singleOut)
+            if (results.Count == 1 && results[0].Skipped)
+            {
+                if (autoHost is { IsDisposed: false })
+                {
+                    MarshalToUi(() =>
+                    {
+                        if (autoHost is { IsDisposed: false } && !_userOpenedWindow && !autoHost.ViewModel.IsArchiveOpen && _activeHeadlessOps <= 1)
+                        {
+                            autoHost.Close();
+                        }
+                    });
+                }
+            }
+            else if (results.Count == 1 && results[0].Succeeded && results[0].OutputPath is { } singleOut)
             {
                 if (autoHost is { IsDisposed: false }) autoHost.Bridge.PushToast(results[0].Summary);
                 if (AppSettingsStore.Shared.RevealInExplorerAfterExtract)
@@ -546,6 +578,10 @@ public sealed class ParcelZipAppContext : ApplicationContext
         }
 
     Finished:
+        if (results.Count == 1 && results[0].Skipped)
+        {
+            return;
+        }
         if (results.Count == 1 && results[0].Succeeded && results[0].OutputPath is { } singleOut)
         {
             if (!host.IsDisposed) host.Bridge.PushToast(results[0].Summary);

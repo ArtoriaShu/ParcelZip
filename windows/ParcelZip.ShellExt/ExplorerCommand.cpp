@@ -108,6 +108,9 @@ bool TrySendViaNamedPipe(const std::string& action, const std::vector<std::wstri
                 ok = GetOverlappedResult(hPipe, &ov, &written, FALSE);
             } else {
                 CancelIoEx(hPipe, &ov);
+                // Block until kernel completes the cancelled IRP before destroying stack OVERLAPPED & json buffer!
+                DWORD cancelledBytes = 0;
+                GetOverlappedResult(hPipe, &ov, &cancelledBytes, TRUE);
                 ok = FALSE;
             }
         }
@@ -235,13 +238,17 @@ public:
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE Invoke(IShellItemArray* psiItemArray, IBindCtx*) override {
-        if (m_spec.action.empty()) return S_OK;
-        auto targetPaths = m_spec.paths;
-        if (targetPaths.empty() && psiItemArray) {
-            targetPaths = ExtractPathsFromItemArray(psiItemArray);
+        try {
+            if (m_spec.action.empty()) return S_OK;
+            auto targetPaths = ExtractPathsFromItemArray(psiItemArray);
+            if (targetPaths.empty()) {
+                targetPaths = m_spec.paths;
+            }
+            DispatchActionToApp(m_spec.action, targetPaths, m_exePath);
+            return S_OK;
+        } catch (...) {
+            return E_FAIL;
         }
-        DispatchActionToApp(m_spec.action, targetPaths, m_exePath);
-        return S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetFlags(EXPCMDFLAGS* pFlags) override {
         if (!pFlags) return E_POINTER;
@@ -287,20 +294,29 @@ public:
     }
 
     HRESULT STDMETHODCALLTYPE Next(ULONG celt, IExplorerCommand** pUICommand, ULONG* pceltFetched) override {
-        if (!pUICommand) return E_POINTER;
-        if (celt > 1 && !pceltFetched) return E_INVALIDARG;
-        ULONG fetched = 0;
-        while (fetched < celt && m_index < m_specs.size()) {
-            pUICommand[fetched] = new LeafExplorerCommand(m_specs[m_index], m_exePath);
-            ++m_index;
-            ++fetched;
+        try {
+            if (!pUICommand) return E_POINTER;
+            if (celt > 1 && !pceltFetched) return E_INVALIDARG;
+            ULONG fetched = 0;
+            while (fetched < celt && m_index < m_specs.size()) {
+                pUICommand[fetched] = new LeafExplorerCommand(m_specs[m_index], m_exePath);
+                ++m_index;
+                ++fetched;
+            }
+            if (pceltFetched) *pceltFetched = fetched;
+            return fetched == celt ? S_OK : S_FALSE;
+        } catch (...) {
+            return E_FAIL;
         }
-        if (pceltFetched) *pceltFetched = fetched;
-        return fetched == celt ? S_OK : S_FALSE;
     }
     HRESULT STDMETHODCALLTYPE Skip(ULONG celt) override {
-        m_index = std::min(m_specs.size(), m_index + static_cast<size_t>(celt));
-        return m_index < m_specs.size() ? S_OK : S_FALSE;
+        size_t remaining = m_specs.size() - m_index;
+        if (static_cast<size_t>(celt) <= remaining) {
+            m_index += static_cast<size_t>(celt);
+            return S_OK;
+        }
+        m_index = m_specs.size();
+        return S_FALSE;
     }
     HRESULT STDMETHODCALLTYPE Reset() override {
         m_index = 0;
@@ -384,60 +400,64 @@ public:
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE EnumSubCommands(IEnumExplorerCommand** ppEnum) override {
-        if (!ppEnum) return E_POINTER;
-        auto prefs = parcelzip::shell::LoadShellPreferences(g_hModule);
-        auto langCode = parcelzip::shell::ResolveLanguageCode(prefs.language);
-        const auto& str = parcelzip::l10n::ForLanguage(langCode);
+        try {
+            if (!ppEnum) return E_POINTER;
+            auto prefs = parcelzip::shell::LoadShellPreferences(g_hModule);
+            auto langCode = parcelzip::shell::ResolveLanguageCode(prefs.language);
+            const auto& str = parcelzip::l10n::ForLanguage(langCode);
 
-        std::vector<std::wstring> archiveCandidates;
-        bool disguised = false;
-        int probes = 0;
+            std::vector<std::wstring> archiveCandidates;
+            bool disguised = false;
+            int probes = 0;
 
-        for (const auto& p : m_lastPaths) {
-            DWORD attrs = GetFileAttributesW(p.c_str());
-            if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0) continue;
+            for (const auto& p : m_lastPaths) {
+                DWORD attrs = GetFileAttributesW(p.c_str());
+                if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0) continue;
 
-            if (parcelzip::shell::IsKnownArchivePath(p)) {
-                archiveCandidates.push_back(p);
-            } else if (prefs.detectDisguised && probes < 5) {
-                ++probes;
-                if (parcelzip::shell::QuickDetectDisguisedArchive(p)) {
+                if (parcelzip::shell::IsKnownArchivePath(p)) {
                     archiveCandidates.push_back(p);
-                    disguised = true;
+                } else if (prefs.detectDisguised && probes < 5) {
+                    ++probes;
+                    if (parcelzip::shell::QuickDetectDisguisedArchive(p)) {
+                        archiveCandidates.push_back(p);
+                        disguised = true;
+                    }
                 }
             }
-        }
 
-        auto primaryArchives = parcelzip::shell::PrimaryVolumes(archiveCandidates);
-        std::vector<SubCommandSpec> specs;
+            auto primaryArchives = parcelzip::shell::PrimaryVolumes(archiveCandidates);
+            std::vector<SubCommandSpec> specs;
 
-        if (!primaryArchives.empty()) {
-            if (disguised) {
-                specs.push_back({ str.smart_extract_disguised, "smart_extract", primaryArchives, {} });
-                specs.push_back({ str.open_disguised, "open", primaryArchives, {} });
-                specs.push_back({ str.repair_disguised, "repair_archive", primaryArchives, {} });
-                specs.push_back({ str.test_disguised, "test_integrity", primaryArchives, {} });
-            } else {
-                specs.push_back({ str.smart_extract, "smart_extract", primaryArchives, {} });
-                specs.push_back({ str.extract_here, "extract_here", primaryArchives, {} });
-                specs.push_back({ str.extract_to_folder, "extract_to_folder", primaryArchives, {} });
-                specs.push_back({ str.extract_to_custom, "extract_to_custom", primaryArchives, {} });
-                specs.push_back({ str.open, "open", primaryArchives, {} });
-                specs.push_back({ str.test_integrity, "test_integrity", primaryArchives, {} });
-                specs.push_back({ str.repair_archive, "repair_archive", primaryArchives, {} });
+            if (!primaryArchives.empty()) {
+                if (disguised) {
+                    specs.push_back({ str.smart_extract_disguised, "smart_extract", primaryArchives, {} });
+                    specs.push_back({ str.open_disguised, "open", primaryArchives, {} });
+                    specs.push_back({ str.repair_disguised, "repair_archive", primaryArchives, {} });
+                    specs.push_back({ str.test_disguised, "test_integrity", primaryArchives, {} });
+                } else {
+                    specs.push_back({ str.smart_extract, "smart_extract", primaryArchives, {} });
+                    specs.push_back({ str.extract_here, "extract_here", primaryArchives, {} });
+                    specs.push_back({ str.extract_to_folder, "extract_to_folder", primaryArchives, {} });
+                    specs.push_back({ str.extract_to_custom, "extract_to_custom", primaryArchives, {} });
+                    specs.push_back({ str.open, "open", primaryArchives, {} });
+                    specs.push_back({ str.test_integrity, "test_integrity", primaryArchives, {} });
+                    specs.push_back({ str.repair_archive, "repair_archive", primaryArchives, {} });
+                }
             }
-        }
 
-        if (disguised || archiveCandidates.size() < m_lastPaths.size()) {
-            if (!specs.empty()) specs.push_back({ {}, {}, {}, {} }); // separator
-            specs.push_back({ str.compress_zip, "compress_zip", m_lastPaths, {} });
-            specs.push_back({ str.compress_7z, "compress_7z", m_lastPaths, {} });
-            specs.push_back({ str.compress_store_zip, "compress_store_zip", m_lastPaths, {} });
-            specs.push_back({ str.add_to_archive, "add_to_archive", m_lastPaths, {} });
-        }
+            if (disguised || archiveCandidates.size() < m_lastPaths.size()) {
+                if (!specs.empty()) specs.push_back({ {}, {}, {}, {} }); // separator
+                specs.push_back({ str.compress_zip, "compress_zip", m_lastPaths, {} });
+                specs.push_back({ str.compress_7z, "compress_7z", m_lastPaths, {} });
+                specs.push_back({ str.compress_store_zip, "compress_store_zip", m_lastPaths, {} });
+                specs.push_back({ str.add_to_archive, "add_to_archive", m_lastPaths, {} });
+            }
 
-        *ppEnum = new CommandEnumerator(std::move(specs), prefs.appExecutablePath);
-        return S_OK;
+            *ppEnum = new CommandEnumerator(std::move(specs), prefs.appExecutablePath);
+            return S_OK;
+        } catch (...) {
+            return E_FAIL;
+        }
     }
 
 private:

@@ -19,6 +19,10 @@ public enum SharedConstants {
         sharedConfigDirectoryURL.appendingPathComponent("finder_prefs.json", isDirectory: false)
     }
 
+    public static var ipcSecretFileURL: URL {
+        sharedConfigDirectoryURL.appendingPathComponent("ipc_secret", isDirectory: false)
+    }
+
     /// Returns the real user's home directory even when called inside a sandboxed extension.
     public static func realUserHomeDirectoryURL() -> URL {
         if let pw = getpwuid(getuid()), let homeDir = pw.pointee.pw_dir {
@@ -45,13 +49,27 @@ public enum SharedConstants {
         "squashfs", "cramfs", "hfs", "hfsx", "apfs", "ntfs", "fat", "ext", "ext2", "ext3", "ext4"
     ]
 
+    /// ZIP-based document/design formats that start with PK\x03\x04 at offset 0 and must NOT be treated as disguised archives.
+    public static let nonArchiveZipContainerExtensions: Set<String> = [
+        "docx", "docm", "dotx", "dotm",
+        "xlsx", "xlsm", "xltx", "xltm", "xlsb",
+        "pptx", "pptm", "potx", "potm", "ppsx", "ppsm",
+        "odt", "ods", "odp", "odg", "odf", "ott", "ots", "otp",
+        "vsdx", "vsdm", "pages", "numbers", "key",
+        "3mf", "kra", "ora", "sketch", "xd", "xmind", "mmap", "mm"
+    ]
+
+    public static func isNonArchiveZipContainerURL(_ url: URL) -> Bool {
+        nonArchiveZipContainerExtensions.contains(url.pathExtension.lowercased())
+    }
+
     /// Multi-volume archive suffixes like .001, .z01, .r00, .part1.rar
     public static func isSplitArchiveFilename(_ filename: String) -> Bool {
         let lower = filename.lowercased()
         if lower.range(of: #"\.part\d+\.rar$"#, options: .regularExpression) != nil {
             return true
         }
-        if lower.range(of: #"\.(7z|zip|rar)\.\d{3}$"#, options: .regularExpression) != nil {
+        if lower.range(of: #"\.(7z|zip|rar|tar|gz|bz2|xz|zst)\.\d{3}$"#, options: .regularExpression) != nil {
             return true
         }
         if lower.range(of: #"\.z\d{2}$"#, options: .regularExpression) != nil {
@@ -60,7 +78,7 @@ public enum SharedConstants {
         if lower.range(of: #"\.r\d{2}$"#, options: .regularExpression) != nil {
             return true
         }
-        if lower.range(of: #"\.\d{3}$"#, options: .regularExpression) != nil {
+        if lower.hasSuffix(".001") {
             return true
         }
         return false
@@ -82,7 +100,7 @@ public enum SharedConstants {
             let candidates = primaryVolumeCandidates(for: url)
             let primary = candidates.first(where: selected.contains)
                 ?? candidates.first { (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true }
-                ?? candidates.first ?? url
+                ?? url
             return seen.insert(primary).inserted ? primary : nil
         }
     }

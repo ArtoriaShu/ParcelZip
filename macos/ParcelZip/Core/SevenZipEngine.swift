@@ -161,11 +161,11 @@ public final class SevenZipEngine: @unchecked Sendable {
 
     public func extractSingleFileToTemp(
         from url: URL, entryPath: String, destinationFile: URL, password: String? = nil,
-        codePage: CodePageOption = .auto, explicitType: DetectedArchiveType? = nil
+        codePage: CodePageOption = .auto, explicitType: DetectedArchiveType? = nil,
+        maxBytes: UInt64? = nil
     ) async throws -> URL {
         try await ArchiveProcess.perform { handle in
-            guard url.resolvingSymlinksInPath().standardizedFileURL !=
-                    destinationFile.resolvingSymlinksInPath().standardizedFileURL else {
+            guard !SmartExtractService.isSameFile(url, destinationFile) else {
                 throw ArchiveEngineError.unsupportedOperation(L10n.s("请选择不同于原压缩包的临时文件位置。"))
             }
             try Data().write(to: destinationFile, options: .atomic)
@@ -177,7 +177,8 @@ public final class SevenZipEngine: @unchecked Sendable {
             let detection = explicitType == nil ? PolyglotDetector.detect(url: url) : nil
             let switches = ["x", "-so", "-y", "-bso2", "-bsp0", "-spd", "-ssc"] + Self.codePageArguments(codePage)
             let result = try self.readArchive(password: password, explicitType: explicitType,
-                                              detection: detection, handle: handle, output: output) {
+                                              detection: detection, handle: handle, output: output,
+                                              maxOutputBytes: maxBytes) {
                 switches + $0 + ["--", url.standardizedFileURL.path, entryPath]
             }
             try result.checkSuccess(password: password)
@@ -359,6 +360,7 @@ public final class SevenZipEngine: @unchecked Sendable {
     private func readArchive(
         password: String?, explicitType: DetectedArchiveType?, detection: PolyglotDetectionResult?,
         handle: ArchiveTaskHandle, progress: ArchiveProgressReporter? = nil, output: FileHandle? = nil,
+        maxOutputBytes: UInt64? = nil,
         arguments: ([String]) -> [String]
     ) throws -> ArchiveProcessResult {
         let detectedType = detection?.archiveType
@@ -368,7 +370,8 @@ public final class SevenZipEngine: @unchecked Sendable {
 
         func run(with type: DetectedArchiveType?) throws -> ArchiveProcessResult {
             let flags = type.map { ["-t\($0.sevenZipTypeFlag)"] } ?? []
-            var result = try self.run(arguments(flags + [passwordArgument]), handle: handle, output: output, progress: progress)
+            var result = try self.run(arguments(flags + [passwordArgument]), handle: handle, output: output,
+                                      maxOutputBytes: maxOutputBytes, progress: progress)
             result.typeArguments = flags
             return result
         }
@@ -396,13 +399,14 @@ public final class SevenZipEngine: @unchecked Sendable {
 
     func run(
         _ arguments: [String], handle: ArchiveTaskHandle, currentDirectory: URL? = nil,
-        output: FileHandle? = nil, progress: ArchiveProgressReporter? = nil
+        output: FileHandle? = nil, maxOutputBytes: UInt64? = nil, progress: ArchiveProgressReporter? = nil
     ) throws -> ArchiveProcessResult {
         guard let binaryURL else { throw ArchiveEngineError.binaryNotFound("Resources/Bin/7zz") }
         var arguments = arguments
         arguments.insert("-sccUTF-8", at: 1)
         return try ArchiveProcess.run(binaryURL, arguments: arguments, handle: handle,
-                                      currentDirectory: currentDirectory, output: output, progress: progress)
+                                      currentDirectory: currentDirectory, output: output,
+                                      maxOutputBytes: maxOutputBytes, progress: progress)
     }
 
     // MARK: - Technical listing
@@ -581,22 +585,23 @@ enum ArchiveProcess {
     static func run(
         _ executable: URL, arguments: [String], handle: ArchiveTaskHandle,
         currentDirectory: URL? = nil, input: FileHandle = .nullDevice, output: FileHandle? = nil,
-        progress: ArchiveProgressReporter? = nil
+        maxOutputBytes: UInt64? = nil, progress: ArchiveProgressReporter? = nil
     ) throws -> ArchiveProcessResult {
         try handle.checkCancellation()
         let process = Process()
-        let stdout = Pipe()
+        let useStdoutPipe = (output == nil) || (maxOutputBytes != nil)
+        let stdout: Pipe? = useStdoutPipe ? Pipe() : nil
         let stderr = Pipe()
         process.executableURL = executable
         process.arguments = arguments
         process.currentDirectoryURL = currentDirectory
         process.standardInput = input
-        process.standardOutput = output.map { $0 as Any } ?? stdout
+        process.standardOutput = stdout ?? (output as Any)
         process.standardError = stderr
         try process.run()
         handle.attach(process: process)
         defer { handle.detach(process: process) }
-        try? stdout.fileHandleForWriting.close()
+        try? stdout?.fileHandleForWriting.close()
         try? stderr.fileHandleForWriting.close()
 
         let errorReader = PipeReader(isProgressStream: false)
@@ -605,9 +610,33 @@ enum ArchiveProcess {
             errorReader.read(from: stderr.fileHandleForReading)
         }
         let outputReader = PipeReader(isProgressStream: progress != nil)
-        if output == nil { outputReader.read(from: stdout.fileHandleForReading, progress: progress) }
+        var exceededLimit = false
+        if let stdout {
+            if let destination = output, let limit = maxOutputBytes {
+                let reader = stdout.fileHandleForReading
+                defer { try? reader.close() }
+                var written: UInt64 = 0
+                while true {
+                    let chunk = reader.availableData
+                    if chunk.isEmpty { break }
+                    let (next, overflow) = written.addingReportingOverflow(UInt64(chunk.count))
+                    if overflow || next > limit {
+                        exceededLimit = true
+                        if process.isRunning { process.terminate() }
+                        break
+                    }
+                    try destination.write(contentsOf: chunk)
+                    written = next
+                }
+            } else {
+                outputReader.read(from: stdout.fileHandleForReading, progress: progress)
+            }
+        }
         process.waitUntilExit()
         group.wait()
+        if exceededLimit {
+            throw ArchiveEngineError.unsupportedOperation(L10n.s("此文件超过 512 MB 的预览大小上限。"))
+        }
         try handle.checkCancellation()
         return ArchiveProcessResult(exitCode: process.terminationStatus, stdout: outputReader.output, stderr: errorReader.output)
     }

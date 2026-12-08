@@ -35,6 +35,8 @@ public struct PreviewInspectorView: View {
     @State private var zoomActualSize: Bool = false
     @State private var decodeTask: Task<Void, Never>?
     @State private var loadGeneration: UInt64 = 0
+    @State private var loadedPreviewURL: URL?
+    @State private var loadedPreviewEntryID: String?
 
     public init(
         viewModel: ArchiveDocumentViewModel,
@@ -54,7 +56,7 @@ public struct PreviewInspectorView: View {
             Divider()
             contentArea
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if viewModel.imageEntriesInCurrentView.count >= 2 {
+            if viewModel.imageEntriesInCurrentView.count >= 2 && !viewModel.isLightboxPresented {
                 Divider()
                 ImageFilmstripBar(viewModel: viewModel, darkAppearance: false)
             }
@@ -65,18 +67,25 @@ public struct PreviewInspectorView: View {
         }
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear {
-            if loadedImage == nil && animatedImageURL == nil && loadedText == nil && avPlayer == nil && !mediaUnsupported && !imageDecodeFailed,
+            if !viewModel.isLightboxPresented,
+               loadedImage == nil && animatedImageURL == nil && loadedText == nil && avPlayer == nil && !mediaUnsupported && !imageDecodeFailed,
                let url = viewModel.previewFileURL {
+                loadedPreviewURL = url
+                loadedPreviewEntryID = viewModel.primarySelectedEntry?.id
                 loadPreviewContent(from: url, entry: viewModel.primarySelectedEntry)
             }
         }
         .onChange(of: viewModel.previewEntryID) { _, _ in
             if viewModel.previewFileURL == nil {
+                loadedPreviewURL = nil
+                loadedPreviewEntryID = nil
                 resetDecodedState()
             }
         }
         .onChange(of: viewModel.previewFileURL) { _, newURL in
             if !viewModel.isLightboxPresented {
+                loadedPreviewURL = newURL
+                loadedPreviewEntryID = viewModel.primarySelectedEntry?.id
                 loadPreviewContent(from: newURL, entry: viewModel.primarySelectedEntry)
             }
         }
@@ -85,7 +94,10 @@ public struct PreviewInspectorView: View {
                 avPlayer?.pause()
             } else if let url = viewModel.previewFileURL,
                       let entry = viewModel.primarySelectedEntry,
-                      viewModel.previewEntryID == entry.id {
+                      viewModel.previewEntryID == entry.id,
+                      (loadedPreviewURL != url || loadedPreviewEntryID != entry.id) {
+                loadedPreviewURL = url
+                loadedPreviewEntryID = entry.id
                 loadPreviewContent(from: url, entry: entry)
             }
         }
@@ -713,31 +725,41 @@ public struct PreviewInspectorView: View {
                 .truncationMode(.middle)
 
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 3) {
-                if let px = imagePixelSize, entry.isImageFile {
+                if entry.isImageFile {
                     GridRow {
                         Text(L10n.s("分辨率")).foregroundStyle(.secondary)
-                        Text(L10n.f("%d × %d 像素", Int(px.width), Int(px.height))).monospacedDigit()
+                        if let px = imagePixelSize {
+                            Text(L10n.f("%d × %d 像素", Int(px.width), Int(px.height)))
+                                .monospacedDigit()
+                                .lineLimit(1)
+                        } else {
+                            Text("—")
+                                .foregroundStyle(.tertiary)
+                                .monospacedDigit()
+                                .lineLimit(1)
+                        }
                     }
                 }
                 if let cam = cameraModel, !cam.isEmpty, entry.isImageFile {
                     GridRow {
                         Text(L10n.s("相机")).foregroundStyle(.secondary)
-                        Text(cam)
+                        Text(cam).lineLimit(1)
                     }
                 }
                 if !entry.isDirectory {
                     GridRow {
                         Text(L10n.s("原始大小")).foregroundStyle(.secondary)
-                        Text(formatByteCount(entry.size)).monospacedDigit()
+                        Text(formatByteCount(entry.size)).monospacedDigit().lineLimit(1)
                     }
                     GridRow {
                         Text(L10n.s("压缩后")).foregroundStyle(.secondary)
                         HStack(spacing: 4) {
-                            Text(formatByteCount(entry.packedSize)).monospacedDigit()
+                            Text(formatByteCount(entry.packedSize)).monospacedDigit().lineLimit(1)
                             if let ratio = entry.compressionRatio {
                                 Text("(\(Int((ratio * 100).rounded()))%)")
                                     .foregroundStyle(.tertiary)
                                     .monospacedDigit()
+                                    .lineLimit(1)
                             }
                         }
                     }
@@ -745,13 +767,13 @@ public struct PreviewInspectorView: View {
                 if let method = entry.method, !method.isEmpty {
                     GridRow {
                         Text(L10n.s("方式")).foregroundStyle(.secondary)
-                        Text(method)
+                        Text(method).lineLimit(1)
                     }
                 }
                 if let crc = entry.crc, !crc.isEmpty {
                     GridRow {
                         Text("CRC32").foregroundStyle(.secondary)
-                        Text(crc).font(.system(size: 11, design: .monospaced))
+                        Text(crc).font(.system(size: 11, design: .monospaced)).lineLimit(1)
                     }
                 }
             }
@@ -1429,17 +1451,47 @@ struct AVPlayerKitView: NSViewRepresentable {
 struct PDFKitPreviewView: NSViewRepresentable {
     let url: URL
 
+    final class Coordinator {
+        var currentURL: URL?
+        var loadTask: Task<Void, Never>?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
     func makeNSView(context: Context) -> PDFView {
         let view = PDFView()
         view.autoScales = true
         view.displayMode = .singlePageContinuous
-        view.document = PDFDocument(url: url)
+        loadPDF(url, into: view, coordinator: context.coordinator)
         return view
     }
 
     func updateNSView(_ nsView: PDFView, context: Context) {
-        if nsView.document?.documentURL != url {
-            nsView.document = PDFDocument(url: url)
+        if context.coordinator.currentURL != url {
+            loadPDF(url, into: nsView, coordinator: context.coordinator)
+        }
+    }
+
+    static func dismantleNSView(_ nsView: PDFView, coordinator: Coordinator) {
+        coordinator.loadTask?.cancel()
+        coordinator.loadTask = nil
+        coordinator.currentURL = nil
+        nsView.document = nil
+    }
+
+    private struct SendablePDFBox: @unchecked Sendable {
+        let document: PDFDocument?
+    }
+
+    private func loadPDF(_ targetURL: URL, into view: PDFView, coordinator: Coordinator) {
+        coordinator.loadTask?.cancel()
+        coordinator.currentURL = targetURL
+        coordinator.loadTask = Task {
+            let box = await Task.detached(priority: .userInitiated) {
+                SendablePDFBox(document: PDFDocument(url: targetURL))
+            }.value
+            guard !Task.isCancelled, coordinator.currentURL == targetURL else { return }
+            view.document = box.document
         }
     }
 }
@@ -1456,7 +1508,7 @@ struct InlineQuickLookView: NSViewRepresentable {
     func makeNSView(context: Context) -> QLPreviewView {
         let view = QLPreviewView(frame: .zero, style: .normal) ?? QLPreviewView()
         view.autostarts = true
-        view.shouldCloseWithWindow = false
+        view.shouldCloseWithWindow = true
         return view
     }
 

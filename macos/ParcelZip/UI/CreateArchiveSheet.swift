@@ -286,6 +286,10 @@ public struct CreateArchiveSheet: View {
             .padding(.vertical, 12)
         }
         .frame(width: 520, height: 560)
+        .onDisappear {
+            taskHandle?.cancel()
+            taskHandle = nil
+        }
         .onAppear {
             sources = initialSources
             if let first = initialSources.first {
@@ -301,7 +305,17 @@ public struct CreateArchiveSheet: View {
     }
 
     private var canStart: Bool {
-        guard !sources.isEmpty, !archiveName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        let trimmed = archiveName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !sources.isEmpty,
+              !trimmed.isEmpty,
+              trimmed != ".",
+              trimmed != "..",
+              !trimmed.contains("/"),
+              !trimmed.contains("\\"),
+              !trimmed.contains("\0") else {
+            return false
+        }
+        if enableSplit && format.supportsSplitVolumes && splitSizeMB <= 0 {
             return false
         }
         if useEncryption && format.supportsEncryption {

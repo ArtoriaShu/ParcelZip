@@ -1181,11 +1181,15 @@
           return `<code>${escapeHtml(part.slice(1, -1))}</code>`;
         }
         let s = escapeHtml(part);
-        // Safe links [label](url)
+        // Safe links [label](url) — protect rendered <a> tags with placeholders so URLs containing
+        // underscores, asterisks, or tildes are never corrupted by inline emphasis regexes below.
+        const linkPlaceholders = [];
         s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, label, url) => {
           const decodedUrl = url.replace(/&amp;/g, '&');
           if (/^(https?:|mailto:)/i.test(decodedUrl)) {
-            return `<a href="${escapeHtml(decodedUrl)}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+            const token = `\u0000LINK${linkPlaceholders.length}\u0000`;
+            linkPlaceholders.push(`<a href="${escapeHtml(decodedUrl)}" target="_blank" rel="noopener noreferrer">${label}</a>`);
+            return token;
           }
           return `${label} (${url})`;
         });
@@ -1195,6 +1199,9 @@
         s = s.replace(/__([^_]+)__/g, '<strong>$1</strong>');
         s = s.replace(/\*([^*\n]+)\*/g, '<em>$1</em>');
         s = s.replace(/~~([^~]+)~~/g, '<del>$1</del>');
+        if (linkPlaceholders.length > 0) {
+          s = s.replace(/\u0000LINK(\d+)\u0000/g, (_, idx) => linkPlaceholders[Number(idx)] || '');
+        }
         return s;
       }).join('');
     }
@@ -1339,6 +1346,12 @@
         label: t('分辨率'),
         valueHtml: escapeHtml(t('%d × %d 像素', wStr, hStr))
       });
+    } else if (entry.fileType === 'image') {
+      // Keep the resolution row height reserved while decoding so the filmstrip above never jumps vertically
+      rows.push({
+        label: t('分辨率'),
+        valueHtml: '<span class="meta-footer-muted">—</span>'
+      });
     }
     if (cameraModel) {
       rows.push({
@@ -1405,6 +1418,7 @@
       inlineZoomCtrl = null;
     }
     releaseMediaElements(dom.previewStage);
+    releasePreviewFontFace();
     appState.previewData = null;
     appState.previewImageSize = null;
     renderPreviewMetadataFooter(null);
@@ -1619,22 +1633,37 @@
   }
 
   function buildSandboxedHtmlSrcdoc(rawHtml) {
-    const csp = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:; font-src data:;">';
+    const csp = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; base-uri \'none\'; form-action \'none\'; style-src \'unsafe-inline\'; img-src data:; font-src data:;">';
     const cleaned = String(rawHtml || '')
       .replace(/<script\b[\s\S]*?<\/script>/gi, '')
+      .replace(/<link\b[^>]*>/gi, '')
       .replace(/<meta\b[^>]*http-equiv\s*=\s*["']?refresh["']?[^>]*>/gi, '');
     return `<!DOCTYPE html><html><head><meta charset="utf-8">${csp}<style>body{font-family:system-ui,-apple-system,sans-serif;padding:16px;line-height:1.6;}</style></head><body>${cleaned}</body></html>`;
   }
 
   let fontPreviewCounter = 0;
+  let activePreviewFontFace = null;
+  function releasePreviewFontFace() {
+    if (activePreviewFontFace) {
+      try { document.fonts.delete(activePreviewFontFace); } catch {}
+      activePreviewFontFace = null;
+    }
+  }
   function renderFontStage(targetStage, data) {
+    releasePreviewFontFace();
     const family = `ParcelZipPreviewFont_${++fontPreviewCounter}`;
     const sampleDefault = 'The quick brown fox jumps over the lazy dog. 0123456789\n敏捷的棕色狐狸跳过懒狗 · 素纸墨线包裹';
     const fontUrl = String(data.url || '');
     if (fontUrl.startsWith('https://parcelzip.preview/') && typeof FontFace === 'function') {
       try {
         const ff = new FontFace(family, `url("${fontUrl.replace(/["\\]/g, '')}")`);
-        ff.load().then((loaded) => { document.fonts.add(loaded); }).catch(() => {});
+        const currentCount = fontPreviewCounter;
+        ff.load().then((loaded) => {
+          if (currentCount !== fontPreviewCounter) return;
+          releasePreviewFontFace();
+          activePreviewFontFace = loaded;
+          document.fonts.add(loaded);
+        }).catch(() => {});
       } catch { }
     }
     targetStage.innerHTML = `
@@ -2779,6 +2808,7 @@
     let mode = 'strip';
     let stripOut = defaults.defaultStripOut || '';
     let salvageDir = defaults.defaultSalvageDir || '';
+    let repairPassword = '';
     let lastReport = null;
 
     function buildDetectionBanner(det) {
@@ -2844,7 +2874,7 @@
 
         <div class="form-group">
           <label class="form-label" for="repair-pw">${escapeHtml(t('解压密码（如压缩包已加密，用于抢救或修复后 CRC 校验）'))}</label>
-          <input id="repair-pw" class="form-input" type="password" autocomplete="off" placeholder="${escapeHtml(t('无密码请留空'))}" />
+          <input id="repair-pw" class="form-input" type="password" autocomplete="off" value="${escapeHtml(repairPassword)}" placeholder="${escapeHtml(t('无密码请留空'))}" />
         </div>
 
         <div id="repair-error" class="alert alert-danger hidden"></div>
@@ -2856,12 +2886,17 @@
         <button id="repair-run-btn" class="btn btn-primary" type="button">${escapeHtml(t('开始修复'))}</button>
       `;
 
-      body.querySelectorAll('.radio-card').forEach((card) => {
-        card.addEventListener('click', () => {
+      body.querySelectorAll('input[name="repair-mode"]').forEach((radio) => {
+        radio.addEventListener('change', () => {
+          if (!radio.checked || radio.value === mode) return;
           const outInput = document.getElementById('repair-out');
-          if (mode === 'strip') stripOut = outInput.value;
-          else salvageDir = outInput.value;
-          mode = card.dataset.mode;
+          const pwInput = document.getElementById('repair-pw');
+          if (outInput) {
+            if (mode === 'strip') stripOut = outInput.value;
+            else salvageDir = outInput.value;
+          }
+          if (pwInput) repairPassword = pwInput.value;
+          mode = radio.value;
           renderRepairForm();
         });
       });
@@ -3268,9 +3303,10 @@
             renderSettingsBody();
           } catch (e) { handleHostError(e); }
         });
-        body.querySelectorAll('.radio-card[data-style]').forEach((card) => {
-          card.addEventListener('click', () => {
-            patchSettings({ explorerMenuStyle: card.dataset.style });
+        body.querySelectorAll('input[name="menu-style"]').forEach((radio) => {
+          radio.addEventListener('change', () => {
+            if (!radio.checked) return;
+            patchSettings({ explorerMenuStyle: radio.value });
             renderSettingsBody();
           });
         });

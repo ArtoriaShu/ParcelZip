@@ -53,9 +53,11 @@ public static class WindowsPathSanitizer
     public static bool IsSafeArchiveRelativePath(string archivePath, bool isDirectory)
     {
         if (string.IsNullOrEmpty(archivePath)) return false;
+        if (archivePath.Contains('\0')) return false;
         var normalized = archivePath.Replace('\\', '/');
         if (normalized.StartsWith('/')) return false;
-        if (normalized.Length >= 2 && normalized[1] == ':') return false;
+        // Block drive letters (C:/) and NTFS Alternate Data Streams (file.txt:stream) anywhere in path
+        if (normalized.Contains(':')) return false;
 
         var parts = normalized.Split('/', StringSplitOptions.RemoveEmptyEntries);
         int meaningful = 0;

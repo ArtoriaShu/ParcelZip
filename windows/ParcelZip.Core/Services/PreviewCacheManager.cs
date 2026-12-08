@@ -100,6 +100,7 @@ public sealed class PreviewCacheManager
                         var tempFile = Path.Combine(staging, filename);
                         await SevenZipEngine.Shared.ExtractSingleFileToTempAsync(
                             fullArchive, entry.Path, tempFile, password, codePage, explicitType,
+                            maxOutputBytes: SizeLimitBytes,
                             cancellationToken: CancellationToken.None);
 
                         var extractedSize = (ulong)new FileInfo(tempFile).Length;

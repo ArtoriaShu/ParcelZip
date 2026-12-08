@@ -85,10 +85,128 @@ public final class SmartExtractService: @unchecked Sendable {
         }
         let counts = try Self.validateStagedItems(items, taskHandle: taskHandle)
         try Self.checkCancellation(taskHandle)
-        let published = try Self.publish(items, in: targetParent, policy: conflictPolicy, removeStaging: &removeStaging)
+        let published = try Self.publish(items, in: targetParent, policy: conflictPolicy, sourceArchiveURL: archiveURL, removeStaging: &removeStaging)
         let outputURL = plan.revealSingleItem && published.count == 1 ? published[0].destination : targetParent
         let extractedFileCount = published.reduce(0) { $0 + ($1.skipped ? 0 : counts[$1.source, default: 0]) }
         return (outputURL, extractedFileCount)
+    }
+
+    /// Safely extracts selected archive entries through a private staging folder with path,
+    /// symlink/hardlink, disk-space, and conflict-policy enforcement.
+    public func extractSelectedEntries(
+        archiveURL: URL,
+        entries: [ArchiveEntry],
+        destinationDirectory: URL,
+        password: String? = nil,
+        codePage: CodePageOption = .auto,
+        explicitType: DetectedArchiveType? = nil,
+        skipMacJunk: Bool = true,
+        conflictPolicy: ExtractConflictPolicy = .keepBoth,
+        taskHandle: ArchiveTaskHandle? = nil,
+        onProgress: (@Sendable (ArchiveTaskProgress) -> Void)? = nil
+    ) async throws -> URL {
+        try Self.checkCancellation(taskHandle)
+        try Self.validateEntryPaths(entries)
+        let expectedBytes = entries.reduce(UInt64(0)) { total, entry in
+            guard !entry.isDirectory else { return total }
+            let (size, overflow) = total.addingReportingOverflow(entry.size)
+            return overflow ? UInt64.max : size
+        }
+        let fileManager = FileManager.default
+        let targetParent = destinationDirectory.standardizedFileURL
+        try fileManager.createDirectory(at: targetParent, withIntermediateDirectories: true)
+        if expectedBytes > 0 {
+            let space = NestedWorkspaceManager.shared.checkDiskSpace(requiredBytes: expectedBytes, at: targetParent)
+            guard space.isSufficient else {
+                throw ArchiveEngineError.insufficientDiskSpace(required: space.requiredBytes, available: space.availableBytes)
+            }
+        }
+
+        let staging = targetParent.appendingPathComponent(".ParcelZip-stage-\(UUID().uuidString)", isDirectory: true)
+        try fileManager.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        var removeStaging = true
+        defer { if removeStaging { try? fileManager.removeItem(at: staging) } }
+
+        let payload = staging.appendingPathComponent("payload", isDirectory: true)
+        try fileManager.createDirectory(at: payload, withIntermediateDirectories: false)
+        try await SevenZipEngine.shared.extractEntries(
+            from: archiveURL, entries: entries.map(\.path), destination: payload, password: password,
+            codePage: codePage, explicitType: explicitType, skipMacJunk: skipMacJunk,
+            totalExpectedBytes: expectedBytes, taskHandle: taskHandle, onProgress: onProgress
+        )
+        try Self.checkCancellation(taskHandle)
+
+        let items = try fileManager.contentsOfDirectory(at: payload, includingPropertiesForKeys: [.isDirectoryKey])
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            .map { url in
+                let isDirectory = try url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true
+                return PublicationItem(source: url, name: url.lastPathComponent, isDirectory: isDirectory)
+            }
+        _ = try Self.validateStagedItems(items, taskHandle: taskHandle)
+        try Self.checkCancellation(taskHandle)
+        _ = try Self.publish(items, in: targetParent, policy: conflictPolicy, sourceArchiveURL: archiveURL, removeStaging: &removeStaging)
+        return targetParent
+    }
+
+    /// Compares two URLs by filesystem `(st_dev, st_ino)` so case-insensitive APFS and hardlinks are detected reliably.
+    public static func isSameFile(_ a: URL, _ b: URL) -> Bool {
+        var sa = stat()
+        var sb = stat()
+        if stat(a.path, &sa) == 0 && stat(b.path, &sb) == 0 {
+            return sa.st_dev == sb.st_dev && sa.st_ino == sb.st_ino
+        }
+        return a.resolvingSymlinksInPath().standardizedFileURL == b.resolvingSymlinksInPath().standardizedFileURL
+    }
+
+    /// Validates all extracted items inside a staged directory against symlink escapes, external hardlinks, and special nodes.
+    public static func validateStagedDirectory(_ directory: URL, taskHandle: ArchiveTaskHandle? = nil) throws {
+        let items = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isDirectoryKey])
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            .map { url in
+                let isDirectory = try url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true
+                return PublicationItem(source: url, name: url.lastPathComponent, isDirectory: isDirectory)
+            }
+        _ = try validateStagedItems(items, taskHandle: taskHandle)
+    }
+
+    /// Removes any escaping symlinks, special device nodes, or external hardlinks from a salvage staging tree.
+    public static func stripUnsafeStagedNodes(in rootDirectory: URL, taskHandle: ArchiveTaskHandle? = nil) throws {
+        let fileManager = FileManager.default
+        var directories = [rootDirectory]
+        guard let resolvedRootPtr = realpath(rootDirectory.path, nil) else { return }
+        defer { free(resolvedRootPtr) }
+        let resolvedRoot = String(cString: resolvedRootPtr)
+
+        while let dir = directories.popLast() {
+            try checkCancellation(taskHandle)
+            let children = (try? fileManager.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+            for url in children {
+                var info = stat()
+                guard lstat(url.path, &info) == 0 else { continue }
+                switch info.st_mode & S_IFMT {
+                case S_IFDIR:
+                    directories.append(url)
+                case S_IFREG:
+                    break
+                case S_IFLNK:
+                    let safe: Bool
+                    if let target = try? fileManager.destinationOfSymbolicLink(atPath: url.path),
+                       !target.hasPrefix("/"),
+                       let resolvedTargetPtr = realpath("\(dir.path)/\(target)", nil) {
+                        defer { free(resolvedTargetPtr) }
+                        let resolvedTarget = String(cString: resolvedTargetPtr)
+                        safe = resolvedTarget == resolvedRoot || resolvedTarget.hasPrefix(resolvedRoot + "/")
+                    } else {
+                        safe = false
+                    }
+                    if !safe {
+                        try? fileManager.removeItem(at: url)
+                    }
+                default:
+                    try? fileManager.removeItem(at: url)
+                }
+            }
+        }
     }
 
     public func previewDestinationName(
@@ -249,17 +367,24 @@ public final class SmartExtractService: @unchecked Sendable {
     }
 
     private static func publish(
-        _ items: [PublicationItem], in parent: URL, policy: ExtractConflictPolicy, removeStaging: inout Bool
+        _ items: [PublicationItem], in parent: URL, policy: ExtractConflictPolicy,
+        sourceArchiveURL: URL? = nil, removeStaging: inout Bool
     ) throws -> [Publication] {
         var published: [Publication] = []
         do {
             for item in items {
-                published.append(try publish(item, in: parent, policy: policy))
+                published.append(try publish(item, in: parent, policy: policy, sourceArchiveURL: sourceArchiveURL))
             }
         } catch {
             for item in published.reversed() where !item.skipped {
                 let flags = item.exchanged ? UInt32(RENAME_SWAP) : UInt32(RENAME_EXCL)
-                if renameatx_np(AT_FDCWD, item.destination.path, AT_FDCWD, item.source.path, flags) != 0 {
+                let rollbackRC = renameatx_np(AT_FDCWD, item.destination.path, AT_FDCWD, item.source.path, flags)
+                if rollbackRC != 0 && (errno == ENOTSUP || errno == EINVAL) {
+                    if !item.exchanged && rename(item.destination.path, item.source.path) == 0 {
+                        continue
+                    }
+                    removeStaging = false
+                } else if rollbackRC != 0 {
                     removeStaging = false
                 }
             }
@@ -272,7 +397,7 @@ public final class SmartExtractService: @unchecked Sendable {
     }
 
     private static func publish(
-        _ item: PublicationItem, in parent: URL, policy: ExtractConflictPolicy
+        _ item: PublicationItem, in parent: URL, policy: ExtractConflictPolicy, sourceArchiveURL: URL?
     ) throws -> Publication {
         let extensionPart = item.isDirectory ? "" : (item.name as NSString).pathExtension
         let stem = extensionPart.isEmpty ? item.name : (item.name as NSString).deletingPathExtension
@@ -282,12 +407,42 @@ public final class SmartExtractService: @unchecked Sendable {
             let destination = parent.appendingPathComponent(name, isDirectory: item.isDirectory)
             let sourcePath = item.source.path
             let destinationPath = destination.path
+
+            // Never overwrite the source archive itself even when policy == .overwrite.
+            let isSourceArchive = sourceArchiveURL.map { isSameFile($0, destination) } ?? false
+            let effectivePolicy: ExtractConflictPolicy = (isSourceArchive && policy == .overwrite) ? .keepBoth : policy
+
             if renameatx_np(AT_FDCWD, sourcePath, AT_FDCWD, destinationPath, UInt32(RENAME_EXCL)) == 0 {
                 return Publication(source: item.source, destination: destination)
             }
             let conflict = errno
+            if conflict == ENOTSUP || conflict == EINVAL {
+                // Portable fallback for ExFAT / FAT32 / SMB / NFS volumes that do not support renameatx_np flags.
+                var existing = stat()
+                let exists = lstat(destinationPath, &existing) == 0
+                if !exists {
+                    if rename(sourcePath, destinationPath) == 0 {
+                        return Publication(source: item.source, destination: destination)
+                    }
+                    throw posixError(errno)
+                }
+                switch effectivePolicy {
+                case .keepBoth:
+                    name = "\(stem) (\(index))" + (extensionPart.isEmpty ? "" : ".\(extensionPart)")
+                    index += 1
+                    continue
+                case .skip:
+                    return Publication(source: item.source, destination: destination, skipped: true)
+                case .overwrite:
+                    try FileManager.default.removeItem(at: destination)
+                    if rename(sourcePath, destinationPath) == 0 {
+                        return Publication(source: item.source, destination: destination)
+                    }
+                    throw posixError(errno)
+                }
+            }
             guard conflict == EEXIST || conflict == ENOTEMPTY else { throw posixError(conflict) }
-            switch policy {
+            switch effectivePolicy {
             case .keepBoth:
                 name = "\(stem) (\(index))" + (extensionPart.isEmpty ? "" : ".\(extensionPart)")
                 index += 1
@@ -298,6 +453,13 @@ public final class SmartExtractService: @unchecked Sendable {
                     return Publication(source: item.source, destination: destination, exchanged: true)
                 }
                 let swapError = errno
+                if swapError == ENOTSUP || swapError == EINVAL {
+                    try FileManager.default.removeItem(at: destination)
+                    if rename(sourcePath, destinationPath) == 0 {
+                        return Publication(source: item.source, destination: destination)
+                    }
+                    throw posixError(errno)
+                }
                 guard swapError == ENOENT else { throw posixError(swapError) }
             }
         }

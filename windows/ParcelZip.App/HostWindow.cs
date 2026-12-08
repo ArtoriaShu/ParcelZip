@@ -51,6 +51,7 @@ public sealed class HostWindow : Form
         SizeChanged += (_, _) => Bridge.PushWindowMaximized(WindowState == FormWindowState.Maximized);
         FormClosed += (_, _) =>
         {
+            _readyTcs.TrySetCanceled();
             Bridge.Dispose();
             ViewModel.Dispose();
         };
@@ -96,7 +97,17 @@ public sealed class HostWindow : Form
             Directory.CreateDirectory(userDataFolder);
 
             var env = await CoreWebView2Environment.CreateAsync(null, userDataFolder);
+            if (IsDisposed || Disposing)
+            {
+                _readyTcs.TrySetCanceled();
+                return;
+            }
             await _webView.EnsureCoreWebView2Async(env);
+            if (IsDisposed || Disposing)
+            {
+                _readyTcs.TrySetCanceled();
+                return;
+            }
 
             var core = _webView.CoreWebView2;
             core.Settings.AreDefaultContextMenusEnabled = false;
@@ -105,8 +116,14 @@ public sealed class HostWindow : Form
             core.Settings.IsZoomControlEnabled = false;
             core.Settings.IsBuiltInErrorPageEnabled = false;
 
-            // Block all untrusted top-level or iframe navigations (e.g. meta refresh / links inside sandboxed HTML preview)
-            static bool IsAllowedNavigationUri(string? uri)
+            // Strictly lock top-level navigation to our bundled UI host only; subframes (sandboxes) may load srcdoc/preview
+            static bool IsAllowedTopLevelUri(string? uri)
+            {
+                if (string.IsNullOrEmpty(uri)) return false;
+                return uri.Equals("about:blank", StringComparison.OrdinalIgnoreCase)
+                    || uri.StartsWith("https://parcelzip.app/", StringComparison.OrdinalIgnoreCase);
+            }
+            static bool IsAllowedFrameUri(string? uri)
             {
                 if (string.IsNullOrEmpty(uri)) return false;
                 return uri.Equals("about:blank", StringComparison.OrdinalIgnoreCase)
@@ -116,11 +133,11 @@ public sealed class HostWindow : Form
             }
             core.NavigationStarting += (_, args) =>
             {
-                if (!IsAllowedNavigationUri(args.Uri)) args.Cancel = true;
+                if (!IsAllowedTopLevelUri(args.Uri)) args.Cancel = true;
             };
             core.FrameNavigationStarting += (_, args) =>
             {
-                if (!IsAllowedNavigationUri(args.Uri)) args.Cancel = true;
+                if (!IsAllowedFrameUri(args.Uri)) args.Cancel = true;
             };
 
             // Open external Markdown/web links in the system browser instead of an unskinned popup window
@@ -149,6 +166,11 @@ public sealed class HostWindow : Form
         }
         catch (Exception ex)
         {
+            if (IsDisposed || Disposing)
+            {
+                _readyTcs.TrySetCanceled();
+                return;
+            }
             MessageBox.Show(
                 $"Failed to initialize WebView2 runtime:\n{ex.Message}",
                 "ParcelZip",

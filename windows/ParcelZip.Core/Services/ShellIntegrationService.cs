@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using System.Text;
 using Microsoft.Win32;
 using ParcelZip.Core.Constants;
 using ParcelZip.Core.Localization;
@@ -96,48 +97,61 @@ public static class ShellIntegrationService
             try
             {
                 AppSettingsStore.Shared.EnsureExecutablePathSynced(appExePath);
-                RegisterUrlProtocol(appExePath);
+                UnregisterUrlProtocol();
 
                 var dllPath = FindShellExtensionDllPath();
-                if (dllPath is not null)
-                {
-                    RegisterComServerPerUser(dllPath);
-                }
-
                 var externalLocation = Path.GetDirectoryName(Path.GetFullPath(appExePath))!;
                 bool modernRegistered = false;
 
-                // 1. Try loose manifest registration first (works immediately on Win11 Developer Mode without code-signing cert)
-                //    or signed .msix package when available.
-                var msixPath = FindSparsePackagePath();
+                // 1. Prefer loose manifest registration first (works immediately on Win11 Developer Mode
+                //    without a code-signing cert), then fall back to a signed .msix when available.
                 var manifestPath = FindSparseManifestPath();
+                var msixPath = FindSparsePackagePath();
 
-                if (msixPath is not null)
-                {
-                    var (code, _) = RunPowerShell(
-                        $"Add-AppxPackage -Path '{EscapePs(msixPath)}' -ExternalLocation '{EscapePs(externalLocation)}' -ForceApplicationShutdown");
-                    modernRegistered = code == 0;
-                }
-
-                if (!modernRegistered && manifestPath is not null)
+                if (manifestPath is not null)
                 {
                     // Windows AppX may repair folder ACLs on the first attempt and succeed on the immediate retry.
+                    var env = new Dictionary<string, string>
+                    {
+                        ["PZ_PATH"] = manifestPath,
+                        ["PZ_EXT_LOC"] = externalLocation
+                    };
                     for (int attempt = 0; attempt < 2 && !modernRegistered; attempt++)
                     {
                         var (code, _) = RunPowerShell(
-                            $"Add-AppxPackage -Register '{EscapePs(manifestPath)}' -ExternalLocation '{EscapePs(externalLocation)}'");
+                            "Add-AppxPackage -Register $env:PZ_PATH -ExternalLocation $env:PZ_EXT_LOC",
+                            env);
                         modernRegistered = code == 0;
                     }
                 }
 
+                if (!modernRegistered && msixPath is not null)
+                {
+                    var env = new Dictionary<string, string>
+                    {
+                        ["PZ_PATH"] = msixPath,
+                        ["PZ_EXT_LOC"] = externalLocation
+                    };
+                    var (code, _) = RunPowerShell(
+                        "Add-AppxPackage -Path $env:PZ_PATH -ExternalLocation $env:PZ_EXT_LOC -ForceApplicationShutdown",
+                        env);
+                    modernRegistered = code == 0;
+                }
+
                 if (modernRegistered)
                 {
+                    if (dllPath is not null)
+                    {
+                        RegisterComServerPerUser(dllPath);
+                    }
                     // Remove classic fallback to avoid duplicate entries once Win11 modern menu is active
                     UnregisterClassicContextMenuPerUser();
                     SHChangeNotify(ShcneAssocChanged, ShcnfIdList, IntPtr.Zero, IntPtr.Zero);
                     return (true, L10n.S("已成功注册 Windows 11 现代右键菜单。"));
                 }
 
+                // Clean up any stale per-user COM server key before falling back to classic context menu
+                UnregisterComServerPerUser();
                 // Fallback: register clean per-user classic context menu (always works with zero admin/cert prompts)
                 RegisterClassicContextMenuPerUser(appExePath);
                 SHChangeNotify(ShcneAssocChanged, ShcnfIdList, IntPtr.Zero, IntPtr.Zero);
@@ -175,7 +189,7 @@ public static class ShellIntegrationService
         var iconSpec = $"\"{fullExe}\",0";
         var openCommand = $"\"{fullExe}\" \"%1\"";
 
-        RegisterUrlProtocol(fullExe);
+        UnregisterUrlProtocol();
 
         // Register ProgID
         using (var progKey = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{ProgId}"))
@@ -300,13 +314,11 @@ public static class ShellIntegrationService
         catch { }
     }
 
-    private static void RegisterUrlProtocol(string appExePath)
+    private static void UnregisterUrlProtocol()
     {
-        using var proto = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{SharedConstants.UrlScheme}");
-        proto.SetValue(null, "URL:ParcelZip Protocol");
-        proto.SetValue("URL Protocol", string.Empty);
-        using var cmd = proto.CreateSubKey(@"shell\open\command");
-        cmd.SetValue(null, $"\"{appExePath}\" \"%1\"");
+        // Security: never register an unauthenticated parcelzip:// protocol handler that browsers could trigger;
+        // also clean up any legacy key left behind by earlier versions.
+        try { Registry.CurrentUser.DeleteSubKeyTree($@"Software\Classes\{SharedConstants.UrlScheme}", throwOnMissingSubKey: false); } catch { }
     }
 
     private static void RegisterComServerPerUser(string dllPath)
@@ -387,29 +399,38 @@ public static class ShellIntegrationService
         return code == 0 && !string.IsNullOrWhiteSpace(output);
     }
 
-    private static (int ExitCode, string Output) RunPowerShell(string command)
+    private static (int ExitCode, string Output) RunPowerShell(
+        string script,
+        IReadOnlyDictionary<string, string>? environment = null)
     {
+        var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
         var psi = new ProcessStartInfo
         {
             FileName = "powershell.exe",
-            Arguments = $"-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"{command.Replace("\"", "\\\"")}\"",
+            Arguments = $"-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {encoded}",
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true
         };
+        if (environment is not null)
+        {
+            foreach (var kv in environment)
+            {
+                psi.Environment[kv.Key] = kv.Value;
+            }
+        }
         using var proc = Process.Start(psi);
         if (proc is null) return (-1, string.Empty);
+        var stdoutTask = proc.StandardOutput.ReadToEndAsync();
         var stderrTask = proc.StandardError.ReadToEndAsync();
-        var stdout = proc.StandardOutput.ReadToEnd();
         if (!proc.WaitForExit(15000))
         {
             try { proc.Kill(entireProcessTree: true); } catch { }
             return (-1, "PowerShell command timed out.");
         }
+        var stdout = stdoutTask.GetAwaiter().GetResult();
         var stderr = stderrTask.GetAwaiter().GetResult();
         return (proc.ExitCode, string.IsNullOrWhiteSpace(stdout) ? stderr : stdout);
     }
-
-    private static string EscapePs(string path) => path.Replace("'", "''");
 }

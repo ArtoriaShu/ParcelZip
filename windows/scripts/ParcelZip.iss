@@ -1,6 +1,6 @@
 #define MyAppName "ParcelZip"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.3.2"
+  #define MyAppVersion "1.3.3"
 #endif
 #define MyAppPublisher "ParcelZip"
 #define MyAppURL "https://github.com/ArtoriaShu/ParcelZip"
@@ -14,6 +14,7 @@
 
 [Setup]
 AppId={{7E4D9C2A-3B1F-4A85-9C6D-1E2F3A4B5C6D}
+AppMutex=Local\ParcelZip.SingleInstance.Mutex.v1
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
@@ -57,4 +58,3 @@ Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChang
 
 [UninstallRun]
 Filename: "{app}\{#MyAppExeName}"; Parameters: "--uninstall-cleanup"; Flags: runhidden waituntilterminated; RunOnceId: "ParcelZipUninstallCleanup"
-Filename: "powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ""Get-AppxPackage -Name 'ParcelZip.ShellExtension*' | Remove-AppxPackage -ErrorAction SilentlyContinue"""; Flags: runhidden; RunOnceId: "RemoveSparsePackage"

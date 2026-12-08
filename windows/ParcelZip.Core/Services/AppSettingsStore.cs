@@ -174,6 +174,8 @@ public sealed class AppSettingsStore
         };
     }
 
+    private readonly object _saveFileLock = new();
+
     private void SaveAll()
     {
         AppSettingsData snapshot;
@@ -195,14 +197,20 @@ public sealed class AppSettingsStore
             };
         }
 
-        try
+        lock (_saveFileLock)
         {
-            Directory.CreateDirectory(SharedConstants.SharedConfigDirectory);
-            var tmp = SharedConstants.AppSettingsFilePath + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(snapshot, JsonOptions));
-            File.Move(tmp, SharedConstants.AppSettingsFilePath, overwrite: true);
+            var tmp = $"{SharedConstants.AppSettingsFilePath}.{Guid.NewGuid():N}.tmp";
+            try
+            {
+                Directory.CreateDirectory(SharedConstants.SharedConfigDirectory);
+                File.WriteAllText(tmp, JsonSerializer.Serialize(snapshot, JsonOptions));
+                File.Move(tmp, SharedConstants.AppSettingsFilePath, overwrite: true);
+            }
+            catch
+            {
+                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+            }
         }
-        catch { }
 
         SyncExplorerPrefs();
         SettingsChanged?.Invoke();

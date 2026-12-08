@@ -196,6 +196,7 @@ public struct SandboxedHTMLPreviewView: NSViewRepresentable {
         config.websiteDataStore = .nonPersistent()
         config.defaultWebpagePreferences.allowsContentJavaScript = false
         let webView = WKWebView(frame: .zero, configuration: config)
+        webView.allowsLinkPreview = false
         webView.navigationDelegate = context.coordinator
         context.coordinator.lastHTML = html
         loadSafeHTML(into: webView, rawHTML: html)
@@ -234,7 +235,16 @@ public struct SandboxedHTMLPreviewView: NSViewRepresentable {
                 in: sanitized, range: NSRange(sanitized.startIndex..., in: sanitized), withTemplate: ""
             )
         }
-        let csp = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:;\">"
+        // Strip <link> tags to prevent zero-click DNS prefetch / preconnect / external stylesheet leaks
+        if let linkRe = try? NSRegularExpression(
+            pattern: #"<link\b[^>]*>"#,
+            options: [.caseInsensitive]
+        ) {
+            sanitized = linkRe.stringByReplacingMatches(
+                in: sanitized, range: NSRange(sanitized.startIndex..., in: sanitized), withTemplate: ""
+            )
+        }
+        let csp = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:;\">"
         let wrapped = "<!DOCTYPE html><html><head><meta charset=\"utf-8\">\(csp)<style>body{font-family:-apple-system,sans-serif;padding:16px;line-height:1.6;}</style></head><body>\(sanitized)</body></html>"
         webView.loadHTMLString(wrapped, baseURL: nil)
     }
@@ -264,8 +274,25 @@ public struct RTFPreviewView: NSViewRepresentable {
         self.url = url
     }
 
-    public final class Coordinator {
+    public final class Coordinator: NSObject, NSTextViewDelegate {
         var lastURL: URL?
+        var loadTask: Task<Void, Never>?
+
+        public func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
+            let url: URL?
+            if let u = link as? URL {
+                url = u
+            } else if let s = link as? String {
+                url = URL(string: s)
+            } else {
+                url = nil
+            }
+            if let scheme = url?.scheme?.lowercased(), (scheme == "http" || scheme == "https"), let url {
+                NSWorkspace.shared.open(url)
+            }
+            // Always return true to suppress default NSWorkspace launch for unsafe schemes (file://, smb://, etc.)
+            return true
+        }
     }
 
     public func makeCoordinator() -> Coordinator { Coordinator() }
@@ -282,6 +309,7 @@ public struct RTFPreviewView: NSViewRepresentable {
             textView.isEditable = false
             textView.isSelectable = true
             textView.isRichText = true
+            textView.delegate = context.coordinator
             textView.isVerticallyResizable = true
             textView.isHorizontallyResizable = false
             textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
@@ -289,35 +317,51 @@ public struct RTFPreviewView: NSViewRepresentable {
             textView.textContainerInset = NSSize(width: 14, height: 14)
             textView.drawsBackground = true
             textView.backgroundColor = .textBackgroundColor
-            loadRTF(from: url, into: textView)
+            loadRTF(from: url, into: textView, coordinator: context.coordinator)
         }
-        context.coordinator.lastURL = url
         return scroll
     }
 
     public func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard context.coordinator.lastURL != url else { return }
-        context.coordinator.lastURL = url
         if let textView = scroll.documentView as? NSTextView {
-            loadRTF(from: url, into: textView)
+            loadRTF(from: url, into: textView, coordinator: context.coordinator)
         }
     }
 
-    private func loadRTF(from fileURL: URL, into textView: NSTextView) {
-        if let attr = try? NSAttributedString(
-            url: fileURL,
-            options: [.documentType: NSAttributedString.DocumentType.rtf],
-            documentAttributes: nil
-        ) {
-            textView.textStorage?.setAttributedString(attr)
-        } else if let plain = try? String(contentsOf: fileURL, encoding: .utf8) {
-            let clean = NSAttributedString(
-                string: plain,
-                attributes: [.font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular), .foregroundColor: NSColor.labelColor]
-            )
-            textView.textStorage?.setAttributedString(clean)
-        } else {
-            textView.textStorage?.setAttributedString(NSAttributedString(string: ""))
+    public static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
+        coordinator.loadTask?.cancel()
+        coordinator.loadTask = nil
+        coordinator.lastURL = nil
+        if let textView = scroll.documentView as? NSTextView {
+            textView.delegate = nil
+        }
+    }
+
+    private func loadRTF(from fileURL: URL, into textView: NSTextView, coordinator: Coordinator) {
+        coordinator.loadTask?.cancel()
+        coordinator.lastURL = fileURL
+        coordinator.loadTask = Task {
+            let rawData = await Task.detached(priority: .userInitiated) {
+                try? Data(contentsOf: fileURL, options: .mappedIfSafe)
+            }.value
+            guard !Task.isCancelled, coordinator.lastURL == fileURL else { return }
+            if let data = rawData,
+               let attr = try? NSAttributedString(
+                   data: data,
+                   options: [.documentType: NSAttributedString.DocumentType.rtf],
+                   documentAttributes: nil
+               ) {
+                textView.textStorage?.setAttributedString(attr)
+            } else if let data = rawData, let plain = String(data: data, encoding: .utf8) {
+                let clean = NSAttributedString(
+                    string: plain,
+                    attributes: [.font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular), .foregroundColor: NSColor.labelColor]
+                )
+                textView.textStorage?.setAttributedString(clean)
+            } else {
+                textView.textStorage?.setAttributedString(NSAttributedString(string: ""))
+            }
         }
     }
 }

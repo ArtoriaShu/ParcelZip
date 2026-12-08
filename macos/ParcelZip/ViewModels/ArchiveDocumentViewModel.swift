@@ -120,8 +120,10 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     private var activeTaskHandle: ArchiveTaskHandle?
     private var previewTask: Task<Void, Never>?
     private var prefetchTask: Task<Void, Never>?
+    private var quickLookTask: Task<Void, Never>?
     private var previewScratchDirectory: URL?
     private var passwordContinuation: CheckedContinuation<String?, Never>?
+    private var passwordWaiters: [(request: PendingPasswordRequest, continuation: CheckedContinuation<String?, Never>)] = []
     private var toastDismissTask: Task<Void, Never>?
 
     public init(initialURL: URL? = nil) {
@@ -350,6 +352,9 @@ public final class ArchiveDocumentViewModel: ObservableObject {
 
     public func reloadCurrentArchive() async {
         guard let url = archiveURL else { return }
+        previewTask?.cancel()
+        prefetchTask?.cancel()
+        quickLookTask?.cancel()
         openGeneration &+= 1
         let gen = openGeneration
         let previousDir = selectedDirectoryPath
@@ -516,6 +521,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     /// 3) Detects polyglot off-main-actor & lists child archive, 4) ONLY commits stack frame AFTER child succeeds!
     public func drillIntoNestedArchive(_ entry: ArchiveEntry, fallbackToQuickLook: Bool = false) async {
         guard let currentArchiveURL = archiveURL else { return }
+        let startGeneration = openGeneration
 
         // Check disk space upfront before touching disk
         let space = NestedWorkspaceManager.shared.checkDiskSpace(requiredBytes: entry.size)
@@ -544,11 +550,13 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                 archiveURL: currentArchiveURL,
                 scratchDir: scratchDir
             )
+            guard openGeneration == startGeneration, self.archiveURL == currentArchiveURL else { return }
 
             // Off-main-actor polyglot detection
             let det = await Task.detached(priority: .userInitiated) {
                 PolyglotDetector.detect(url: extractedFile)
             }.value
+            guard openGeneration == startGeneration, self.archiveURL == currentArchiveURL else { return }
             let isArchive = det != nil || SharedConstants.isKnownArchiveURL(extractedFile)
 
             if !isArchive {
@@ -582,7 +590,6 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                 startingPassword: nil
             )
             guard openGeneration == gen else {
-                isLoadingArchive = false
                 return
             }
 
@@ -626,6 +633,9 @@ public final class ArchiveDocumentViewModel: ObservableObject {
 
     public func navigateToNestedFrame(at index: Int) {
         guard index >= 0 && index < nestedStack.count - 1 else { return }
+        previewTask?.cancel()
+        prefetchTask?.cancel()
+        quickLookTask?.cancel()
         let target = nestedStack[index]
         let poppedFrames = Array(nestedStack[(index + 1)...])
         nestedStack = Array(nestedStack.prefix(index + 1))
@@ -768,7 +778,9 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     public func cleanupAllOwnedScratchDirectories() {
         previewTask?.cancel()
         prefetchTask?.cancel()
+        quickLookTask?.cancel()
         activeTaskHandle?.cancel()
+        cancelAllPasswordPrompts()
         releasePreviewScratchDirectory()
         releaseAllScratchFromStack()
     }
@@ -999,6 +1011,9 @@ public final class ArchiveDocumentViewModel: ObservableObject {
             return
         }
         previewTask?.cancel()
+        previewSkippedTooLarge = false
+        previewErrorMessage = nil
+        isLoadingPreview = true
         previewTask = Task { [weak self] in
             guard let self else { return }
             self.releasePreviewScratchDirectory()
@@ -1027,9 +1042,14 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                 self.previewEntryID = entry.id
                 self.previewFileURL = url
             } catch ArchiveEngineError.cancelled {
+                if self.primarySelectedEntry?.id == entry.id {
+                    self.isLoadingPreview = false
+                    self.previewSkippedTooLarge = true
+                }
                 self.showToast(L10n.s("已取消提取预览"))
             } catch {
                 if !Task.isCancelled && self.primarySelectedEntry?.id == entry.id {
+                    self.isLoadingPreview = false
                     self.previewErrorMessage = error.localizedDescription
                 }
             }
@@ -1110,6 +1130,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
 
     public func toggleQuickLookForSelected() async {
         if QuickLookCoordinator.shared.isVisible {
+            quickLookTask?.cancel()
             QuickLookCoordinator.shared.close()
             return
         }
@@ -1128,14 +1149,28 @@ public final class ArchiveDocumentViewModel: ObservableObject {
             return
         }
 
-        do {
-            let cached = try await ensureSmallCachedFile(for: entry, archiveURL: archiveURL)
-            QuickLookCoordinator.shared.showPreview(url: cached, title: entry.name)
-        } catch ArchiveEngineError.cancelled {
-            return
-        } catch {
-            showToast(L10n.f("快速查看失败：%@", error.localizedDescription))
+        quickLookTask?.cancel()
+        let task = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let cached = try await self.ensureSmallCachedFile(for: entry, archiveURL: archiveURL)
+                guard !Task.isCancelled,
+                      self.archiveURL == archiveURL,
+                      self.primarySelectedEntry?.id == entry.id,
+                      !self.isLightboxPresented else {
+                    return
+                }
+                QuickLookCoordinator.shared.showPreview(url: cached, title: entry.name)
+            } catch ArchiveEngineError.cancelled {
+                return
+            } catch {
+                if !Task.isCancelled {
+                    self.showToast(L10n.f("快速查看失败：%@", error.localizedDescription))
+                }
+            }
         }
+        quickLookTask = task
+        await task.value
     }
 
     private func ensureSmallCachedFile(for entry: ArchiveEntry, archiveURL: URL) async throws -> URL {
@@ -1204,8 +1239,8 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         guard panel.runModal() == .OK, let dest = panel.url else { return }
 
         if selectedOnly && !selectedEntries.isEmpty {
-            let entriesToExtract = expandSelectedPathsForExtraction(selectedEntries)
-            Task { await runExtractSelected(archiveURL: archiveURL, entryPaths: entriesToExtract, destination: dest) }
+            let entriesToExtract = expandSelectedEntriesForExtraction(selectedEntries)
+            Task { await runExtractSelected(archiveURL: archiveURL, entries: entriesToExtract, destination: dest) }
         } else {
             Task { await runExtract(archiveURL: archiveURL, mode: .toCustom(dest)) }
         }
@@ -1277,30 +1312,28 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         }
     }
 
-    private func runExtractSelected(archiveURL: URL, entryPaths: [String], destination: URL) async {
+    private func runExtractSelected(archiveURL: URL, entries: [ArchiveEntry], destination: URL) async {
         let handle = ArchiveTaskHandle()
         activeTaskHandle = handle
         activeTaskCancellable = true
-        activeTask = ArchiveTaskProgress(title: L10n.f("正在提取 %d 个项目", entryPaths.count), fractionCompleted: -1)
+        activeTask = ArchiveTaskProgress(title: L10n.f("正在提取 %d 个项目", entries.count), fractionCompleted: -1)
         defer {
             activeTask = nil
             activeTaskHandle = nil
         }
 
-        let expectedBytes = selectedTotalSize
         var pw = sessionPassword
         while true {
             do {
-                try await SevenZipEngine.shared.extractEntries(
-                    from: archiveURL,
-                    entries: entryPaths,
-                    destination: destination,
+                _ = try await SmartExtractService.shared.extractSelectedEntries(
+                    archiveURL: archiveURL,
+                    entries: entries,
+                    destinationDirectory: destination,
                     password: pw,
                     codePage: codePage,
                     explicitType: explicitArchiveType,
                     skipMacJunk: AppSettings.shared.skipMacJunkOnExtract,
-                    keepDirectoryStructure: true,
-                    totalExpectedBytes: expectedBytes,
+                    conflictPolicy: AppSettings.shared.extractConflictPolicy,
                     taskHandle: handle,
                     onProgress: { [weak self] progress in
                         Task { @MainActor [weak self] in
@@ -1308,7 +1341,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                         }
                     }
                 )
-                if let pw {
+                if let pw, self.archiveURL == archiveURL {
                     sessionPassword = pw
                     if !nestedStack.isEmpty { nestedStack[nestedStack.count - 1].password = pw }
                 }
@@ -1325,7 +1358,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                     isRetry: false
                 ) else { return }
                 pw = entered
-                activeTask = ArchiveTaskProgress(title: L10n.f("正在提取 %d 个项目", entryPaths.count), fractionCompleted: -1)
+                activeTask = ArchiveTaskProgress(title: L10n.f("正在提取 %d 个项目", entries.count), fractionCompleted: -1)
             } catch ArchiveEngineError.wrongPassword {
                 activeTask = nil
                 guard let entered = await promptForPassword(
@@ -1334,7 +1367,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                     isRetry: true
                 ) else { return }
                 pw = entered
-                activeTask = ArchiveTaskProgress(title: L10n.f("正在提取 %d 个项目", entryPaths.count), fractionCompleted: -1)
+                activeTask = ArchiveTaskProgress(title: L10n.f("正在提取 %d 个项目", entries.count), fractionCompleted: -1)
             } catch ArchiveEngineError.cancelled {
                 showToast(L10n.s("已取消提取"))
                 return
@@ -1349,6 +1382,8 @@ public final class ArchiveDocumentViewModel: ObservableObject {
 
     public func makeDragSnapshot(for entry: ArchiveEntry) -> DragPromiseSnapshot? {
         guard let archiveURL else { return nil }
+        let safeName = entry.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !safeName.isEmpty, safeName != ".", safeName != "..", !safeName.contains("/") else { return nil }
         return DragPromiseSnapshot(
             archiveURL: archiveURL,
             entry: entry,
@@ -1360,12 +1395,17 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     }
 
     public func fulfillDragPromise(snapshot: DragPromiseSnapshot, to destinationFileURL: URL) async throws {
+        let safeName = snapshot.entry.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !safeName.isEmpty, safeName != ".", safeName != "..", !safeName.contains("/") else {
+            throw ArchiveEngineError.unsupportedOperation(L10n.s("检测到非法目录路径，已阻止提取。"))
+        }
         var pw = snapshot.password ?? (self.archiveURL == snapshot.archiveURL ? self.sessionPassword : nil)
 
         while true {
             let stagingDir = FileManager.default.temporaryDirectory
                 .appendingPathComponent("ParcelZipDrag-\(UUID().uuidString)", isDirectory: true)
-            try FileManager.default.createDirectory(at: stagingDir, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: stagingDir, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
             defer { try? FileManager.default.removeItem(at: stagingDir) }
 
             do {
@@ -1381,14 +1421,19 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                         skipMacJunk: AppSettings.shared.skipMacJunkOnExtract,
                         keepDirectoryStructure: true
                     )
+                    try SmartExtractService.validateStagedDirectory(stagingDir)
                     let candidate = stagingDir.appendingPathComponent(snapshot.entry.normalizedPath)
-                    guard candidate.standardizedFileURL.path.hasPrefix(stagingDir.standardizedFileURL.path + "/") ||
-                          candidate.standardizedFileURL == stagingDir.standardizedFileURL else {
+                    guard candidate.standardizedFileURL.path.hasPrefix(stagingDir.standardizedFileURL.path + "/") else {
                         throw ArchiveEngineError.unsupportedOperation(L10n.s("检测到非法目录路径，已阻止提取。"))
                     }
-                    stagedItem = FileManager.default.fileExists(atPath: candidate.path) ? candidate : stagingDir
+                    if FileManager.default.fileExists(atPath: candidate.path) {
+                        stagedItem = candidate
+                    } else {
+                        try FileManager.default.createDirectory(at: candidate, withIntermediateDirectories: true)
+                        stagedItem = candidate
+                    }
                 } else {
-                    let tempFile = stagingDir.appendingPathComponent(snapshot.entry.name)
+                    let tempFile = stagingDir.appendingPathComponent(safeName)
                     stagedItem = try await SevenZipEngine.shared.extractSingleFileToTemp(
                         from: snapshot.archiveURL,
                         entryPath: snapshot.entry.path,
@@ -1399,12 +1444,21 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                     )
                 }
 
-                // Publish ONLY AFTER extraction succeeds! Never destroy destination before success.
+                // Publish ONLY AFTER extraction & validation succeed! Supports cross-volume drops (USB/SMB).
                 let fm = FileManager.default
                 if fm.fileExists(atPath: destinationFileURL.path) {
-                    _ = try fm.replaceItemAt(destinationFileURL, withItemAt: stagedItem)
+                    do {
+                        _ = try fm.replaceItemAt(destinationFileURL, withItemAt: stagedItem)
+                    } catch {
+                        try fm.removeItem(at: destinationFileURL)
+                        try fm.copyItem(at: stagedItem, to: destinationFileURL)
+                    }
                 } else {
-                    try fm.moveItem(at: stagedItem, to: destinationFileURL)
+                    do {
+                        try fm.moveItem(at: stagedItem, to: destinationFileURL)
+                    } catch {
+                        try fm.copyItem(at: stagedItem, to: destinationFileURL)
+                    }
                 }
                 if let pw, self.archiveURL == snapshot.archiveURL {
                     self.sessionPassword = pw
@@ -1412,6 +1466,10 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                 }
                 return
             } catch ArchiveEngineError.passwordRequired {
+                if let reused = self.archiveURL == snapshot.archiveURL ? self.sessionPassword : nil, reused != pw {
+                    pw = reused
+                    continue
+                }
                 guard let entered = await promptForPassword(
                     title: L10n.s("输入密码以拖出提取"),
                     subtitle: L10n.f("「%@」位于加密压缩包内。", snapshot.entry.name),
@@ -1431,6 +1489,25 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                 pw = entered
             }
         }
+    }
+
+    private func expandSelectedEntriesForExtraction(_ entries: [ArchiveEntry]) -> [ArchiveEntry] {
+        var seen: Set<String> = []
+        var result: [ArchiveEntry] = []
+        for entry in entries {
+            if entry.isDirectory {
+                let prefix = entry.normalizedPath + "/"
+                let children = allEntries.filter {
+                    $0.normalizedPath == entry.normalizedPath || $0.normalizedPath.hasPrefix(prefix)
+                }
+                for child in (children.isEmpty ? [entry] : children) where seen.insert(child.path).inserted {
+                    result.append(child)
+                }
+            } else if seen.insert(entry.path).inserted {
+                result.append(entry)
+            }
+        }
+        return result
     }
 
     private func expandSelectedPathsForExtraction(_ entries: [ArchiveEntry]) -> [String] {
@@ -1606,7 +1683,14 @@ public final class ArchiveDocumentViewModel: ObservableObject {
 
     public func commitRename(entry: ArchiveEntry, newName: String) {
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let archiveURL, !trimmed.isEmpty, trimmed != entry.name, !trimmed.contains("/") else {
+        guard let archiveURL,
+              !trimmed.isEmpty,
+              trimmed != entry.name,
+              trimmed != ".",
+              trimmed != "..",
+              !trimmed.contains("/"),
+              !trimmed.contains("\\"),
+              !trimmed.contains("\0") else {
             renamePrompt = nil
             return
         }
@@ -1662,33 +1746,37 @@ public final class ArchiveDocumentViewModel: ObservableObject {
 
     public func handleDroppedURLs(_ urls: [URL]) {
         guard !urls.isEmpty else { return }
-        if urls.count == 1, let first = urls.first {
-            let resolved = first.resolvingSymlinksInPath()
-            var isDir: ObjCBool = false
-            let exists = FileManager.default.fileExists(atPath: resolved.path, isDirectory: &isDir)
-            if exists && !isDir.boolValue {
-                if SharedConstants.isKnownArchiveURL(first) || PolyglotDetector.detect(url: first) != nil {
-                    Task { await openArchive(url: first) }
+        Task {
+            if urls.count == 1, let first = urls.first {
+                let isSingleArchive = await Task.detached(priority: .userInitiated) {
+                    let resolved = first.resolvingSymlinksInPath()
+                    var isDir: ObjCBool = false
+                    let exists = FileManager.default.fileExists(atPath: resolved.path, isDirectory: &isDir)
+                    guard exists && !isDir.boolValue else { return false }
+                    return SharedConstants.isKnownArchiveURL(first) || PolyglotDetector.detect(url: first) != nil
+                }.value
+                if isSingleArchive {
+                    await openArchive(url: first)
                     return
                 }
             }
-        }
 
-        if isArchiveOpen && isEditableArchive {
-            let alert = NSAlert()
-            alert.messageText = L10n.f("如何处理拖入的 %d 个项目？", urls.count)
-            alert.informativeText = L10n.s("你可以将它们直接添加到当前压缩包，或打包成新的压缩包。")
-            alert.addButton(withTitle: L10n.s("添加到当前压缩包"))
-            alert.addButton(withTitle: L10n.s("新建压缩包…"))
-            alert.addButton(withTitle: L10n.s("取消"))
-            let response = alert.runModal()
-            if response == .alertFirstButtonReturn {
-                addExternalFiles(urls)
-            } else if response == .alertSecondButtonReturn {
+            if isArchiveOpen && isEditableArchive {
+                let alert = NSAlert()
+                alert.messageText = L10n.f("如何处理拖入的 %d 个项目？", urls.count)
+                alert.informativeText = L10n.s("你可以将它们直接添加到当前压缩包，或打包成新的压缩包。")
+                alert.addButton(withTitle: L10n.s("添加到当前压缩包"))
+                alert.addButton(withTitle: L10n.s("新建压缩包…"))
+                alert.addButton(withTitle: L10n.s("取消"))
+                let response = alert.runModal()
+                if response == .alertFirstButtonReturn {
+                    addExternalFiles(urls)
+                } else if response == .alertSecondButtonReturn {
+                    openCreateArchiveSheet(with: urls)
+                }
+            } else {
                 openCreateArchiveSheet(with: urls)
             }
-        } else {
-            openCreateArchiveSheet(with: urls)
         }
     }
 
@@ -1704,21 +1792,27 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         isRetry: Bool,
         showSessionReuseOption: Bool = false
     ) async -> String? {
-        // Safely cancel any lingering previous continuation so no operation ever suspends forever
-        if let existing = passwordContinuation {
-            passwordContinuation = nil
-            passwordRequest = nil
-            existing.resume(returning: nil)
-        }
+        let req = PendingPasswordRequest(
+            title: title,
+            subtitle: subtitle,
+            isRetry: isRetry,
+            showSessionReuseOption: showSessionReuseOption
+        )
         return await withCheckedContinuation { continuation in
-            self.passwordContinuation = continuation
-            self.passwordRequest = PendingPasswordRequest(
-                title: title,
-                subtitle: subtitle,
-                isRetry: isRetry,
-                showSessionReuseOption: showSessionReuseOption
-            )
+            if self.passwordContinuation == nil {
+                self.passwordContinuation = continuation
+                self.passwordRequest = req
+            } else {
+                self.passwordWaiters.append((request: req, continuation: continuation))
+            }
         }
+    }
+
+    private func advanceNextPasswordPrompt() {
+        guard passwordContinuation == nil, !passwordWaiters.isEmpty else { return }
+        let next = passwordWaiters.removeFirst()
+        passwordContinuation = next.continuation
+        passwordRequest = next.request
     }
 
     public func submitPassword(_ password: String) {
@@ -1726,6 +1820,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         passwordContinuation = nil
         passwordRequest = nil
         cont?.resume(returning: password)
+        advanceNextPasswordPrompt()
     }
 
     public func cancelPasswordPrompt() {
@@ -1733,6 +1828,19 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         passwordContinuation = nil
         passwordRequest = nil
         cont?.resume(returning: nil)
+        advanceNextPasswordPrompt()
+    }
+
+    public func cancelAllPasswordPrompts() {
+        let cont = passwordContinuation
+        passwordContinuation = nil
+        passwordRequest = nil
+        let queued = passwordWaiters
+        passwordWaiters.removeAll()
+        cont?.resume(returning: nil)
+        for item in queued {
+            item.continuation.resume(returning: nil)
+        }
     }
 
     public func showToast(_ message: String) {

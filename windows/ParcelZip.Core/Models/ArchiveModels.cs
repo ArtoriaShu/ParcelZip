@@ -36,6 +36,14 @@ public static class DetectedArchiveTypeExtensions
         _ => "zip"
     };
 
+    public static string FileExtension(this DetectedArchiveType type) => type switch
+    {
+        DetectedArchiveType.Rar5 => "rar",
+        DetectedArchiveType.Gzip => "gz",
+        DetectedArchiveType.Bzip2 => "bz2",
+        _ => type.SevenZipTypeFlag()
+    };
+
     public static string DisplayName(this DetectedArchiveType type) => type switch
     {
         DetectedArchiveType.Zip => "ZIP",

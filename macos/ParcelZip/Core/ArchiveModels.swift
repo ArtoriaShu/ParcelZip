@@ -541,7 +541,8 @@ public struct ArchiveTaskProgress: Sendable {
     }
 }
 
-public struct IntegrityTestReport: Sendable {
+public struct IntegrityTestReport: Identifiable, Sendable {
+    public let id = UUID()
     public let archiveURL: URL
     public let passed: Bool
     public let testedFilesCount: Int

@@ -54,11 +54,16 @@ public static class PolyglotDetector
             var headSlice = head[..headRead];
 
             var isKnownExt = SharedConstants.IsKnownArchivePath(filePath);
+            var isZipDocumentContainer = SharedConstants.IsNonArchiveZipContainerPath(filePath);
 
             // 1. Direct magic at offset 0
             var directType = MatchMagicAtStart(headSlice, stream, fileSize);
             if (directType is { } dt)
             {
+                if (dt == DetectedArchiveType.Zip && isZipDocumentContainer)
+                {
+                    return null;
+                }
                 var zipTailDirect = dt == DetectedArchiveType.Zip ? InspectZipTail(stream, fileSize) : null;
                 return new PolyglotDetectionResult(
                     ArchiveType: dt,

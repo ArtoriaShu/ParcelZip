@@ -495,4 +495,42 @@ public sealed class CoreEngineTests : IDisposable
         Assert.NotNull(explicitRoundTripped);
         Assert.False(explicitRoundTripped!.IsDirectFileOpen);
     }
+
+    [Fact]
+    public void SecurityHardening_RejectsUnauthenticatedUri_BlocksColonAndNulPaths_SkipsOfficeZipContainers()
+    {
+        // 1. Unauthenticated parcelzip:// URI must be rejected on Windows
+        Assert.Null(ExplorerCommandPayload.FromCommandLineArgs(["parcelzip://smart_extract?path=C%3A%5Ctest.zip"]));
+
+        // 2. --paths-file must NOT delete arbitrary non-temp files
+        var userFile = Path.Combine(_workDir, "keep-me.txt");
+        File.WriteAllText(userFile, Path.Combine(_workDir, "a.zip") + "\n");
+        var parsed = ExplorerCommandPayload.FromCommandLineArgs(["--command", "open", "--paths-file", userFile]);
+        Assert.NotNull(parsed);
+        Assert.True(File.Exists(userFile));
+
+        // 3. Path sanitizer blocks ':' anywhere (./C:/... and NTFS ADS) and NUL bytes
+        Assert.False(WindowsPathSanitizer.IsSafeArchiveRelativePath("./C:/Windows/evil.txt", isDirectory: false));
+        Assert.False(WindowsPathSanitizer.IsSafeArchiveRelativePath("folder/file.txt:Zone.Identifier", isDirectory: false));
+        Assert.False(WindowsPathSanitizer.IsSafeArchiveRelativePath("folder/file\0.txt", isDirectory: false));
+        Assert.True(WindowsPathSanitizer.IsSafeArchiveRelativePath("folder/sub/file.txt", isDirectory: false));
+
+        // 4. Office OpenXML .docx must NOT be misclassified as a disguised archive
+        var docxPath = Path.Combine(_workDir, "report.docx");
+        using (var zip = System.IO.Compression.ZipFile.Open(docxPath, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            var e = zip.CreateEntry("word/document.xml");
+            using var sw = new StreamWriter(e.Open());
+            sw.Write("<w:document/>");
+        }
+        Assert.True(SharedConstants.IsNonArchiveZipContainerPath(docxPath));
+        Assert.Null(PolyglotDetector.QuickDetect(docxPath));
+        Assert.Null(PolyglotDetector.Detect(docxPath));
+
+        // 5. Real file extensions (never raw 7z type flags like .rar5 / .gzip / .bzip2)
+        Assert.Equal("rar", DetectedArchiveType.Rar5.FileExtension());
+        Assert.Equal("gz", DetectedArchiveType.Gzip.FileExtension());
+        Assert.Equal("bz2", DetectedArchiveType.Bzip2.FileExtension());
+        Assert.Equal("zip", DetectedArchiveType.Zip.FileExtension());
+    }
 }

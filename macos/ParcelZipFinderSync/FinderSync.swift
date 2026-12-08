@@ -118,7 +118,7 @@ final class FinderSync: FIFinderSync {
 
     @objc private func sendCommand(_ sender: NSMenuItem) {
         guard let action = menuActions.reversed().lazy.compactMap({ $0[sender.tag] }).first else { return }
-        let payload = FinderCommandPayload(action: action.kind, paths: action.paths)
+        let payload = FinderCommandAuthenticator.sign(FinderCommandPayload(action: action.kind, paths: action.paths))
         if let url = payload.toURL() { NSWorkspace.shared.open(url) }
         if let json = payload.toJSONString() {
             DistributedNotificationCenter.default().postNotificationName(SharedConstants.distributedNotificationName,

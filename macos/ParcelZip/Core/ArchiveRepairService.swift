@@ -9,8 +9,7 @@ public final class ArchiveRepairService: @unchecked Sendable {
         onProgress: (@Sendable (ArchiveTaskProgress) -> Void)? = nil
     ) async throws -> RepairReport {
         try await ArchiveProcess.perform(handle: taskHandle) { handle in
-            guard sourceURL.resolvingSymlinksInPath().standardizedFileURL !=
-                    destinationURL.resolvingSymlinksInPath().standardizedFileURL else {
+            guard !SmartExtractService.isSameFile(sourceURL, destinationURL) else {
                 throw ArchiveEngineError.repairFailed(L10n.s("请选择不同于原压缩包的保存位置。"))
             }
             let fileManager = FileManager.default
@@ -87,13 +86,21 @@ public final class ArchiveRepairService: @unchecked Sendable {
         taskHandle: ArchiveTaskHandle? = nil, onProgress: (@Sendable (ArchiveTaskProgress) -> Void)? = nil
     ) async throws -> RepairReport {
         try await ArchiveProcess.perform(handle: taskHandle) { handle in
+            let fileManager = FileManager.default
+            let targetDir = destinationDirectory.standardizedFileURL
+            try fileManager.createDirectory(at: targetDir, withIntermediateDirectories: true)
+            let staging = targetDir.appendingPathComponent(".ParcelZip-salvage-\(UUID().uuidString)", isDirectory: true)
+            try fileManager.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            defer { try? fileManager.removeItem(at: staging) }
+
             let progress = ArchiveProgressReporter(title: L10n.s("正在抢救文件"), callback: onProgress)
             let engine = SevenZipEngine.shared
-            let result = try engine.extraction(from: sourceURL, destination: destinationDirectory, password: password,
+            let result = try engine.extraction(from: sourceURL, destination: staging, password: password,
                                                codePage: codePage, logEntries: true, handle: handle, progress: progress)
             try result.checkPassword(password)
+            try SmartExtractService.stripUnsafeStagedNodes(in: staging, taskHandle: handle)
             var damaged = Self.damagedEntries(in: result, archiveName: sourceURL.lastPathComponent)
-            var intact = try Self.intactFiles(in: destinationDirectory, result: result, damaged: damaged, handle: handle)
+            var intact = try Self.intactFiles(in: staging, result: result, damaged: damaged, handle: handle)
 
             if intact.isEmpty, !result.succeeded {
                 let detection = PolyglotDetector.detect(url: sourceURL)
@@ -108,12 +115,13 @@ public final class ArchiveRepairService: @unchecked Sendable {
                         let zip = temporary.appendingPathComponent("recovered.zip")
                         do {
                             try Self.reconstructZIP(from: sourceURL, to: zip, handle: handle, onProgress: onProgress)
-                            let recovered = try engine.extraction(from: zip, destination: destinationDirectory,
+                            let recovered = try engine.extraction(from: zip, destination: staging,
                                                                   password: password, codePage: codePage, logEntries: true,
                                                                   handle: handle, progress: progress)
                             try recovered.checkPassword(password)
+                            try SmartExtractService.stripUnsafeStagedNodes(in: staging, taskHandle: handle)
                             let remainingDamage = Self.damagedEntries(in: recovered, archiveName: sourceURL.lastPathComponent)
-                            intact = try Self.intactFiles(in: destinationDirectory, result: recovered,
+                            intact = try Self.intactFiles(in: staging, result: recovered,
                                                          damaged: remainingDamage, handle: handle)
                             damaged.removeAll { intact.contains($0.path) }
                             for entry in remainingDamage where !damaged.contains(where: { $0.path == entry.path && $0.reason == entry.reason }) {
@@ -124,6 +132,23 @@ public final class ArchiveRepairService: @unchecked Sendable {
                         }
                     }
                 }
+            }
+
+            // Move sanitized salvaged items from private staging into destinationDirectory without overwriting source archive
+            let stagedItems = (try? fileManager.contentsOfDirectory(at: staging, includingPropertiesForKeys: nil)) ?? []
+            for item in stagedItems {
+                try handle.checkCancellation()
+                var target = targetDir.appendingPathComponent(item.lastPathComponent)
+                var suffix = 2
+                let isDir = (try? item.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+                let ext = isDir ? "" : item.pathExtension
+                let stem = ext.isEmpty ? item.lastPathComponent : item.deletingPathExtension().lastPathComponent
+                while fileManager.fileExists(atPath: target.path) || SmartExtractService.isSameFile(sourceURL, target) {
+                    let candidate = ext.isEmpty ? "\(stem) (\(suffix))" : "\(stem) (\(suffix)).\(ext)"
+                    target = targetDir.appendingPathComponent(candidate)
+                    suffix += 1
+                }
+                try fileManager.moveItem(at: item, to: target)
             }
 
             if !result.succeeded, damaged.isEmpty, intact.isEmpty {
@@ -302,7 +327,7 @@ private struct ZIPDirectory {
 
         if index >= 20, UInt32(readLE(tail, index - 20, 4)) == zip64Locator {
             let locator = eocd - 20
-            guard readLE(tail, index - 16, 4) == 0, readLE(tail, index - 4, 4) == 1 else { return nil }
+            guard readLE(tail, index - 16, 4) == 0, readLE(tail, index - 4, 4) <= 1 else { return nil }
             let stored = readLE(tail, index - 12, 8)
             guard let record = try findZIP64Record(from: file, tail: tail, tailStart: tailStart,
                                                    locator: locator, stored: stored, prefix: prefix) else { return nil }

@@ -451,6 +451,7 @@ public sealed class SevenZipEngine
         CodePageOption codePage = CodePageOption.Auto,
         DetectedArchiveType? explicitType = null,
         ArchiveTaskHandle? taskHandle = null,
+        ulong? maxOutputBytes = null,
         CancellationToken cancellationToken = default)
     {
         return RunAsync(taskHandle, cancellationToken, handle =>
@@ -480,12 +481,16 @@ public sealed class SevenZipEngine
                         args.Add(fullArchive);
                         args.Add($"@{listFile}");
                         return args;
-                    });
+                    }, maxOutputBytes);
                     result.CheckSuccess(password);
                     if (result.Stderr.Split('\n').Any(l => l.Trim() == "No files to process"))
                     {
                         throw ArchiveEngineException.UnsupportedOperation(L10n.F("压缩包中找不到文件「%@」。", entryPath));
                     }
+                }
+                if (OperatingSystem.IsWindows())
+                {
+                    TryPropagateZoneIdentifier(fullArchive, fullDest);
                 }
                 extracted = true;
                 return fullDest;
@@ -716,9 +721,10 @@ public sealed class SevenZipEngine
         string archivePath,
         IReadOnlyList<string> entryPaths,
         string? password = null,
+        ArchiveTaskHandle? taskHandle = null,
         CancellationToken cancellationToken = default)
     {
-        return RunAsync(null, cancellationToken, handle =>
+        return RunAsync(taskHandle, cancellationToken, handle =>
         {
             var listFile = MakeListFile(entryPaths);
             if (listFile is null) return true;
@@ -744,9 +750,10 @@ public sealed class SevenZipEngine
         string oldPath,
         string newPath,
         string? password = null,
+        ArchiveTaskHandle? taskHandle = null,
         CancellationToken cancellationToken = default)
     {
-        return RunAsync(null, cancellationToken, handle =>
+        return RunAsync(taskHandle, cancellationToken, handle =>
         {
             var args = new List<string> { "rn", "-y", "-spd", "-ssc" };
             AddWritePassword(args, password);
@@ -838,7 +845,8 @@ public sealed class SevenZipEngine
         ArchiveTaskHandle handle,
         ArchiveProgressReporter? progress,
         Stream? binaryStdout,
-        Func<List<string>, List<string>> buildArgs)
+        Func<List<string>, List<string>> buildArgs,
+        ulong? maxOutputBytes = null)
     {
         var detectedType = detection?.ArchiveType;
         bool forceDetected = detection is not null && (detection.PayloadOffset > 0 || detection.IsDisguised);
@@ -850,7 +858,7 @@ public sealed class SevenZipEngine
             var flags = new List<string>();
             if (t is { } dt) flags.Add($"-t{dt.SevenZipTypeFlag()}");
             var runFlags = new List<string>(flags) { passwordArg };
-            var res = RunSevenZip(buildArgs(runFlags), handle, binaryStdout: binaryStdout, progress: progress);
+            var res = RunSevenZip(buildArgs(runFlags), handle, binaryStdout: binaryStdout, progress: progress, maxOutputBytes: maxOutputBytes);
             res.TypeArguments = flags;
             return res;
         }
@@ -881,12 +889,13 @@ public sealed class SevenZipEngine
         ArchiveTaskHandle handle,
         string? currentDirectory = null,
         Stream? binaryStdout = null,
-        ArchiveProgressReporter? progress = null)
+        ArchiveProgressReporter? progress = null,
+        ulong? maxOutputBytes = null)
     {
         var binary = BinaryPath ?? throw ArchiveEngineException.BinaryNotFound("Bin\\7z.exe");
         var finalArgs = new List<string>(arguments);
         finalArgs.Insert(1, "-sccUTF-8");
-        return RunProcess(binary, finalArgs, handle, currentDirectory, binaryStdout, progress);
+        return RunProcess(binary, finalArgs, handle, currentDirectory, binaryStdout, progress, maxOutputBytes);
     }
 
     internal static ArchiveProcessResult RunProcess(
@@ -895,7 +904,8 @@ public sealed class SevenZipEngine
         ArchiveTaskHandle handle,
         string? currentDirectory = null,
         Stream? binaryStdout = null,
-        ArchiveProgressReporter? progress = null)
+        ArchiveProgressReporter? progress = null,
+        ulong? maxOutputBytes = null)
     {
         handle.CheckCancellation();
 
@@ -928,7 +938,20 @@ public sealed class SevenZipEngine
             string stdoutText = string.Empty;
             if (binaryStdout is not null)
             {
-                process.StandardOutput.BaseStream.CopyTo(binaryStdout);
+                var buffer = new byte[65536];
+                ulong totalWritten = 0;
+                int bytesRead;
+                while ((bytesRead = process.StandardOutput.BaseStream.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    handle.CheckCancellation();
+                    if (maxOutputBytes is { } cap && (ulong)bytesRead > cap - totalWritten)
+                    {
+                        try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { }
+                        throw ArchiveEngineException.UnsupportedOperation(L10n.S("此文件超过 512 MB 的预览大小上限。"));
+                    }
+                    binaryStdout.Write(buffer, 0, bytesRead);
+                    totalWritten += (ulong)bytesRead;
+                }
             }
             else if (progress is not null)
             {
@@ -954,6 +977,25 @@ public sealed class SevenZipEngine
         {
             try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { }
             handle.Detach(process);
+        }
+    }
+
+    private static void TryPropagateZoneIdentifier(string sourceFile, string destinationFile)
+    {
+        try
+        {
+            var srcAds = sourceFile + ":Zone.Identifier";
+            if (!File.Exists(srcAds)) return;
+            using var reader = new FileStream(srcAds, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            var buf = new byte[(int)Math.Min(reader.Length, 4096)];
+            int read = reader.Read(buf, 0, buf.Length);
+            if (read <= 0) return;
+            using var writer = new FileStream(destinationFile + ":Zone.Identifier", FileMode.Create, FileAccess.Write, FileShare.None);
+            writer.Write(buf, 0, read);
+        }
+        catch
+        {
+            // Non-NTFS volumes or missing Zone.Identifier stream — safely ignore
         }
     }
 

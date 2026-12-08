@@ -45,7 +45,7 @@ public struct RepairArchiveSheet: View {
         self.onOpenRepaired = onOpenRepaired
 
         let stem = SmartExtractService.shared.cleanArchiveStem(for: URL(fileURLWithPath: resolvedName))
-        let ext = detection?.archiveType.sevenZipTypeFlag ?? "zip"
+        let ext = detection?.archiveType.fileExtension ?? "zip"
         let defaultRepaired = outParent.appendingPathComponent("\(stem)_\(L10n.s("已修复")).\(ext)")
         _outputURL = State(initialValue: defaultRepaired)
         _password = State(initialValue: initialPassword ?? "")
@@ -116,6 +116,8 @@ public struct RepairArchiveSheet: View {
                         ForEach(RepairMode.allCases) { mode in
                             Button {
                                 selectedMode = mode
+                                report = nil
+                                errorMessage = nil
                                 updateDefaultOutputForMode(mode)
                             } label: {
                                 HStack(alignment: .top, spacing: 10) {
@@ -147,6 +149,7 @@ public struct RepairArchiveSheet: View {
                                 )
                             }
                             .buttonStyle(.plain)
+                            .disabled(isRunning || isVerifyingRepaired)
                         }
                     }
 
@@ -168,6 +171,7 @@ public struct RepairArchiveSheet: View {
                                 pickOutputPath()
                             }
                             .controlSize(.small)
+                            .disabled(isRunning || isVerifyingRepaired)
                         }
                         Text(L10n.s("不会修改或破坏原始文件。"))
                             .font(.system(size: 11))
@@ -256,7 +260,7 @@ public struct RepairArchiveSheet: View {
                 }
                 .keyboardShortcut(.cancelAction)
 
-                if report == nil {
+                if report == nil || report?.succeeded == false {
                     Button(L10n.s("开始修复")) {
                         startRepair()
                     }
@@ -269,6 +273,10 @@ public struct RepairArchiveSheet: View {
             .padding(.vertical, 12)
         }
         .frame(width: 580, height: 600)
+        .onDisappear {
+            taskHandle?.cancel()
+            taskHandle = nil
+        }
     }
 
     private func repairReportView(_ rep: RepairReport) -> some View {
@@ -373,7 +381,7 @@ public struct RepairArchiveSheet: View {
         let stem = SmartExtractService.shared.cleanArchiveStem(for: URL(fileURLWithPath: displayName))
         switch mode {
         case .stripDisguiseAndFixStructure:
-            let ext = detection?.archiveType.sevenZipTypeFlag ?? "zip"
+            let ext = detection?.archiveType.fileExtension ?? "zip"
             outputURL = defaultOutputDirectory.appendingPathComponent("\(stem)_\(L10n.s("已修复")).\(ext)")
         case .salvageDamagedArchive:
             outputURL = defaultOutputDirectory.appendingPathComponent("\(stem)_\(L10n.s("抢救恢复"))", isDirectory: true)

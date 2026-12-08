@@ -115,13 +115,13 @@ public sealed class ExplorerCommandPayload
     {
         if (args.Length == 0) return null;
 
-        // Form 1: parcelzip://command?action=...&payload=<base64url>
+        // Reject unauthenticated parcelzip:// URL launches on Windows (Explorer ShellExt uses Named Pipe & --command).
         if (args.Length >= 1 && args[0].StartsWith($"{SharedConstants.UrlScheme}://", StringComparison.OrdinalIgnoreCase))
         {
-            return FromUri(args[0]);
+            return null;
         }
 
-        // Form 2: --command <action> [--paths-file <utf8-file>] <path1> <path2> ...
+        // Form 1: --command <action> [--paths-file <utf8-file>] <path1> <path2> ...
         if (args.Length >= 2 && (args[0].Equals("--command", StringComparison.OrdinalIgnoreCase) || args[0].Equals("-c", StringComparison.OrdinalIgnoreCase)))
         {
             if (!ExplorerCommandActionHelper.TryParse(args[1], out var action))
@@ -138,10 +138,13 @@ public sealed class ExplorerCommandPayload
                     {
                         foreach (var line in File.ReadAllLines(listFile, Encoding.UTF8))
                         {
-                            var trimmed = line.Trim();
-                            if (!string.IsNullOrEmpty(trimmed)) paths.Add(trimmed);
+                            var cleaned = line.TrimEnd('\r', '\n');
+                            if (!string.IsNullOrWhiteSpace(cleaned)) paths.Add(cleaned);
                         }
-                        try { File.Delete(listFile); } catch { }
+                        if (IsOwnedTempPathsListFile(listFile))
+                        {
+                            try { File.Delete(listFile); } catch { }
+                        }
                     }
                 }
                 else if (!string.IsNullOrWhiteSpace(args[i]))
@@ -152,11 +155,29 @@ public sealed class ExplorerCommandPayload
             return paths.Count > 0 ? new ExplorerCommandPayload(action, paths) : null;
         }
 
-        // Form 3: Direct file paths (double-click or "Open With")
+        // Form 2: Direct file paths (double-click or "Open With")
         var directPaths = args.Where(a => !a.StartsWith('-') && !string.IsNullOrWhiteSpace(a)).ToList();
         return directPaths.Count > 0
             ? new ExplorerCommandPayload(ExplorerCommandAction.Open, directPaths) { IsDirectFileOpen = true }
             : null;
+    }
+
+    private static bool IsOwnedTempPathsListFile(string filePath)
+    {
+        try
+        {
+            var full = Path.GetFullPath(filePath);
+            var tempDir = Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar);
+            var parent = Path.GetDirectoryName(full)?.TrimEnd(Path.DirectorySeparatorChar);
+            var name = Path.GetFileName(full);
+            return string.Equals(parent, tempDir, StringComparison.OrdinalIgnoreCase)
+                && name.StartsWith("pz-cmd-", StringComparison.OrdinalIgnoreCase)
+                && name.EndsWith(".txt", StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     public static ExplorerCommandPayload? FromUri(string uriString)

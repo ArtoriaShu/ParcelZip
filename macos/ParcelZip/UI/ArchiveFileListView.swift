@@ -139,10 +139,10 @@ public struct ArchiveFileListView: NSViewRepresentable {
         public var isSyncingSelectionFromSwiftUI = false
         public var lastLanguage: AppLanguage = AppSettings.shared.appLanguage
 
-        private let promiseQueue: OperationQueue = {
+        private nonisolated let promiseQueue: OperationQueue = {
             let q = OperationQueue()
             q.name = "com.parcelzip.dragPromiseQueue"
-            q.maxConcurrentOperationCount = 2
+            q.maxConcurrentOperationCount = 1
             q.qualityOfService = .userInitiated
             return q
         }()
@@ -199,7 +199,7 @@ public struct ArchiveFileListView: NSViewRepresentable {
         }
 
         public nonisolated func operationQueue(for filePromiseProvider: NSFilePromiseProvider) -> OperationQueue {
-            MainActor.assumeIsolated { promiseQueue }
+            promiseQueue
         }
 
         public nonisolated func filePromiseProvider(
@@ -211,7 +211,11 @@ public struct ArchiveFileListView: NSViewRepresentable {
                 completionHandler(nil)
                 return
             }
+            // Wait on this background promiseQueue thread so maxConcurrentOperationCount is enforced
+            // and multi-file encrypted drags serialize their password prompt cleanly.
+            let done = DispatchSemaphore(value: 0)
             Task { @MainActor in
+                defer { done.signal() }
                 do {
                     try await self.viewModel.fulfillDragPromise(snapshot: snapshot, to: url)
                     self.viewModel.showToast(L10n.f("已拖出提取：%@", snapshot.entry.name))
@@ -223,6 +227,7 @@ public struct ArchiveFileListView: NSViewRepresentable {
                     completionHandler(error)
                 }
             }
+            done.wait()
         }
 
         // MARK: - NSTableViewDelegate

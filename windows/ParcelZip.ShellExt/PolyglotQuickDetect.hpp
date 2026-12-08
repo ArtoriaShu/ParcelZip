@@ -121,9 +121,27 @@ inline bool VerifyZipLocalHeader(HANDLE hFile, uint64_t offset, uint64_t fileSiz
     return ver <= 80 && validMethod && nameLen > 0 && nameLen <= 4096;
 }
 
+inline bool IsNonArchiveZipContainerPath(std::wstring_view path) {
+    static constexpr const wchar_t* kDocZipExts[] = {
+        L"docx", L"docm", L"dotx", L"dotm",
+        L"xlsx", L"xlsm", L"xltx", L"xltm", L"xlsb",
+        L"pptx", L"pptm", L"potx", L"potm", L"ppsx", L"ppsm",
+        L"odt", L"ods", L"odp", L"odg", L"odf", L"ott", L"ots", L"otp",
+        L"vsdx", L"vsdm", L"pages", L"numbers", L"key",
+        L"3mf", L"kra", L"ora", L"sketch", L"xd", L"xmind", L"mmap", L"mm"
+    };
+    auto ext = GetExtensionLower(path);
+    for (const auto* e : kDocZipExts) {
+        if (ext == e) return true;
+    }
+    return false;
+}
+
 inline bool QuickDetectDisguisedArchive(const std::wstring& path) {
     // Skip UNC / network paths in Explorer right-click pre-check to avoid stalls
     if (path.size() >= 2 && path[0] == L'\\' && path[1] == L'\\') return false;
+    // Never flag Office / OpenDocument / design ZIP containers as disguised hidden archives
+    if (IsNonArchiveZipContainerPath(path)) return false;
 
     DWORD attrs = GetFileAttributesW(path.c_str());
     if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0) return false;

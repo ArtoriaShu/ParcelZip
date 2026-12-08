@@ -154,7 +154,9 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
 
     public void ShowToast(string message, int durationMs = 3000)
     {
-        _toastCts?.Cancel();
+        var previous = _toastCts;
+        previous?.Cancel();
+        previous?.Dispose();
         _toastCts = new CancellationTokenSource();
         var token = _toastCts.Token;
         ToastMessage = message;
@@ -498,12 +500,24 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
     public async Task<(string? ScratchDir, IReadOnlyList<string> StagedPaths)> StageEntriesForDragOutAsync(IReadOnlyList<ArchiveEntry> selected)
     {
         if (CurrentFrame is null || selected.Count == 0) return (null, Array.Empty<string>());
-        var scratch = NestedWorkspaceManager.Shared.AllocateScratchDirectory();
+        var archivePath = CurrentFrame.ArchivePath;
+        var displayName = CurrentFrame.DisplayName;
+        var paths = ExpandSelectedPaths(selected);
+        var pathSet = new HashSet<string>(paths, StringComparer.Ordinal);
+        var expandedEntries = _allEntries.Where(e => pathSet.Contains(e.Path)).ToList();
+        if (expandedEntries.Count == 0) expandedEntries = selected.ToList();
+
+        string? scratch = null;
         try
         {
-            var archivePath = CurrentFrame.ArchivePath;
-            var displayName = CurrentFrame.DisplayName;
-            var paths = ExpandSelectedPaths(selected);
+            SmartExtractService.ValidateEntryPaths(expandedEntries);
+            ulong totalBytes = 0;
+            foreach (var e in expandedEntries)
+            {
+                if (!e.IsDirectory) totalBytes = totalBytes > ulong.MaxValue - e.Size ? ulong.MaxValue : totalBytes + e.Size;
+            }
+            scratch = NestedWorkspaceManager.Shared.AllocateScratchDirectory(requiredBytes: totalBytes);
+
             await ExecuteWithPasswordRetryAsync(displayName, async pwd =>
             {
                 await SevenZipEngine.Shared.ExtractEntriesAsync(
@@ -516,11 +530,13 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
                     keepDirectoryStructure: selected.Any(e => e.IsDirectory));
                 return true;
             });
+            SmartExtractService.ValidateStagedDirectory(scratch);
             return (scratch, Directory.GetFileSystemEntries(scratch).ToList());
         }
-        catch
+        catch (Exception ex)
         {
-            NestedWorkspaceManager.Shared.ReleaseScratchDirectory(scratch);
+            if (scratch is not null) NestedWorkspaceManager.Shared.ReleaseScratchDirectory(scratch);
+            ShowToast(ex.Message);
             return (null, Array.Empty<string>());
         }
     }
@@ -661,13 +677,15 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
         if (!IsEditable || CurrentFrame is null || entries.Count == 0) return;
         var archivePath = CurrentFrame.ArchivePath;
         var displayName = CurrentFrame.DisplayName;
+        var handle = new ArchiveTaskHandle();
+        _activeHandle = handle;
         try
         {
             ActiveTask = new ArchiveTaskProgress(L10n.S("正在删除条目"), -1);
             var paths = ExpandSelectedPaths(entries);
             await ExecuteWithPasswordRetryAsync(displayName, async pwd =>
             {
-                await SevenZipEngine.Shared.DeleteEntriesAsync(archivePath, paths, pwd);
+                await SevenZipEngine.Shared.DeleteEntriesAsync(archivePath, paths, pwd, taskHandle: handle);
                 return true;
             });
             await ReloadCurrentArchiveAsync();
@@ -684,6 +702,7 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
         finally
         {
             ActiveTask = null;
+            _activeHandle = null;
         }
     }
 
@@ -691,7 +710,7 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
     {
         if (!IsEditable || CurrentFrame is null || string.IsNullOrWhiteSpace(newName)) return;
         var trimmed = newName.Trim();
-        if (trimmed is "." or ".." || trimmed.Contains('/') || trimmed.Contains('\\') || trimmed.Contains(':'))
+        if (trimmed is "." or ".." || trimmed.Contains('/') || trimmed.Contains('\\') || trimmed.Contains(':') || trimmed.Contains('\0'))
         {
             ShowToast(L10n.F("无效的名称「%@」。", trimmed));
             return;
@@ -701,12 +720,14 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
 
         var archivePath = CurrentFrame.ArchivePath;
         var displayName = CurrentFrame.DisplayName;
+        var handle = new ArchiveTaskHandle();
+        _activeHandle = handle;
         try
         {
             ActiveTask = new ArchiveTaskProgress(L10n.S("正在重命名"), -1);
             await ExecuteWithPasswordRetryAsync(displayName, async pwd =>
             {
-                await SevenZipEngine.Shared.RenameEntryAsync(archivePath, entry.Path, newPath, pwd);
+                await SevenZipEngine.Shared.RenameEntryAsync(archivePath, entry.Path, newPath, pwd, taskHandle: handle);
                 return true;
             });
             await ReloadCurrentArchiveAsync();
@@ -723,6 +744,7 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
         finally
         {
             ActiveTask = null;
+            _activeHandle = null;
         }
     }
 
@@ -965,6 +987,7 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
     {
         _activeHandle?.Cancel();
         _toastCts?.Cancel();
+        _toastCts?.Dispose();
         ReleaseAllNestedScratch();
     }
 

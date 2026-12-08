@@ -6,15 +6,18 @@ public struct MainWindowView: View {
     public let launchPayload: WindowLaunchPayload
 
     @StateObject private var viewModel = ArchiveDocumentViewModel()
+    @StateObject private var windowBox = WeakWindowBox()
     @ObservedObject private var coordinator = AppCoordinator.shared
     @ObservedObject private var settings = AppSettings.shared
 
+    @State private var windowID = UUID()
     @State private var isDropTargeted: Bool = false
     @State private var didApplyLaunchPayload: Bool = false
-    @State private var hostedWindow: NSWindow?
     @State private var isSidebarVisible: Bool = AppSettings.shared.showSidebarByDefault
     @State private var splitProportionRequest: SplitProportionRequest?
     @FocusState private var isSearchFocused: Bool
+
+    private var hostedWindow: NSWindow? { windowBox.window }
 
     public init(launchPayload: WindowLaunchPayload = WindowLaunchPayload()) {
         self.launchPayload = launchPayload
@@ -45,37 +48,39 @@ public struct MainWindowView: View {
             }
 
             if viewModel.isLightboxPresented {
-                PreviewLightboxOverlay(viewModel: viewModel, hostedWindow: hostedWindow)
+                PreviewLightboxOverlay(viewModel: viewModel, windowBox: windowBox)
                     .transition(.opacity)
                     .zIndex(50)
             }
 
-            if let progress = viewModel.activeTask ?? (isActiveWindowForCoordinator ? coordinator.activeBackgroundTask : nil) {
-                let canCancel = viewModel.activeTask != nil ? viewModel.activeTaskCancellable : true
-                TaskProgressOverlay(progress: progress, showCancel: canCancel) {
-                    if viewModel.activeTask != nil {
-                        viewModel.cancelActiveTask()
-                    } else {
-                        coordinator.cancelActiveBackgroundTask()
-                    }
+            VStack(spacing: 8) {
+                if let toast = viewModel.toastBanner ?? (isActiveWindowForCoordinator ? coordinator.toastMessage : nil) {
+                    Text(toast)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(.regularMaterial, in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 1))
+                        .shadow(color: .black.opacity(0.14), radius: 10, x: 0, y: 4)
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
-                .padding(.bottom, 42)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
 
-            if let toast = viewModel.toastBanner ?? (isActiveWindowForCoordinator ? coordinator.toastMessage : nil) {
-                Text(toast)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(.regularMaterial, in: Capsule())
-                    .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 1))
-                    .shadow(color: .black.opacity(0.14), radius: 10, x: 0, y: 4)
-                    .padding(.bottom, 40)
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                if let progress = viewModel.activeTask ?? (isActiveWindowForCoordinator ? coordinator.activeBackgroundTask : nil) {
+                    let canCancel = viewModel.activeTask != nil ? viewModel.activeTaskCancellable : true
+                    TaskProgressOverlay(progress: progress, showCancel: canCancel) {
+                        if viewModel.activeTask != nil {
+                            viewModel.cancelActiveTask()
+                        } else {
+                            coordinator.cancelActiveBackgroundTask()
+                        }
+                    }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
             }
+            .padding(.bottom, 40)
+            .zIndex(65)
         }
-        .background(WindowHostObserver(window: $hostedWindow))
+        .background(WindowHostObserver(windowBox: windowBox))
         .animation(.easeInOut(duration: 0.18), value: viewModel.activeTask != nil)
         .animation(.easeInOut(duration: 0.18), value: viewModel.toastBanner)
         .animation(.easeInOut(duration: 0.15), value: viewModel.isLightboxPresented)
@@ -179,11 +184,8 @@ public struct MainWindowView: View {
             }
         }
         // Integrity Test Report Sheet
-        .sheet(item: Binding(
-            get: { viewModel.integrityReport.map { IdentifiableIntegrityReport(report: $0) } },
-            set: { if $0 == nil { viewModel.integrityReport = nil } }
-        )) { wrapper in
-            IntegrityReportSheet(report: wrapper.report) {
+        .sheet(item: $viewModel.integrityReport) { report in
+            IntegrityReportSheet(report: report) {
                 viewModel.integrityReport = nil
             }
         }
@@ -201,28 +203,42 @@ public struct MainWindowView: View {
         }
         // Focused-window keyboard command listeners
         .onReceive(NotificationCenter.default.publisher(for: .parcelZipFocusSearch)) { _ in
-            if isKeyWindow { isSearchFocused = true }
+            if isKeyWindow && !viewModel.isLightboxPresented { isSearchFocused = true }
         }
         .onReceive(NotificationCenter.default.publisher(for: .parcelZipNavigateUp)) { _ in
-            if isKeyWindow && viewModel.isArchiveOpen {
+            if isKeyWindow && !viewModel.isLightboxPresented && viewModel.isArchiveOpen {
                 viewModel.navigateUpDirectoryOrLayer()
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .parcelZipOpenInFocusedWindow)) { _ in
-            if isKeyWindow { viewModel.openArchiveViaPanel() }
+            if isKeyWindow && !viewModel.isLightboxPresented { viewModel.openArchiveViaPanel() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .parcelZipCreateInFocusedWindow)) { _ in
-            if isKeyWindow { viewModel.openCreateArchiveSheet() }
+            if isKeyWindow && !viewModel.isLightboxPresented { viewModel.openCreateArchiveSheet() }
         }
         .onAppear {
+            coordinator.registerWindow(id: windowID)
             if !didApplyLaunchPayload {
                 didApplyLaunchPayload = true
                 applyLaunchPayload(launchPayload)
             }
-            registerEmptyWindowClaimIfNeeded()
+            syncEmptyWindowClaim()
         }
-        .onChange(of: viewModel.isArchiveOpen) { _, _ in
-            registerEmptyWindowClaimIfNeeded()
+        .onChange(of: viewModel.isArchiveOpen) { _, open in
+            if open { coordinator.markUserInteractiveSession() }
+            syncEmptyWindowClaim()
+        }
+        .onChange(of: viewModel.isLoadingArchive) { _, loading in
+            if loading { coordinator.markUserInteractiveSession() }
+            syncEmptyWindowClaim()
+        }
+        .onChange(of: viewModel.showCreateSheet) { _, showing in
+            if showing { coordinator.markUserInteractiveSession() }
+            syncEmptyWindowClaim()
+        }
+        .onChange(of: viewModel.repairTargetRequest != nil) { _, showing in
+            if showing { coordinator.markUserInteractiveSession() }
+            syncEmptyWindowClaim()
         }
         .onChange(of: settings.showSidebarByDefault) { _, newValue in
             withAnimation(.easeInOut(duration: 0.16)) {
@@ -241,25 +257,20 @@ public struct MainWindowView: View {
             splitProportionRequest = SplitProportionRequest(rightFraction: CGFloat(newFraction))
         }
         .onDisappear {
+            coordinator.unregisterWindow(id: windowID)
             viewModel.cleanupAllOwnedScratchDirectories()
         }
     }
 
     private var isKeyWindow: Bool {
-        if let hostedWindow {
-            return hostedWindow.isKeyWindow || NSApp.keyWindow == nil
-        }
-        return true
+        hostedWindow?.isKeyWindow == true
     }
 
     private var isActiveWindowForCoordinator: Bool {
-        if let hostedWindow {
-            if let key = NSApp.keyWindow {
-                return hostedWindow === key
-            }
-            return NSApp.windows.first(where: { $0.isVisible }) === hostedWindow
+        if let hostID = coordinator.coordinatorHostWindowID {
+            return hostID == windowID
         }
-        return true
+        return hostedWindow?.isKeyWindow == true
     }
 
     private var windowTitle: String {
@@ -271,26 +282,36 @@ public struct MainWindowView: View {
 
     private func applyLaunchPayload(_ payload: WindowLaunchPayload) {
         if let openURL = payload.openURL {
+            coordinator.markUserInteractiveSession()
             Task { await viewModel.openArchive(url: openURL) }
         } else if let repairURL = payload.repairURL {
-            // Directly open repair sheet on immutable requested URL without risking targeting another archive!
+            coordinator.markUserInteractiveSession()
+            // Open repair sheet directly without concurrently triggering an interactive password sheet collision.
             viewModel.openRepairSheetForExternalURL(repairURL)
-            Task { await viewModel.openArchive(url: repairURL) }
         } else if let createSources = payload.createSources, !createSources.isEmpty {
+            coordinator.markUserInteractiveSession()
             viewModel.openCreateArchiveSheet(with: createSources)
         }
     }
 
-    private func registerEmptyWindowClaimIfNeeded() {
-        if !viewModel.isArchiveOpen && !viewModel.isLoadingArchive && viewModel.repairTargetRequest == nil && !viewModel.showCreateSheet {
-            coordinator.claimEmptyWindowHandler = { [weak viewModel] payload in
-                guard let viewModel, !viewModel.isArchiveOpen, !viewModel.isLoadingArchive else { return false }
+    private func syncEmptyWindowClaim() {
+        let isIdleEmpty = !viewModel.isArchiveOpen && !viewModel.isLoadingArchive &&
+            viewModel.repairTargetRequest == nil && !viewModel.showCreateSheet
+        if isIdleEmpty {
+            let box = windowBox
+            let id = windowID
+            coordinator.registerEmptyWindowClaim(id: id) { [weak viewModel, weak box] payload in
+                guard let viewModel,
+                      box?.window?.isVisible == true,
+                      !viewModel.isArchiveOpen,
+                      !viewModel.isLoadingArchive,
+                      viewModel.repairTargetRequest == nil,
+                      !viewModel.showCreateSheet else { return false }
                 if let openURL = payload.openURL {
                     Task { await viewModel.openArchive(url: openURL) }
                     return true
                 } else if let repairURL = payload.repairURL {
                     viewModel.openRepairSheetForExternalURL(repairURL)
-                    Task { await viewModel.openArchive(url: repairURL) }
                     return true
                 } else if let sources = payload.createSources, !sources.isEmpty {
                     viewModel.openCreateArchiveSheet(with: sources)
@@ -298,6 +319,8 @@ public struct MainWindowView: View {
                 }
                 return false
             }
+        } else {
+            coordinator.clearEmptyWindowClaim(id: windowID)
         }
     }
 
@@ -931,33 +954,36 @@ public struct MainWindowView: View {
 
 // MARK: - Window Host Observer & Helper Sub-Sheets
 
+@MainActor
+public final class WeakWindowBox: ObservableObject {
+    public weak var window: NSWindow?
+    public init() {}
+}
+
 private struct WindowHostObserver: NSViewRepresentable {
-    @Binding var window: NSWindow?
+    let windowBox: WeakWindowBox
 
     func makeNSView(context: Context) -> NSView {
         let view = ObserverNSView()
-        view.onWindowChange = { win in
-            DispatchQueue.main.async {
-                self.window = win
-            }
-        }
+        view.windowBox = windowBox
         return view
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {}
 
-    private final class ObserverNSView: NSView {
-        var onWindowChange: ((NSWindow?) -> Void)?
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            onWindowChange?(window)
+    static func dismantleNSView(_ nsView: NSView, coordinator: ()) {
+        if let obs = nsView as? ObserverNSView {
+            obs.windowBox = nil
         }
     }
-}
 
-private struct IdentifiableIntegrityReport: Identifiable {
-    let id = UUID()
-    let report: IntegrityTestReport
+    private final class ObserverNSView: NSView {
+        weak var windowBox: WeakWindowBox?
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            windowBox?.window = window
+        }
+    }
 }
 
 private struct IntegrityReportSheet: View {
@@ -1051,6 +1077,12 @@ private struct RenameEntrySheet: View {
     @State private var name: String = ""
     @FocusState private var focused: Bool
 
+    private var isValidName: Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !trimmed.isEmpty && trimmed != state.entry.name && trimmed != "." && trimmed != ".." &&
+            !trimmed.contains("/") && !trimmed.contains("\\") && !trimmed.contains("\0")
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(L10n.s("重命名条目"))
@@ -1062,7 +1094,9 @@ private struct RenameEntrySheet: View {
             TextField(L10n.s("输入新名称"), text: $name)
                 .textFieldStyle(.roundedBorder)
                 .focused($focused)
-                .onSubmit { onCommit(name) }
+                .onSubmit {
+                    if isValidName { onCommit(name) }
+                }
             HStack {
                 Spacer()
                 Button(L10n.s("取消"), role: .cancel, action: onCancel)
@@ -1070,7 +1104,7 @@ private struct RenameEntrySheet: View {
                 Button(L10n.s("重命名")) { onCommit(name) }
                     .keyboardShortcut(.defaultAction)
                     .buttonStyle(.borderedProminent)
-                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name == state.entry.name || name.contains("/"))
+                    .disabled(!isValidName)
             }
         }
         .padding(20)

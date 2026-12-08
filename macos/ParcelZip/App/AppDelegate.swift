@@ -23,9 +23,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppCoordinator.shared.finishHeadlessDirectExtract = { [weak self] in
             self?.finishHeadlessDirectExtract()
         }
+        AppCoordinator.shared.onMarkUserInteractive = { [weak self] in
+            self?.userRequestedMainWindow = true
+            self?.suppressEmptyLaunchWindow = false
+        }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        _ = FinderCommandAuthenticator.ensureSecretExists()
         Task.detached(priority: .utility) {
             NestedWorkspaceManager.shared.sweepAbandonedWorkspacesOnLaunch()
         }
@@ -83,7 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let isColdLaunchWindow = !finishedLaunching || Date().timeIntervalSince(launchedAt) < 3.0
         guard isColdLaunchWindow else { return false }
         let existingWindows = mainWindows.allObjects
-        let hasOnlyEmptyOrNoWindow = existingWindows.isEmpty || AppCoordinator.shared.claimEmptyWindowHandler != nil
+        let hasOnlyEmptyOrNoWindow = existingWindows.isEmpty || AppCoordinator.shared.hasClaimableEmptyWindow
         guard hasOnlyEmptyOrNoWindow else { return false }
 
         suppressEmptyLaunchWindow = true
@@ -105,7 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func finishHeadlessDirectExtract() {
         guard !userRequestedMainWindow else { return }
-        let hasEmptyOnly = AppCoordinator.shared.claimEmptyWindowHandler != nil || mainWindows.allObjects.isEmpty
+        let hasEmptyOnly = AppCoordinator.shared.hasClaimableEmptyWindow || mainWindows.allObjects.isEmpty
         guard hasEmptyOnly else { return }
         NSApp.terminate(nil)
     }

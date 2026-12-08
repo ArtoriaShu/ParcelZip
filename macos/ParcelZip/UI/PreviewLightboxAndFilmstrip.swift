@@ -24,6 +24,10 @@ final class FilmstripThumbnailCache: @unchecked Sendable {
         cache.setObject(image, forKey: key as NSString)
     }
 
+    func clear() {
+        cache.removeAllObjects()
+    }
+
     nonisolated static func decodeThumbnail(at url: URL, maxPixelSize: Int = 140) -> NSImage? {
         guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         let options: [CFString: Any] = [
@@ -110,6 +114,34 @@ public struct ImageFilmstripBar: View {
     }
 }
 
+private actor ThumbnailExtractionLimiter {
+    static let shared = ThumbnailExtractionLimiter(maxConcurrent: 3)
+    private let maxConcurrent: Int
+    private var running = 0
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    init(maxConcurrent: Int) { self.maxConcurrent = maxConcurrent }
+
+    func acquire() async {
+        if running < maxConcurrent {
+            running += 1
+            return
+        }
+        await withCheckedContinuation { cont in
+            waiters.append(cont)
+        }
+    }
+
+    func release() {
+        if !waiters.isEmpty {
+            let next = waiters.removeFirst()
+            next.resume()
+        } else {
+            running = max(0, running - 1)
+        }
+    }
+}
+
 private struct FilmstripThumbCell: View {
     let entry: ArchiveEntry
     let archiveURL: URL?
@@ -176,17 +208,19 @@ private struct FilmstripThumbCell: View {
                 return
             }
             let key = cacheKey
+            await ThumbnailExtractionLimiter.shared.acquire()
+            defer { Task { await ThumbnailExtractionLimiter.shared.release() } }
+            guard !Task.isCancelled else { return }
+            guard let cached = try? await PreviewCacheManager.shared.cachedFileURL(
+                for: archiveURL,
+                entry: entry,
+                password: password,
+                codePage: codePage,
+                explicitType: explicitType
+            ) else { return }
+            guard !Task.isCancelled else { return }
             let img: NSImage? = await Task.detached(priority: .utility) {
-                guard !Task.isCancelled else { return nil }
-                guard let cached = try? await PreviewCacheManager.shared.cachedFileURL(
-                    for: archiveURL,
-                    entry: entry,
-                    password: password,
-                    codePage: codePage,
-                    explicitType: explicitType
-                ) else { return nil }
-                guard !Task.isCancelled else { return nil }
-                return FilmstripThumbnailCache.decodeThumbnail(at: cached, maxPixelSize: 140)
+                FilmstripThumbnailCache.decodeThumbnail(at: cached, maxPixelSize: 140)
             }.value
             guard !Task.isCancelled, let img else { return }
             FilmstripThumbnailCache.shared.store(img, for: key)
@@ -199,7 +233,9 @@ private struct FilmstripThumbCell: View {
 
 public struct PreviewLightboxOverlay: View {
     @ObservedObject public var viewModel: ArchiveDocumentViewModel
-    public let hostedWindow: NSWindow?
+    public let windowBox: WeakWindowBox
+
+    private var hostedWindow: NSWindow? { windowBox.window }
 
     @State private var loadedImage: NSImage?
     @State private var animatedImageURL: URL?
@@ -228,9 +264,9 @@ public struct PreviewLightboxOverlay: View {
     @State private var dragStartOffset: CGSize = .zero
     @State private var keyMonitor: Any?
 
-    public init(viewModel: ArchiveDocumentViewModel, hostedWindow: NSWindow?) {
+    public init(viewModel: ArchiveDocumentViewModel, windowBox: WeakWindowBox) {
         self.viewModel = viewModel
-        self.hostedWindow = hostedWindow
+        self.windowBox = windowBox
     }
 
     private var currentEntry: ArchiveEntry? {
@@ -696,21 +732,22 @@ public struct PreviewLightboxOverlay: View {
                 .padding(.vertical, 16)
         } else if (entry.isVideoFile || entry.isAudioFile) && !mediaUnsupported {
             ProgressView().controlSize(.regular).colorScheme(.dark)
+        } else if showHexInspector, let hex = hexPreview {
+            HexPreviewView(model: hex)
+                .background(Color(nsColor: .textBackgroundColor))
+                .frame(maxWidth: 960, maxHeight: .infinity)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .shadow(color: .black.opacity(0.4), radius: 24, y: 10)
+                .padding(.horizontal, 68)
+                .padding(.vertical, 16)
         } else if !entry.isKnownArchiveFile && !(entry.isVideoFile || entry.isAudioFile) {
-            Group {
-                if showHexInspector, let hex = hexPreview {
-                    HexPreviewView(model: hex)
-                        .background(Color(nsColor: .textBackgroundColor))
-                } else {
-                    InlineQuickLookView(url: cachedURL)
-                        .id(cachedURL)
-                }
-            }
-            .frame(maxWidth: 960, maxHeight: .infinity)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .shadow(color: .black.opacity(0.4), radius: 24, y: 10)
-            .padding(.horizontal, 68)
-            .padding(.vertical, 16)
+            InlineQuickLookView(url: cachedURL)
+                .id(cachedURL)
+                .frame(maxWidth: 960, maxHeight: .infinity)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .shadow(color: .black.opacity(0.4), radius: 24, y: 10)
+                .padding(.horizontal, 68)
+                .padding(.vertical, 16)
         } else {
             VStack(spacing: 14) {
                 Image(nsImage: NSWorkspace.shared.icon(forFile: cachedURL.path))
@@ -759,6 +796,7 @@ public struct PreviewLightboxOverlay: View {
     }
 
     private func closeLightbox() {
+        removeKeyMonitor()
         viewModel.isLightboxPresented = false
     }
 
@@ -952,6 +990,7 @@ public struct PreviewLightboxOverlay: View {
     private func installKeyMonitor() {
         removeKeyMonitor()
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard viewModel.isLightboxPresented else { return event }
             // Only intercept events belonging to this lightbox's window
             if let win = hostedWindow, event.window !== win {
                 return event
@@ -968,14 +1007,29 @@ public struct PreviewLightboxOverlay: View {
                 return event
             }
 
+            let isImageItem = currentEntry?.isImageFile == true
+            let hasPlayableMedia = avPlayer != nil
+
             switch event.keyCode {
-            case 53, 49: // Esc, Space
+            case 53: // Esc always closes
                 closeLightbox()
                 return nil
-            case 123, 126: // Left Arrow, Up Arrow
+            case 49: // Space closes unless playing video/audio (let AVPlayer play/pause)
+                if hasPlayableMedia { return event }
+                closeLightbox()
+                return nil
+            case 123: // Left Arrow
                 viewModel.selectPreviousPreviewItem()
                 return nil
-            case 124, 125: // Right Arrow, Down Arrow
+            case 124: // Right Arrow
+                viewModel.selectNextPreviewItem()
+                return nil
+            case 126: // Up Arrow (only hijack for images; let documents/PDFs scroll natively)
+                guard isImageItem else { return event }
+                viewModel.selectPreviousPreviewItem()
+                return nil
+            case 125: // Down Arrow
+                guard isImageItem else { return event }
                 viewModel.selectNextPreviewItem()
                 return nil
             case 24, 69: // '+' / '=' / Keypad '+'

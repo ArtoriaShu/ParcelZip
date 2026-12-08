@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 public enum DetectedArchiveType: String, Codable, Sendable, CaseIterable {
@@ -25,6 +26,16 @@ public enum DetectedArchiveType: String, Codable, Sendable, CaseIterable {
         case .xz: return "xz"
         case .iso: return "iso"
         case .dmg: return "dmg"
+        }
+    }
+
+    /// Standard output file extension for repaired archives.
+    public var fileExtension: String {
+        switch self {
+        case .rar5: return "rar"
+        case .gzip: return "gz"
+        case .bzip2: return "bz2"
+        default: return sevenZipTypeFlag
         }
     }
 
@@ -132,8 +143,10 @@ public enum PolyglotDetector {
     /// falls back to forward scanning up to `maxForwardScanBytes` for non-ZIP (7z/RAR) polyglots.
     public static func detect(url: URL, maxForwardScanBytes: Int = 32 * 1024 * 1024) -> PolyglotDetectionResult? {
         let resolvedURL = url.resolvingSymlinksInPath()
-        var isDir: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: resolvedURL.path, isDirectory: &isDir), !isDir.boolValue else {
+        var info = stat()
+        guard stat(resolvedURL.path, &info) == 0,
+              (info.st_mode & S_IFMT) == S_IFREG,
+              (info.st_flags & UInt32(SF_DATALESS)) == 0 else {
             return nil
         }
 
@@ -153,9 +166,15 @@ public enum PolyglotDetector {
         }
         let headBytes = [UInt8](headData)
         let isKnownExt = SharedConstants.isKnownArchiveURL(url)
+        let isZipDocumentContainer = SharedConstants.isNonArchiveZipContainerURL(url) ||
+            SharedConstants.isNonArchiveZipContainerURL(resolvedURL)
 
         // 1. Direct magic at offset 0
         if let directType = matchMagicAtStart(headBytes, fileHandle: fh, fileSize: fileSize) {
+            // Do not flag Office/OpenDocument/iWork ZIP containers (.docx/.xlsx/.pptx/.odt/etc.) as disguised archives.
+            if directType == .zip && isZipDocumentContainer {
+                return nil
+            }
             let isZip64 = (directType == .zip) ? (inspectZipTail(fileHandle: fh, fileSize: fileSize)?.isZip64 ?? false) : false
             return PolyglotDetectionResult(
                 archiveType: directType,

@@ -31,6 +31,7 @@ public sealed class WebBridge : IDisposable
     private readonly ConcurrentDictionary<string, TaskCompletionSource<PasswordPromptResponse>> _pendingPasswords = new();
     private ArchiveTaskHandle? _modalTaskHandle;
     private volatile bool _isDraggingOut;
+    private long _progressGen;
 
     public WebBridge(HostWindow window, WebView2 webView, ArchiveDocumentViewModel vm)
     {
@@ -157,6 +158,13 @@ public sealed class WebBridge : IDisposable
     {
         try
         {
+            // Security: only accept bridge RPC messages originating from our bundled UI virtual host
+            if (string.IsNullOrEmpty(e.Source) ||
+                !e.Source.StartsWith("https://parcelzip.app/", StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
             using var rawDoc = JsonDocument.Parse(e.WebMessageAsJson);
             JsonDocument? unwrappedDoc = null;
             JsonElement root;
@@ -939,7 +947,7 @@ public sealed class WebBridge : IDisposable
             ? (Path.GetDirectoryName(Path.GetFullPath(sourcePath)) ?? Environment.GetFolderPath(Environment.SpecialFolder.Desktop))
             : Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
         var stem = !string.IsNullOrEmpty(sourcePath) ? SmartExtractService.Shared.CleanArchiveStem(sourcePath) : "Archive";
-        var ext = det?.ArchiveType.SevenZipTypeFlag() ?? "zip";
+        var ext = det?.ArchiveType.FileExtension() ?? "zip";
         return new
         {
             sourcePath,
@@ -1100,18 +1108,24 @@ public sealed class WebBridge : IDisposable
 
     public void PushProgress(ArchiveTaskProgress? p)
     {
-        if (p is null)
+        if (_core is null || _window.IsDisposed) return;
+        long gen = Interlocked.Increment(ref _progressGen);
+        object? payload = p is null
+            ? null
+            : new
+            {
+                title = p.Title,
+                fraction = p.FractionCompleted,
+                currentItem = p.CurrentItem,
+                speedText = p.BytesPerSecond is > 0 ? $"{ByteCountFormatter.Format((ulong)p.BytesPerSecond.Value)}/s" : string.Empty,
+                etaText = p.EstimatedRemainingSeconds is > 0.5 ? L10n.F("剩余 %@", ByteCountFormatter.FormatDuration(p.EstimatedRemainingSeconds.Value)) : string.Empty
+            };
+        var json = JsonSerializer.Serialize(new { type = "event", @event = "progress", data = payload }, JsonOptions);
+        RunOnUi(() =>
         {
-            PushEvent("progress", null);
-            return;
-        }
-        PushEvent("progress", new
-        {
-            title = p.Title,
-            fraction = p.FractionCompleted,
-            currentItem = p.CurrentItem,
-            speedText = p.BytesPerSecond is > 0 ? $"{ByteCountFormatter.Format((ulong)p.BytesPerSecond.Value)}/s" : string.Empty,
-            etaText = p.EstimatedRemainingSeconds is > 0.5 ? L10n.F("剩余 %@", ByteCountFormatter.FormatDuration(p.EstimatedRemainingSeconds.Value)) : string.Empty
+            // Drop stale queued progress updates so a delayed background tick can never resurrect a cleared banner
+            if (gen != Volatile.Read(ref _progressGen)) return;
+            try { _core?.PostWebMessageAsJson(json); } catch { }
         });
     }
 

@@ -75,6 +75,17 @@ public static partial class SharedConstants
             || SplitNumericRegex().IsMatch(filename);
     }
 
+    public static bool IsNonArchiveZipContainerPath(string path)
+    {
+        var ext = Path.GetExtension(path).TrimStart('.').ToLowerInvariant();
+        return ext is "docx" or "docm" or "dotx" or "dotm"
+            or "xlsx" or "xlsm" or "xltx" or "xltm" or "xlsb"
+            or "pptx" or "pptm" or "potx" or "potm" or "ppsx" or "ppsm"
+            or "odt" or "ods" or "odp" or "odg" or "odf" or "ott" or "ots" or "otp"
+            or "vsdx" or "vsdm" or "pages" or "numbers" or "key"
+            or "3mf" or "kra" or "ora" or "sketch" or "xd" or "xmind" or "mmap" or "mm";
+    }
+
     public static bool IsKnownArchivePath(string path)
     {
         var ext = Path.GetExtension(path).TrimStart('.');
@@ -237,18 +248,23 @@ public sealed class SharedExplorerPreferences
         return new SharedExplorerPreferences();
     }
 
+    private static readonly object SaveLock = new();
+
     public void Save()
     {
-        try
+        lock (SaveLock)
         {
-            Directory.CreateDirectory(SharedConstants.SharedConfigDirectory);
-            var tmp = SharedConstants.SharedExplorerPrefsPath + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(this, JsonOptions));
-            File.Move(tmp, SharedConstants.SharedExplorerPrefsPath, overwrite: true);
-        }
-        catch
-        {
-            // Ignore transient IO failures when saving preferences
+            var tmp = $"{SharedConstants.SharedExplorerPrefsPath}.{Guid.NewGuid():N}.tmp";
+            try
+            {
+                Directory.CreateDirectory(SharedConstants.SharedConfigDirectory);
+                File.WriteAllText(tmp, JsonSerializer.Serialize(this, JsonOptions));
+                File.Move(tmp, SharedConstants.SharedExplorerPrefsPath, overwrite: true);
+            }
+            catch
+            {
+                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+            }
         }
     }
 }

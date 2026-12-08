@@ -120,7 +120,8 @@ public sealed partial class SmartExtractService
             var counts = ValidateStagedItems(items, taskHandle, cancellationToken);
             CheckCancellation(taskHandle, cancellationToken);
 
-            var published = Publish(items, targetParent, conflictPolicy, ref removeStaging);
+            var fullArchivePath = Path.GetFullPath(archivePath);
+            var published = Publish(items, targetParent, conflictPolicy, fullArchivePath, ref removeStaging);
             var outputPath = plan.RevealSingleItem && published.Count == 1
                 ? published[0].Destination
                 : targetParent;
@@ -179,7 +180,7 @@ public sealed partial class SmartExtractService
         }).ToList();
     }
 
-    internal static void ValidateEntryPaths(IReadOnlyList<ArchiveEntry> entries)
+    public static void ValidateEntryPaths(IReadOnlyList<ArchiveEntry> entries)
     {
         foreach (var entry in entries)
         {
@@ -278,6 +279,20 @@ public sealed partial class SmartExtractService
         }
 
         return counts;
+    }
+
+    /// <summary>
+    /// Validates every file, directory, and reparse point inside an already-staged directory (e.g. drag-out staging)
+    /// to ensure no symlinks/junctions escape the staging boundary.
+    /// </summary>
+    public static void ValidateStagedDirectory(
+        string directoryPath,
+        ArchiveTaskHandle? taskHandle = null,
+        CancellationToken cancellationToken = default)
+    {
+        var fullDir = Path.GetFullPath(WindowsPathSanitizer.StripLongPathPrefix(directoryPath));
+        var item = new PublicationItem(fullDir, Path.GetFileName(fullDir), IsDirectory: true);
+        _ = ValidateStagedItems([item], taskHandle, cancellationToken);
     }
 
     private static void ValidateReparsePoint(string entryPath, string scopeFull, bool rootIsDirectory)
@@ -387,7 +402,8 @@ public sealed partial class SmartExtractService
                 .ToList();
 
             _ = ValidateStagedItems(topEntries, taskHandle, cancellationToken);
-            var published = Publish(topEntries, fullDest, conflictPolicy, ref removeStaging);
+            var fullArchivePath = Path.GetFullPath(archivePath);
+            var published = Publish(topEntries, fullDest, conflictPolicy, fullArchivePath, ref removeStaging);
             var firstOut = published.FirstOrDefault(p => !p.Skipped)?.Destination ?? fullDest;
             return WindowsPathSanitizer.StripLongPathPrefix(firstOut);
         }
@@ -398,14 +414,14 @@ public sealed partial class SmartExtractService
     }
 
     private static List<Publication> Publish(
-        List<PublicationItem> items, string parent, ExtractConflictPolicy policy, ref bool removeStaging)
+        List<PublicationItem> items, string parent, ExtractConflictPolicy policy, string? protectedSourcePath, ref bool removeStaging)
     {
         var published = new List<Publication>();
         try
         {
             foreach (var item in items)
             {
-                published.Add(PublishSingle(item, parent, policy));
+                published.Add(PublishSingle(item, parent, policy, protectedSourcePath));
             }
             // Clean up overwrite backups after full success
             foreach (var p in published)
@@ -446,7 +462,8 @@ public sealed partial class SmartExtractService
         }
     }
 
-    private static Publication PublishSingle(PublicationItem item, string parent, ExtractConflictPolicy policy)
+    private static Publication PublishSingle(
+        PublicationItem item, string parent, ExtractConflictPolicy policy, string? protectedSourcePath)
     {
         var ext = item.IsDirectory ? string.Empty : Path.GetExtension(item.Name);
         var stem = string.IsNullOrEmpty(ext) ? item.Name : Path.GetFileNameWithoutExtension(item.Name);
@@ -466,7 +483,14 @@ public sealed partial class SmartExtractService
                 return new Publication { Source = longSrc, Destination = longDest };
             }
 
-            switch (policy)
+            // Never destroy the source archive itself even when Overwrite is selected
+            bool isProtectedSource = !string.IsNullOrEmpty(protectedSourcePath) &&
+                string.Equals(Path.GetFullPath(dest), protectedSourcePath, StringComparison.OrdinalIgnoreCase);
+            var effectivePolicy = isProtectedSource && policy == ExtractConflictPolicy.Overwrite
+                ? ExtractConflictPolicy.KeepBoth
+                : policy;
+
+            switch (effectivePolicy)
             {
                 case ExtractConflictPolicy.KeepBoth:
                     name = $"{stem} ({index}){ext}";

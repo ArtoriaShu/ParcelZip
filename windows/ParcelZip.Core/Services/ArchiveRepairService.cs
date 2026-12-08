@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Text;
 using ParcelZip.Core.Localization;
 using ParcelZip.Core.Models;
 
@@ -153,83 +154,99 @@ public sealed class ArchiveRepairService
                 // Damaged archives may fail listing; continue salvage extraction below and validate output afterwards
             }
 
-            var result = engine.ExtractSync(
-                fullSource, fullDestDir, password, codePage, explicitType: null,
-                command: "x", skipMacJunk: false, listFile: null, logEntries: true,
-                handle: handle, progress: progress);
-            result.CheckPassword(password);
-            RemoveEscapingReparsePoints(fullDestDir);
-
-            var archiveName = Path.GetFileName(fullSource);
-            var damaged = ParseDamagedEntries(result, archiveName);
-            var intact = CollectIntactFiles(fullDestDir, result, damaged, handle);
-
-            if (intact.Count == 0 && !result.Succeeded)
+            // Stage salvage extraction in a private directory under fullDestDir so escaping reparse points
+            // or collisions with the source archive can be stripped/avoided before publishing files out.
+            Directory.CreateDirectory(WindowsPathSanitizer.ToLongPath(fullDestDir));
+            var stageDir = Path.Combine(fullDestDir, $".ParcelZip-salvage-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(WindowsPathSanitizer.ToLongPath(stageDir));
+            try
             {
-                var detection = PolyglotDetector.Detect(fullSource);
-                if (IsZip(fullSource, detection))
-                {
-                    bool hasValidCd = false;
-                    try
-                    {
-                        using var fs = new FileStream(WindowsPathSanitizer.ToLongPath(fullSource), FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-                        _ = ZipDirectoryHelper.Read(fs, (ulong)fs.Length, detection?.PayloadOffset ?? 0, isStripped: false);
-                        hasValidCd = true;
-                    }
-                    catch { }
+                var result = engine.ExtractSync(
+                    fullSource, stageDir, password, codePage, explicitType: null,
+                    command: "x", skipMacJunk: false, listFile: null, logEntries: true,
+                    handle: handle, progress: progress);
+                result.CheckPassword(password);
+                RemoveEscapingReparsePoints(stageDir);
 
-                    if (!hasValidCd)
+                var archiveName = Path.GetFileName(fullSource);
+                var damaged = ParseDamagedEntries(result, archiveName);
+                var intact = CollectIntactFiles(stageDir, result, damaged, handle);
+
+                if (intact.Count == 0 && !result.Succeeded)
+                {
+                    var detection = PolyglotDetector.Detect(fullSource);
+                    if (IsZip(fullSource, detection))
                     {
-                        var tempDir = SevenZipEngine.MakeTempDirectory();
+                        bool hasValidCd = false;
                         try
                         {
-                            var recoveredZip = Path.Combine(tempDir, "recovered.zip");
-                            PureZipReconstructor.Reconstruct(fullSource, recoveredZip, handle, onProgress);
-                            var recoveredRes = engine.ExtractSync(
-                                recoveredZip, fullDestDir, password, codePage, explicitType: DetectedArchiveType.Zip,
-                                command: "x", skipMacJunk: false, listFile: null, logEntries: true,
-                                handle: handle, progress: progress);
-                            recoveredRes.CheckPassword(password);
-                            var remainingDamage = ParseDamagedEntries(recoveredRes, archiveName);
-                            intact = CollectIntactFiles(fullDestDir, recoveredRes, remainingDamage, handle);
-                            damaged.RemoveAll(d => intact.Contains(d.Path));
-                            foreach (var d in remainingDamage)
+                            using var fs = new FileStream(WindowsPathSanitizer.ToLongPath(fullSource), FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                            _ = ZipDirectoryHelper.Read(fs, (ulong)fs.Length, detection?.PayloadOffset ?? 0, isStripped: false);
+                            hasValidCd = true;
+                        }
+                        catch { }
+
+                        if (!hasValidCd)
+                        {
+                            var tempDir = SevenZipEngine.MakeTempDirectory();
+                            try
                             {
-                                if (!damaged.Any(x => x.Path == d.Path && x.Reason == d.Reason))
-                                    damaged.Add(d);
+                                var recoveredZip = Path.Combine(tempDir, "recovered.zip");
+                                PureZipReconstructor.Reconstruct(fullSource, recoveredZip, handle, onProgress);
+                                var recoveredRes = engine.ExtractSync(
+                                    recoveredZip, stageDir, password, codePage, explicitType: DetectedArchiveType.Zip,
+                                    command: "x", skipMacJunk: false, listFile: null, logEntries: true,
+                                    handle: handle, progress: progress);
+                                recoveredRes.CheckPassword(password);
+                                RemoveEscapingReparsePoints(stageDir);
+                                var remainingDamage = ParseDamagedEntries(recoveredRes, archiveName);
+                                intact = CollectIntactFiles(stageDir, recoveredRes, remainingDamage, handle);
+                                damaged.RemoveAll(d => intact.Contains(d.Path));
+                                foreach (var d in remainingDamage)
+                                {
+                                    if (!damaged.Any(x => x.Path == d.Path && x.Reason == d.Reason))
+                                        damaged.Add(d);
+                                }
                             }
-                        }
-                        catch (ArchiveEngineException ex) when (ex.Kind == ArchiveEngineErrorKind.RepairFailed)
-                        {
-                            damaged.Add(new DamagedEntryInfo(archiveName, ex.Message));
-                        }
-                        finally
-                        {
-                            WindowsPathSanitizer.SafeDeleteDirectory(tempDir);
+                            catch (ArchiveEngineException ex) when (ex.Kind == ArchiveEngineErrorKind.RepairFailed)
+                            {
+                                damaged.Add(new DamagedEntryInfo(archiveName, ex.Message));
+                            }
+                            finally
+                            {
+                                WindowsPathSanitizer.SafeDeleteDirectory(tempDir);
+                            }
                         }
                     }
                 }
-            }
 
-            if (!result.Succeeded && damaged.Count == 0 && intact.Count == 0)
+                // Publish sanitized salvaged items out of stageDir into fullDestDir without ever overwriting fullSource
+                PublishSalvagedDirectory(stageDir, fullDestDir, fullSource, handle);
+
+                if (!result.Succeeded && damaged.Count == 0 && intact.Count == 0)
+                {
+                    damaged.Add(new DamagedEntryInfo(archiveName, result.FailureMessage));
+                }
+
+                handle.CheckCancellation();
+                progress.Finish();
+                bool succeeded = result.Succeeded || intact.Count > 0;
+                var summary = succeeded
+                    ? L10n.F("已抢救 %d 个完好文件，记录 %d 项损坏。", intact.Count, damaged.Count)
+                    : L10n.F("未能抢救出完好文件，记录 %d 项损坏。", damaged.Count);
+
+                return new RepairReport(
+                    Mode: RepairMode.SalvageDamagedArchive,
+                    Succeeded: succeeded,
+                    OutputPath: fullDestDir,
+                    Summary: summary,
+                    SalvagedFileCount: intact.Count,
+                    DamagedEntries: damaged);
+            }
+            finally
             {
-                damaged.Add(new DamagedEntryInfo(archiveName, result.FailureMessage));
+                WindowsPathSanitizer.SafeDeleteDirectory(stageDir);
             }
-
-            handle.CheckCancellation();
-            progress.Finish();
-            bool succeeded = result.Succeeded || intact.Count > 0;
-            var summary = succeeded
-                ? L10n.F("已抢救 %d 个完好文件，记录 %d 项损坏。", intact.Count, damaged.Count)
-                : L10n.F("未能抢救出完好文件，记录 %d 项损坏。", damaged.Count);
-
-            return new RepairReport(
-                Mode: RepairMode.SalvageDamagedArchive,
-                Succeeded: succeeded,
-                OutputPath: fullDestDir,
-                Summary: summary,
-                SalvagedFileCount: intact.Count,
-                DamagedEntries: damaged);
         });
     }
 
@@ -308,6 +325,20 @@ public sealed class ArchiveRepairService
                             unsafeLink = !string.Equals(resolved, scopeFull, StringComparison.OrdinalIgnoreCase) &&
                                          !resolved.StartsWith(normalizedScope, StringComparison.OrdinalIgnoreCase);
                         }
+                        if (!unsafeLink)
+                        {
+                            try
+                            {
+                                var finalTarget = info.ResolveLinkTarget(returnFinalTarget: true);
+                                if (finalTarget is not null)
+                                {
+                                    var finalFull = Path.GetFullPath(WindowsPathSanitizer.StripLongPathPrefix(finalTarget.FullName));
+                                    unsafeLink = !string.Equals(finalFull, scopeFull, StringComparison.OrdinalIgnoreCase) &&
+                                                 !finalFull.StartsWith(normalizedScope, StringComparison.OrdinalIgnoreCase);
+                                }
+                            }
+                            catch { }
+                        }
                         if (unsafeLink)
                         {
                             if ((attrs & FileAttributes.Directory) != 0) Directory.Delete(child, recursive: false);
@@ -320,6 +351,43 @@ public sealed class ArchiveRepairService
                     }
                 }
                 catch { }
+            }
+        }
+    }
+
+    private static void PublishSalvagedDirectory(
+        string stageDir, string fullDestDir, string fullSource, ArchiveTaskHandle handle)
+    {
+        var longStage = WindowsPathSanitizer.ToLongPath(stageDir);
+        if (!Directory.Exists(longStage)) return;
+
+        foreach (var child in Directory.EnumerateFileSystemEntries(longStage))
+        {
+            handle.CheckCancellation();
+            var rawName = Path.GetFileName(WindowsPathSanitizer.StripLongPathPrefix(child));
+            var safeName = WindowsPathSanitizer.SanitizeSegment(rawName);
+            if (string.IsNullOrEmpty(safeName) || safeName is "." or "..") continue;
+
+            bool isDir = Directory.Exists(child);
+            var ext = isDir ? string.Empty : Path.GetExtension(safeName);
+            var stem = string.IsNullOrEmpty(ext) ? safeName : Path.GetFileNameWithoutExtension(safeName);
+            var candidateName = safeName;
+            int idx = 2;
+
+            while (true)
+            {
+                var dest = Path.Combine(fullDestDir, candidateName);
+                var longDest = WindowsPathSanitizer.ToLongPath(dest);
+                bool collidesWithSource = string.Equals(Path.GetFullPath(dest), fullSource, StringComparison.OrdinalIgnoreCase);
+                bool exists = File.Exists(longDest) || Directory.Exists(longDest);
+                if (!collidesWithSource && !exists)
+                {
+                    if (isDir) Directory.Move(child, longDest);
+                    else File.Move(child, longDest);
+                    break;
+                }
+                candidateName = $"{stem} ({idx}){ext}";
+                idx++;
             }
         }
     }
@@ -450,7 +518,7 @@ internal sealed class ZipDirectoryHelper
         {
             ulong locator = eocd - 20;
             if (BinaryPrimitives.ReadUInt32LittleEndian(tail.AsSpan(index - 16, 4)) != 0 ||
-                BinaryPrimitives.ReadUInt32LittleEndian(tail.AsSpan(index - 4, 4)) != 1)
+                BinaryPrimitives.ReadUInt32LittleEndian(tail.AsSpan(index - 4, 4)) > 1)
                 return null;
 
             ulong stored = BinaryPrimitives.ReadUInt64LittleEndian(tail.AsSpan(index - 12, 8));
@@ -772,6 +840,12 @@ internal static class PureZipReconstructor
 
             var nameBytes = new byte[nameLen];
             if (PolyglotDetector.ReadExactAtMost(input, (long)(start + 30), nameBytes) != nameLen) continue;
+            var decodedName = Encoding.UTF8.GetString(nameBytes);
+            if (!WindowsPathSanitizer.IsSafeArchiveRelativePath(decodedName, decodedName.EndsWith('/')))
+            {
+                // Skip unsafe traversal / absolute / ADS paths during reconstruction so salvaged ZIPs stay safe
+                continue;
+            }
             var extraBytes = extraLen > 0 ? new byte[extraLen] : Array.Empty<byte>();
             if (extraLen > 0 && PolyglotDetector.ReadExactAtMost(input, (long)(start + 30 + (ulong)nameLen), extraBytes) != extraLen)
                 continue;

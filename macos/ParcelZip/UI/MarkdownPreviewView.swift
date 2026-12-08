@@ -25,6 +25,12 @@ public struct MarkdownPreviewView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(14)
         }
+        .environment(\.openURL, OpenURLAction { url in
+            if let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+                return .systemAction
+            }
+            return .discarded
+        })
     }
 
     @ViewBuilder

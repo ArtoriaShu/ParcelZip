@@ -46,8 +46,11 @@ public final class AppCoordinator: ObservableObject {
     @Published public var toastMessage: String?
     @Published public var alertTitle: String?
     @Published public var alertMessage: String?
+    @Published public var coordinatorHostWindowID: UUID?
 
-    public var claimEmptyWindowHandler: ((WindowLaunchPayload) -> Bool)?
+    private var emptyWindowClaims: [(id: UUID, handler: (WindowLaunchPayload) -> Bool)] = []
+    private var registeredWindowIDs: [UUID] = []
+    public var hasClaimableEmptyWindow: Bool { !emptyWindowClaims.isEmpty }
     var openWindowWithPayload: ((WindowLaunchPayload) -> Void)? {
         didSet {
             guard openWindowWithPayload != nil else { return }
@@ -60,8 +63,42 @@ public final class AppCoordinator: ObservableObject {
     var prepareMainWindowForWorkspace: (() -> Void)?
     var enterHeadlessDirectExtractIfEligible: (() -> Bool)?
     var finishHeadlessDirectExtract: (() -> Void)?
+    var onMarkUserInteractive: (() -> Void)?
     private var pendingWindows: [WindowLaunchPayload] = []
     private var recentCommands: [(received: Date, payload: FinderCommandPayload)] = []
+    private var inFlightOpenFilesCount: Int = 0
+
+    public func registerWindow(id: UUID) {
+        if !registeredWindowIDs.contains(id) {
+            registeredWindowIDs.append(id)
+        }
+        if coordinatorHostWindowID == nil {
+            coordinatorHostWindowID = id
+        }
+    }
+
+    public func unregisterWindow(id: UUID) {
+        registeredWindowIDs.removeAll { $0 == id }
+        clearEmptyWindowClaim(id: id)
+        if coordinatorHostWindowID == id {
+            coordinatorHostWindowID = registeredWindowIDs.last
+        }
+    }
+
+    public func registerEmptyWindowClaim(id: UUID, handler: @escaping (WindowLaunchPayload) -> Bool) {
+        emptyWindowClaims.removeAll { $0.id == id }
+        emptyWindowClaims.append((id: id, handler: handler))
+    }
+
+    public func clearEmptyWindowClaim(id: UUID) {
+        emptyWindowClaims.removeAll { $0.id == id }
+    }
+
+    public func markUserInteractiveSession() {
+        headlessFinishTask?.cancel()
+        headlessSessionActive = false
+        onMarkUserInteractive?()
+    }
 
     private struct CompletedBatch {
         let action: FinderCommandAction
@@ -97,15 +134,21 @@ public final class AppCoordinator: ObservableObject {
     }
 
     private func routeWindow(_ payload: WindowLaunchPayload) {
-        headlessFinishTask?.cancel()
-        headlessSessionActive = false
+        markUserInteractiveSession()
         prepareMainWindowForWorkspace?()
-        if claimEmptyWindowHandler?(payload) == true {
-            claimEmptyWindowHandler = nil
-        } else if let openWindowWithPayload {
-            openWindowWithPayload(payload)
-        } else {
-            pendingWindows.append(payload)
+        var claimed = false
+        while let last = emptyWindowClaims.popLast() {
+            if last.handler(payload) {
+                claimed = true
+                break
+            }
+        }
+        if !claimed {
+            if let openWindowWithPayload {
+                openWindowWithPayload(payload)
+            } else {
+                pendingWindows.append(payload)
+            }
         }
         NSApp?.activate()
     }
@@ -125,7 +168,15 @@ public final class AppCoordinator: ObservableObject {
     public func handleOpenFiles(_ urls: [URL]) {
         guard !urls.isEmpty else { return }
         headlessFinishTask?.cancel()
+        inFlightOpenFilesCount += 1
         Task {
+            defer {
+                inFlightOpenFilesCount = max(0, inFlightOpenFilesCount - 1)
+                if inFlightOpenFilesCount == 0 && headlessSessionActive && worker == nil && queue.isEmpty &&
+                    batchResults == nil && alertMessage == nil {
+                    scheduleHeadlessFinishIfIdle()
+                }
+            }
             let (archives, sources) = await Task.detached(priority: .userInitiated) {
                 var archives: [URL] = []
                 var sources: [URL] = []
@@ -163,9 +214,10 @@ public final class AppCoordinator: ObservableObject {
     }
 
     public func handleFinderCommand(_ payload: FinderCommandPayload) {
-        guard !payload.paths.isEmpty, payload.paths.allSatisfy({ $0.hasPrefix("/") }) else { return }
-        headlessFinishTask?.cancel()
-        headlessSessionActive = false
+        guard !payload.paths.isEmpty,
+              payload.paths.allSatisfy({ $0.hasPrefix("/") }),
+              FinderCommandAuthenticator.verify(payload) else { return }
+        markUserInteractiveSession()
         let now = Date()
         recentCommands.removeAll { now.timeIntervalSince($0.received) > 60 }
         guard !recentCommands.contains(where: { $0.payload == payload }) else { return }
@@ -224,6 +276,9 @@ public final class AppCoordinator: ObservableObject {
 
     private func revealWindowForBackgroundTask() {
         showMainWindow?()
+        if coordinatorHostWindowID == nil {
+            coordinatorHostWindowID = registeredWindowIDs.last
+        }
         NSApp?.activate()
     }
 
@@ -232,7 +287,7 @@ public final class AppCoordinator: ObservableObject {
         headlessFinishTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 350_000_000)
             guard !Task.isCancelled, let self else { return }
-            if self.headlessSessionActive && self.worker == nil && self.queue.isEmpty &&
+            if self.headlessSessionActive && self.inFlightOpenFilesCount == 0 && self.worker == nil && self.queue.isEmpty &&
                 self.batchResults == nil && self.alertMessage == nil {
                 self.finishHeadlessDirectExtract?()
             }

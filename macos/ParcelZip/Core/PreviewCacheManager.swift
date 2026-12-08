@@ -11,7 +11,13 @@ public final class PreviewCacheManager: @unchecked Sendable {
     // Keep a password-derived cache key from becoming a reusable offline password check.
     private let passwordKey = SymmetricKey(size: .bits256)
     private var generation = UUID()
-    private var pending: [String: Task<URL, Error>] = [:]
+    private final class PendingEntry: @unchecked Sendable {
+        let task: Task<URL, Error>
+        var waiters: Int = 0
+        init(task: Task<URL, Error>) { self.task = task }
+    }
+
+    private var pending: [String: PendingEntry] = [:]
 
     public func cachedFileURL(
         for archiveURL: URL, entry: ArchiveEntry, password: String?, codePage: CodePageOption,
@@ -39,16 +45,19 @@ public final class PreviewCacheManager: @unchecked Sendable {
         let filename = ext.isEmpty || ext.utf8.count > 190 ? key : "\(key).\(ext)"
         let destination = directory.appendingPathComponent(filename)
 
-        let request: Task<URL, Error>? = try lock.withLock {
+        let pendingEntry: PendingEntry? = try lock.withLock {
             if let size = try Self.fileSize(at: destination) {
                 if size <= sizeLimit {
                     Self.touch(destination)
                     try evictOldFiles(keeping: destination)
                     return nil
                 }
-                try FileManager.default.removeItem(at: destination)
+                try? FileManager.default.removeItem(at: destination)
             }
-            if let active = pending[key] { return active }
+            if let active = pending[key] {
+                active.waiters += 1
+                return active
+            }
 
             let generation = self.generation
             let task = Task.detached { [self] in
@@ -62,7 +71,7 @@ public final class PreviewCacheManager: @unchecked Sendable {
                 let temporaryFile = staging.appendingPathComponent(filename)
                 _ = try await SevenZipEngine.shared.extractSingleFileToTemp(
                     from: archiveURL, entryPath: entry.path, destinationFile: temporaryFile, password: password,
-                    codePage: codePage, explicitType: explicitType
+                    codePage: codePage, explicitType: explicitType, maxBytes: sizeLimit
                 )
                 guard let size = try Self.fileSize(at: temporaryFile), size <= sizeLimit else {
                     throw Self.previewTooLarge
@@ -74,17 +83,35 @@ public final class PreviewCacheManager: @unchecked Sendable {
                 }
                 return destination
             }
-            pending[key] = task
-            return task
+            let entryBox = PendingEntry(task: task)
+            entryBox.waiters = 1
+            pending[key] = entryBox
+            return entryBox
         }
-        if let request { return try await request.value }
+        if let pendingEntry {
+            return try await withTaskCancellationHandler {
+                defer {
+                    lock.withLock {
+                        pendingEntry.waiters = max(0, pendingEntry.waiters - 1)
+                    }
+                }
+                return try await pendingEntry.task.value
+            } onCancel: {
+                lock.withLock {
+                    pendingEntry.waiters = max(0, pendingEntry.waiters - 1)
+                    if pendingEntry.waiters == 0 {
+                        pendingEntry.task.cancel()
+                    }
+                }
+            }
+        }
         return destination
     }
 
     public func clearCache() {
         lock.withLock {
             generation = UUID()
-            for task in pending.values { task.cancel() }
+            for entry in pending.values { entry.task.cancel() }
             pending.removeAll()
             try? FileManager.default.removeItem(at: directory)
         }
@@ -127,7 +154,11 @@ public final class PreviewCacheManager: @unchecked Sendable {
             return $0.date < $1.date
         }
         for file in oldestFirst where file.url.lastPathComponent != current?.lastPathComponent {
-            try fileManager.removeItem(at: file.url)
+            do {
+                try fileManager.removeItem(at: file.url)
+            } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
+                // Another instance evicted this file concurrently.
+            }
             total -= file.size
             if total <= budget { break }
         }

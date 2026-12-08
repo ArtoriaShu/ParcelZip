@@ -526,6 +526,7 @@ public static class PreviewImageTranscoder
         height = 0;
         try
         {
+            if (new FileInfo(icnsPath).Length > 64L * 1024L * 1024L) return false;
             var data = File.ReadAllBytes(icnsPath);
             if (data.Length < 16 || data[0] != (byte)'i' || data[1] != (byte)'c' || data[2] != (byte)'n' || data[3] != (byte)'s')
                 return false;
@@ -570,6 +571,7 @@ public static class PreviewImageTranscoder
         height = 0;
         try
         {
+            if (new FileInfo(tgaPath).Length > 64L * 1024L * 1024L) return false;
             var data = File.ReadAllBytes(tgaPath);
             if (data.Length < 18) return false;
             int idLen = data[0];
@@ -671,6 +673,7 @@ public static class PreviewImageTranscoder
         height = 0;
         try
         {
+            if (new FileInfo(path).Length > 64L * 1024L * 1024L) return false;
             var data = File.ReadAllBytes(path);
             if (data.Length < 7 || data[0] != (byte)'P') return false;
             char magic = (char)data[1];
@@ -880,11 +883,11 @@ public static class PreviewImageTranscoder
         }
         finally
         {
-            if (converter is not null) Marshal.FinalReleaseComObject(converter);
-            if (scaler is not null) Marshal.FinalReleaseComObject(scaler);
-            if (frame is not null) Marshal.FinalReleaseComObject(frame);
-            if (decoder is not null) Marshal.FinalReleaseComObject(decoder);
-            if (factory is not null) Marshal.FinalReleaseComObject(factory);
+            if (converter is not null) Marshal.ReleaseComObject(converter);
+            if (scaler is not null) Marshal.ReleaseComObject(scaler);
+            if (frame is not null) Marshal.ReleaseComObject(frame);
+            if (decoder is not null) Marshal.ReleaseComObject(decoder);
+            if (factory is not null) Marshal.ReleaseComObject(factory);
         }
     }
 

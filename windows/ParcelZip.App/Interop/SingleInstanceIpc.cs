@@ -12,6 +12,7 @@ public sealed class SingleInstanceIpc : IDisposable
 {
     private readonly CancellationTokenSource _cts = new();
     private Task? _listenTask;
+    private int _disposed;
 
     public event Action<ExplorerCommandPayload>? CommandReceived;
 
@@ -19,7 +20,11 @@ public sealed class SingleInstanceIpc : IDisposable
     {
         try
         {
-            using var client = new NamedPipeClientStream(".", SharedConstants.NamedPipeName, PipeDirection.Out);
+            using var client = new NamedPipeClientStream(
+                ".",
+                SharedConstants.NamedPipeName,
+                PipeDirection.Out,
+                PipeOptions.CurrentUserOnly);
             client.Connect(timeoutMs);
             var bytes = Encoding.UTF8.GetBytes(payload.ToJson());
             client.Write(bytes, 0, bytes.Length);
@@ -39,7 +44,8 @@ public sealed class SingleInstanceIpc : IDisposable
 
     private async Task ListenLoopAsync()
     {
-        while (!_cts.IsCancellationRequested)
+        var token = _cts.Token;
+        while (!token.IsCancellationRequested)
         {
             try
             {
@@ -50,8 +56,8 @@ public sealed class SingleInstanceIpc : IDisposable
                     PipeTransmissionMode.Byte,
                     PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
 
-                await server.WaitForConnectionAsync(_cts.Token);
-                using var readCts = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
+                await server.WaitForConnectionAsync(token);
+                using var readCts = CancellationTokenSource.CreateLinkedTokenSource(token);
                 readCts.CancelAfter(TimeSpan.FromSeconds(5));
                 using var reader = new StreamReader(server, Encoding.UTF8, leaveOpen: true);
                 var sb = new StringBuilder();
@@ -75,16 +81,23 @@ public sealed class SingleInstanceIpc : IDisposable
             {
                 break;
             }
+            catch (ObjectDisposedException)
+            {
+                break;
+            }
             catch
             {
-                await Task.Delay(150, _cts.Token).ConfigureAwait(false);
+                try { await Task.Delay(150, token).ConfigureAwait(false); }
+                catch (OperationCanceledException) { break; }
             }
         }
     }
 
     public void Dispose()
     {
-        _cts.Cancel();
-        _cts.Dispose();
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        try { _cts.Cancel(); } catch { }
+        try { _listenTask?.Wait(250); } catch { }
+        try { _cts.Dispose(); } catch { }
     }
 }
