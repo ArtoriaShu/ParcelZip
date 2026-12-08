@@ -59,6 +59,7 @@ public struct ParcelThreePaneSplitView<Left: View, Center: View, Right: View>: V
                     left
                         .frame(width: layout.left, height: geo.size.height)
                         .clipped()
+                        .transition(.move(edge: .leading).combined(with: .opacity))
 
                     SplitDividerHandle { translationX in
                         if dragStartLeftWidth == nil {
@@ -92,6 +93,7 @@ public struct ParcelThreePaneSplitView<Left: View, Center: View, Right: View>: V
                     right
                         .frame(width: layout.right, height: geo.size.height)
                         .clipped()
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
             }
             .frame(width: totalWidth, height: geo.size.height, alignment: .leading)
@@ -99,7 +101,7 @@ public struct ParcelThreePaneSplitView<Left: View, Center: View, Right: View>: V
         .onChange(of: proportionRequest) { _, req in
             guard let req, req.id != lastProportionID else { return }
             lastProportionID = req.id
-            withAnimation(.easeInOut(duration: 0.16)) {
+            withAnimation(PZMotion.smooth) {
                 rightFraction = min(max(req.rightFraction, 0.18), 0.78)
             }
         }
@@ -149,8 +151,9 @@ private struct SplitDividerHandle: View {
 
     var body: some View {
         Rectangle()
-            .fill(isHovering ? Color.accentColor.opacity(0.55) : Color(nsColor: .separatorColor))
+            .fill(isHovering ? Color.accentColor.opacity(0.6) : Color(nsColor: .separatorColor))
             .frame(width: 1)
+            .animation(PZMotion.hover, value: isHovering)
             .padding(.horizontal, 0)
             .overlay(
                 Color.clear

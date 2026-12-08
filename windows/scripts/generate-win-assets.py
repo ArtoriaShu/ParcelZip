@@ -75,15 +75,6 @@ WINDOWS_EXTRA_TRANSLATIONS: dict[str, tuple[str, str, str, str, str, str, str]] 
         "L'extension du menu contextuel n'est pas encore enregistrée.",
         "La extensión del menú contextual aún no está registrada.",
     ),
-    "一键启用右键菜单": (
-        "Enable Context Menu",
-        "一鍵啟用右鍵選單",
-        "右クリックメニューを有効化",
-        "컨텍스트 메뉴 활성화",
-        "Kontextmenü aktivieren",
-        "Activer le menu contextuel",
-        "Activar menú contextual",
-    ),
     "卸载右键菜单": (
         "Remove Context Menu",
         "解除安裝右鍵選單",
@@ -128,15 +119,6 @@ WINDOWS_EXTRA_TRANSLATIONS: dict[str, tuple[str, str, str, str, str, str, str]] 
         "Windows-Standard-Apps öffnen",
         "Ouvrir les applications par défaut",
         "Abrir aplicaciones predeterminadas",
-    ),
-    "空格灯箱预览": (
-        "Spacebar Lightbox",
-        "空白鍵燈箱預覽",
-        "スペースキー ライトボックス",
-        "스페이스바 라이트박스",
-        "Leertasten-Lightbox",
-        "Aperçu plein écran (Espace)",
-        "Vista rápida (Espacio)",
     ),
     "按空格键或 Esc 关闭预览": (
         "Press Space or Esc to close",
@@ -345,15 +327,6 @@ WINDOWS_EXTRA_TRANSLATIONS: dict[str, tuple[str, str, str, str, str, str, str]] 
         "Aucun élément à extraire.",
         "No hay elementos para extraer.",
     ),
-    "已穿透 %d 层，解压 %d 个文件至「%@」": (
-        "Unpacked %d layers (%d files) to \"%@\"",
-        "已穿透 %d 層，解壓 %d 個檔案至「%@」",
-        "%d 層を貫通して %d ファイルを「%@」に展開しました",
-        "%d개 계층을 통과하여 %d개 파일을 「%@」에 압축 해제함",
-        "%d Ebenen durchdrungen, %d Dateien nach „%@“ entpackt",
-        "%d niveaux extraits (%d fichiers) vers « %@ »",
-        "%d niveles extraídos (%d archivos) en «%@»",
-    ),
     "已清理所有临时预览与嵌套缓存。": (
         "Cleared all temporary preview and nested archive caches.",
         "已清理所有暫存預覽與巢狀快取。",
@@ -488,24 +461,6 @@ WINDOWS_EXTRA_TRANSLATIONS: dict[str, tuple[str, str, str, str, str, str, str]] 
         "Integritätsprüfung fand %d Fehler",
         "Le contrôle d'intégrité a trouvé %d erreur(s)",
         "La comprobación encontró %d error(es)",
-    ),
-    "正在一键穿透解压到底": (
-        "Unpacking all nested layers",
-        "正在一鍵穿透解壓到底",
-        "すべての入れ子層を一括展開中",
-        "모든 중첩 계층 일괄 압축 해제 중",
-        "Alle verschachtelten Ebenen werden entpackt",
-        "Extraction récursive de tous les niveaux",
-        "Descomprimiendo todos los niveles anidados",
-    ),
-    "正在穿透解压「%@」": (
-        "Unpacking nested \"%@\"",
-        "正在穿透解壓「%@」",
-        "「%@」を貫通展開中",
-        "「%@」 중첩 해제 중",
-        "Entpacke verschachtelte Ebene „%@“",
-        "Extraction imbriquée de « %@ »",
-        "Extrayendo nivel anidado «%@»",
     ),
     "ZIP 文件过小，无法重建。": (
         "ZIP file is too small to reconstruct.",
@@ -675,7 +630,7 @@ WINDOWS_EXTRA_TRANSLATIONS: dict[str, tuple[str, str, str, str, str, str, str]] 
 SHELL_MENU_KEYS = [
     ("smart_extract_disguised", "智能解压（隐藏压缩包）"),
     ("open_disguised", "浏览隐藏内容"),
-    ("repair_disguised", "剥离伪装头并修复…"),
+    ("repair_disguised", "移除前置数据并修复…"),
     ("test_disguised", "测试隐藏包完整性"),
     ("smart_extract", "智能解压到此处"),
     ("extract_here", "解压到当前文件夹"),
@@ -712,6 +667,10 @@ def verify_windows_localization(translations: dict[str, tuple[str, str, str, str
         text = js.read_text(encoding="utf-8")
         for match in re.finditer(r"\bt\(\s*'((?:[^'\\]|\\.)*)'", text):
             used.setdefault(unescape_literal(match.group(1)), js.name)
+    for html in sorted((WIN_ROOT / "ParcelZip.App" / "WebUI").glob("*.html")):
+        text = html.read_text(encoding="utf-8")
+        for match in re.finditer(r'data-i18n(?:-title)?="([^"]*)"', text):
+            used.setdefault(match.group(1), html.name)
     missing = sorted((k, f) for k, f in used.items() if CJK_RE.search(k) and k not in translations)
     if missing:
         lines = "\n".join(f"  - {f}: {k!r}" for k, f in missing)

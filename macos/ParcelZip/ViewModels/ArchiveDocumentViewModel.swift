@@ -833,13 +833,13 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                 restoreSelection: []
             )
             isLoadingArchive = false
-            showToast(L10n.f("已穿透第 %d 层：%@", nestedStack.count, entry.name))
+            showToast(L10n.f("已进入第 %d 层：%@", nestedStack.count, entry.name))
         } catch ArchiveEngineError.cancelled {
             isLoadingArchive = false
-            showToast(L10n.s("已取消穿透打开"))
+            showToast(L10n.s("已取消打开内层压缩包"))
         } catch {
             isLoadingArchive = false
-            workspaceErrorMessage = L10n.f("无法穿透打开「%@」：%@", entry.name, error.localizedDescription)
+            workspaceErrorMessage = L10n.f("无法打开内层压缩包「%@」：%@", entry.name, error.localizedDescription)
         }
     }
 
@@ -888,11 +888,11 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         }
     }
 
-    /// One-click Recursive Unpack ("一键穿透解压到底")!
+    /// One-click Recursive Unpack ("逐层解压全部内容")!
     public func recursiveExtractCurrentArchive() {
         guard let archiveURL, let destinationParent = outermostArchiveParentDirectory else { return }
         Task { [self] in
-            let title = L10n.f("正在一键穿透解压 %@", currentDisplayName)
+            let title = L10n.f("正在逐层解压 %@", currentDisplayName)
             guard let operation = beginDocumentOperation(for: archiveURL, title: title) else { return }
             defer { finishDocumentOperation(operation) }
             do {
@@ -907,7 +907,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                     passwordProvider: { [weak self] archiveName, isRetry in
                         await self?.promptForTaskPassword(
                             operation,
-                            title: isRetry ? L10n.s("密码错误，请重试") : L10n.s("穿透解压需要密码"),
+                            title: isRetry ? L10n.s("密码错误，请重试") : L10n.s("内层压缩包需要密码"),
                             subtitle: L10n.f("内层压缩包「%@」受密码保护。", archiveName),
                             isRetry: isRetry,
                             resumeTitle: title
@@ -915,14 +915,14 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                     },
                     onProgress: reportProgress(for: operation)
                 )
-                showToast(L10n.f("穿透解压完成（%d 层 · %d 个文件）：%@", report.layersTraversed.count, report.extractedFileCount, report.outputURL.lastPathComponent))
+                showToast(L10n.f("逐层解压完成（%d 层 · %d 个文件）：%@", report.layersTraversed.count, report.extractedFileCount, report.outputURL.lastPathComponent))
                 if AppSettings.shared.revealInFinderAfterExtract {
                     NSWorkspace.shared.activateFileViewerSelecting([report.outputURL])
                 }
             } catch ArchiveEngineError.cancelled {
-                showToast(L10n.s("已取消穿透解压"))
+                showToast(L10n.s("已取消逐层解压"))
             } catch {
-                workspaceErrorMessage = L10n.f("穿透解压失败：%@", error.localizedDescription)
+                workspaceErrorMessage = L10n.f("逐层解压失败：%@", error.localizedDescription)
             }
         }
     }
@@ -1392,7 +1392,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         // Respect large-file guard on Spacebar too!
         let limit = Self.autoPreviewLimitBytes(for: entry)
         if entry.size > limit {
-            showToast(L10n.f("「%@」体积达 %@，请在右侧预览卡片中确认提取或穿透打开", entry.name, formatByteCount(entry.size)))
+            showToast(L10n.f("「%@」大小为 %@，请在右侧预览面板中确认提取或打开", entry.name, formatByteCount(entry.size)))
             if !isPreviewVisible {
                 isPreviewVisible = true
                 refreshPreviewForSelection()
@@ -1533,7 +1533,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                 if !nestedStack.isEmpty { nestedStack[nestedStack.count - 1].password = password }
             }
             if report.layersTraversed.count > 1 {
-                showToast(L10n.f("穿透解压完成（%d 层 · %d 个文件）：%@", report.layersTraversed.count, report.extractedFileCount, report.outputURL.lastPathComponent))
+                showToast(L10n.f("逐层解压完成（%d 层 · %d 个文件）：%@", report.layersTraversed.count, report.extractedFileCount, report.outputURL.lastPathComponent))
             } else {
                 showToast(L10n.f("解压完成：%@", report.outputURL.lastPathComponent))
             }
@@ -1803,7 +1803,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
 
     public func addFilesViaPanel() {
         guard isEditableArchive else {
-            showToast(isInsideNestedArchive ? L10n.s("嵌套临时层为只读，请导出后再编辑。") : L10n.s("当前格式或伪装压缩包不支持直接修改，请先剥离伪装头修复。"))
+            showToast(isInsideNestedArchive ? L10n.s("嵌套临时层为只读，请导出后再编辑。") : L10n.s("此格式或伪装压缩包不支持直接修改，请先修复为标准压缩包。"))
             return
         }
         let panel = NSOpenPanel()
@@ -1954,7 +1954,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
-        panel.message = L10n.s("支持标准压缩包及未改后缀的视频种 / 图种伪装包（.mp4 / .jpg / .png 等）")
+        panel.message = L10n.s("支持常见压缩格式，也能直接打开嵌在视频或图片中的压缩包")
         panel.prompt = L10n.s("打开")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         Task { await openArchive(url: url) }

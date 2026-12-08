@@ -508,7 +508,7 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
 
             var outPath = report.OutputPath;
             if (report.LayersTraversed.Count > 1)
-                ShowToast(L10n.F("穿透解压完成（%d 层 · %d 个文件）：%@", report.LayersTraversed.Count, report.ExtractedFileCount, Path.GetFileName(outPath)));
+                ShowToast(L10n.F("逐层解压完成（%d 层 · %d 个文件）：%@", report.LayersTraversed.Count, report.ExtractedFileCount, Path.GetFileName(outPath)));
             else
                 ShowToast(L10n.F("已解压至「%@」", Path.GetFileName(outPath)));
             if (AppSettingsStore.Shared.RevealInExplorerAfterExtract)
@@ -629,7 +629,7 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
     public async Task<RecursiveExtractReport?> RecursiveExtractToBottomAsync(string? destinationParent = null)
     {
         if (CurrentFrame is null) return null;
-        if (!TryBeginTask(L10n.S("正在一键穿透解压到底"), 0, string.Empty, out var handle, out var taskId)) return null;
+        if (!TryBeginTask(L10n.S("正在逐层解压全部内容"), 0, string.Empty, out var handle, out var taskId)) return null;
         var targetDir = destinationParent ?? Path.GetDirectoryName(_archiveStack[0].ArchivePath) ?? Environment.CurrentDirectory;
         var archivePath = CurrentFrame.ArchivePath;
         var initialPassword = CurrentFrame.Password;
@@ -644,7 +644,7 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
                     if (PasswordPromptHandler is null) return null;
                     return await PasswordPromptHandler(
                         isRetry ? L10n.S("密码错误，请重试") : L10n.S("输入加密压缩包密码"),
-                        L10n.F("正在穿透解压「%@」", name),
+                        L10n.F("正在逐层解压「%@」", name),
                         isRetry);
                 },
                 initialPassword: initialPassword,
@@ -654,7 +654,7 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
                 taskHandle: handle,
                 onProgress: p => ReportTaskProgress(taskId, p));
 
-            ShowToast(L10n.F("已穿透 %d 层，解压 %d 个文件至「%@」",
+            ShowToast(L10n.F("已逐层解压 %d 层，共 %d 个文件至「%@」",
                 report.LayersTraversed.Count, report.ExtractedFileCount, Path.GetFileName(report.OutputPath)));
 
             if (AppSettingsStore.Shared.RevealInExplorerAfterExtract)

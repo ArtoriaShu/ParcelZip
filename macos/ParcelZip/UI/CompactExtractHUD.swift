@@ -11,15 +11,28 @@ public final class CompactExtractHUDController: NSObject, NSWindowDelegate {
     private var panel: NSPanel?
     private var hostingView: NSHostingView<CompactExtractHUDRootView>?
     private var hasPositionedOnce = false
+    /// Bumped on every show/hide so a fade-out that finishes after a newer
+    /// show() never orders the panel out from under it.
+    private var visibilityGeneration = 0
 
-    public var isVisible: Bool { panel?.isVisible == true }
+    private var isFadingOut = false
+
+    /// False as soon as hide() starts, even while the fade-out is still on
+    /// screen, so callers that re-show on a fresh task never see a stale panel.
+    public var isVisible: Bool { panel?.isVisible == true && !isFadingOut }
 
     public func show(needsFocus: Bool) {
         let p = ensurePanel()
-        updatePanelSizeForCurrentMode()
+        visibilityGeneration += 1
+        isFadingOut = false
+        let wasVisible = p.isVisible && p.alphaValue > 0.99
+        updatePanelSizeForCurrentMode(animated: wasVisible)
         if !hasPositionedOnce {
             p.center()
             hasPositionedOnce = true
+        }
+        if !wasVisible && !PZMotion.reduceMotion {
+            p.alphaValue = p.isVisible ? p.alphaValue : 0
         }
         if needsFocus {
             p.makeKeyAndOrderFront(nil)
@@ -27,15 +40,41 @@ public final class CompactExtractHUDController: NSObject, NSWindowDelegate {
         } else {
             p.orderFront(nil)
         }
+        if p.alphaValue < 1 {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.18
+                ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0, 0, 1)
+                p.animator().alphaValue = 1
+            }
+        }
     }
 
     public func updateSizeIfVisible() {
         guard panel?.isVisible == true else { return }
-        updatePanelSizeForCurrentMode()
+        updatePanelSizeForCurrentMode(animated: true)
     }
 
     public func hide() {
-        panel?.orderOut(nil)
+        guard let p = panel, p.isVisible, !isFadingOut else { return }
+        visibilityGeneration += 1
+        let generation = visibilityGeneration
+        guard !PZMotion.reduceMotion else {
+            p.orderOut(nil)
+            return
+        }
+        isFadingOut = true
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.14
+            ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.3, 0, 0.8, 0.15)
+            p.animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.visibilityGeneration == generation else { return }
+                self.isFadingOut = false
+                self.panel?.orderOut(nil)
+                self.panel?.alphaValue = 1
+            }
+        })
     }
 
     private func ensurePanel() -> NSPanel {
@@ -68,7 +107,7 @@ public final class CompactExtractHUDController: NSObject, NSWindowDelegate {
         return p
     }
 
-    private func updatePanelSizeForCurrentMode() {
+    private func updatePanelSizeForCurrentMode(animated: Bool = false) {
         guard let panel else { return }
         let coord = AppCoordinator.shared
         let targetSize: NSSize
@@ -88,7 +127,15 @@ public final class CompactExtractHUDController: NSObject, NSWindowDelegate {
             frame.size = targetSize
             frame.origin.x = centerX - targetSize.width / 2
             frame.origin.y = topY - targetSize.height
-            panel.setFrame(frame, display: true, animate: false)
+            if animated && !PZMotion.reduceMotion {
+                NSAnimationContext.runAnimationGroup { ctx in
+                    ctx.duration = 0.22
+                    ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0, 0, 1)
+                    panel.animator().setFrame(frame, display: true)
+                }
+            } else {
+                panel.setFrame(frame, display: true, animate: false)
+            }
         }
     }
 

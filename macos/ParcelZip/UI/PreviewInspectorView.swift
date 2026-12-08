@@ -114,6 +114,23 @@ public struct PreviewInspectorView: View {
         "\(viewModel.previewEntryID ?? "")|\(viewModel.previewFileURL?.path ?? "")"
     }
 
+    /// Changes when non-image content becomes ready (or the selection moves to
+    /// a different kind of item), triggering a soft fade-in. Image flips are
+    /// excluded: they crossfade on their own and must not dip to transparent.
+    private var contentRevealKey: String {
+        guard let entry = viewModel.primarySelectedEntry else { return "none" }
+        if entry.isDirectory { return "dir:\(entry.id)" }
+        let state = viewModel.previewSkippedTooLarge ? "large"
+            : viewModel.previewNeedsPassword ? "locked"
+            : viewModel.previewErrorMessage != nil ? "error"
+            : "ok"
+        if entry.isImageFile && state == "ok" {
+            return imageDecodeFailed ? "image-fallback:\(entry.id)" : "image"
+        }
+        let ready = loadedText != nil || avPlayer != nil || hexPreview != nil || mediaUnsupported || textIsBinaryFallback
+        return "\(entry.id)|\(state)|\(ready)"
+    }
+
     private var resolvedPreviewEntry: ArchiveEntry? {
         if let pid = viewModel.previewEntryID {
             if let primary = viewModel.primarySelectedEntry, primary.id == pid {
@@ -130,6 +147,7 @@ public struct PreviewInspectorView: View {
             Divider()
             contentArea
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .pzRevealOnChange(of: contentRevealKey)
             if viewModel.imageEntriesInCurrentView.count >= 2 && !viewModel.isLightboxPresented {
                 Divider()
                 ImageFilmstripBar(viewModel: viewModel, darkAppearance: false)
@@ -139,7 +157,7 @@ public struct PreviewInspectorView: View {
                 metadataFooter(for: entry)
             }
         }
-        .transaction { $0.animation = nil }
+        .pzSuppressImplicitAnimations()
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear {
             if !viewModel.isLightboxPresented,
@@ -210,7 +228,8 @@ public struct PreviewInspectorView: View {
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-                .fixedSize()
+                .truncationMode(.tail)
+                .layoutPriority(-1)
             if let idx = currentImageIndex {
                 let total = viewModel.imageEntriesInCurrentView.count
                 let digitCount = max(2, String(total).count)
@@ -229,24 +248,6 @@ public struct PreviewInspectorView: View {
                 .foregroundStyle(Color.accentColor)
             }
             Spacer(minLength: 4)
-
-            // Quick proportion switcher + drag divider hint
-            Menu {
-                Button(L10n.s("紧凑预览（26% 宽）")) { onSelectProportion(0.26) }
-                Button(L10n.s("标准预览（40% 宽）")) { onSelectProportion(0.40) }
-                Button(L10n.s("半屏预览（55% 宽）")) { onSelectProportion(0.55) }
-                Button(L10n.s("沉浸大图（72% 宽）")) { onSelectProportion(0.72) }
-                Divider()
-                Button(isExpandedLayout ? L10n.s("恢复三栏布局") : L10n.s("隐藏侧边栏 · 专注看图")) {
-                    onToggleExpandedLayout()
-                }
-            } label: {
-                Image(systemName: isExpandedLayout ? "rectangle.inset.filled.and.person.filled" : "rectangle.split.2x1")
-                    .frame(width: 22, height: 22)
-            }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            .help(L10n.s("调整预览区占比（也可直接拖动分栏线自由缩放）"))
 
             HStack(spacing: 2) {
                 Button {
@@ -311,37 +312,52 @@ public struct PreviewInspectorView: View {
                 .help(zoomActualSize ? L10n.s("适应窗口（双击图片也可切换）") : L10n.s("查看原图尺寸 1:1（双击图片也可切换）"))
             }
 
-            Button {
-                if isPreviewMatchingSelection, let url = viewModel.previewFileURL {
-                    NSWorkspace.shared.open(url)
+            Menu {
+                Button {
+                    viewModel.toggleLightboxForSelected()
+                } label: {
+                    Label(settings.useLightboxOnSpacebar ? L10n.s("全窗口预览 (空格)") : L10n.s("全窗口预览"), systemImage: "viewfinder")
+                }
+                .disabled(viewModel.primarySelectedEntry == nil || viewModel.primarySelectedEntry?.isDirectory == true)
+
+                Button {
+                    Task { await viewModel.toggleQuickLookForSelected() }
+                } label: {
+                    Label(settings.useLightboxOnSpacebar ? L10n.s("系统快速查看") : L10n.s("系统快速查看 (空格)"), systemImage: "eye")
+                }
+                .disabled(viewModel.primarySelectedEntry == nil || viewModel.primarySelectedEntry?.isDirectory == true)
+
+                Button {
+                    if isPreviewMatchingSelection, let url = viewModel.previewFileURL {
+                        NSWorkspace.shared.open(url)
+                    }
+                } label: {
+                    Label(L10n.s("用默认应用打开"), systemImage: "arrow.up.forward.app")
+                }
+                .disabled(!isPreviewMatchingSelection || viewModel.previewFileURL == nil || viewModel.primarySelectedEntry?.isDirectory != false)
+
+                Divider()
+
+                Menu {
+                    Button(L10n.s("紧凑预览（26% 宽）")) { onSelectProportion(0.26) }
+                    Button(L10n.s("标准预览（40% 宽）")) { onSelectProportion(0.40) }
+                    Button(L10n.s("半屏预览（55% 宽）")) { onSelectProportion(0.55) }
+                    Button(L10n.s("沉浸大图（72% 宽）")) { onSelectProportion(0.72) }
+                } label: {
+                    Label(L10n.s("预览区占比"), systemImage: "rectangle.split.2x1")
+                }
+
+                Button(isExpandedLayout ? L10n.s("恢复三栏布局") : L10n.s("隐藏侧边栏 · 专注看图")) {
+                    onToggleExpandedLayout()
                 }
             } label: {
-                Image(systemName: "arrow.up.forward.app")
+                Image(systemName: "ellipsis.circle")
                     .frame(width: 22, height: 22)
             }
-            .buttonStyle(.borderless)
-            .disabled(!isPreviewMatchingSelection || viewModel.previewFileURL == nil || viewModel.primarySelectedEntry?.isDirectory != false)
-            .help(L10n.s("用默认应用打开"))
-
-            Button {
-                viewModel.toggleLightboxForSelected()
-            } label: {
-                Image(systemName: "viewfinder")
-                    .frame(width: 22, height: 22)
-            }
-            .buttonStyle(.borderless)
-            .disabled(viewModel.primarySelectedEntry == nil || viewModel.primarySelectedEntry?.isDirectory == true)
-            .help(settings.useLightboxOnSpacebar ? L10n.s("空格灯箱预览 (空格)") : L10n.s("全窗灯箱预览"))
-
-            Button {
-                Task { await viewModel.toggleQuickLookForSelected() }
-            } label: {
-                Image(systemName: "eye")
-                    .frame(width: 22, height: 22)
-            }
-            .buttonStyle(.borderless)
-            .disabled(viewModel.primarySelectedEntry == nil || viewModel.primarySelectedEntry?.isDirectory == true)
-            .help(settings.useLightboxOnSpacebar ? L10n.s("系统 Quick Look") : L10n.s("系统 Quick Look (空格)"))
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help(L10n.s("更多"))
         }
         .padding(.horizontal, 12)
         .frame(height: 38)
@@ -419,7 +435,7 @@ public struct PreviewInspectorView: View {
                         HStack(spacing: 6) {
                             ProgressView()
                                 .controlSize(.small)
-                            Text(L10n.s("正在按需流式提取预览…"))
+                            Text(L10n.s("正在加载预览…"))
                                 .font(.system(size: 11, weight: .medium))
                         }
                         .padding(.horizontal, 10)
@@ -433,7 +449,7 @@ public struct PreviewInspectorView: View {
                 VStack(spacing: 10) {
                     ProgressView()
                         .controlSize(.regular)
-                    Text(L10n.s("正在按需流式提取预览…"))
+                    Text(L10n.s("正在加载预览…"))
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                 }
@@ -450,7 +466,7 @@ public struct PreviewInspectorView: View {
                 Text(L10n.s("选中任意文件即可预览"))
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(.secondary)
-                Text(L10n.s("支持方向键 ↑↓ 快速翻图 · 拖动分栏线自由调整占比 · 空格 Quick Look"))
+                Text(L10n.s("按 ↑↓ 切换文件，按空格键快速查看"))
                     .font(.system(size: 11))
                     .foregroundStyle(.tertiary)
                     .multilineTextAlignment(.center)
@@ -496,7 +512,7 @@ public struct PreviewInspectorView: View {
                     Button {
                         Task { await viewModel.drillIntoNestedArchive(entry) }
                     } label: {
-                        Label(L10n.s("穿透浏览下一层"), systemImage: "square.stack.3d.down.right")
+                        Label(L10n.s("打开内层压缩包"), systemImage: "square.stack.3d.down.right")
                             .frame(maxWidth: 210)
                     }
                     .buttonStyle(.borderedProminent)
@@ -505,7 +521,7 @@ public struct PreviewInspectorView: View {
                     Button {
                         viewModel.recursiveExtractCurrentArchive()
                     } label: {
-                        Label(L10n.s("一键穿透解压到底"), systemImage: "arrow.down.to.line.compact")
+                        Label(L10n.s("逐层解压全部内容"), systemImage: "arrow.down.to.line.compact")
                             .frame(maxWidth: 210)
                     }
                     .buttonStyle(.bordered)
@@ -536,8 +552,14 @@ public struct PreviewInspectorView: View {
     private func previewContentBody(for entry: ArchiveEntry, cachedURL: URL) -> some View {
         if entry.isImageFile, let animURL = animatedImageURL {
             animatedImageBody(for: entry, url: animURL)
+                .id(animURL)
+                .transition(.opacity)
         } else if entry.isImageFile, let img = loadedImage {
+            // New identity per decoded image: the outgoing image stays on
+            // screen until the next one is ready, then the two crossfade.
             staticImageBody(for: entry, image: img)
+                .id(ObjectIdentifier(img))
+                .transition(.opacity)
         } else if entry.isImageFile && imageDecodeFailed {
             inlineQuickLookContainer(for: entry, cachedURL: cachedURL)
         } else if entry.isImageFile {
@@ -731,7 +753,7 @@ public struct PreviewInspectorView: View {
                 .multilineTextAlignment(.center)
             HStack(spacing: 8) {
                 if entry.isPotentiallyNestedArchive {
-                    Button(L10n.s("穿透打开嵌套包")) {
+                    Button(L10n.s("打开内层压缩包")) {
                         Task { await viewModel.drillIntoNestedArchive(entry) }
                     }
                     .buttonStyle(.borderedProminent)
@@ -764,7 +786,7 @@ public struct PreviewInspectorView: View {
                 .lineLimit(2)
                 .multilineTextAlignment(.center)
             HStack(spacing: 8) {
-                Button(L10n.s("穿透打开嵌套包")) {
+                Button(L10n.s("打开内层压缩包")) {
                     Task { await viewModel.drillIntoNestedArchive(entry) }
                 }
                 .buttonStyle(.borderedProminent)
@@ -796,7 +818,7 @@ public struct PreviewInspectorView: View {
             Divider()
             HStack(spacing: 8) {
                 if entry.isPotentiallyNestedArchive {
-                    Button(L10n.s("穿透打开嵌套包")) {
+                    Button(L10n.s("打开内层压缩包")) {
                         Task { await viewModel.drillIntoNestedArchive(entry) }
                     }
                     .buttonStyle(.borderedProminent)
@@ -986,7 +1008,7 @@ public struct PreviewInspectorView: View {
 
             // Zero-latency synchronous RAM cache hit!
             if let hit = PreviewDisplayImageCache.shared.cached(for: url, maxPixelSize: 2200) {
-                applyCachedImage(hit)
+                withPZAnimation(PZMotion.previewSwap) { applyCachedImage(hit) }
                 return
             }
 
@@ -1021,7 +1043,7 @@ public struct PreviewInspectorView: View {
                     self.slowDecodeTask = nil
                     self.isDecodingSlowly = false
                     if let cached {
-                        self.applyCachedImage(cached)
+                        withPZAnimation(PZMotion.previewSwap) { self.applyCachedImage(cached) }
                     } else {
                         self.clearNonImageDecodedState()
                         self.loadedImage = nil

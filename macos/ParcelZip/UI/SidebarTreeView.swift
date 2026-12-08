@@ -7,28 +7,46 @@ public struct SidebarTreeView: View {
         self.viewModel = viewModel
     }
 
+    @Namespace private var selectionNamespace
+    /// Collapsed folders by path. Everything starts expanded, matching the
+    /// previous behavior; reset whenever a different tree is loaded.
+    @State private var collapsedPaths: Set<String> = []
+
     public var body: some View {
         VStack(spacing: 0) {
             if viewModel.isInsideNestedArchive {
-                nestedQuickBackHeader
-                Divider()
+                VStack(spacing: 0) {
+                    nestedQuickBackHeader
+                    Divider()
+                }
+                .transition(PZMotion.bannerTransition)
             }
 
             if let root = viewModel.rootDirectoryNode {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 2) {
-                        DirectoryRowView(
-                            node: root,
-                            depth: 0,
-                            isRoot: true,
-                            selectedPath: viewModel.selectedDirectoryPath,
-                            onSelect: { path in
-                                viewModel.navigateToDirectory(path)
-                            }
-                        )
+                    // Flattened so LazyVStack only builds rows that are on screen,
+                    // even for archives with thousands of folders.
+                    LazyVStack(alignment: .leading, spacing: 1) {
+                        ForEach(visibleRows(from: root)) { row in
+                            DirectoryRowView(
+                                node: row.node,
+                                depth: row.depth,
+                                isRoot: row.depth == 0,
+                                isExpanded: !collapsedPaths.contains(row.node.fullPath),
+                                isSelected: viewModel.selectedDirectoryPath == row.node.fullPath,
+                                selectionNamespace: selectionNamespace,
+                                onToggle: { toggleExpansion(of: row.node.fullPath) },
+                                onSelect: { viewModel.navigateToDirectory(row.node.fullPath) }
+                            )
+                            .transition(.opacity.combined(with: .offset(y: -6)))
+                        }
                     }
                     .padding(.vertical, 8)
                     .padding(.horizontal, 6)
+                    .animation(PZMotion.snappy, value: viewModel.selectedDirectoryPath)
+                }
+                .onChange(of: ObjectIdentifier(root)) { _, _ in
+                    collapsedPaths.removeAll()
                 }
             } else {
                 Spacer()
@@ -38,6 +56,30 @@ public struct SidebarTreeView: View {
             archiveSummaryFooter
         }
         .background(.ultraThinMaterial)
+        .animation(PZMotion.smooth, value: viewModel.isInsideNestedArchive)
+    }
+
+    private func visibleRows(from root: ArchiveDirectoryNode) -> [SidebarRow] {
+        var rows: [SidebarRow] = []
+        func walk(_ node: ArchiveDirectoryNode, depth: Int) {
+            rows.append(SidebarRow(node: node, depth: depth))
+            guard !collapsedPaths.contains(node.fullPath) else { return }
+            for child in node.children {
+                walk(child, depth: depth + 1)
+            }
+        }
+        walk(root, depth: 0)
+        return rows
+    }
+
+    private func toggleExpansion(of path: String) {
+        withAnimation(PZMotion.smooth) {
+            if collapsedPaths.contains(path) {
+                collapsedPaths.remove(path)
+            } else {
+                collapsedPaths.insert(path)
+            }
+        }
     }
 
     private var nestedQuickBackHeader: some View {
@@ -53,12 +95,8 @@ public struct SidebarTreeView: View {
 
             Spacer()
 
-            Text(L10n.f("第 %d 层", viewModel.nestedStack.count))
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(.orange)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(Color.orange.opacity(0.14), in: Capsule())
+            PZBadge(text: L10n.f("第 %d 层", viewModel.nestedStack.count), tint: .orange, systemImage: "square.stack.3d.down.right.fill")
+                .contentTransition(.numericText())
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
@@ -68,29 +106,15 @@ public struct SidebarTreeView: View {
     private var archiveSummaryFooter: some View {
         VStack(alignment: .leading, spacing: 4) {
             if let meta = viewModel.metadata {
-                HStack(spacing: 6) {
-                    Text(meta.archiveType.uppercased())
-                        .font(.system(size: 10, weight: .bold))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.accentColor.opacity(0.15), in: Capsule())
-                        .foregroundStyle(Color.accentColor)
+                HStack(spacing: 5) {
+                    PZBadge(text: meta.archiveType.uppercased())
                     if meta.isZip64 {
-                        Text("ZIP64")
-                            .font(.system(size: 10, weight: .semibold))
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .background(Color.secondary.opacity(0.15), in: Capsule())
-                            .foregroundStyle(.secondary)
+                        PZBadge(text: "ZIP64", tint: .secondary)
                     }
                     if viewModel.isInsideNestedArchive {
-                        Text(L10n.s("嵌套只读"))
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(.orange)
+                        PZBadge(text: L10n.s("嵌套只读"), tint: .orange, systemImage: "lock.fill")
                     } else if meta.isEditable {
-                        Text(L10n.s("可编辑"))
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(.green)
+                        PZBadge(text: L10n.s("可编辑"), tint: .green, systemImage: "pencil")
                     }
                     Spacer()
                 }
@@ -104,77 +128,86 @@ public struct SidebarTreeView: View {
     }
 }
 
+private struct SidebarRow: Identifiable {
+    let node: ArchiveDirectoryNode
+    let depth: Int
+    var id: String { node.fullPath }
+}
+
 private struct DirectoryRowView: View {
     let node: ArchiveDirectoryNode
     let depth: Int
     let isRoot: Bool
-    let selectedPath: String
-    let onSelect: (String) -> Void
+    let isExpanded: Bool
+    let isSelected: Bool
+    let selectionNamespace: Namespace.ID
+    let onToggle: () -> Void
+    let onSelect: () -> Void
 
-    @State private var isExpanded: Bool = true
+    @State private var isHovering: Bool = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            HStack(spacing: 5) {
-                if !node.children.isEmpty {
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.14)) {
-                            isExpanded.toggle()
-                        }
-                    } label: {
-                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 14, height: 14)
-                    }
-                    .buttonStyle(.plain)
-                } else {
-                    Spacer().frame(width: 14)
+        HStack(spacing: 5) {
+            if !node.children.isEmpty {
+                Button(action: onToggle) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(isHovering ? .primary : .secondary)
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                        .frame(width: 14, height: 14)
+                        .contentShape(Rectangle())
                 }
-
-                Image(systemName: isRoot ? "archivebox.fill" : (selectedPath == node.fullPath ? "folder.fill" : "folder"))
-                    .font(.system(size: 13))
-                    .foregroundStyle(isRoot ? Color.accentColor : Color.blue.opacity(0.85))
-
-                Text(node.name)
-                    .font(.system(size: 12.5, weight: selectedPath == node.fullPath ? .semibold : .regular))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-
-                Spacer(minLength: 4)
-
-                Text("\(node.totalFileCount)")
-                    .font(.system(size: 10.5).monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 1)
-                    .background(Color.primary.opacity(0.06), in: Capsule())
-            }
-            .padding(.leading, CGFloat(depth * 14))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .contentShape(Rectangle())
-            .background(
-                selectedPath == node.fullPath
-                    ? Color.accentColor.opacity(0.18)
-                    : Color.clear,
-                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-            )
-            .onTapGesture {
-                onSelect(node.fullPath)
+                .buttonStyle(.plain)
+            } else {
+                Spacer().frame(width: 14)
             }
 
-            if isExpanded && !node.children.isEmpty {
-                ForEach(node.children) { child in
-                    DirectoryRowView(
-                        node: child,
-                        depth: depth + 1,
-                        isRoot: false,
-                        selectedPath: selectedPath,
-                        onSelect: onSelect
+            Image(systemName: isRoot ? "archivebox.fill" : (isSelected ? "folder.fill" : "folder"))
+                .font(.system(size: 13))
+                .foregroundStyle(isRoot ? Color.accentColor : Color.blue.opacity(0.85))
+                .contentTransition(.symbolEffect(.replace))
+
+            Text(node.name)
+                .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
+                .foregroundStyle(isSelected ? AnyShapeStyle(.primary) : AnyShapeStyle(.primary.opacity(0.9)))
+                .lineLimit(1)
+                .truncationMode(.middle)
+
+            Spacer(minLength: 4)
+
+            Text("\(node.totalFileCount)")
+                .font(.system(size: 10.5).monospacedDigit())
+                .foregroundStyle(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1)
+                .background(
+                    (isSelected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.06)),
+                    in: Capsule()
+                )
+        }
+        .padding(.leading, CGFloat(depth * 14))
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .contentShape(Rectangle())
+        .background {
+            if isSelected {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(Color.accentColor.opacity(0.17))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(Color.accentColor.opacity(0.22), lineWidth: 0.5)
                     )
-                }
+                    .matchedGeometryEffect(id: "sidebar-selection", in: selectionNamespace)
+            } else if isHovering {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(Color.primary.opacity(0.06))
             }
         }
+        .onHover { hovering in
+            withAnimation(PZMotion.hover) { isHovering = hovering }
+        }
+        .onTapGesture(perform: onSelect)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 }

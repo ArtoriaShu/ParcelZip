@@ -12,6 +12,8 @@ public struct PasswordPromptSheet: View {
     @State private var password: String = ""
     @State private var revealPassword: Bool = false
     @State private var rememberForSession: Bool = true
+    @State private var shakeTravel: CGFloat = 0
+    @State private var lockBounce = 0
     @FocusState private var isFocused: Bool
 
     public init(
@@ -36,12 +38,13 @@ public struct PasswordPromptSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 12) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color.accentColor.opacity(0.14))
-                        .frame(width: 40, height: 40)
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill((isRetry ? Color.red : Color.accentColor).gradient.opacity(0.16))
+                        .frame(width: 42, height: 42)
                     Image(systemName: "lock.fill")
                         .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle((isRetry ? Color.red : Color.accentColor).gradient)
+                        .symbolEffect(.bounce, value: lockBounce)
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title)
@@ -64,7 +67,11 @@ public struct PasswordPromptSheet: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+                .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(Color.red.opacity(0.22), lineWidth: 0.5)
+                )
             }
 
             HStack(spacing: 8) {
@@ -80,14 +87,18 @@ public struct PasswordPromptSheet: View {
                 .onSubmit {
                     submitIfValid()
                 }
+                .modifier(PZShakeEffect(travel: shakeTravel))
 
                 Button {
                     revealPassword.toggle()
+                    isFocused = true
                 } label: {
                     Image(systemName: revealPassword ? "eye.slash" : "eye")
-                        .frame(width: 24)
+                        .contentTransition(.symbolEffect(.replace))
+                        .frame(width: 24, height: 22)
+                        .pzHoverHighlight()
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.pzPressable)
                 .help(revealPassword ? L10n.s("隐藏密码") : L10n.s("显示密码"))
             }
 
@@ -126,6 +137,12 @@ public struct PasswordPromptSheet: View {
         .frame(width: 420)
         .onAppear {
             isFocused = true
+            lockBounce += 1
+            if isRetry && !PZMotion.reduceMotion {
+                withAnimation(.linear(duration: 0.42).delay(0.18)) {
+                    shakeTravel = 1
+                }
+            }
         }
     }
 

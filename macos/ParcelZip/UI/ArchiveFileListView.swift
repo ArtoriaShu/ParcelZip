@@ -25,12 +25,12 @@ public struct ArchiveFileListView: NSViewRepresentable {
 
         let tableView = ParcelTableView()
         tableView.style = .inset
-        tableView.usesAlternatingRowBackgroundColors = true
+        tableView.usesAlternatingRowBackgroundColors = false
         tableView.allowsMultipleSelection = true
         tableView.allowsColumnReordering = false
         tableView.allowsColumnResizing = true
         tableView.allowsColumnSelection = false
-        tableView.rowHeight = 26
+        tableView.rowHeight = 28
         tableView.intercellSpacing = NSSize(width: 8, height: 2)
         tableView.gridStyleMask = []
         tableView.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
@@ -258,7 +258,6 @@ public struct ArchiveFileListView: NSViewRepresentable {
 
             case "method":
                 var parts: [String] = []
-                if entry.isEncrypted { parts.append("🔒") }
                 if let method = entry.method, !method.isEmpty {
                     parts.append(method)
                 } else if entry.isDirectory {
@@ -371,14 +370,14 @@ public struct ArchiveFileListView: NSViewRepresentable {
                     menu.addItem(withTitle: L10n.s("打开文件夹"), action: #selector(contextOpenItem), keyEquivalent: "").target = self
                 } else {
                     if AppSettings.shared.useLightboxOnSpacebar {
-                        menu.addItem(withTitle: L10n.s("空格灯箱预览 (空格)"), action: #selector(contextLightbox), keyEquivalent: "").target = self
-                        menu.addItem(withTitle: L10n.s("系统 Quick Look"), action: #selector(contextQuickLook), keyEquivalent: "").target = self
+                        menu.addItem(withTitle: L10n.s("全窗口预览 (空格)"), action: #selector(contextLightbox), keyEquivalent: "").target = self
+                        menu.addItem(withTitle: L10n.s("系统快速查看"), action: #selector(contextQuickLook), keyEquivalent: "").target = self
                     } else {
-                        menu.addItem(withTitle: L10n.s("系统 Quick Look (空格)"), action: #selector(contextQuickLook), keyEquivalent: "").target = self
-                        menu.addItem(withTitle: L10n.s("全窗灯箱预览"), action: #selector(contextLightbox), keyEquivalent: "").target = self
+                        menu.addItem(withTitle: L10n.s("系统快速查看 (空格)"), action: #selector(contextQuickLook), keyEquivalent: "").target = self
+                        menu.addItem(withTitle: L10n.s("全窗口预览"), action: #selector(contextLightbox), keyEquivalent: "").target = self
                     }
                     if item.isPotentiallyNestedArchive {
-                        menu.addItem(withTitle: L10n.s("穿透打开嵌套 / 伪装压缩包"), action: #selector(contextDrillNested), keyEquivalent: "").target = self
+                        menu.addItem(withTitle: L10n.s("打开内层或伪装压缩包"), action: #selector(contextDrillNested), keyEquivalent: "").target = self
                     }
                 }
                 menu.addItem(.separator())

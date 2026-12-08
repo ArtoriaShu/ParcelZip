@@ -190,8 +190,8 @@ public enum FinderMenuStyle: String, Codable, CaseIterable, Sendable {
 
     public var displayName: String {
         switch self {
-        case .submenu: return L10n.s("方案 B：收进单行子菜单（默认 · 最清爽）")
-        case .flat: return L10n.s("方案 A：平铺高频操作 + 更多子菜单")
+        case .submenu: return L10n.s("收进一个子菜单（推荐）")
+        case .flat: return L10n.s("在顶层显示常用操作")
         }
     }
 }

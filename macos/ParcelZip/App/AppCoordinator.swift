@@ -555,7 +555,7 @@ public final class AppCoordinator: ObservableObject {
                         sessionPassword = remembered
                     }
                     let summary = report.layersTraversed.count > 1
-                        ? L10n.f("穿透解压完成（%d 层 · %d 个文件）：%@", report.layersTraversed.count, report.extractedFileCount, report.outputURL.lastPathComponent)
+                        ? L10n.f("逐层解压完成（%d 层 · %d 个文件）：%@", report.layersTraversed.count, report.extractedFileCount, report.outputURL.lastPathComponent)
                         : L10n.s("已解压")
                     results.append(BatchItemResult(archiveURL: url, succeeded: true, outputURL: report.outputURL, summary: summary))
                 }

@@ -313,7 +313,7 @@ public sealed class NestedWorkspaceManager
                     cleanupDirs.Add(scratch);
 
                     var primaryName = splitGroup.PrimaryEntry.Name;
-                    var title = L10n.F("正在穿透第 %d 层：%@", layers.Count, primaryName);
+                    var title = L10n.F("正在解压第 %d 层：%@", layers.Count, primaryName);
                     await RunWithPasswordRetryAsync(layers[^1], async pwd =>
                     {
                         await engine.ExtractEntriesAsync(
@@ -361,7 +361,7 @@ public sealed class NestedWorkspaceManager
                 var scratchDir = AllocateScratchDirectory(entry.Size);
                 cleanupDirs.Add(scratchDir);
 
-                var layerTitle = L10n.F("正在穿透第 %d 层：%@", layers.Count, entry.Name);
+                var layerTitle = L10n.F("正在解压第 %d 层：%@", layers.Count, entry.Name);
                 await RunWithPasswordRetryAsync(layers[^1], async pwd =>
                 {
                     await engine.ExtractEntriesAsync(

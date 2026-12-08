@@ -27,7 +27,7 @@ struct MenuStrings {
 inline constexpr MenuStrings kStrings_en = {
     L"Smart Extract (Hidden Archive)",
     L"Browse Hidden Contents",
-    L"Strip Disguise & Repair\u2026",
+    L"Remove Prepended Data & Repair\u2026",
     L"Test Hidden Archive Integrity",
     L"Smart Extract Here",
     L"Extract Here",
@@ -46,7 +46,7 @@ inline constexpr MenuStrings kStrings_en = {
 inline constexpr MenuStrings kStrings_zh_Hans = {
     L"\u667a\u80fd\u89e3\u538b\uff08\u9690\u85cf\u538b\u7f29\u5305\uff09",
     L"\u6d4f\u89c8\u9690\u85cf\u5185\u5bb9",
-    L"\u5265\u79bb\u4f2a\u88c5\u5934\u5e76\u4fee\u590d\u2026",
+    L"\u79fb\u9664\u524d\u7f6e\u6570\u636e\u5e76\u4fee\u590d\u2026",
     L"\u6d4b\u8bd5\u9690\u85cf\u5305\u5b8c\u6574\u6027",
     L"\u667a\u80fd\u89e3\u538b\u5230\u6b64\u5904",
     L"\u89e3\u538b\u5230\u5f53\u524d\u6587\u4ef6\u5939",
@@ -65,7 +65,7 @@ inline constexpr MenuStrings kStrings_zh_Hans = {
 inline constexpr MenuStrings kStrings_zh_Hant = {
     L"\u667a\u6167\u89e3\u58d3\uff08\u96b1\u85cf\u58d3\u7e2e\u6a94\uff09",
     L"\u700f\u89bd\u96b1\u85cf\u5167\u5bb9",
-    L"\u525d\u96e2\u507d\u88dd\u6a19\u982d\u4e26\u4fee\u5fa9\u2026",
+    L"\u79fb\u9664\u524d\u7f6e\u8cc7\u6599\u4e26\u4fee\u5fa9\u2026",
     L"\u6e2c\u8a66\u96b1\u85cf\u58d3\u7e2e\u6a94\u5b8c\u6574\u6027",
     L"\u667a\u6167\u89e3\u58d3\u5230\u6b64\u8655",
     L"\u89e3\u58d3\u5230\u76ee\u524d\u8cc7\u6599\u593e",
@@ -84,7 +84,7 @@ inline constexpr MenuStrings kStrings_zh_Hant = {
 inline constexpr MenuStrings kStrings_ja = {
     L"\u30b9\u30de\u30fc\u30c8\u5c55\u958b\uff08\u96a0\u3057\u30a2\u30fc\u30ab\u30a4\u30d6\uff09",
     L"\u96a0\u3057\u30b3\u30f3\u30c6\u30f3\u30c4\u3092\u95b2\u89a7",
-    L"\u507d\u88c5\u30d8\u30c3\u30c0\u3092\u9664\u53bb\u3057\u3066\u4fee\u5fa9\u2026",
+    L"\u5148\u982d\u30c7\u30fc\u30bf\u3092\u9664\u53bb\u3057\u3066\u4fee\u5fa9\u2026",
     L"\u96a0\u3057\u30a2\u30fc\u30ab\u30a4\u30d6\u306e\u6574\u5408\u6027\u3092\u30c6\u30b9\u30c8",
     L"\u3053\u3053\u306b\u30b9\u30de\u30fc\u30c8\u5c55\u958b",
     L"\u73fe\u5728\u306e\u30d5\u30a9\u30eb\u30c0\u306b\u5c55\u958b",
@@ -103,7 +103,7 @@ inline constexpr MenuStrings kStrings_ja = {
 inline constexpr MenuStrings kStrings_ko = {
     L"\uc2a4\ub9c8\ud2b8 \uc555\ucd95 \ud480\uae30 (\uc228\uaca8\uc9c4 \uc555\ucd95 \ud30c\uc77c)",
     L"\uc228\uaca8\uc9c4 \ub0b4\uc6a9 \ud0d0\uc0c9",
-    L"\uc704\uc7a5 \ud5e4\ub354 \uc81c\uac70 \ubc0f \ubcf5\uad6c\u2026",
+    L"\uc55e\ubd80\ubd84 \ub370\uc774\ud130 \uc81c\uac70 \ud6c4 \ubcf5\uad6c\u2026",
     L"\uc228\uaca8\uc9c4 \uc555\ucd95 \ud30c\uc77c \ubb34\uacb0\uc131 \uac80\uc0ac",
     L"\uc5ec\uae30\uc5d0 \uc2a4\ub9c8\ud2b8 \uc555\ucd95 \ud480\uae30",
     L"\ud604\uc7ac \ud3f4\ub354\uc5d0 \uc555\ucd95 \ud480\uae30",
@@ -122,7 +122,7 @@ inline constexpr MenuStrings kStrings_ko = {
 inline constexpr MenuStrings kStrings_de = {
     L"Smart entpacken (Verstecktes Archiv)",
     L"Versteckten Inhalt anzeigen",
-    L"Tarn-Header entfernen & reparieren\u2026",
+    L"Vorangestellte Daten entfernen und reparieren\u2026",
     L"Integrit\u00e4t des versteckten Archivs pr\u00fcfen",
     L"Smart hier entpacken",
     L"Hier entpacken",
@@ -141,7 +141,7 @@ inline constexpr MenuStrings kStrings_de = {
 inline constexpr MenuStrings kStrings_fr = {
     L"Extraction intelligente (Archive cach\u00e9e)",
     L"Parcourir le contenu cach\u00e9",
-    L"Retirer le d\u00e9guisement et r\u00e9parer\u2026",
+    L"Supprimer les donn\u00e9es ajout\u00e9es et r\u00e9parer\u2026",
     L"Tester l\u2019int\u00e9grit\u00e9 de l\u2019archive cach\u00e9e",
     L"Extraction intelligente ici",
     L"Extraire ici",
@@ -160,7 +160,7 @@ inline constexpr MenuStrings kStrings_fr = {
 inline constexpr MenuStrings kStrings_es = {
     L"Extracci\u00f3n inteligente (Archivo oculto)",
     L"Explorar contenido oculto",
-    L"Quitar camuflaje y reparar\u2026",
+    L"Quitar datos antepuestos y reparar\u2026",
     L"Probar integridad del archivo oculto",
     L"Extracci\u00f3n inteligente aqu\u00ed",
     L"Extraer aqu\u00ed",

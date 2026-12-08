@@ -51,7 +51,7 @@ public struct SettingsView: View {
                 }
 
                 HStack(spacing: 8) {
-                    Button(L10n.s("一键启用访达扩展")) {
+                    Button(L10n.s("启用访达扩展")) {
                         settings.enableFinderSyncExtension()
                     }
                     .buttonStyle(.borderedProminent)
@@ -74,8 +74,8 @@ public struct SettingsView: View {
                 }
                 .pickerStyle(.radioGroup)
 
-                Toggle(L10n.s("右键时毫秒级预检视频种 / 图种伪装压缩包"), isOn: $settings.detectDisguisedInFinderMenu)
-                    .help(L10n.s("对 .mp4 / .jpg / .png 等非压缩包后缀的文件读取尾字节（< 0.5 ms），命中隐藏压缩包时直接展示解压与浏览菜单。"))
+                Toggle(L10n.s("在右键菜单中识别伪装成视频或图片的压缩包"), isOn: $settings.detectDisguisedInFinderMenu)
+                    .help(L10n.s("检查 .mp4、.jpg、.png 等文件末尾的数据，发现隐藏的压缩包时在右键菜单中显示解压和浏览选项。"))
             }
         }
         .formStyle(.grouped)
@@ -115,7 +115,7 @@ public struct SettingsView: View {
                 Toggle(L10n.s("解压完成后自动在访达中定位结果"), isOn: $settings.revealInFinderAfterExtract)
                 Toggle(L10n.s("打开压缩包时默认显示左侧目录树"), isOn: $settings.showSidebarByDefault)
                 Toggle(L10n.s("打开压缩包时默认显示右侧快速预览面板"), isOn: $settings.showPreviewInspectorByDefault)
-                Toggle(L10n.s("按空格键时使用全窗灯箱（关闭则使用系统快速查看）"), isOn: $settings.useLightboxOnSpacebar)
+                Toggle(L10n.s("按空格键时使用全窗口预览（关闭则使用系统快速查看）"), isOn: $settings.useLightboxOnSpacebar)
 
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {

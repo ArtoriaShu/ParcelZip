@@ -51,6 +51,17 @@
       const key = el.getAttribute('data-i18n');
       if (key) el.textContent = t(key);
     });
+    // Tooltips + accessible names. Shortcuts stay language-neutral and are appended.
+    document.querySelectorAll('[data-i18n-title]').forEach((el) => {
+      const label = t(el.getAttribute('data-i18n-title'));
+      const shortcut = el.getAttribute('data-shortcut');
+      el.title = shortcut ? `${label} (${shortcut})` : label;
+      // Icon-only controls get the label as their accessible name; buttons with
+      // visible text keep that text as their name (WCAG 2.5.3 label-in-name).
+      if ((el.tagName === 'BUTTON' || el.tagName === 'SELECT') && !el.textContent.trim()) {
+        el.setAttribute('aria-label', label);
+      }
+    });
     const searchInput = dom.searchInput;
     if (searchInput) {
       searchInput.placeholder = t('筛选文件名… (⌘F)').replace('⌘', 'Ctrl+');
@@ -120,17 +131,61 @@
     return wrapped;
   }
 
+  const MAX_VISIBLE_TOASTS = 3;
+  const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+  function dismissToast(el) {
+    if (!el || el.classList.contains('leaving')) return;
+    el.classList.add('leaving');
+    setTimeout(() => el.remove(), reducedMotionQuery.matches ? 0 : 180);
+  }
+
   function showToast(message) {
     if (!message) return;
     const el = document.createElement('div');
     el.className = 'toast-pill';
     el.textContent = message;
     dom.toastContainer.appendChild(el);
+    const live = [...dom.toastContainer.children].filter((c) => !c.classList.contains('leaving'));
+    live.slice(0, Math.max(0, live.length - MAX_VISIBLE_TOASTS)).forEach(dismissToast);
     requestAnimationFrame(() => el.classList.add('show'));
-    setTimeout(() => {
-      el.classList.remove('show');
-      setTimeout(() => el.remove(), 220);
-    }, 3200);
+    setTimeout(() => dismissToast(el), 3200);
+  }
+
+  // Plays an element's `.is-leaving` exit animation, then hides it. Calling
+  // revealAnimated() on the same element before the exit finishes cancels the
+  // pending hide (and its onHidden callback), so rapid close→open is safe.
+  const EXIT_ANIMATION_MS = 240;
+  function hideAnimated(el, onHidden) {
+    if (!el) return;
+    if (el.classList.contains('hidden')) {
+      el.classList.remove('is-leaving');
+      if (onHidden) onHidden();
+      return;
+    }
+    const token = (el._leaveToken = (el._leaveToken || 0) + 1);
+    const finish = () => {
+      if (el._leaveToken !== token) return;
+      el.classList.remove('is-leaving');
+      el.classList.add('hidden');
+      if (onHidden) onHidden();
+    };
+    if (reducedMotionQuery.matches) {
+      finish();
+      return;
+    }
+    el.classList.add('is-leaving');
+    setTimeout(finish, EXIT_ANIMATION_MS);
+  }
+
+  function revealAnimated(el) {
+    if (!el) return;
+    el._leaveToken = (el._leaveToken || 0) + 1;
+    el.classList.remove('is-leaving', 'hidden');
+  }
+
+  function isHiddenOrLeaving(el) {
+    return el.classList.contains('hidden') || el.classList.contains('is-leaving');
   }
 
   // =========================================================================
@@ -235,6 +290,10 @@
     workspace: document.getElementById('workspace'),
     sidebarPane: document.getElementById('sidebar-pane'),
     recursiveBanner: document.getElementById('recursive-banner'),
+    nestedBanner: document.getElementById('nested-banner'),
+    nestedBannerTitle: document.getElementById('nested-banner-title'),
+    btnNestedOpen: document.getElementById('btn-nested-open'),
+    btnNestedExtractAll: document.getElementById('btn-nested-extract-all'),
     btnQuickRecursive: document.getElementById('btn-quick-recursive'),
     dirTree: document.getElementById('dir-tree'),
     splitterLeft: document.getElementById('splitter-left'),
@@ -269,6 +328,7 @@
     statusEditablePill: document.getElementById('status-editable-pill'),
 
     progressBanner: document.getElementById('progress-banner'),
+    statusWorkspaceControls: document.getElementById('status-workspace-controls'),
     progressTitle: document.getElementById('progress-title'),
     progressSpeed: document.getElementById('progress-speed'),
     progressEta: document.getElementById('progress-eta'),
@@ -307,17 +367,27 @@
   // =========================================================================
   const darkMediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
 
+  let themeBooted = false;
   function resolveEffectiveTheme(pref) {
     if (pref === 'dark') return 'dark';
     if (pref === 'light') return 'light';
     return darkMediaQuery.matches ? 'dark' : 'light';
   }
 
+  let themeTransitionTimer = null;
   function applyTheme(pref) {
     const mode = pref || 'light';
     appState.settings.theme = mode;
     const effective = resolveEffectiveTheme(mode);
-    document.documentElement.setAttribute('data-theme', effective);
+    const root = document.documentElement;
+    // Cross-fade only real theme flips after boot (init applies the saved theme
+    // instantly, so a dark-mode user never sees a light→dark flash on launch).
+    if (themeBooted && root.getAttribute('data-theme') !== effective && !reducedMotionQuery.matches) {
+      root.classList.add('theme-transition');
+      clearTimeout(themeTransitionTimer);
+      themeTransitionTimer = setTimeout(() => root.classList.remove('theme-transition'), 380);
+    }
+    root.setAttribute('data-theme', effective);
     const isDark = effective === 'dark';
     dom.iconThemeSun.classList.toggle('hidden', !isDark);
     dom.iconThemeMoon.classList.toggle('hidden', isDark);
@@ -512,6 +582,7 @@
     dom.welcomeView.classList.toggle('hidden', !!st.isOpen);
     dom.toolbar.classList.toggle('hidden', !st.isOpen);
     dom.workspace.classList.toggle('hidden', !st.isOpen);
+    dom.statusWorkspaceControls?.classList.toggle('hidden', !st.isOpen);
 
     // Apply default pane visibility when transitioning from closed -> open
     if (!prevOpen && st.isOpen) {
@@ -617,7 +688,7 @@
     const badge = appState.archive.polyglotBadge;
     if (appState.archive.isOpen && badge) {
       dom.polyglotBadgeText.textContent = badge;
-      dom.polyglotBadgeBtn.title = t('剥离伪装头 / 修复压缩包');
+      dom.polyglotBadgeBtn.title = t('修复压缩包');
       dom.polyglotBadgeBtn.classList.remove('hidden');
     } else {
       dom.polyglotBadgeBtn.classList.add('hidden');
@@ -727,7 +798,20 @@
       dom.codepageSelect.value = st.codePage || 'auto';
     }
 
-    dom.recursiveBanner.classList.toggle('hidden', !st.canQuickRecursiveUnpack);
+    // An archive whose root holds exactly one inner archive gets the same
+    // inline banner as macOS; the sidebar shortcut covers deeper folders.
+    const nestedCandidates = st.canQuickRecursiveUnpack && !st.currentDirectoryPath
+      ? (st.entries || []).filter((e) => !e.isDirectory && (e.isKnownArchive || e.isPotentiallyNestedArchive))
+      : [];
+    const nested = nestedCandidates.length === 1 ? nestedCandidates[0] : null;
+    if (dom.nestedBanner) {
+      dom.nestedBanner.classList.toggle('hidden', !nested);
+      if (nested) {
+        dom.nestedBanner.dataset.entryId = nested.id;
+        dom.nestedBannerTitle.textContent = t('此压缩包内含另一个压缩包：%@（%@）', nested.name, nested.formattedSize || '');
+      }
+    }
+    dom.recursiveBanner.classList.toggle('hidden', !st.canQuickRecursiveUnpack || !!nested);
     dom.menuExtractRecursive.classList.toggle('hidden', !st.canQuickRecursiveUnpack);
     dom.menuExtractSelected.disabled = appState.selectedIds.size === 0;
 
@@ -1578,7 +1662,7 @@
           <path d="M10 33L19 24L26 30L31 25L38 32" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
         </svg>
         <p class="placeholder-title">${escapeHtml(t('选中任意文件即可预览'))}</p>
-        <p class="placeholder-sub">${escapeHtml(t('支持方向键 ↑↓ 快速翻图 · 拖动分栏线自由调整占比 · 空格 Quick Look'))}</p>
+        <p class="placeholder-sub">${escapeHtml(t('按 ↑↓ 切换文件，按空格键快速查看'))}</p>
       </div>
     `;
   }
@@ -1655,11 +1739,11 @@
     if (!hadPreviousPreview) {
       if (inlineZoomCtrl) { inlineZoomCtrl.destroy(); inlineZoomCtrl = null; }
       releaseMediaElements(dom.previewStage);
-      dom.previewStage.innerHTML = `<div class="preview-loading"><div class="spinner"></div><span>${escapeHtml(t('正在按需流式提取预览…'))}</span></div>`;
+      dom.previewStage.innerHTML = `<div class="preview-loading"><div class="spinner"></div><span>${escapeHtml(t('正在加载预览…'))}</span></div>`;
       if (appState.lightboxOpen) {
         if (lightboxZoomCtrl) { lightboxZoomCtrl.destroy(); lightboxZoomCtrl = null; }
         releaseMediaElements(dom.lightboxStage);
-        dom.lightboxStage.innerHTML = `<div class="preview-loading" style="color:#fff"><div class="spinner"></div><span>${escapeHtml(t('正在按需流式提取预览…'))}</span></div>`;
+        dom.lightboxStage.innerHTML = `<div class="preview-loading" style="color:#fff"><div class="spinner"></div><span>${escapeHtml(t('正在加载预览…'))}</span></div>`;
       }
     } else {
       slowTimer = setTimeout(() => {
@@ -1667,13 +1751,13 @@
         if (!dom.previewStage.querySelector('.preview-loading-pill')) {
           const pill = document.createElement('div');
           pill.className = 'preview-loading-pill';
-          pill.innerHTML = `<div class="spinner spinner-sm"></div><span>${escapeHtml(t('正在按需流式提取预览…'))}</span>`;
+          pill.innerHTML = `<div class="spinner spinner-sm"></div><span>${escapeHtml(t('正在加载预览…'))}</span>`;
           dom.previewStage.appendChild(pill);
         }
         if (appState.lightboxOpen && dom.lightboxStage && !dom.lightboxStage.querySelector('.preview-loading-pill')) {
           const pill = document.createElement('div');
           pill.className = 'preview-loading-pill dark';
-          pill.innerHTML = `<div class="spinner spinner-sm"></div><span>${escapeHtml(t('正在按需流式提取预览…'))}</span>`;
+          pill.innerHTML = `<div class="spinner spinner-sm"></div><span>${escapeHtml(t('正在加载预览…'))}</span>`;
           dom.lightboxStage.appendChild(pill);
         }
       }, 150);
@@ -1974,7 +2058,7 @@
           <p class="preview-card-desc">${escapeHtml(t('文件体积为 %@，为避免占用临时空间与等待，默认不自动提取预览。', data.sizeText || ''))}</p>
           <p class="preview-card-desc" style="color:${data.diskSufficient === false ? 'var(--danger)' : 'var(--text-secondary)'}">${escapeHtml(t('临时盘可用：%@', data.availableText || ''))}</p>
           <div class="preview-card-actions" style="flex-wrap:wrap;justify-content:center">
-            ${data.canDrillIn ? `<button class="btn btn-primary btn-sm" data-act="drill" type="button" ${data.diskSufficient === false ? 'disabled' : ''}>${escapeHtml(t('穿透浏览下一层'))}</button>` : ''}
+            ${data.canDrillIn ? `<button class="btn btn-primary btn-sm" data-act="drill" type="button" ${data.diskSufficient === false ? 'disabled' : ''}>${escapeHtml(t('打开内层压缩包'))}</button>` : ''}
             <button class="btn ${data.canDrillIn ? 'btn-secondary' : 'btn-primary'} btn-sm" data-act="force" type="button" ${data.diskSufficient === false ? 'disabled' : ''}>${escapeHtml(t('提取并预览'))}</button>
             <button class="btn btn-secondary btn-sm" data-act="extract" type="button">${escapeHtml(t('提取到…'))}</button>
           </div>
@@ -2049,8 +2133,25 @@
         });
       });
       vp.appendChild(img);
-      targetStage.innerHTML = '';
+      // Crossfade: the image currently on screen stays put until the next one
+      // has decoded, then the two dissolve into each other (no blank frame).
+      const stageChildren = [...targetStage.children].reverse();
+      const visiblePrev = reducedMotionQuery.matches ? null : stageChildren.find((c) =>
+        c.classList.contains('image-viewport') && (!c.classList.contains('is-incoming') || c.classList.contains('is-ready')));
+      stageChildren.forEach((c) => { if (c !== visiblePrev) c.remove(); });
       targetStage.appendChild(vp);
+      if (visiblePrev) {
+        visiblePrev.classList.remove('is-incoming', 'is-ready');
+        visiblePrev.classList.add('is-outgoing');
+        vp.classList.add('is-incoming');
+        const reveal = () => {
+          if (!vp.isConnected) return;
+          vp.classList.add('is-ready');
+          visiblePrev.classList.add('is-gone');
+          setTimeout(() => visiblePrev.remove(), 260);
+        };
+        (typeof img.decode === 'function' ? img.decode() : Promise.resolve()).then(reveal, reveal);
+      }
 
       const ctrl = new ImageZoomController(vp, img, isLightbox ? dom.lbZoomReset : dom.btnZoomReset);
       if (isLightbox) lightboxZoomCtrl = ctrl;
@@ -2068,7 +2169,7 @@
             <h3 class="preview-card-title">${escapeHtml(data.name || '')}</h3>
             <p class="preview-card-desc">${escapeHtml(t('系统内置播放器暂不支持此媒体格式或编码，可使用默认应用打开或空格快速查看。'))}</p>
             <div class="preview-card-actions">
-              ${data.canDrillIn ? `<button class="btn btn-primary btn-sm" data-act="drill" type="button">${escapeHtml(t('穿透打开嵌套包'))}</button>` : ''}
+              ${data.canDrillIn ? `<button class="btn btn-primary btn-sm" data-act="drill" type="button">${escapeHtml(t('打开内层压缩包'))}</button>` : ''}
               <button class="btn ${data.canDrillIn ? 'btn-secondary' : 'btn-primary'} btn-sm" data-act="external" type="button">${escapeHtml(t('使用外部应用打开'))}</button>
               <button class="btn btn-secondary btn-sm" data-act="extract" type="button">${escapeHtml(t('提取到…'))}</button>
             </div>
@@ -2198,7 +2299,7 @@
               }
             } else if (data._pendingSheets[pIdx]) {
               if (!p.querySelector('.preview-loading')) {
-                p.innerHTML = `<div class="preview-loading" style="padding:32px 16px"><div class="spinner spinner-sm"></div><span>${escapeHtml(t('正在按需流式提取预览…'))}</span></div>`;
+                p.innerHTML = `<div class="preview-loading" style="padding:32px 16px"><div class="spinner spinner-sm"></div><span>${escapeHtml(t('正在加载预览…'))}</span></div>`;
               }
             } else if (data._failedSheets[pIdx]) {
               p.innerHTML = `<div class="office-muted" style="padding:16px;display:flex;align-items:center;gap:10px"><span>${escapeHtml(data._failedSheets[pIdx])}</span><button type="button" class="btn btn-secondary btn-sm" data-sheet-retry="${escapeHtml(pIdx)}">${escapeHtml(t('重试'))}</button></div>`;
@@ -2323,9 +2424,9 @@
           </div>
           <h3 class="preview-card-title">${escapeHtml(data.name || '')}</h3>
           <p class="preview-card-desc">${escapeHtml([data.kindLabel, data.sizeText].filter(Boolean).join(' · '))}</p>
-          <p class="preview-card-desc">${escapeHtml(t('可直接穿透预览下一层，或一键剥开全部嵌套直接解压到原目录'))}</p>
+          <p class="preview-card-desc">${escapeHtml(t('可以打开内层压缩包浏览，或将所有层级逐层解压到原目录。'))}</p>
           <div class="preview-card-actions">
-            <button class="btn btn-primary btn-sm" data-act="drill" type="button">${escapeHtml(t('穿透浏览下一层'))}</button>
+            <button class="btn btn-primary btn-sm" data-act="drill" type="button">${escapeHtml(t('打开内层压缩包'))}</button>
             <button class="btn btn-secondary btn-sm" data-act="extract" type="button">${escapeHtml(t('提取到…'))}</button>
           </div>
         </div>
@@ -2362,7 +2463,7 @@
         <h3 class="preview-card-title">${escapeHtml(data.name || '')}</h3>
         <p class="preview-card-desc">${escapeHtml([data.signatureLabel, data.kindLabel, data.sizeText].filter(Boolean).join(' · '))}</p>
         <div class="preview-card-actions" style="flex-wrap:wrap;justify-content:center">
-          ${data.canDrillIn ? `<button class="btn btn-primary btn-sm" data-act="drill" type="button">${escapeHtml(t('穿透打开嵌套包'))}</button>` : ''}
+          ${data.canDrillIn ? `<button class="btn btn-primary btn-sm" data-act="drill" type="button">${escapeHtml(t('打开内层压缩包'))}</button>` : ''}
           ${data.hexText ? `<button class="btn btn-secondary btn-sm" data-act="hex" type="button">${escapeHtml(t('十六进制查看'))}</button>` : ''}
           <button class="btn ${data.canDrillIn ? 'btn-secondary' : 'btn-primary'} btn-sm" data-act="external" type="button">${escapeHtml(t('使用外部应用打开'))}</button>
           <button class="btn btn-secondary btn-sm" data-act="extract" type="button">${escapeHtml(t('提取到…'))}</button>
@@ -2788,7 +2889,7 @@
     if (!entry || entry.isDirectory) return;
 
     appState.lightboxOpen = true;
-    dom.lightbox.classList.remove('hidden');
+    revealAnimated(dom.lightbox);
     updateLightboxHeader();
     const { images, positions } = syncFilmstripModel();
     const activeImgIdx = positions.get(appState.primarySelectedId);
@@ -2807,7 +2908,7 @@
     if (appState.previewData && appState.previewData.entryId === entry.id) {
       renderLightboxContent(appState.previewData);
     } else {
-      dom.lightboxStage.innerHTML = `<div class="preview-loading" style="color:#fff"><div class="spinner"></div><span>${escapeHtml(t('正在按需流式提取预览…'))}</span></div>`;
+      dom.lightboxStage.innerHTML = `<div class="preview-loading" style="color:#fff"><div class="spinner"></div><span>${escapeHtml(t('正在加载预览…'))}</span></div>`;
       loadEntryPreview(entry.id);
     }
   }
@@ -2861,8 +2962,9 @@
       lightboxZoomCtrl = null;
     }
     releaseMediaElements(dom.lightboxStage);
-    dom.lightboxStage.innerHTML = '';
-    dom.lightbox.classList.add('hidden');
+    hideAnimated(dom.lightbox, () => {
+      dom.lightboxStage.innerHTML = '';
+    });
     if (appState.previewVisible && appState.archive.isOpen) {
       scheduleFilmstripRender(false);
     } else {
@@ -2893,13 +2995,13 @@
       });
     } else if (single && (entry.isKnownArchive || entry.isPotentiallyNestedArchive)) {
       items.push({
-        label: t('穿透浏览下一层'),
+        label: t('打开内层压缩包'),
         shortcut: 'Enter',
         action: () => invokeHost('drillIntoEntry', { entryId: entry.id }).catch(handleHostError)
       });
     } else if (single) {
       items.push({
-        label: t('空格灯箱预览'),
+        label: t('全窗口预览'),
         shortcut: 'Space',
         action: () => openLightbox()
       });
@@ -2977,10 +3079,10 @@
   // =========================================================================
   function handleProgressUpdate(data) {
     if (!data) {
-      dom.progressBanner.classList.add('hidden');
+      hideAnimated(dom.progressBanner);
       return;
     }
-    dom.progressBanner.classList.remove('hidden');
+    if (isHiddenOrLeaving(dom.progressBanner)) revealAnimated(dom.progressBanner);
     dom.progressTitle.textContent = data.title || t('正在处理数据…');
     dom.progressItem.textContent = data.currentItem || '';
     dom.progressSpeed.textContent = data.speedText || '';
@@ -3011,15 +3113,31 @@
     }
     appState.activeModal = { type, onClose };
     dom.modalContainer.className = 'modal-dialog' + (sizeClass ? ` ${sizeClass}` : '');
+    dom.modalContainer.inert = false;
     dom.modalContainer.innerHTML = html;
-    dom.modalBackdrop.classList.remove('hidden');
+    dom.modalBackdrop.classList.remove('shake');
+    revealAnimated(dom.modalBackdrop);
+  }
+
+  function shakeModal() {
+    if (reducedMotionQuery.matches) return;
+    dom.modalBackdrop.classList.remove('shake');
+    void dom.modalBackdrop.offsetWidth;
+    dom.modalBackdrop.classList.add('shake');
+    setTimeout(() => dom.modalBackdrop.classList.remove('shake'), 400);
   }
 
   function closeModal(invokeCancelCallback = true) {
     const active = appState.activeModal;
     appState.activeModal = null;
-    dom.modalBackdrop.classList.add('hidden');
-    dom.modalContainer.innerHTML = '';
+    // Keep the outgoing dialog on screen for its exit animation, but make it
+    // inert immediately so no stray keypress or click can reach it.
+    if (dom.modalContainer.contains(document.activeElement)) document.activeElement.blur();
+    dom.modalContainer.inert = true;
+    hideAnimated(dom.modalBackdrop, () => {
+      dom.modalContainer.innerHTML = '';
+      dom.modalContainer.inert = false;
+    });
     if (invokeCancelCallback && active && typeof active.onClose === 'function') {
       active.onClose();
     }
@@ -3107,6 +3225,7 @@
       });
     });
 
+    if (isRetry) shakeModal();
     setTimeout(() => pwInput.focus(), 30);
   }
 
@@ -3163,12 +3282,12 @@
           <div class="form-group">
             <label class="form-label" for="create-level">${escapeHtml(t('压缩级别'))}</label>
             <select id="create-level" class="form-select">
-              <option value="0">${escapeHtml(t('仅存储（无损极速 · 适合图包/视频）'))}</option>
-              <option value="1">${escapeHtml(t('极速压缩 (-mx1)'))}</option>
-              <option value="3">${escapeHtml(t('快速压缩 (-mx3)'))}</option>
-              <option value="5" selected>${escapeHtml(t('标准压缩 (-mx5)'))}</option>
-              <option value="7">${escapeHtml(t('高压缩率 (-mx7)'))}</option>
-              <option value="9">${escapeHtml(t('极限压缩 (-mx9)'))}</option>
+              <option value="0">${escapeHtml(t('仅存储（不压缩，适合图片和视频）'))}</option>
+              <option value="1">${escapeHtml(t('最快速度'))}</option>
+              <option value="3">${escapeHtml(t('快速'))}</option>
+              <option value="5" selected>${escapeHtml(t('标准'))}</option>
+              <option value="7">${escapeHtml(t('高压缩率'))}</option>
+              <option value="9">${escapeHtml(t('最高压缩率'))}</option>
             </select>
           </div>
           <div class="form-group" id="create-split-group">
@@ -3214,7 +3333,7 @@
 
         <label class="checkbox-row">
           <input id="create-macjunk" type="checkbox" checked />
-          <span>${escapeHtml(t('自动排除 macOS 系统垃圾文件（.DS_Store / __MACOSX）'))}</span>
+          <span>${escapeHtml(t('排除 macOS 元数据文件（.DS_Store / __MACOSX）'))}</span>
         </label>
 
         <div id="create-error" class="alert alert-danger hidden"></div>
@@ -3465,8 +3584,8 @@
             <label class="radio-card ${mode === 'strip' ? 'selected' : ''}" data-mode="strip">
               <input type="radio" name="repair-mode" value="strip" ${mode === 'strip' ? 'checked' : ''} />
               <div>
-                <div class="radio-card-title">${escapeHtml(t('剥离伪装头 / 修复结构偏移'))}</div>
-                <div class="radio-card-desc">${escapeHtml(t('剥离前置 MP4/图片伪装数据与尾部垃圾字节，校正 ZIP 中央目录并另存为干净的标准压缩包'))}</div>
+                <div class="radio-card-title">${escapeHtml(t('修复压缩包结构'))}</div>
+                <div class="radio-card-desc">${escapeHtml(t('移除压缩包前附加的视频或图片数据及尾部多余字节，校正 ZIP 中央目录，另存为标准压缩包'))}</div>
               </div>
             </label>
             <label class="radio-card ${mode === 'salvage' ? 'selected' : ''}" data-mode="salvage">
@@ -3705,7 +3824,7 @@
 
     showModal('settings', 'modal-wide', `
       <div class="modal-header">
-        <h2 class="modal-title">${escapeHtml(t('资源管理器右键'))} &amp; ${escapeHtml(t('常规与解压'))}</h2>
+        <h2 class="modal-title">${escapeHtml(t('设置'))}</h2>
         <button class="modal-close" type="button" data-close="1">✕</button>
       </div>
       <div class="modal-body" id="settings-body">
@@ -3766,14 +3885,15 @@
             <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
               <div style="display:flex;align-items:center;gap:8px">
                 <span class="status-dot ${shellStatus.isEnabled ? 'ok' : 'skip'}"></span>
-                <strong>${escapeHtml(shellStatus.isEnabled ? t('Windows 11 资源管理器右键扩展已启用。') : t('尚未注册资源管理器右键扩展。'))}</strong>
+                <strong>${escapeHtml(shellStatus.isEnabled ? t('Windows 资源管理器右键菜单已启用') : t('尚未注册资源管理器右键扩展。'))}</strong>
               </div>
               <button id="set-shell-refresh" class="btn btn-ghost btn-xs" type="button">${escapeHtml(t('刷新状态'))}</button>
             </div>
-            ${shellStatus.statusMessage ? `<div class="form-hint">${escapeHtml(shellStatus.statusMessage)}</div>` : ''}
+            ${!shellStatus.isEnabled && shellStatus.statusMessage ? `<div class="form-hint">${escapeHtml(shellStatus.statusMessage)}</div>` : ''}
             <div style="display:flex;gap:8px;flex-wrap:wrap">
-              <button id="set-shell-enable" class="btn btn-primary btn-sm" type="button">${escapeHtml(t('一键启用右键菜单'))}</button>
-              <button id="set-shell-disable" class="btn btn-secondary btn-sm" type="button">${escapeHtml(t('卸载右键菜单'))}</button>
+              ${shellStatus.isEnabled
+                ? `<button id="set-shell-disable" class="btn btn-secondary btn-sm" type="button">${escapeHtml(t('卸载右键菜单'))}</button>`
+                : `<button id="set-shell-enable" class="btn btn-primary btn-sm" type="button">${escapeHtml(t('启用右键菜单'))}</button>`}
             </div>
           </div>
 
@@ -3783,13 +3903,13 @@
               <label class="radio-card ${settingsData.explorerMenuStyle !== 'flat' ? 'selected' : ''}" data-style="submenu">
                 <input type="radio" name="menu-style" value="submenu" ${settingsData.explorerMenuStyle !== 'flat' ? 'checked' : ''} />
                 <div>
-                  <div class="radio-card-title">${escapeHtml(t('方案 B：收进单行子菜单（默认 · 最清爽）'))}</div>
+                  <div class="radio-card-title">${escapeHtml(t('收进一个子菜单（推荐）'))}</div>
                 </div>
               </label>
               <label class="radio-card ${settingsData.explorerMenuStyle === 'flat' ? 'selected' : ''}" data-style="flat">
                 <input type="radio" name="menu-style" value="flat" ${settingsData.explorerMenuStyle === 'flat' ? 'checked' : ''} />
                 <div>
-                  <div class="radio-card-title">${escapeHtml(t('方案 A：平铺高频操作 + 更多子菜单'))}</div>
+                  <div class="radio-card-title">${escapeHtml(t('在顶层显示常用操作'))}</div>
                 </div>
               </label>
             </div>
@@ -3798,10 +3918,10 @@
           <div class="card-box">
             <label class="checkbox-row">
               <input id="set-detect-disguised" type="checkbox" ${settingsData.detectDisguisedInExplorerMenu !== false ? 'checked' : ''} />
-              <span><strong>${escapeHtml(t('右键时毫秒级预检视频种 / 图种伪装压缩包'))}</strong></span>
+              <span><strong>${escapeHtml(t('在右键菜单中识别伪装成视频或图片的压缩包'))}</strong></span>
             </label>
             <div class="form-hint" style="margin-top:6px;padding-left:23px">
-              ${escapeHtml(t('对 .mp4 / .jpg / .png 等非压缩包后缀的文件读取尾字节（< 0.5 ms），命中隐藏压缩包时直接展示解压与浏览菜单。'))}
+              ${escapeHtml(t('检查 .mp4、.jpg、.png 等文件末尾的数据，发现隐藏的压缩包时在右键菜单中显示解压和浏览选项。'))}
             </div>
           </div>
         ` : `
@@ -4280,6 +4400,11 @@
     dom.btnTest.addEventListener('click', () => invokeHost('testIntegrity').catch(handleHostError));
     dom.btnRepair.addEventListener('click', () => openRepairModal());
     dom.btnQuickRecursive.addEventListener('click', () => invokeHost('extractArchive', { mode: 'recursive' }).catch(handleHostError));
+    dom.btnNestedExtractAll?.addEventListener('click', () => invokeHost('extractArchive', { mode: 'recursive' }).catch(handleHostError));
+    dom.btnNestedOpen?.addEventListener('click', () => {
+      const entryId = dom.nestedBanner?.dataset.entryId;
+      if (entryId) invokeHost('drillIntoEntry', { entryId }).catch(handleHostError);
+    });
 
     // Extract split button
     dom.btnExtractPrimary.addEventListener('click', () => {
@@ -4656,6 +4781,7 @@
 
   async function boot() {
     applyTheme('light');
+    applyStaticI18n();
     setupSplitters();
     bindEvents();
     setupHostListener();
@@ -4664,6 +4790,7 @@
 
     if (!hasWebViewBridge()) {
       renderBreadcrumbs();
+      themeBooted = true;
       return;
     }
 
@@ -4693,6 +4820,8 @@
       }
     } catch (err) {
       handleHostError(err);
+    } finally {
+      themeBooted = true;
     }
   }
 

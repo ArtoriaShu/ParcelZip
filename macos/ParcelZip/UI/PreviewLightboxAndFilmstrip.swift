@@ -735,7 +735,7 @@ public struct PreviewLightboxOverlay: View {
                 bottomHintBar
             }
         }
-        .transaction { $0.animation = nil }
+        .pzSuppressImplicitAnimations()
         .onAppear {
             if let url = viewModel.previewFileURL {
                 loadedPreviewURL = url
@@ -900,7 +900,7 @@ public struct PreviewLightboxOverlay: View {
                         .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
                 .buttonStyle(.plain)
-                .help(L10n.s("系统 Quick Look"))
+                .help(L10n.s("系统快速查看"))
             }
 
             Button {
@@ -1008,7 +1008,7 @@ public struct PreviewLightboxOverlay: View {
                             ProgressView()
                                 .controlSize(.small)
                                 .colorScheme(.dark)
-                            Text(L10n.s("正在按需流式提取预览…"))
+                            Text(L10n.s("正在加载预览…"))
                                 .font(.system(size: 11, weight: .medium))
                                 .foregroundStyle(.white)
                         }
@@ -1022,7 +1022,7 @@ public struct PreviewLightboxOverlay: View {
                 VStack(spacing: 10) {
                     ProgressView().controlSize(.regular)
                         .colorScheme(.dark)
-                    Text(L10n.s("正在按需流式提取预览…"))
+                    Text(L10n.s("正在加载预览…"))
                         .font(.system(size: 12))
                         .foregroundStyle(.white.opacity(0.75))
                 }
@@ -1043,47 +1043,53 @@ public struct PreviewLightboxOverlay: View {
                 }
             }
             .padding(24)
+            .id(animURL)
+            .transition(.opacity)
         } else if entry.isImageFile, let img = loadedImage {
-            if isActualSizeMode {
-                ScrollView([.horizontal, .vertical]) {
+            Group {
+                if isActualSizeMode {
+                    ScrollView([.horizontal, .vertical]) {
+                        Image(nsImage: img)
+                            .resizable()
+                            .frame(
+                                width: imagePixelSize?.width ?? img.size.width,
+                                height: imagePixelSize?.height ?? img.size.height
+                            )
+                            .padding(24)
+                            .onTapGesture(count: 2) {
+                                toggleFitOrActual()
+                            }
+                    }
+                } else {
                     Image(nsImage: img)
                         .resizable()
-                        .frame(
-                            width: imagePixelSize?.width ?? img.size.width,
-                            height: imagePixelSize?.height ?? img.size.height
+                        .aspectRatio(contentMode: .fit)
+                        .scaleEffect(zoomScale)
+                        .offset(panOffset)
+                        .padding(20)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .clipped()
+                        .contentShape(Rectangle())
+                        .gesture(
+                            DragGesture()
+                                .onChanged { value in
+                                    guard zoomScale > 1.0 else { return }
+                                    panOffset = CGSize(
+                                        width: dragStartOffset.width + value.translation.width,
+                                        height: dragStartOffset.height + value.translation.height
+                                    )
+                                }
+                                .onEnded { _ in
+                                    dragStartOffset = panOffset
+                                }
                         )
-                        .padding(24)
                         .onTapGesture(count: 2) {
                             toggleFitOrActual()
                         }
                 }
-            } else {
-                Image(nsImage: img)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .scaleEffect(zoomScale)
-                    .offset(panOffset)
-                    .padding(20)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .clipped()
-                    .contentShape(Rectangle())
-                    .gesture(
-                        DragGesture()
-                            .onChanged { value in
-                                guard zoomScale > 1.0 else { return }
-                                panOffset = CGSize(
-                                    width: dragStartOffset.width + value.translation.width,
-                                    height: dragStartOffset.height + value.translation.height
-                                )
-                            }
-                            .onEnded { _ in
-                                dragStartOffset = panOffset
-                            }
-                    )
-                    .onTapGesture(count: 2) {
-                        toggleFitOrActual()
-                    }
             }
+            .id(ObjectIdentifier(img))
+            .transition(.opacity)
         } else if entry.isImageFile && !imageDecodeFailed {
             ProgressView().controlSize(.regular).colorScheme(.dark)
         } else if entry.isTextLikeFile && !textIsBinaryFallback {
@@ -1204,7 +1210,7 @@ public struct PreviewLightboxOverlay: View {
                     .foregroundStyle(.white.opacity(0.7))
                 HStack(spacing: 10) {
                     if entry.isPotentiallyNestedArchive {
-                        Button(L10n.s("穿透打开嵌套包")) {
+                        Button(L10n.s("打开内层压缩包")) {
                             closeLightbox()
                             Task { await viewModel.drillIntoNestedArchive(entry) }
                         }
@@ -1214,7 +1220,7 @@ public struct PreviewLightboxOverlay: View {
                         NSWorkspace.shared.open(cachedURL)
                     }
                     .buttonStyle(.bordered)
-                    Button(L10n.s("系统 Quick Look")) {
+                    Button(L10n.s("系统快速查看")) {
                         QuickLookCoordinator.shared.showPreview(url: cachedURL, title: entry.name)
                     }
                     .buttonStyle(.bordered)
@@ -1341,7 +1347,7 @@ public struct PreviewLightboxOverlay: View {
             avPlayer = nil
 
             if let hit = PreviewDisplayImageCache.shared.cached(for: url, maxPixelSize: 2200) {
-                applyCachedImage(hit)
+                withPZAnimation(PZMotion.previewSwap) { applyCachedImage(hit) }
                 return
             }
 
@@ -1378,7 +1384,7 @@ public struct PreviewLightboxOverlay: View {
                     self.slowDecodeTask = nil
                     self.isDecodingSlowly = false
                     if let cached {
-                        self.applyCachedImage(cached)
+                        withPZAnimation(PZMotion.previewSwap) { self.applyCachedImage(cached) }
                     } else {
                         self.clearNonImageState()
                         self.loadedImage = nil

@@ -226,7 +226,7 @@ public final class NestedWorkspaceManager: @unchecked Sendable {
                 cleanupDirs.append(scratch)
 
                 let primaryName = splitGroup.primaryEntry.name
-                let title = L10n.f("正在穿透第 %d 层：%@", layers.count, primaryName)
+                let title = L10n.f("正在解压第 %d 层：%@", layers.count, primaryName)
                 if let onProgress {
                     onProgress(ArchiveTaskProgress(title: title, fractionCompleted: 0, currentItem: primaryName))
                 }
@@ -278,7 +278,7 @@ public final class NestedWorkspaceManager: @unchecked Sendable {
             let scratch = try allocateScratchDirectory(requiredBytes: entry.size)
             cleanupDirs.append(scratch)
 
-            let title = L10n.f("正在穿透第 %d 层：%@", layers.count, entry.name)
+            let title = L10n.f("正在解压第 %d 层：%@", layers.count, entry.name)
             if let onProgress {
                 onProgress(ArchiveTaskProgress(title: title, fractionCompleted: 0, currentItem: entry.name))
             }

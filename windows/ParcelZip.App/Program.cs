@@ -495,7 +495,7 @@ public sealed class ParcelZipAppContext : ApplicationContext
                         mode: mode);
 
                     var summary = report.LayersTraversed.Count > 1
-                        ? L10n.F("穿透解压完成（%d 层 · %d 个文件）：%@", report.LayersTraversed.Count, report.ExtractedFileCount, Path.GetFileName(report.OutputPath))
+                        ? L10n.F("逐层解压完成（%d 层 · %d 个文件）：%@", report.LayersTraversed.Count, report.ExtractedFileCount, Path.GetFileName(report.OutputPath))
                         : L10n.F("已解压至「%@」", Path.GetFileName(report.OutputPath));
                     results.Add(new BatchItemResult(archivePath, true, summary, OutputPath: report.OutputPath));
                 }
@@ -601,7 +601,7 @@ public sealed class ParcelZipAppContext : ApplicationContext
                         mode: mode);
 
                     var summary = report.LayersTraversed.Count > 1
-                        ? L10n.F("穿透解压完成（%d 层 · %d 个文件）：%@", report.LayersTraversed.Count, report.ExtractedFileCount, Path.GetFileName(report.OutputPath))
+                        ? L10n.F("逐层解压完成（%d 层 · %d 个文件）：%@", report.LayersTraversed.Count, report.ExtractedFileCount, Path.GetFileName(report.OutputPath))
                         : L10n.F("已解压至「%@」", Path.GetFileName(report.OutputPath));
                     results.Add(new BatchItemResult(archivePath, true, summary, OutputPath: report.OutputPath));
                 }

@@ -11,6 +11,7 @@ COPYFILE_DISABLE=1 tar -C "$ROOT" \
     --exclude='.DS_Store' \
     --exclude='._*' \
     --exclude='windows/*/bin' \
+    --exclude='windows/*/Bin' \
     --exclude='windows/*/obj' \
     --exclude='windows/x64' \
     --exclude='windows/.vs' \

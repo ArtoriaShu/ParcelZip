@@ -11,20 +11,35 @@ public struct TaskProgressOverlay: View {
         self.onCancel = onCancel
     }
 
+    private var clampedFraction: Double {
+        min(max(progress.fractionCompleted, 0), 1)
+    }
+
+    private var isDeterminate: Bool { progress.fractionCompleted >= 0 }
+
     public var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                Image(systemName: "shippingbox.fill")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(.tint)
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.accentColor.gradient.opacity(0.16))
+                        .frame(width: 30, height: 30)
+                    Image(systemName: "shippingbox.fill")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.tint)
+                        .symbolEffect(.pulse, options: .repeating, isActive: !PZMotion.reduceMotion)
+                }
                 Text(progress.title)
                     .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1)
-                Spacer()
-                if progress.fractionCompleted >= 0 {
-                    Text("\(Int((progress.fractionCompleted * 100).rounded()))%")
-                        .font(.system(size: 12, weight: .medium).monospacedDigit())
-                        .foregroundStyle(.secondary)
+                    .truncationMode(.middle)
+                Spacer(minLength: 8)
+                if isDeterminate {
+                    Text("\(Int((clampedFraction * 100).rounded()))%")
+                        .font(.system(size: 12.5, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(.tint)
+                        .contentTransition(.numericText(value: clampedFraction))
+                        .animation(PZMotion.snappy, value: Int((clampedFraction * 100).rounded()))
                 }
                 if showCancel {
                     Button(role: .cancel, action: onCancel) {
@@ -36,13 +51,7 @@ public struct TaskProgressOverlay: View {
                 }
             }
 
-            if progress.fractionCompleted >= 0 {
-                ProgressView(value: min(max(progress.fractionCompleted, 0), 1))
-                    .progressViewStyle(.linear)
-            } else {
-                ProgressView()
-                    .progressViewStyle(.linear)
-            }
+            PZProgressBar(fraction: isDeterminate ? clampedFraction : nil)
 
             HStack(spacing: 12) {
                 Text(progress.currentItem.isEmpty ? L10n.s("正在处理数据…") : progress.currentItem)
@@ -65,12 +74,7 @@ public struct TaskProgressOverlay: View {
         }
         .padding(14)
         .frame(width: 420)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
-        )
-        .shadow(color: Color.black.opacity(0.18), radius: 18, x: 0, y: 8)
+        .pzFloatingSurface(RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
     private func formatSpeed(_ bytesPerSec: Double) -> String {
@@ -89,5 +93,89 @@ public struct TaskProgressOverlay: View {
         if m < 60 { return L10n.f("%d 分 %d 秒", m, rem) }
         let h = m / 60
         return L10n.f("%d 小时 %d 分", h, m % 60)
+    }
+}
+
+/// Slim capsule progress bar with a gradient fill, a travelling sheen while
+/// work is running, and a sweeping segment when progress is indeterminate.
+struct PZProgressBar: View {
+    /// `nil` renders the indeterminate sweep.
+    let fraction: Double?
+    var height: CGFloat = 6
+
+    @State private var sweep = false
+
+    var body: some View {
+        GeometryReader { geo in
+            let width = geo.size.width
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.primary.opacity(0.08))
+
+                if let fraction {
+                    Capsule()
+                        .fill(fillGradient)
+                        .frame(width: max(height, width * fraction))
+                        .overlay(sheen(width: width * fraction))
+                        .clipShape(Capsule())
+                        .animation(PZMotion.smooth, value: fraction)
+                } else {
+                    Capsule()
+                        .fill(fillGradient)
+                        .frame(width: width * 0.32)
+                        .offset(x: sweep ? width : -width * 0.32)
+                }
+            }
+            .clipShape(Capsule())
+        }
+        .frame(height: height)
+        .onAppear { startSweepIfNeeded() }
+        .onChange(of: fraction == nil) { _, _ in startSweepIfNeeded() }
+        .accessibilityElement()
+        .accessibilityValue(fraction.map { "\(Int(($0 * 100).rounded()))%" } ?? "")
+    }
+
+    private var fillGradient: LinearGradient {
+        LinearGradient(
+            colors: [Color.accentColor.opacity(0.75), Color.accentColor],
+            startPoint: .leading,
+            endPoint: .trailing
+        )
+    }
+
+    @ViewBuilder
+    private func sheen(width: CGFloat) -> some View {
+        if !PZMotion.reduceMotion, width > 24 {
+            ProgressSheen(width: width)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private func startSweepIfNeeded() {
+        guard fraction == nil else { return }
+        sweep = false
+        let animation: Animation = PZMotion.reduceMotion
+            ? .linear(duration: 1.6).repeatForever(autoreverses: false)
+            : .easeInOut(duration: 1.25).repeatForever(autoreverses: false)
+        withAnimation(animation) { sweep = true }
+    }
+}
+
+/// Highlight that sweeps across the filled part of the bar. Driven by a
+/// repeating animation (render-side interpolation), so the progress view's
+/// body is not re-evaluated every frame during long extractions.
+private struct ProgressSheen: View {
+    let width: CGFloat
+    @State private var travel = false
+
+    var body: some View {
+        LinearGradient(colors: [.clear, .white.opacity(0.4), .clear], startPoint: .leading, endPoint: .trailing)
+            .frame(width: 60)
+            .offset(x: travel ? width : -60)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onAppear {
+                withAnimation(.easeInOut(duration: 1.1).delay(0.4).repeatForever(autoreverses: false)) {
+                    travel = true
+                }
+            }
     }
 }

@@ -267,7 +267,7 @@ public struct CreateArchiveSheet: View {
                         }
                     }
 
-                    Toggle(L10n.s("自动排除 macOS 系统垃圾文件（.DS_Store / __MACOSX）"), isOn: $excludeMacJunk)
+                    Toggle(L10n.s("排除 macOS 元数据文件（.DS_Store / __MACOSX）"), isOn: $excludeMacJunk)
                         .font(.system(size: 12))
 
                     if let err = errorMessage {

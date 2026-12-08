@@ -187,8 +187,8 @@ public static class ExplorerMenuStyleExtensions
 {
     public static string DisplayName(this ExplorerMenuStyle style) => style switch
     {
-        ExplorerMenuStyle.Submenu => L10n.S("方案 B：收进单行子菜单（默认 · 最清爽）"),
-        ExplorerMenuStyle.Flat => L10n.S("方案 A：平铺高频操作 + 更多子菜单"),
+        ExplorerMenuStyle.Submenu => L10n.S("收进一个子菜单（推荐）"),
+        ExplorerMenuStyle.Flat => L10n.S("在顶层显示常用操作"),
         _ => style.ToString()
     };
 }

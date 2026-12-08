@@ -577,12 +577,12 @@ public static class CompressionLevelExtensions
 
     public static string DisplayName(this CompressionLevel level) => level switch
     {
-        CompressionLevel.Store => L10n.S("仅存储（无损极速 · 适合图包/视频）"),
-        CompressionLevel.Fastest => L10n.S("极速压缩 (-mx1)"),
-        CompressionLevel.Fast => L10n.S("快速压缩 (-mx3)"),
-        CompressionLevel.Normal => L10n.S("标准压缩 (-mx5)"),
-        CompressionLevel.Maximum => L10n.S("高压缩率 (-mx7)"),
-        CompressionLevel.Ultra => L10n.S("极限压缩 (-mx9)"),
+        CompressionLevel.Store => L10n.S("仅存储（不压缩，适合图片和视频）"),
+        CompressionLevel.Fastest => L10n.S("最快速度"),
+        CompressionLevel.Fast => L10n.S("快速"),
+        CompressionLevel.Normal => L10n.S("标准"),
+        CompressionLevel.Maximum => L10n.S("高压缩率"),
+        CompressionLevel.Ultra => L10n.S("最高压缩率"),
         _ => level.ToString()
     };
 }
@@ -703,14 +703,14 @@ public static class RepairModeExtensions
 {
     public static string Title(this RepairMode mode) => mode switch
     {
-        RepairMode.StripDisguiseAndFixStructure => L10n.S("剥离伪装头 / 修复结构偏移"),
+        RepairMode.StripDisguiseAndFixStructure => L10n.S("修复压缩包结构"),
         RepairMode.SalvageDamagedArchive => L10n.S("残缺或损坏包抢救提取"),
         _ => mode.ToString()
     };
 
     public static string Subtitle(this RepairMode mode) => mode switch
     {
-        RepairMode.StripDisguiseAndFixStructure => L10n.S("剥离前置 MP4/图片伪装数据与尾部垃圾字节，校正 ZIP 中央目录并另存为干净的标准压缩包"),
+        RepairMode.StripDisguiseAndFixStructure => L10n.S("移除压缩包前附加的视频或图片数据及尾部多余字节，校正 ZIP 中央目录，另存为标准压缩包"),
         RepairMode.SalvageDamagedArchive => L10n.S("针对下载不完整或局部 CRC 损坏的压缩包，跳过坏块尽量抢救所有完好文件并生成损坏报告"),
         _ => string.Empty
     };

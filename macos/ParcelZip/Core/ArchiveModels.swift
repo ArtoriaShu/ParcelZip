@@ -573,12 +573,12 @@ public enum CompressionLevel: Int, CaseIterable, Identifiable, Sendable {
 
     public var displayName: String {
         switch self {
-        case .store: return L10n.s("仅存储（无损极速 · 适合图包/视频）")
-        case .fastest: return L10n.s("极速压缩 (-mx1)")
-        case .fast: return L10n.s("快速压缩 (-mx3)")
-        case .normal: return L10n.s("标准压缩 (-mx5)")
-        case .maximum: return L10n.s("高压缩率 (-mx7)")
-        case .ultra: return L10n.s("极限压缩 (-mx9)")
+        case .store: return L10n.s("仅存储（不压缩，适合图片和视频）")
+        case .fastest: return L10n.s("最快速度")
+        case .fast: return L10n.s("快速")
+        case .normal: return L10n.s("标准")
+        case .maximum: return L10n.s("高压缩率")
+        case .ultra: return L10n.s("最高压缩率")
         }
     }
 }
@@ -766,7 +766,7 @@ public enum RepairMode: String, CaseIterable, Identifiable, Sendable {
     public var title: String {
         switch self {
         case .stripDisguiseAndFixStructure:
-            return L10n.s("剥离伪装头 / 修复结构偏移")
+            return L10n.s("修复压缩包结构")
         case .salvageDamagedArchive:
             return L10n.s("残缺或损坏包抢救提取")
         }
@@ -775,7 +775,7 @@ public enum RepairMode: String, CaseIterable, Identifiable, Sendable {
     public var subtitle: String {
         switch self {
         case .stripDisguiseAndFixStructure:
-            return L10n.s("剥离前置 MP4/图片伪装数据与尾部垃圾字节，校正 ZIP 中央目录并另存为干净的标准压缩包")
+            return L10n.s("移除压缩包前附加的视频或图片数据及尾部多余字节，校正 ZIP 中央目录，另存为标准压缩包")
         case .salvageDamagedArchive:
             return L10n.s("针对下载不完整或局部 CRC 损坏的压缩包，跳过坏块尽量抢救所有完好文件并生成损坏报告")
         }
