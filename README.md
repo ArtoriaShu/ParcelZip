@@ -14,6 +14,8 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/ArtoriaShu/ParcelZip/releases/latest"><img src="https://img.shields.io/github/v/release/ArtoriaShu/ParcelZip?style=flat-square&color=0EA5E9" alt="Latest Release" /></a>
+  <a href="https://github.com/ArtoriaShu/ParcelZip/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/ArtoriaShu/ParcelZip/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
   <img src="https://img.shields.io/badge/macOS-14.0%2B%20(arm64)-000000?style=flat-square&logo=apple" alt="macOS 14+" />
   <img src="https://img.shields.io/badge/Windows-10%2F11%20(x64)-0078D4?style=flat-square&logo=windows" alt="Windows 10/11" />
   <img src="https://img.shields.io/badge/Engine-7--Zip%2026.02-2563EB?style=flat-square&logoColor=white" alt="7-Zip 26.02" />
@@ -91,12 +93,12 @@ ParcelZip is engineered natively for both **macOS (Apple Silicon)** and **Window
   - **Windows**: Pressing `Space` opens the full-window **Lightbox** with `←` / `→` flipping, zoom/pan, bottom filmstrip, Render/Source toggle, and `Esc` / `Space` to close.
 
 ### Full Format Support, Smart Extract, Double-Click Actions & Encoding Switcher
-- **Official 7-Zip 26.02 engine**: Browse and extract 60+ archive & disk image formats—`ZIP`, `ZIPX`, `ZIP64`, `7z`, `RAR`, `RAR5`, `TAR`, `GZ`, `BZ2`, `XZ`, `ZST`, `LZ4`, `LZMA`, `BR`, `CAB`, `ARJ`, `LZH/LHA`, `CPIO`, `RPM`, `DEB`, `XAR`, `PKG`, `ISO`, `IMG`, `UDF`, `DMG`, `WIM/SWM/ESD`, `MSI`, `CHM`, `NSIS`, `VHD/VHDX`, `VMDK`, `VDI`, `QCOW2`, `CBZ/CBR/CB7/CBT`, `APK/IPA/JAR/EPUB`, and multi-volume split archives.
+- **Official 7-Zip 26.02 engine + native multi-threaded ZIP/ZIP64 fast path**: Browse and extract 60+ archive & disk image formats—`ZIP`, `ZIPX`, `ZIP64`, `7z`, `RAR`, `RAR5`, `TAR`, `GZ`, `BZ2`, `XZ`, `ZST`, `LZ4`, `LZMA`, `BR`, `CAB`, `ARJ`, `LZH/LHA`, `CPIO`, `RPM`, `DEB`, `XAR`, `PKG`, `ISO`, `IMG`, `UDF`, `DMG`, `WIM/SWM/ESD`, `MSI`, `CHM`, `NSIS`, `VHD/VHDX`, `VMDK`, `VDI`, `QCOW2`, `CBZ/CBR/CB7/CBT`, `APK/IPA/JAR/EPUB`, and multi-volume split archives. Standard `ZIP/ZIP64` archives (Store, Deflate, ZipCrypto, and WinZip AES-256) take a pure-native multi-threaded extraction & instant password pre-check fast path, falling back seamlessly to 7-Zip for methods like Deflate64, LZMA, or BZip2.
 - **Create & edit archives**: Create `.zip`, `.7z`, `.tar`, `.tar.gz`, `.tar.bz2`, and `.tar.xz` archives with configurable compression levels (including **Store / zero-compression `-mx=0`** for photo packs & media), AES-256 encryption, 7z filename encryption (`-mhe=on`), split volumes, and automatic exclusion of `.DS_Store` and `__MACOSX`. Add, rename, or delete entries in place inside standard `.zip`, `.7z`, and `.tar` archives.
 - **Smart Extract & configurable double-click behavior**:
   - Automatically extracts single-root archives cleanly into the current folder and multi-item archives into a newly created named folder, validating every path & symlink/reparse point before applying **Keep Both**, **Skip**, or **Overwrite** (never overwriting the source archive itself).
   - Configure **When Double-Clicking an Archive** in Settings to **Open in ParcelZip** (default), **Smart Extract Directly**, or **Extract Directly to Named Folder**—with zero-flash headless direct extraction on cold launch (automatically revealing progress or password prompts when needed).
-- **One-click code page switcher**: Switch between `Auto`, `UTF-8`, `GBK`, `Shift-JIS`, `Big5`, and `EUC-KR` from the toolbar to fix cross-platform garbled filenames instantly.
+- **Automatic CJK encoding & one-click code page switcher**: Automatically detects legacy `GBK / Shift-JIS / Big5 / EUC-KR` ZIP filenames on macOS (without requiring manual switching), and lets you switch between `Auto`, `UTF-8`, `GBK`, `Shift-JIS`, `Big5`, and `EUC-KR` from the toolbar anytime on both platforms.
 
 ### Native System Context Menus (macOS Finder & Windows 11 Explorer)
 - **macOS (`ParcelZipFinderSync`)**: Lightweight sandboxed Finder Sync extension monitoring your Home directory and `/Volumes`, communicating with the main app over HMAC-SHA256 authenticated IPC.

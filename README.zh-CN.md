@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>一款免费、极速的原生 macOS &amp; Windows 跨平台压缩与解压软件（Swift / .NET 10 / C++20 + 7-Zip）。</strong><br/>
-  免改后缀识别伪装包 · 多层套娃穿透浏览与一键解压到底 · 5 GB+ 加密大包内极速看图、RAW、Office、歌词字幕与音视频预览。
+  免改后缀识别伪装包 · 多层套娃穿透浏览与一键解压到底 · 加密大包内极速看图、RAW、Office、歌词字幕与音视频预览。
 </p>
 
 <p align="center">
@@ -14,6 +14,8 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/ArtoriaShu/ParcelZip/releases/latest"><img src="https://img.shields.io/github/v/release/ArtoriaShu/ParcelZip?style=flat-square&color=0EA5E9&label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC" alt="最新版本" /></a>
+  <a href="https://github.com/ArtoriaShu/ParcelZip/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/ArtoriaShu/ParcelZip/ci.yml?branch=main&style=flat-square&label=CI" alt="CI 状态" /></a>
   <img src="https://img.shields.io/badge/macOS-14.0%2B%20(arm64)-000000?style=flat-square&logo=apple" alt="macOS 14+" />
   <img src="https://img.shields.io/badge/Windows-10%2F11%20(x64)-0078D4?style=flat-square&logo=windows" alt="Windows 10/11" />
   <img src="https://img.shields.io/badge/内核-7--Zip%2026.02-2563EB?style=flat-square" alt="7-Zip 26.02" />
@@ -91,12 +93,12 @@ ParcelZip 分别为 **macOS（Apple Silicon）** 与 **Windows 10/11（x64）** 
   - **Windows**：按 `空格` 直接打开无边框 **全窗灯箱**，支持 `←` / `→` 翻图、滚轮/双击缩放拖拽、底部胶片条、渲染/源码切换与 `Esc` / `Space` 关闭。
 
 ### 全格式支持、智能解压、双击直解与乱码一键切换
-- **内置官方 7-Zip 26.02 引擎**：支持浏览与解压 60+ 压缩与镜像格式——`ZIP`、`ZIPX`、`ZIP64`、`7z`、`RAR`、`RAR5`、`TAR`、`GZ`、`BZ2`、`XZ`、`ZST`、`LZ4`、`LZMA`、`BR`、`CAB`、`ARJ`、`LZH/LHA`、`CPIO`、`RPM`、`DEB`、`XAR`、`PKG`、`ISO`、`IMG`、`UDF`、`DMG`、`WIM/SWM/ESD`、`MSI`、`CHM`、`NSIS`、`VHD/VHDX`、`VMDK`、`VDI`、`QCOW2`、`CBZ/CBR/CB7/CBT`、`APK/IPA/JAR/EPUB` 及各类分卷压缩包。
+- **内置官方 7-Zip 26.02 引擎 + 双端原生多线程 ZIP/ZIP64 高速通道**：支持浏览与解压 60+ 压缩与镜像格式——`ZIP`、`ZIPX`、`ZIP64`、`7z`、`RAR`、`RAR5`、`TAR`、`GZ`、`BZ2`、`XZ`、`ZST`、`LZ4`、`LZMA`、`BR`、`CAB`、`ARJ`、`LZH/LHA`、`CPIO`、`RPM`、`DEB`、`XAR`、`PKG`、`ISO`、`IMG`、`UDF`、`DMG`、`WIM/SWM/ESD`、`MSI`、`CHM`、`NSIS`、`VHD/VHDX`、`VMDK`、`VDI`、`QCOW2`、`CBZ/CBR/CB7/CBT`、`APK/IPA/JAR/EPUB` 及各类分卷压缩包。常规 `ZIP/ZIP64`（Store / Deflate / ZipCrypto / WinZip AES-256）直接走纯原生多线程高速解压与毫秒级密码预检通道，遇到 Deflate64 / LZMA / BZip2 等格式自动回退 7-Zip。
 - **打包与包内原地编辑**：支持创建 `.zip`、`.7z`、`.tar`、`.tar.gz`、`.tar.bz2`、`.tar.xz`，提供多档压缩级别（含适合图包/视频极速打包的**无损仅存储模式 `-mx=0`**）、AES-256 加密、7z 文件名加密（`-mhe=on`）、自定义分卷大小，默认自动排除 `.DS_Store` 和 `__MACOSX`；并支持在标准 `.zip` / `.7z` / `.tar` 中直接添加、重命名或删除条目。
 - **智能解压与双击压缩包行为可配**：
   - 自动判断顶层结构（单一根目录直接解到当前目录；多散落条目自动新建同名文件夹），先在私有暂存区完成路径与链接安全校验，再按偏好原子发布（**保留两者 / 跳过 / 替换**，且绝不误覆盖源压缩包自身）。
   - 双端 **设置 → 常规与解压 → 双击压缩包时** 支持自由切换 **打开软件界面浏览**（默认）、**直接智能解压** 或 **直接解压到同名文件夹**——冷启动直解全程无空窗闪烁，大包耗时超过 0.9 秒或需输入密码时才自动呈现进度与交互窗口。
-- **文件名编码一键切换**：工具栏随时切换 `自动 / UTF-8 / GBK / Shift-JIS / Big5 / EUC-KR`，即时刷新消除跨平台压缩包中文/日文/韩文乱码。
+- **旧编码自动识别与文件名编码一键切换**：macOS 原生支持在自动模式下自动识别 Windows 生成的 `GBK / Shift-JIS / Big5 / EUC-KR` 旧编码 ZIP（无需手动干预），双端工具栏亦支持随时在 `自动 / UTF-8 / GBK / Shift-JIS / Big5 / EUC-KR` 间一键切换。
 
 ### 原生系统右键扩展（macOS 访达 & Windows 11 资源管理器）
 - **macOS（`ParcelZipFinderSync`）**：轻量沙盒访达同步扩展，监听用户主目录与 `/Volumes` 外接硬盘，通过每用户私密 HMAC-SHA256 签名通道向主程序派发命令。
