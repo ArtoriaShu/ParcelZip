@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a> · <a href="windows/README.md">Windows Technical Guide</a> · <a href="https://github.com/ArtoriaShu/ParcelZip/releases/latest">Download Latest Release</a>
+  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a> · <a href="https://github.com/ArtoriaShu/ParcelZip/releases/latest">Download Latest Release</a>
 </p>
 
 <p align="center">
@@ -121,7 +121,7 @@ ParcelZip is engineered natively for both **macOS (Apple Silicon)** and **Window
 ## Requirements
 
 - **macOS**: macOS 14.0 (Sonoma) or later on **Apple Silicon (`arm64`)** (Xcode required only when building from source)
-- **Windows**: Windows 10 (2004+) or Windows 11 (`x64`) with WebView2 Runtime (built into Windows 11 and modern Windows 10). See [windows/README.md](windows/README.md) for Windows source-build prerequisites.
+- **Windows**: Windows 10 (2004+) or Windows 11 (`x64`) with WebView2 Runtime (built into Windows 11 and modern Windows 10). Building from source requires **.NET 10 SDK**, **Visual Studio C++ Build Tools**, **Windows 10/11 SDK** (`makeappx.exe`), and **Inno Setup 6**.
 
 ---
 

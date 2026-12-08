@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="README.md">English</a> · <strong>简体中文</strong> · <a href="windows/README.md">Windows 技术文档</a> · <a href="https://github.com/ArtoriaShu/ParcelZip/releases/latest">下载最新版本</a>
+  <a href="README.md">English</a> · <strong>简体中文</strong> · <a href="https://github.com/ArtoriaShu/ParcelZip/releases/latest">下载最新版本</a>
 </p>
 
 <p align="center">
@@ -121,7 +121,7 @@ ParcelZip 分别为 **macOS（Apple Silicon）** 与 **Windows 10/11（x64）** 
 ## 系统要求
 
 - **macOS**：macOS 14.0（Sonoma）及以上，**Apple Silicon（arm64）**（仅本地源码编译时需要 Xcode）
-- **Windows**：Windows 10（2004+）或 Windows 11（`x64`），系统内置 WebView2 运行时（Windows 11 与现代 Windows 10 已自带）。源码编译环境见 [windows/README.md](windows/README.md)。
+- **Windows**：Windows 10（2004+）或 Windows 11（`x64`），系统内置 WebView2 运行时（Windows 11 与现代 Windows 10 已自带）。仅本地源码编译时需要 **.NET 10 SDK**、**Visual Studio C++ Build Tools**、**Windows 10/11 SDK**（`makeappx.exe`）与 **Inno Setup 6**。
 
 ---
 
