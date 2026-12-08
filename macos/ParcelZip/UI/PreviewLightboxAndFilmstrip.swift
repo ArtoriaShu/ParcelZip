@@ -7,6 +7,11 @@ import SwiftUI
 
 // MARK: - Thumbnail Cache for Filmstrip
 
+/// Freshly decoded thumbnail handed from a detached decode task to the main actor (not mutated after creation).
+private struct DecodedThumbnailBox: @unchecked Sendable {
+    let image: NSImage?
+}
+
 final class FilmstripThumbnailCache: @unchecked Sendable {
     static let shared = FilmstripThumbnailCache()
 
@@ -600,10 +605,11 @@ private struct NativeFilmstripScrollView: NSViewRepresentable {
                     explicitType: explicit
                 ) else { return }
                 guard !Task.isCancelled else { return }
-                let img: NSImage? = await Task.detached(priority: .utility) {
-                    FilmstripThumbnailCache.decodeThumbnail(at: cached, maxPixelSize: 140)
+                // NSImage is not Sendable in the macOS 15 SDK; box it across the detached hop.
+                let decoded = await Task.detached(priority: .utility) {
+                    DecodedThumbnailBox(image: FilmstripThumbnailCache.decodeThumbnail(at: cached, maxPixelSize: 140))
                 }.value
-                guard !Task.isCancelled, let img else { return }
+                guard !Task.isCancelled, let img = decoded.image else { return }
                 if let cacheKey { FilmstripThumbnailCache.shared.store(img, for: cacheKey) }
                 tile?.setImage(img)
             }

@@ -1,4 +1,5 @@
-import AppKit
+// @preconcurrency: NSFilePromiseProviderDelegate's completion handler is @Sendable only in newer SDKs.
+@preconcurrency import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
