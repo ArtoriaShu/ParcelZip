@@ -5,12 +5,12 @@
 <h1 align="center">ParcelZip</h1>
 
 <p align="center">
-  <strong>A fast, free, native macOS &amp; Windows archive manager built with Swift, .NET 10, and 7-Zip.</strong><br/>
-  Zero-rename disguised archive detection · Multi-layer nested browsing &amp; one-click deep unpack · Instant in-archive image, filmstrip, lightbox &amp; lyric/subtitle preview.
+  <strong>A fast, free, native macOS &amp; Windows archive manager built with Swift, .NET 10, C++20, and 7-Zip.</strong><br/>
+  Zero-rename disguised archive detection · Multi-layer nested browsing &amp; one-click deep unpack · Instant in-archive preview for images, RAW, Office, lyrics/subtitles &amp; media.
 </p>
 
 <p align="center">
-  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a> · <a href="windows/README.md">Windows Docs</a>
+  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a> · <a href="windows/README.md">Windows Technical Guide</a> · <a href="https://github.com/ArtoriaShu/ParcelZip/releases/latest">Download Latest Release</a>
 </p>
 
 <p align="center">
@@ -22,22 +22,40 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/workspace-showcase-en.svg" width="100%" alt="ParcelZip Three-Pane Native macOS Workspace" />
+  <img src="docs/images/workspace-showcase-en.svg" width="100%" alt="ParcelZip Three-Pane Workspace" />
 </p>
+
+---
+
+## Download
+
+Prebuilt binaries for both **macOS** and **Windows** are published on [GitHub Releases](https://github.com/ArtoriaShu/ParcelZip/releases/latest):
+
+| Platform | Artifact | Notes |
+| --- | --- | --- |
+| **macOS (Apple Silicon)** | `ParcelZip-<version>-arm64.dmg` | macOS 14.0+ native SwiftUI/AppKit app + Finder Sync extension |
+| **Windows 10/11 (Recommended)** | `ParcelZip-<version>-windows-x64-setup.exe` | Self-contained 8-language Inno Setup installer (zero prerequisites) |
+| **Windows 10/11 (Portable)** | `ParcelZip-<version>-windows-x64-portable.zip` | Self-contained portable archive (unzip & run) |
+| **Windows 10/11 (Lightweight)** | `ParcelZip-<version>-windows-x64-lightweight.zip` | ~8 MB portable archive (requires .NET 10 Desktop Runtime) |
+
+> **macOS Gatekeeper note**: Releases are ad-hoc signed. If macOS warns on first launch, run:
+> ```bash
+> xattr -dr com.apple.quarantine /Applications/ParcelZip.app
+> ```
 
 ---
 
 ## What Makes ParcelZip Different
 
-ParcelZip is crafted natively for Apple Silicon to handle both everyday compression and the trickiest real-world archives without friction:
+ParcelZip is engineered natively for both **macOS (Apple Silicon)** and **Windows 10/11 (x64)** with full feature parity, handling both everyday compression and the trickiest real-world archives without friction:
 
 | Standout Capability | What It Does for You |
 | --- | --- |
 | **One-Click Nested Unpack** | Drill seamlessly into multi-layer nested archives (e.g. `.7z` → disguised `.mp4` → encrypted `ZIP64`) and unwrap straight through all layers directly to the final payload—zero leftover temp files. |
-| **Zero-Rename Disguised Archives** | Automatically detects hidden `ZIP / ZIP64 / 7z / RAR` payloads appended to `.mp4`, `.jpg`, `.png`, `.gif`, `.bin`, or extensionless files in `< 0.5 ms`—browse, extract, or strip back to a clean archive without renaming extensions. |
-| **Instant In-Archive Preview** | Preview high-res photos, videos, audio, PDFs, and code inside 5 GB+ encrypted archives without extracting the whole archive (~10 ms single-file stream extraction + `Space` Quick Look + drag-out extraction). |
-| **Smart & Clean Extraction** | Automatically prevents both nested duplicate folders and desktop clutter, strips `__MACOSX` / `.DS_Store`, switches garbled encodings (`UTF-8 / GBK / Shift-JIS / Big5 / EUC-KR`) in one click, and applies safe conflict policies. |
-| **Native Finder Integration & 8 Languages** | Right-click directly in Finder (including millisecond disguise detection and split-volume deduplication) with 8 mainstream languages switchable live across the app and Finder menu. |
+| **Zero-Rename Disguised Archives** | Automatically detects hidden `ZIP / ZIP64 / 7z / RAR` payloads appended to `.mp4`, `.jpg`, `.png`, `.gif`, `.bin`, or extensionless files in `< 0.5 ms` (while never misclassifying `.docx`/`.xlsx`/`.pptx`/`.odt`)—browse, extract, or strip back to a clean archive without renaming extensions. |
+| **Instant In-Archive Preview** | Preview high-res photos, Camera RAW, Office docs, PDFs, lyrics/subtitles, fonts, video/audio, code, and binary hex inside 5 GB+ encrypted archives without extracting the whole archive (~10 ms single-file stream extraction + bottom filmstrip + Quick Look / Lightbox + drag-out extraction). |
+| **Smart Extract & Double-Click Actions** | Prevents nested duplicate folders and desktop clutter, strips `__MACOSX` / `.DS_Store`, switches garbled encodings (`UTF-8 / GBK / Shift-JIS / Big5 / EUC-KR`) in one click, and lets you choose whether double-clicking an archive opens the UI or extracts silently in place. |
+| **Native Shell Integration & 8 Languages** | Native macOS **Finder Sync** extension and pure C++20 **Windows 11 Explorer (`IExplorerCommand`)** context menu with millisecond polyglot pre-check, split-volume deduplication, and 8 live-switchable languages. |
 
 ---
 
@@ -53,94 +71,102 @@ ParcelZip is crafted natively for Apple Silicon to handle both everyday compress
 </p>
 
 ### Zero-Rename Polyglot Detection & Dual-Mode Repair
-- **Millisecond disguise detection**: Opens disguised `.mp4`, `.jpg`, `.png`, `.gif`, `.webp`, `.bin`, or extensionless files by locating ZIP/ZIP64 EOCD offsets in `< 0.5 ms` (independent of prepended video size) and scanning embedded `7z` / `RAR4` / `RAR5` signatures.
-- **Mode 1 — Strip Disguise & Fix Structure**: Streams off prepended video/image bytes and trailing garbage, normalizes ZIP/ZIP64 central directory offsets (with `/usr/bin/zip -FF` fallback), and offers one-click CRC integrity verification on the repaired output.
-- **Mode 2 — Salvage Damaged Archives**: Recovers intact files from incomplete downloads or CRC-corrupted archives and generates a copyable per-entry damage report.
+- **Millisecond disguise detection**: Opens disguised `.mp4`, `.jpg`, `.png`, `.gif`, `.webp`, `.bin`, or extensionless files by locating ZIP/ZIP64 EOCD offsets in `< 0.5 ms` (independent of prepended video size) and scanning embedded `7z` / `RAR4` / `RAR5` signatures—while safely skipping cloud-offloaded iCloud / OneDrive placeholders and Office OpenXML containers.
+- **Mode 1 — Strip Disguise & Fix Structure**: Streams off prepended video/image bytes and trailing garbage, normalizes ZIP/ZIP64 central directory offsets (with `/usr/bin/zip -FF` fallback on macOS and a zero-dependency pure-C# ZIP/ZIP64 Local Header Reconstructor on Windows), and offers one-click CRC integrity verification.
+- **Mode 2 — Salvage Damaged Archives**: Recovers intact files from incomplete downloads or CRC-corrupted archives through an isolated staging pass and generates a copyable per-entry damage report.
 
 <p align="center">
   <img src="docs/images/polyglot-repair-en.svg" width="100%" alt="Zero-Rename Polyglot Detection & Streaming Strip Repair" />
 </p>
 
-### Instant In-Archive Preview, Filmstrip & Spacebar Lightbox (macOS & Windows)
-- **Built-in right preview inspector & file properties footer**: Stream-extracts individual entries on demand (opening a single photo inside a 5 GB+ encrypted archive in ~10 ms) with auto-fit image viewing, double-click `1:1` / Fit zoom toggle, bottom **thumbnail filmstrip**, **file properties footer** (resolution, EXIF camera model, original/packed size, compression ratio, method, CRC32), and large-file safety guard.
+### Instant In-Archive Preview, Filmstrip, Quick Look & Lightbox (macOS & Windows)
+- **Built-in right preview inspector, bottom filmstrip & metadata footer**: Stream-extracts individual entries on demand (opening a single photo inside a 5 GB+ encrypted archive in ~10 ms) with auto-fit viewing, double-click `1:1` / Fit zoom toggle, jitter-free **thumbnail filmstrip**, **file properties footer** (resolution, EXIF camera model, original/packed size, compression ratio, method, CRC32), and large-file safety guard.
 - **Comprehensive cross-platform format preview**:
-  - **Images & Camera RAW**: `JPG/JFIF`, `PNG/APNG`, `GIF`, `WebP`, `HEIC/HEIF`, `AVIF`, `BMP`, `TIFF`, `ICO/CUR/ICNS`, `SVG/SVGZ`, `PSD/PSB`, `TGA`, `DDS`, `EXR`, `PPM/PGM/PBM`, and Camera RAW (`DNG`, `CR2/CR3`, `NEF`, `ARW`, `RAF`, `ORF`, `RW2`, `PEF`, `SRW`, etc.) on **both** macOS (ImageIO) and Windows (WIC + built-in RAW/PSD/TGA/PPM/ICNS decoders).
-  - **Documents, Spreadsheets, Slides & Rich Text**: `PDF`, `DOCX/XLSX/PPTX`, `ODT/ODS/ODP`, `RTF`, `CSV/TSV` (interactive sticky-header table + raw source toggle), sandboxed `HTML/HTM`, `Markdown`, and **Lyrics/Subtitles** (`.lrc`, `.srt`, `.vtt`, `.ass`, `.ssa`, `.sbv`, `.sub`, `.smi`, `.ttml`).
+  - **Images & Camera RAW**: `JPG/JFIF`, `PNG/APNG`, `GIF` (animated), `WebP` (animated), `HEIC/HEIF`, `AVIF`, `BMP`, `TIFF`, `ICO/CUR/ICNS`, `SVG/SVGZ`, `PSD/PSB`, `TGA`, `DDS`, `EXR`, `PPM/PGM/PBM`, and Camera RAW (`DNG`, `CR2/CR3`, `NEF`, `ARW`, `RAF`, `ORF`, `RW2`, `PEF`, `SRW`, etc.) on **both** macOS (ImageIO) and Windows (WIC + built-in RAW/PSD/TGA/PPM/ICNS decoders).
+  - **Documents, Spreadsheets, Slides & Rich Text**: `PDF`, `DOCX/XLSX/PPTX` (interactive multi-sheet tabs & slide cards), `ODT/ODS/ODP`, `RTF`, `CSV/TSV` (sticky-header table + raw source toggle), strictly sandboxed offline `HTML/HTM`, `Markdown`, and **Lyrics/Subtitles** (`.lrc`, `.srt`, `.vtt`, `.ass`, `.ssa`, `.sbv`, `.sub`, `.smi`, `.ttml`).
   - **Fonts, Code, Media & Binary**: Live font specimen (`.ttf`, `.otf`, `.woff`, `.woff2`, `.ttc`), 100+ source/config/script extensions (with binary `.plist` auto-decoding & smart UTF-8/UTF-16/GB18030/Shift-JIS detection), audio/video playback, and built-in **Hex Inspector** (magic signature + hex/ASCII dump) for unknown binary files.
-- **Full-window Spacebar Lightbox**: Press `Space` on any entry on both macOS and Windows to launch the full-window lightbox with `←` / `→` instant image flipping, zoom/pan, bottom filmstrip, Render/Source toggle, and `Esc` / `Space` to close (macOS also keeps native Quick Look one click away).
-- **Windows 10/11 Native Port (`windows/`)**: Includes a crisp macOS-inspired Light & Graphite Dark desktop app (.NET 10 + WebView2, installer & portable ZIP), native C++20 Win11 Explorer context menu (`IExplorerCommand`), and a zero-dependency pure-C# ZIP/ZIP64 Central Directory reconstructor. See [windows/README.md](windows/README.md) for Windows build details.
+- **Quick Look & Full-Window Lightbox**:
+  - **macOS**: Pressing `Space` triggers native **Quick Look** by default; enable **Use Full-Window Lightbox on Spacebar** in Settings (`⌘,`) to use the full-window Lightbox on `Space`, or launch either view from the preview toolbar anytime.
+  - **Windows**: Pressing `Space` opens the full-window **Lightbox** with `←` / `→` flipping, zoom/pan, bottom filmstrip, Render/Source toggle, and `Esc` / `Space` to close.
 
-### Full Format Support, Smart Extract & Encoding Switcher
+### Full Format Support, Smart Extract, Double-Click Actions & Encoding Switcher
 - **Official 7-Zip 26.02 engine**: Browse and extract 60+ archive & disk image formats—`ZIP`, `ZIPX`, `ZIP64`, `7z`, `RAR`, `RAR5`, `TAR`, `GZ`, `BZ2`, `XZ`, `ZST`, `LZ4`, `LZMA`, `BR`, `CAB`, `ARJ`, `LZH/LHA`, `CPIO`, `RPM`, `DEB`, `XAR`, `PKG`, `ISO`, `IMG`, `UDF`, `DMG`, `WIM/SWM/ESD`, `MSI`, `CHM`, `NSIS`, `VHD/VHDX`, `VMDK`, `VDI`, `QCOW2`, `CBZ/CBR/CB7/CBT`, `APK/IPA/JAR/EPUB`, and multi-volume split archives.
 - **Create & edit archives**: Create `.zip`, `.7z`, `.tar`, `.tar.gz`, `.tar.bz2`, and `.tar.xz` archives with configurable compression levels (including **Store / zero-compression `-mx=0`** for photo packs & media), AES-256 encryption, 7z filename encryption (`-mhe=on`), split volumes, and automatic exclusion of `.DS_Store` and `__MACOSX`. Add, rename, or delete entries in place inside standard `.zip`, `.7z`, and `.tar` archives.
-- **Smart Extract & conflict policies**: Automatically extracts single-root archives cleanly into the current folder and multi-item archives into a newly created named folder, staging privately with path-traversal validation before applying your chosen collision policy (**Keep Both**, **Skip**, or **Overwrite**).
+- **Smart Extract & configurable double-click behavior**:
+  - Automatically extracts single-root archives cleanly into the current folder and multi-item archives into a newly created named folder, validating every path & symlink/reparse point before applying **Keep Both**, **Skip**, or **Overwrite** (never overwriting the source archive itself).
+  - Configure **When Double-Clicking an Archive** in Settings to **Open in ParcelZip** (default), **Smart Extract Directly**, or **Extract Directly to Named Folder**—with zero-flash headless direct extraction on cold launch (automatically revealing progress or password prompts when needed).
 - **One-click code page switcher**: Switch between `Auto`, `UTF-8`, `GBK`, `Shift-JIS`, `Big5`, and `EUC-KR` from the toolbar to fix cross-platform garbled filenames instantly.
 
-### Finder Context Menu Extension (`ParcelZipFinderSync`)
-- Lightweight sandboxed Finder Sync extension monitoring your Home directory and `/Volumes` (external drives).
-- **Two menu layouts** configurable in Settings (`⌘,`):
-  - **Compact Submenu (default)**: Keeps Finder tidy with a single `ParcelZip ▸` submenu.
+### Native System Context Menus (macOS Finder & Windows 11 Explorer)
+- **macOS (`ParcelZipFinderSync`)**: Lightweight sandboxed Finder Sync extension monitoring your Home directory and `/Volumes`, communicating with the main app over HMAC-SHA256 authenticated IPC.
+- **Windows (`ParcelZip.ShellExt`)**: Pure native C++20 `IExplorerCommand` COM DLL (zero `.NET` runtime inside `explorer.exe`) packaged with a Windows 11 External Location Sparse Package for native top-level context menus (plus automatic per-user classic menu fallback).
+- **Two menu layouts** configurable in Settings on both platforms:
+  - **Compact Submenu (default)**: Keeps context menus tidy with a single `ParcelZip ▸` submenu.
   - **Flat Frequent Actions**: Surfaces common actions directly at the top level with a `More ParcelZip Actions ▸` submenu.
-- **Millisecond polyglot pre-check & split-volume grouping**: Automatically exposes hidden-archive actions when right-clicking disguised `.mp4` / `.jpg` / `.png` files or symlinks, and collapses multi-volume selections into a single action.
+- **Millisecond polyglot pre-check & split-volume grouping**: Automatically exposes hidden-archive actions when right-clicking disguised `.mp4` / `.jpg` / `.png` files, skips cloud-only placeholders, and deduplicates multi-volume selections into a single action.
 
 <p align="center">
-  <img src="docs/images/finder-menus-en.svg" width="100%" alt="Finder Context Menu Modes" />
+  <img src="docs/images/finder-menus-en.svg" width="100%" alt="Context Menu Modes" />
 </p>
 
-### Multi-Language Support & Privacy-First Design
-- **8 mainstream languages built in**: Automatically follows macOS system language, or switches live in **Settings (`⌘,`) → General → Language** (takes effect immediately in both the main app and Finder menus):
+### 8 Languages, Security-First & Privacy-First Design
+- **8 mainstream languages built in**: Follows system language automatically or switches live in **Settings → General & Extract → Language** (updating both the app and Finder/Explorer menus):
   - **English** · **简体中文** · **繁體中文** · **日本語** · **한국어** · **Deutsch** · **Français** · **Español**
-- **No stored passwords**: Passwords are never saved to disk or Keychain—only held transiently in memory for the active window or current batch operation.
-- **Independent multi-window support**: Open and work on multiple archives side by side in separate windows.
+- **Light, Dark & System themes**: Crisp pure-white Light and Graphite Dark themes across both macOS and Windows.
+- **Hardened against untrusted archives**: Blocks Zip Slip path traversal, chained symlinks/reparse points, Windows DOS reserved names & NTFS Alternate Data Streams (`:`), caps streaming previews at 512 MB against zip bombs, sandboxes HTML previews offline with strict CSP, and propagates Mark-of-the-Web (`:Zone.Identifier`) on Windows.
+- **No stored passwords**: Passwords are never written to disk or Keychain—only held transiently in memory for the active window or current batch run.
 
 ---
 
 ## Requirements
 
-- **macOS 14.0 (Sonoma)** or later
-- **Apple Silicon (arm64)**
-- **Xcode** (for building from source)
+- **macOS**: macOS 14.0 (Sonoma) or later on **Apple Silicon (`arm64`)** (Xcode required only when building from source)
+- **Windows**: Windows 10 (2004+) or Windows 11 (`x64`) with WebView2 Runtime (built into Windows 11 and modern Windows 10). See [windows/README.md](windows/README.md) for Windows source-build prerequisites.
 
 ---
 
-## Installation (Build from Source)
+## Building from Source
 
+### macOS
 ```bash
 git clone https://github.com/ArtoriaShu/ParcelZip.git
 cd ParcelZip
 ./macos/scripts/build-and-install.sh
 ```
+This verifies the bundled official `7zz` 26.02 arm64 binary against its SHA-256 checksum, generates `AppIcon.icns` and `ParcelZip.xcodeproj`, builds Release targets (`ParcelZip.app` + `ParcelZipFinderSync.appex`), installs `/Applications/ParcelZip.app`, and activates the Finder Sync extension via `pluginkit`.
 
-What `macos/scripts/build-and-install.sh` does automatically:
-1. Verifies the bundled official `7zz` 26.02 arm64 binary against its pinned SHA-256 checksum (downloading it if absent).
-2. Generates `macos/Resources/AppIcon.icns` from `shared/tools/generate-icon.py` if missing.
-3. Generates `macos/ParcelZip.xcodeproj` and builds Release arm64 targets (`ParcelZip.app` + `ParcelZipFinderSync.appex`).
-4. Signs the app and extension, installs `/Applications/ParcelZip.app`, cleans temporary build products from LaunchServices so Spotlight shows only one copy, and activates the Finder Sync extension via `pluginkit`.
+### Windows
+```powershell
+git clone https://github.com/ArtoriaShu/ParcelZip.git
+cd ParcelZip
+powershell -ExecutionPolicy Bypass -File windows\scripts\build-release.ps1 -Version 1.3.3 -IncludeFrameworkDependent
+```
+This verifies bundled official `7z.exe` / `7z.dll` 26.02 x64 binaries, runs all xUnit tests, compiles the C++20 `ParcelZip.ShellExt.dll` and Win11 Sparse Package, publishes self-contained & framework-dependent builds, and packages the Inno Setup installer and portable ZIPs with `.sha256` files.
 
 ### First-Time Setup
-Open **ParcelZip → Settings (`⌘,`)**:
-- **Finder Context Menu**: Check live extension status, click **Enable Finder Extension** (or open System Settings), and switch between Compact Submenu and Flat modes.
-- **General & Extract**: Click **Set as Default App** to associate `.zip`, `.7z`, `.rar`, `.tar`, `.gz`, `.bz2`, and `.xz` with ParcelZip, pick your language, and configure your preferred conflict policy.
+Open **Settings** (`⌘,` on macOS / `Ctrl+,` or toolbar gear on Windows):
+- **Finder / Explorer Context Menu**: Check live extension status, click **Enable** with one click, and switch between Compact Submenu and Flat modes.
+- **General & Extract**: Associate common archive formats (`.zip`, `.7z`, `.rar`, `.tar`, `.gz`, `.bz2`, `.xz`, etc.), pick your language and theme, choose your **Double-Click Archive Action**, and configure your preferred conflict policy.
 
 ---
 
-## Usage & Keyboard Shortcuts
+## Keyboard Shortcuts & Gestures
 
-| Action | Shortcut / Gesture |
-| --- | --- |
-| Open archive (current window) | `⌘ O` |
-| Open archive in new window | `⇧ ⌘ O` |
-| Create new archive | `⌘ N` |
-| Quick Look selected entry | `Space` |
-| Navigate files / flip images | `↑` / `↓` |
-| Toggle image Fit / `1:1` actual size | Double-click image |
-| Go up one folder / parent nested layer | `⌘ ↑` |
-| Filter filenames in archive | `⌘ F` |
-| Toggle left sidebar directory tree | `⌥ ⌘ S` |
-| Toggle right preview inspector | `⌥ ⌘ P` |
-| Open Settings | `⌘ ,` |
-| Extract single file or folder | Drag directly to Finder / Desktop |
-| Delete selected entries (editable archives) | `⌘ Delete` |
+| Action | macOS | Windows |
+| --- | --- | --- |
+| Open archive (current window) | `⌘ O` | `Ctrl + O` |
+| Open archive in new window | `⇧ ⌘ O` | `Ctrl + Shift + O` |
+| Create new archive | `⌘ N` | `Ctrl + N` |
+| Quick Look / Full-Window Lightbox | `Space` *(Quick Look by default; Lightbox optional in Settings)* | `Space` *(Full-Window Lightbox)* |
+| Navigate files / flip images | `↑` / `↓` (`←` / `→` in Lightbox) | `↑` / `↓` (`←` / `→` in Lightbox) |
+| Toggle image Fit / `1:1` actual size | Double-click image | Double-click image / Scroll wheel zoom |
+| Go up one folder / parent nested layer | `⌘ ↑` | `Backspace` / `Alt + ↑` |
+| Filter filenames in archive | `⌘ F` | `Ctrl + F` |
+| Toggle left sidebar directory tree | `⌥ ⌘ S` | `Ctrl + B` |
+| Toggle right preview inspector | `⌥ ⌘ P` | `Ctrl + P` |
+| Open Settings | `⌘ ,` | `Ctrl + ,` |
+| Extract single file or folder | Drag directly to Finder / Desktop | Drag directly to Explorer / Desktop |
+| Rename / Delete selected entry (editable) | `Return` / `⌘ Delete` | `F2` / `Delete` |
 
 ---
 
@@ -157,10 +183,10 @@ ParcelZip/
 │   └── scripts/                 # 7zz fetcher, xcodeproj generator, build & DMG scripts
 ├── windows/                     # Native Windows 10/11 app (.NET 10 + WebView2 + C++20)
 │   ├── ParcelZip.Core/          # Core 7z engine, polyglot/repair, preview transcoders
-│   ├── ParcelZip.App/           # Desktop host + WebView2 workspace UI
-│   ├── ParcelZip.ShellExt/      # Native C++20 Win11 IExplorerCommand shell extension
+│   ├── ParcelZip.App/           # Frameless Win32/WebView2 host & desktop UI
+│   ├── ParcelZip.ShellExt/      # Pure C++20 Win11 IExplorerCommand COM DLL + Sparse Package
 │   ├── ParcelZip.Tests/         # xUnit automated test suite
-│   └── scripts/                 # Asset generator, Inno Setup & release scripts
+│   └── scripts/                 # Asset generator, 7z verifier, Inno Setup & release scripts
 ├── shared/                      # Cross-platform single sources of truth
 │   ├── assets/AppIcon.svg       # Master vector icon
 │   └── tools/                   # Shared icon renderer & 8-language catalog generator
@@ -171,7 +197,7 @@ ParcelZip/
 
 ## Third-Party Components
 
-- **7-Zip (`7zz` 26.02)** by Igor Pavlov — bundled as an external CLI executable. Most of 7-Zip is licensed under the **GNU LGPL v2.1+**, with the unRAR decompression code subject to the **unRAR license restriction** (cannot be used to recreate a RAR compression algorithm). See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and [7-zip.org/license.txt](https://www.7-zip.org/license.txt).
+- **7-Zip (`7zz` on macOS, `7z.exe` + `7z.dll` on Windows, version 26.02)** by Igor Pavlov — bundled as external CLI executables. Most of 7-Zip is licensed under the **GNU LGPL v2.1+**, with the unRAR decompression code subject to the **unRAR license restriction** (cannot be used to recreate a RAR compression algorithm). See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and [7-zip.org/license.txt](https://www.7-zip.org/license.txt).
 
 ## License
 
