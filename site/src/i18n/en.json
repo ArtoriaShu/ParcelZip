@@ -117,7 +117,8 @@
   "egg.h": "Keep scrolling to extract the last layer",
   "egg.t": "You’ve reached the innermost layer.",
   "egg.s": "Nothing left to extract. Thanks for scrolling all the way down.",
-  "arch.tap": "Tap a module to see what it does."
+  "arch.tap": "Tap a module to see what it does.",
+  "dl.step.upgrade": "Update"
  },
  "lanes": {
   "engine": "Engine",

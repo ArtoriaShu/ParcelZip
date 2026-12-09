@@ -196,22 +196,29 @@ h1{font-size:clamp(36px,4.2vw,58px);line-height:1.06;letter-spacing:-.035em;marg
 #map.focus .mw:not(.hi),#map.focus .mn:not(.hi){opacity:.12}
 #map .lanep{cursor:pointer}#map .lanep text{fill:#fff;stroke:none;font-weight:600;font-size:12.5px}
 #map .root text{stroke:none;font-weight:700;font-size:15px}
-#map .orb{fill:none;stroke:var(--line);stroke-width:1;stroke-dasharray:2 6}
-#map .leaf .hl{fill:transparent;transition:fill .2s}
-#map .leaf:hover .hl,#map .leaf.sel .hl,#map .leaf:focus-visible .hl{fill:color-mix(in srgb,var(--c) 12%,transparent)}
-#map .lanep .lc{font-size:11px;font-weight:700;fill:var(--c)}#map .lanep .lcb{fill:#fff}
-#map .ring{fill:none;stroke:var(--c);stroke-width:1.5;opacity:0;transform-box:fill-box;transform-origin:center}
-#map .leaf.new .ring{animation:ring 1.6s var(--ease) 2}
-@keyframes ring{0%{opacity:.9;transform:scale(1)}100%{opacity:0;transform:scale(3.2)}}
-#map .root .rg{fill:var(--card);stroke:var(--line2);stroke-width:1.4}
-#map .root .rh{fill:none;stroke:var(--acc);stroke-width:1.5;opacity:.35}
-#map.radial{padding:4px 0 0}
-#map.radial.focus .mw:not(.hi),#map.radial.focus .mn:not(.hi){opacity:.32}
-#map.radial .leaf .hit{fill:transparent}
-#map.radial .leaf.sel circle.d{r:8}
-.rlane{padding:6px 16px 16px}
-.rlane h3{margin:0 0 9px;font-size:14.5px;display:flex;align-items:center;gap:8px}
-.rlane h3 i{width:9px;height:9px;border-radius:3px;background:var(--c)}.rlane h3 small{font-weight:500;color:var(--faint);font-size:12.5px}
+#map.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;padding:18px}
+.lc{border:1px solid var(--line);border-radius:14px;padding:14px 14px 16px;background:linear-gradient(180deg,color-mix(in srgb,var(--c) 8%,var(--card)),var(--card) 55%);transition:opacity .35s,transform .35s var(--ease),box-shadow .35s}
+.lc:hover{transform:translateY(-2px);box-shadow:0 14px 30px -20px color-mix(in srgb,var(--c) 70%,transparent)}
+#map.dimmed .lc:not(.hi){opacity:.32}
+.lc header{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:9px}
+.ld{display:flex;align-items:center;gap:8px;font-weight:650;font-size:15px}.ld i{width:10px;height:10px;border-radius:3px;background:var(--c)}
+.lnum{font-size:12.5px;color:var(--mut);font-variant-numeric:tabular-nums;white-space:nowrap}.lnum b{font-size:20px;font-weight:700;color:var(--c);margin-right:3px}
+.lbar{height:3px;border-radius:2px;background:color-mix(in srgb,var(--c) 16%,transparent);margin-bottom:12px;overflow:hidden}.lbar i{display:block;height:100%;width:0;background:var(--c);transition:width .5s var(--ease)}
+#map .chips button{transition:border-color .2s,color .2s,background .2s,opacity .3s,box-shadow .3s}
+#map .chips button:hover{border-color:var(--c);color:var(--c)}
+#map .chips button.sel{background:color-mix(in srgb,var(--c) 12%,var(--card))}
+#map .chips button.new{animation:newchip 1.6s var(--ease)}
+@keyframes newchip{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--c) 60%,transparent);border-color:var(--c)}100%{box-shadow:0 0 0 10px transparent}}
+.anim #map .lc{opacity:0;transform:translateY(12px)}.anim #map.shown .lc{opacity:1;transform:none;transition-delay:calc(var(--i) * 70ms)}
+.anim #map.shown .lc:hover{transform:translateY(-2px);transition-delay:0s}
+#map.tabs{display:block;padding:0}
+#map.tabs .lc{margin:6px 14px 16px}
+.ltabs{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding:14px 14px 6px;-webkit-mask-image:linear-gradient(90deg,#000 85%,transparent);mask-image:linear-gradient(90deg,#000 85%,transparent)}.ltabs::-webkit-scrollbar{display:none}
+.ltabs button{flex:none;display:flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--card);border-radius:999px;padding:6px 12px;font-size:13px;color:var(--ink);cursor:pointer}
+.ltabs button[aria-selected=true]{border-color:var(--c);background:color-mix(in srgb,var(--c) 11%,var(--card));color:var(--c);font-weight:600}
+.ltabs i{width:8px;height:8px;border-radius:2px;background:var(--c)}.ltabs b{font-size:11px;font-weight:600;color:var(--faint)}
+@media(max-width:1100px){#map.cards:not(.tabs){grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:700px){#mleg{display:none}}
 #map.list{padding:6px 16px 14px}
 .lane-l{padding:12px 0;border-bottom:1px solid var(--line)}.lane-l:last-child{border:0}
 .lane-l h3{margin:0 0 8px;font-size:14.5px;display:flex;align-items:center;gap:8px}
@@ -233,7 +240,7 @@ h1{font-size:clamp(36px,4.2vw,58px);line-height:1.06;letter-spacing:-.035em;marg
 .scen button:hover{border-color:var(--line2)}
 .scen button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .fscroll{overflow-x:auto;display:flex;justify-content:center}
-#flow{display:block;width:100%;height:auto;max-height:calc(100svh - 405px);min-height:380px}
+#flow{display:block;width:100%;height:auto;max-height:calc(100svh - 395px);min-height:380px}
 #flow .col{font-size:11.5px;fill:var(--faint);font-weight:600}
 #flow .e{fill:none;stroke:var(--line2);stroke-width:1.4;transition:stroke .3s,opacity .3s}
 #flow .e.flowing{stroke-dasharray:4 6;animation:dash 1.2s linear infinite}
@@ -280,8 +287,10 @@ h1{font-size:clamp(36px,4.2vw,58px);line-height:1.06;letter-spacing:-.035em;marg
 .shared .ph{grid-column:1/-1}
 @media(min-width:961px){.arch>.lay,.arch>.cell{grid-row:var(--r)}.arch>.cell.mc{grid-column:1}.arch>.lay{grid-column:2}.arch>.cell.wc{grid-column:3}.arch>.ph{grid-row:1}}
 .awires{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:0}
-.awires path{fill:none;stroke:var(--line2);stroke-width:1.4;transition:opacity .35s,stroke .35s}
-.awires path.hi{stroke:var(--acc);stroke-width:2.6;filter:drop-shadow(0 0 4px color-mix(in srgb,var(--acc) 55%,transparent))}
+.awires path{fill:none;stroke:color-mix(in srgb,var(--acc) 42%,transparent);stroke-width:1.4;stroke-dasharray:4 4;animation:adash 1.8s linear infinite;transition:opacity .35s,stroke .35s}
+@keyframes adash{to{stroke-dashoffset:-16}}
+.idle .awires path{animation-play-state:paused}
+.awires path.hi{stroke:var(--acc);stroke-dasharray:none;animation:none;stroke-width:2.6;filter:drop-shadow(0 0 4px color-mix(in srgb,var(--acc) 55%,transparent))}
 .arch .mod{position:relative;transition:border-color .3s,background .3s,transform .3s var(--ease),box-shadow .3s,opacity .35s}
 .arch.tracing .mod:not(.lit){opacity:.38}.arch.tracing .awires path:not(.hi){opacity:.25}
 .mod[data-step]::after{content:attr(data-step);position:absolute;top:-9px;right:-9px;width:21px;height:21px;border-radius:50%;background:var(--accbg);color:#fff;font-size:11.5px;font-weight:700;line-height:21px;text-align:center;box-shadow:0 0 0 3px var(--card);animation:pop .3s var(--ease)}
@@ -313,6 +322,7 @@ h1{font-size:clamp(36px,4.2vw,58px);line-height:1.06;letter-spacing:-.035em;marg
 .counts{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font-size:12.5px;color:var(--mut)}
 .counts span{display:flex;align-items:center;gap:6px}
 .counts i{width:8px;height:8px;border-radius:50%;background:var(--c)}
+.box:has(>#itf){display:flex;flex-direction:column}#itf{flex:1;align-content:center}
 .itf{position:relative;display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1.5fr) minmax(0,.8fr);gap:clamp(44px,6vw,96px);padding:16px 22px 20px}
 .itf h4{margin:0 0 8px;font-size:12px;color:var(--faint);font-weight:600}
 .itf .col{display:flex;flex-direction:column;position:relative;z-index:1}
@@ -352,7 +362,7 @@ h1{font-size:clamp(36px,4.2vw,58px);line-height:1.06;letter-spacing:-.035em;marg
 .seg button[aria-selected=true]{background:var(--ink);color:var(--bg)}
 .seg em{font-style:normal;font-size:11px;font-weight:500;opacity:.7}
 .seg em.live::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--t-add);margin-right:5px;vertical-align:1px}
-.pm{display:grid}.pm>.pm-h{grid-row:1}.pm>.pm-p{grid-row:2;grid-column:1}
+.pm{display:grid}.pm>.pm-h{grid-row:1}.pm>.pm-p{grid-row:2;grid-column:1;display:grid;align-content:center}
 .pm-p{padding:20px 20px 22px;animation:fd .3s var(--ease)}
 .pm-p.off{visibility:hidden;animation:none}
 .st2{list-style:none;margin:0;padding:0;display:grid;gap:18px}
@@ -517,7 +527,7 @@ footer{border-top:1px solid var(--line);font-size:14px;color:var(--mut);backgrou
 <section class="band alt fit" id="flow-sec"><div class="w">
   <div class="sec-h rv"><div><span class="eb"><b class="m">02</b><span data-t="nav.flow"></span></span><h2 data-t="flow.h"></h2><p data-t="flow.p"></p></div><div class="tog" id="plat"><button class="pill" type="button" data-p="mac">macOS</button><button class="pill" type="button" data-p="win">Windows</button></div></div>
   <div class="scen rv" id="scen"></div>
-  <div class="box rv"><div class="fscroll"><svg id="flow" viewBox="0 0 1260 620" role="img" aria-label="Interaction flow"></svg></div><div class="fbar"><div class="steps" id="steps"></div><div class="fdesc" id="fdesc"></div></div><div class="mflow" id="mflow"></div></div>
+  <div class="box rv"><div class="fscroll"><svg id="flow" viewBox="0 0 1480 560" role="img" aria-label="Interaction flow"></svg></div><div class="fbar"><div class="steps" id="steps"></div><div class="fdesc" id="fdesc"></div></div><div class="mflow" id="mflow"></div></div>
 </div></section>
 
 <section class="band fit" id="arch-sec"><div class="w">
@@ -546,8 +556,8 @@ footer{border-top:1px solid var(--line);font-size:14px;color:var(--mut);backgrou
   <div class="pm rv">
     <div class="pm-h"><h3 data-t="dl.pm.h"></h3><div class="seg" role="tablist" id="pmt"><button type="button" role="tab" id="tab-brew" data-p="brew" aria-controls="pm-brew">Homebrew <em class="live">macOS</em></button><button type="button" role="tab" id="tab-scoop" data-p="scoop" aria-controls="pm-scoop">Scoop <em class="live">Windows</em></button><button type="button" role="tab" id="tab-winget" data-p="winget" aria-controls="pm-winget">winget <em data-t="dl.review"></em></button></div></div>
     <div class="pm-p" id="pm-brew" role="tabpanel" aria-labelledby="tab-brew"><ol class="st2 opts"><li><div><span class="lbl" data-t="dl.step.install"></span><div class="cmd"><code class="m" id="c1">brew install --cask artoriashu/tap/parcelzip</code><button class="cp" type="button" data-copy="c1" data-a="ui.copy" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button></div></div></li><li class="or" aria-hidden="true"><span data-t="dl.or"></span></li><li><div><span class="lbl" data-t="dl.brew.b"></span><div class="cmd"><code class="m" id="c1x">brew install --cask artoriashu/tap/parcelzip &amp;&amp; xattr -dr com.apple.quarantine /Applications/ParcelZip.app</code><button class="cp" type="button" data-copy="c1x" data-a="ui.copy" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button></div><p class="why" data-t="dl.brew.why"></p></div></li></ol></div>
-    <div class="pm-p" id="pm-scoop" role="tabpanel" aria-labelledby="tab-scoop"><ol class="st2"><li><span class="n">1</span><div><span class="lbl" data-t="dl.step.tap"></span><div class="cmd"><code class="m" id="c2a">scoop bucket add artoriashu https://github.com/ArtoriaShu/scoop-bucket</code><button class="cp" type="button" data-copy="c2a" data-a="ui.copy" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button></div></div></li><li><span class="n">2</span><div><span class="lbl" data-t="dl.step.install"></span><div class="cmd"><code class="m" id="c2b">scoop install artoriashu/parcelzip</code><button class="cp" type="button" data-copy="c2b" data-a="ui.copy" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button></div><p class="why" data-t="dl.scoop.note"></p></div></li></ol></div>
-    <div class="pm-p" id="pm-winget" role="tabpanel" aria-labelledby="tab-winget"><ol class="st2"><li><span class="n">1</span><div><span class="lbl" data-t="dl.step.install"></span><div class="cmd"><code class="m" id="c3">winget install ArtoriaShu.ParcelZip</code><button class="cp" type="button" data-copy="c3" data-a="ui.copy" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button></div><p class="why" data-t="dl.winget.note"></p></div></li></ol></div>
+    <div class="pm-p" id="pm-scoop" role="tabpanel" aria-labelledby="tab-scoop"><ol class="st2"><li><span class="n">1</span><div><span class="lbl" data-t="dl.step.tap"></span><div class="cmd"><code class="m" id="c2a">scoop bucket add artoriashu https://github.com/ArtoriaShu/scoop-bucket</code><button class="cp" type="button" data-copy="c2a" data-a="ui.copy" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button></div></div></li><li><span class="n">2</span><div><span class="lbl" data-t="dl.step.install"></span><div class="cmd"><code class="m" id="c2b">scoop install artoriashu/parcelzip</code><button class="cp" type="button" data-copy="c2b" data-a="ui.copy" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button></div><p class="why" data-t="dl.scoop.note"></p></div></li><li><span class="n">3</span><div><span class="lbl" data-t="dl.step.upgrade"></span><div class="cmd"><code class="m" id="c2c">scoop update parcelzip</code><button class="cp" type="button" data-copy="c2c" data-a="ui.copy" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button></div></div></li></ol></div>
+    <div class="pm-p" id="pm-winget" role="tabpanel" aria-labelledby="tab-winget"><ol class="st2"><li><span class="n">1</span><div><span class="lbl" data-t="dl.step.install"></span><div class="cmd"><code class="m" id="c3">winget install ArtoriaShu.ParcelZip</code><button class="cp" type="button" data-copy="c3" data-a="ui.copy" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button></div><p class="why" data-t="dl.winget.note"></p></div></li><li><span class="n">2</span><div><span class="lbl" data-t="dl.step.upgrade"></span><div class="cmd"><code class="m" id="c3b">winget upgrade ArtoriaShu.ParcelZip</code><button class="cp" type="button" data-copy="c3b" data-a="ui.copy" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button></div></div></li></ol></div>
   </div>
   <details class="rv"><summary data-t="dl.sums"></summary><div class="sums m">
     <div>{{A:dmg:sha256}}  {{A:dmg:name}}</div>
@@ -608,7 +618,7 @@ const FN=[
  ['cmd',262,44,210,50,'route'],['route',262,140,210,50,'route'],['detect',262,260,210,50,'route'],
  ['head',540,44,200,50,'state'],['win',540,140,200,190,'state',1],['pwd',540,380,200,50,'state'],
  ['pv',790,140,200,50,'act'],['space',790,200,200,50,'act'],['nest',790,260,200,50,'act'],['ext',790,320,200,50,'act'],['rep',790,380,200,50,'act'],['edit',790,440,200,50,'act'],['crt',790,500,200,50,'act'],
- ['hud',1040,44,190,50,'result'],['done',1040,560,190,50,'result'],['conf',1040,320,190,50,'result'],['rpt',1040,380,190,50,'result'],['gen',1040,500,190,50,'result']
+ ['hud',1040,44,190,50,'result'],['done',1290,255,170,50,'result'],['conf',1040,320,190,50,'result'],['rpt',1040,380,190,50,'result'],['gen',1040,500,190,50,'result']
 ].map(([id,x,y,w,h,k,big])=>({id,x,y,w,h,k,big}));
 const FE=[['ctx','cmd'],['cmd','head'],['cmd','win'],['dbl','route'],['route','win','e.openui'],['route','head','e.extract'],['open','detect'],['detect','win'],['detect','pwd','e.enc'],['pwd','win'],['head','hud'],['win','pv'],['pv','space'],['win','nest'],['nest','hud','e.unwrap'],['win','ext'],['ext','conf'],['conf','hud'],['hud','done'],['win','rep'],['rep','rpt'],['win','edit'],['new','crt'],['crt','gen'],['set','route'],['rpt','done'],['gen','done']];
 const SC=[['video',['open','detect','pwd','win','ext','conf','hud','done']],['ctx',['ctx','cmd','head','hud','done']],['dbl',['set','route','head','hud','done']],['nest',['open','detect','win','nest','hud','done']],['pv',['open','detect','win','pv','space']],['rep',['open','detect','win','rep','rpt','done']],['new',['new','crt','gen','done']]];
@@ -755,74 +765,29 @@ onLang.push(setStat);
 /* ---------- feature map ---------- */
 const mapEl=$('#map');let mSel='polyglot',mVer=CUR,mLane=null,mapShown=!ANIM,lastNew=CUR,rLane=null;
 function mOut(){$('#mout').textContent=fmt('map.asof',{v:vLabel(mVer),n:F.filter(f=>f.v<=mVer).length})}
-function legend(){$('#mleg').innerHTML=LANES.map(([id])=>`<button type="button" data-l="${id}" class="${mLane===id?'on':''}" style="--c:var(--l-${id})"><i></i>${esc(pick('lanes',id))}</button>`).join('');$$('#mleg button').forEach(b=>b.onclick=()=>{if(mapEl.classList.contains('radial')){rLane=b.dataset.l;mSel=F.find(f=>f.lane===rLane).id;drawMap();detail();return}mLane=mLane===b.dataset.l?null:b.dataset.l;legend();applyMap()})}
+function legend(){$('#mleg').innerHTML=LANES.map(([id])=>`<button type="button" data-l="${id}" class="${mLane===id?'on':''}" style="--c:var(--l-${id})"><i></i>${esc(pick('lanes',id))}</button>`).join('');$$('#mleg button').forEach(b=>b.onclick=()=>{if(mapEl.classList.contains('tabs')){rLane=b.dataset.l;mSel=F.find(f=>f.lane===rLane).id;drawMap();detail();return}mLane=mLane===b.dataset.l?null:b.dataset.l;legend();applyMap()})}
+function laneCard(l,k){
+  const fs=F.filter(f=>f.lane===l);
+  return`<section class="lc" data-l="${l}" style="--c:var(--l-${l});--i:${k}"><header><span class="ld"><i></i>${esc(pick('lanes',l))}</span><span class="lnum"><b></b>/ ${fs.length}</span></header><div class="lbar"><i></i></div><div class="chips">${fs.map(f=>`<button type="button" data-id="${f.id}">${esc(pick('f',f.id)[0])}</button>`).join('')}</div></section>`;
+}
 function drawMap(){
   const W=mapEl.clientWidth;if(!W)return;
-  if(W<900)return drawRadial(W);
-  if(false){mapEl.classList.add('list');mapEl.innerHTML=LANES.map(([l])=>`<div class="lane-l" style="--c:var(--l-${l})"><h3><i></i>${esc(pick('lanes',l))}</h3><div class="chips">${F.filter(f=>f.lane===l).map(f=>`<button type="button" data-id="${f.id}" style="--c:var(--l-${l})">${esc(pick('f',f.id)[0])}</button>`).join('')}</div></div>`).join('');$$('.chips button',mapEl).forEach(b=>b.onclick=()=>{mSel=b.dataset.id;applyMap();detail()});applyMap();return}
-  mapEl.classList.remove('list','radial');
-  const side=s=>LANES.filter(l=>l[1]===s).map(l=>l[0]);
-  const nMax=Math.max(...['L','R'].map(s=>side(s).reduce((a,l)=>a+F.filter(f=>f.lane===l).length,0)));
-  const avail=Math.max(380,Math.min(560,innerHeight-400)),gap=14,pad=16;
-  const rowH=Math.max(20,Math.min(28,(avail-pad*2-gap*2)/nMax));
-  const sideH=s=>side(s).reduce((a,l)=>a+F.filter(f=>f.lane===l).length*rowH,0)+(side(s).length-1)*gap;
-  const H=Math.round(Math.max(sideH('L'),sideH('R'))+pad*2),cx=W/2,cy=H/2;
-  let wires='',nodes='',k=0;
-  for(const s of ['L','R']){
-    const dir=s==='L'?-1:1,laneX=cx+dir*W*.155,leafX=cx+dir*W*.285;
-    let y=(H-sideH(s))/2+rowH/2;
-    for(const l of side(s)){
-      const fs=F.filter(f=>f.lane===l),ys=fs.map((f,i)=>y+i*rowH),ly=(ys[0]+ys[ys.length-1])/2;y+=fs.length*rowH+gap;
-      const c=`var(--l-${l})`,x0=cx+dir*76,x1=laneX-dir*62;
-      wires+=`<path class="mw" data-l="${l}" pathLength="1" style="stroke:${c};transition-delay:${k*60}ms" d="M${x0} ${cy}C${x0+dir*60} ${cy},${x1-dir*70} ${ly},${x1} ${ly}"/>`;
-      nodes+=`<g class="mn lanep" data-l="${l}" style="--c:${c};transition-delay:${200+k*60}ms"><rect x="${laneX-62}" y="${ly-15}" width="124" height="30" rx="15" fill="${c}"/><text class="lt" x="${laneX-10}" y="${ly+4.5}" text-anchor="middle">${esc(pick('lanes',l))}</text><circle class="lcb" cx="${laneX+44}" cy="${ly}" r="10"/><text class="lc" x="${laneX+44}" y="${ly+4}" text-anchor="middle">${fs.length}</text></g>`;
-      fs.forEach((f,i)=>{const fy=ys[i],a=laneX+dir*62;
-        wires+=`<path class="mw" data-l="${l}" data-f="${f.id}" pathLength="1" style="stroke:${c};transition-delay:${350+k*60+i*40}ms" d="M${a} ${ly}C${a+dir*56} ${ly},${leafX-dir*64} ${fy},${leafX} ${fy}"/>`;
-        nodes+=`<g class="mn leaf" data-f="${f.id}" data-l="${l}" tabindex="0" role="button" aria-label="${esc(pick('f',f.id)[0])}" style="--c:${c};transition-delay:${600+k*60+i*40}ms"><rect class="hl" x="${s==='L'?leafX-W*.2:leafX-12}" y="${fy-rowH/2+1}" width="${W*.2+12}" height="${rowH-2}" rx="${(rowH-2)/2}"/><circle class="ring" cx="${leafX}" cy="${fy}" r="5"/><circle cx="${leafX}" cy="${fy}" r="5" fill="${c}" stroke="${c}" stroke-width="1.5"/><text class="ft" x="${leafX+dir*12}" y="${fy+4.5}" text-anchor="${s==='L'?'end':'start'}">${esc(pick('f',f.id)[0])}</text></g>`});
-      k++;
-    }
-  }
-  const orbs=[W*.155,W*.285].map(r=>`<circle class="orb" cx="${cx}" cy="${cy}" r="${r}"/>`).join('');
-  const rootG=`<g class="mn root"><rect class="rh" x="${cx-82}" y="${cy-32}" width="164" height="64" rx="20"/><rect class="rg" x="${cx-76}" y="${cy-26}" width="152" height="52" rx="15"/><g transform="translate(${cx-62} ${cy-10.5}) scale(.04)"><path d="M512 248 L742 374 L742 644 L512 770 L282 644 L282 374 Z M282 374 L512 500 L742 374 M512 500 L512 770" fill="none" stroke="var(--ink)" stroke-width="56" stroke-linejoin="round" stroke-linecap="round" transform="translate(-260 -230)"/></g><text x="${cx+12}" y="${cy+5.5}" text-anchor="middle">ParcelZip</text></g>`;
-  mapEl.innerHTML=`<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${orbs}${wires}${nodes}${rootG}</svg>`;
-  $$('.ft',mapEl).forEach(e=>fitText(e,W*.2-18));$$('.lt',mapEl).forEach(e=>fitText(e,86));
-  $$('.leaf',mapEl).forEach(g=>{g.onclick=()=>{mSel=g.dataset.f;applyMap();detail()};g.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();g.onclick()}};g.onmouseenter=()=>hover(g.dataset.l,g.dataset.f);g.onmouseleave=()=>hover();g.onfocus=()=>hover(g.dataset.l,g.dataset.f);g.onblur=()=>hover()});
-  $$('.lanep',mapEl).forEach(g=>{g.onmouseenter=()=>hover(g.dataset.l);g.onmouseleave=()=>hover();g.onclick=()=>{mLane=mLane===g.dataset.l?null:g.dataset.l;legend();applyMap()}});
+  const phone=W<700;
+  mapEl.classList.add('cards');mapEl.classList.toggle('tabs',phone);
+  if(phone){
+    rLane=rLane||F.find(f=>f.id===mSel).lane;
+    mapEl.innerHTML=`<div class="ltabs" role="tablist">${LANES.map(([l])=>`<button type="button" role="tab" data-l="${l}" aria-selected="${l===rLane}" style="--c:var(--l-${l})"><i></i>${esc(pick('lanes',l))}<b>${F.filter(f=>f.lane===l).length}</b></button>`).join('')}</div>`+laneCard(rLane,0);
+    $$('.ltabs button',mapEl).forEach(b=>b.onclick=()=>{rLane=b.dataset.l;mSel=F.find(f=>f.lane===rLane).id;drawMap();detail();$(`.ltabs [data-l="${rLane}"]`,mapEl)?.scrollIntoView({block:'nearest',inline:'nearest',behavior:ANIM?'smooth':'auto'})});
+  }else mapEl.innerHTML=LANES.map(([l],k)=>laneCard(l,k)).join('');
+  $$('.chips button',mapEl).forEach(b=>b.onclick=()=>{mSel=b.dataset.id;applyMap();detail()});
   if(mapShown)mapEl.classList.add('shown');
   applyMap();
 }
-/* phone/tablet: the same map as a radial burst, one lane's features listed under it */
-function drawRadial(W){
-  mapEl.classList.remove('list');mapEl.classList.add('radial');
-  const S=Math.min(W,560),cx=W/2,cy=S/2,r1=S*.245,r2=S*.43;rLane=rLane||F.find(f=>f.id===mSel).lane;
-  let wires='',nodes='',orbs=[r1,r2].map(r=>`<circle class="orb" cx="${cx}" cy="${cy}" r="${r}"/>`).join('');
-  LANES.forEach(([l],k)=>{
-    const a=(-90+k*60)*Math.PI/180,lx=cx+Math.cos(a)*r1,ly=cy+Math.sin(a)*r1,c=`var(--l-${l})`,fs=F.filter(f=>f.lane===l),n=fs.length,step=Math.min(9,46/Math.max(1,n-1));
-    wires+=`<path class="mw" data-l="${l}" pathLength="1" style="stroke:${c};transition-delay:${k*60}ms" d="M${cx} ${cy}L${lx} ${ly}"/>`;
-    fs.forEach((f,i)=>{const b=a+(i-(n-1)/2)*step*Math.PI/180,fx=cx+Math.cos(b)*r2,fy=cy+Math.sin(b)*r2,mx=cx+Math.cos(b)*(r1+r2)/2,my=cy+Math.sin(b)*(r1+r2)/2;
-      wires+=`<path class="mw" data-l="${l}" data-f="${f.id}" pathLength="1" style="stroke:${c};transition-delay:${300+k*60+i*30}ms" d="M${lx} ${ly}Q${mx} ${my} ${fx} ${fy}"/>`;
-      nodes+=`<g class="mn leaf" data-f="${f.id}" data-l="${l}" role="button" aria-label="${esc(pick('f',f.id)[0])}" style="--c:${c};transition-delay:${500+k*60+i*30}ms"><circle class="hit" cx="${fx}" cy="${fy}" r="13"/><circle class="ring" cx="${fx}" cy="${fy}" r="5"/><circle class="d" cx="${fx}" cy="${fy}" r="5.5" fill="${c}" stroke="${c}" stroke-width="1.5"/></g>`});
-    const pw=Math.min(104,S*.3);
-    nodes+=`<g class="mn lanep" data-l="${l}" role="button" aria-label="${esc(pick('lanes',l))}" style="--c:${c};transition-delay:${200+k*60}ms"><rect x="${lx-pw/2}" y="${ly-14}" width="${pw}" height="28" rx="14" fill="${c}"/><text class="lt" x="${lx-9}" y="${ly+4.5}" text-anchor="middle">${esc(pick('lanes',l))}</text><circle class="lcb" cx="${lx+pw/2-14}" cy="${ly}" r="9"/><text class="lc" x="${lx+pw/2-14}" y="${ly+4}" text-anchor="middle">${n}</text></g>`;
-  });
-  const rootG=`<g class="mn root"><circle class="rh" cx="${cx}" cy="${cy}" r="34"/><circle class="rg" cx="${cx}" cy="${cy}" r="28"/><g transform="translate(${cx-14} ${cy-14}) scale(.0547)"><path d="M512 248 L742 374 L742 644 L512 770 L282 644 L282 374 Z M282 374 L512 500 L742 374 M512 500 L512 770" fill="none" stroke="var(--ink)" stroke-width="52" stroke-linejoin="round" stroke-linecap="round" transform="translate(-256 -254)"/></g></g>`;
-  const fs=F.filter(f=>f.lane===rLane);
-  mapEl.innerHTML=`<svg width="${W}" height="${S}" viewBox="0 0 ${W} ${S}">${orbs}${wires}${nodes}${rootG}</svg><div class="rlane" style="--c:var(--l-${rLane})"><h3><i></i>${esc(pick('lanes',rLane))}<small>${fs.length}</small></h3><div class="chips">${fs.map(f=>`<button type="button" data-id="${f.id}" style="--c:var(--l-${rLane})">${esc(pick('f',f.id)[0])}</button>`).join('')}</div></div>`;
-  $$('.lt',mapEl).forEach(e=>fitText(e,Math.min(104,S*.3)-36,9));
-  const pickF=id=>{mSel=id;applyMap();detail()};
-  $$('.chips button',mapEl).forEach(b=>b.onclick=()=>pickF(b.dataset.id));
-  $$('.leaf',mapEl).forEach(g=>g.onclick=()=>{if(g.dataset.l!==rLane){rLane=g.dataset.l;mSel=g.dataset.f;drawMap();detail();return}pickF(g.dataset.f)});
-  $$('.lanep',mapEl).forEach(g=>g.onclick=()=>{rLane=g.dataset.l;mSel=F.find(f=>f.lane===rLane).id;drawMap();detail()});
-  if(mapShown)mapEl.classList.add('shown');
-  applyMap();focusLane(rLane);
-}
-function hover(l,f){if(!l&&!mLane){mapEl.classList.remove('focus');$$('.hi',mapEl).forEach(e=>e.classList.remove('hi'));return}focusLane(l||mLane,f)}
-function focusLane(l,f){mapEl.classList.add('focus');$$('.mw,.mn',mapEl).forEach(e=>e.classList.toggle('hi',e.classList.contains('root')||(e.dataset.l===l&&(!f||!e.dataset.f||e.dataset.f===f))))}
 function applyMap(){
   const changed=mVer!==lastNew;lastNew=mVer;
-  $$('.leaf,.chips button',mapEl).forEach(g=>{const f=F.find(x=>x.id===(g.dataset.f||g.dataset.id));g.classList.toggle('off',f.v>mVer);g.classList.toggle('sel',f.id===mSel);if(g.classList.contains('leaf')){g.classList.remove('new');if(changed&&f.v===mVer&&mVer>0){void g.getBBox();g.classList.add('new')}}});
-  $$('.mw[data-f]',mapEl).forEach(p=>{const f=F.find(x=>x.id===p.dataset.f);p.style.opacity=f.v>mVer?.18:''});
-  if(mapEl.classList.contains('radial'))focusLane(rLane);else if(mLane)focusLane(mLane);else{mapEl.classList.remove('focus');$$('.hi',mapEl).forEach(e=>e.classList.remove('hi'))}
+  $$('.chips button',mapEl).forEach(g=>{const f=F.find(x=>x.id===g.dataset.id);g.classList.toggle('off',f.v>mVer);g.classList.toggle('sel',f.id===mSel);g.classList.remove('new');if(changed&&f.v===mVer&&mVer>0){void g.offsetWidth;g.classList.add('new')}});
+  $$('.lc',mapEl).forEach(c=>{const fs=F.filter(f=>f.lane===c.dataset.l),n=fs.filter(f=>f.v<=mVer).length;$('.lnum b',c).textContent=n;$('.lbar i',c).style.width=`${n/fs.length*100}%`;c.classList.toggle('hi',mLane===c.dataset.l)});
+  mapEl.classList.toggle('dimmed',!!mLane&&!mapEl.classList.contains('tabs'));
   mOut();
 }
 function lockH(el,vals,apply,restore){if(!el||!el.offsetParent)return;el.style.minHeight='';let m=0;for(const v of vals){apply(v);m=Math.max(m,el.offsetHeight)}restore();el.style.minHeight=m+'px'}
@@ -838,8 +803,8 @@ const mio=new IntersectionObserver(es=>{if(es[0].isIntersecting){mapShown=true;m
 $('#mver').oninput=e=>{mVer=+e.target.value;applyMap()};
 let mPlaying=false;
 $('#mplay').onclick=async()=>{if(mPlaying){mPlaying=false;return}mPlaying=true;$('#mplay').textContent='❚❚';for(let i=0;i<=LAST&&mPlaying;i++){mVer=i;$('#mver').value=i;applyMap();await sleep(1000)}mPlaying=false;$('#mplay').textContent='▶'};
-let mw0=0;new ResizeObserver(()=>{if(mapEl.clientWidth!==mw0){mw0=mapEl.clientWidth;drawMap()}}).observe(mapEl);
-let rh=innerHeight;addEventListener('resize',()=>{if(Math.abs(innerHeight-rh)>40){rh=innerHeight;drawMap()}});
+let mw0=0;new ResizeObserver(()=>{const w=mapEl.clientWidth;if((w<700)!==(mw0<700)||!mw0){mw0=w;drawMap()}else mw0=w}).observe(mapEl);
+
 onLang.push(()=>{legend();drawMap();detail();lockDetail()});
 {let dw=0;new ResizeObserver(()=>{const w=$('#mdet').clientWidth;if(w!==dw){dw=w;lockDetail()}}).observe($('#mdet'))}
 
@@ -849,7 +814,6 @@ const N=id=>FN.find(n=>n.id===id);
 const nodeTxt=id=>{const a=pick('n',id);return{n:a[0],s:plat==='win'&&a[2]?a[2]:a[1]}};
 function epath(a,b){
   const s=N(a),q=N(b),scx=s.x+s.w/2,tcx=q.x+q.w/2,scy=s.y+s.h/2,tcy=q.y+q.h/2;
-  if(b==='done'){const R=s.x+s.w+16,x0=s.x+s.w;return{d:`M${x0} ${scy}H${R-8}Q${R} ${scy} ${R} ${scy+8}V${tcy-8}Q${R} ${tcy} ${R-8} ${tcy}H${q.x+q.w}`,mx:R,my:(scy+tcy)/2}}
   if(Math.abs(scx-tcx)<60){const up=tcy<scy,sy=up?s.y:s.y+s.h,ty=up?q.y+q.h:q.y;return{d:`M${scx} ${sy}L${tcx} ${ty}`,mx:scx+30,my:(sy+ty)/2+4}}
   const fw=tcx>scx,sx=fw?s.x+s.w:s.x,tx=fw?q.x:q.x+q.w;
   const sy=s.big?Math.min(Math.max(tcy,s.y+16),s.y+s.h-16):scy,ty=q.big?Math.min(Math.max(scy,q.y+16),q.y+q.h-16):tcy,dx=(tx-sx)*.5;

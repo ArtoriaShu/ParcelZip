@@ -67,11 +67,11 @@
 <text x="16" y="636" font-size="11" font-weight="400" fill="#6B7280" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">包体积 2.46 GB</text>
 <path d="M232 92.5H760" stroke="#E5E7EB"/>
 <g transform="translate(244 64) scale(0.5833)" fill="none" stroke="#6B7280" stroke-width="3.43" stroke-linecap="round" stroke-linejoin="round"><path d="M14 7.5 9.5 12l4.5 4.5"/></g>
-<rect x="266" y="60" width="124" height="22" rx="11" fill="#FFEDD5"/>
+<rect x="266" y="60" width="142" height="22" rx="11" fill="#FFEDD5"/>
 <g transform="translate(274 64) scale(0.5833)" fill="none" stroke="#C2410C" stroke-width="2.91" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="6" width="17" height="12" rx="2.5"/><path d="M8 6v12M16 6v12M3.5 10h4.5M3.5 14h4.5M16 10h4.5M16 14h4.5"/></g>
 <text x="294" y="75.5" font-size="11.5" font-weight="600" fill="#C2410C" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">Demo_Pack.mp4</text>
-<g transform="translate(394 65) scale(0.5000)" fill="none" stroke="#9CA3AF" stroke-width="4.00" stroke-linecap="round" stroke-linejoin="round"><path d="m10 7.5 4.5 4.5-4.5 4.5"/></g>
-<text x="410" y="75.5" font-size="12" font-weight="600" fill="#1F2328" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">精选原图</text>
+<g transform="translate(414 65) scale(0.5000)" fill="none" stroke="#9CA3AF" stroke-width="4.00" stroke-linecap="round" stroke-linejoin="round"><path d="m10 7.5 4.5 4.5-4.5 4.5"/></g>
+<text x="432" y="75.5" font-size="12" font-weight="600" fill="#1F2328" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">精选原图</text>
 <rect x="596" y="59" width="152" height="24" rx="8" fill="#F4F5F7" stroke="#E5E7EB"/>
 <g transform="translate(604 64) scale(0.5833)" fill="none" stroke="#9CA3AF" stroke-width="3.09" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6"/><path d="m15.5 15.5 4 4"/></g>
 <text x="624" y="75.5" font-size="11.5" font-weight="400" fill="#9CA3AF" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">筛选文件名</text>

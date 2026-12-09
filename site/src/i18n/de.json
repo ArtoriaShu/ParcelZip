@@ -117,7 +117,8 @@
   "egg.h": "Weiterscrollen, um die letzte Ebene zu entpacken",
   "egg.t": "Innerste Ebene erreicht.",
   "egg.s": "Hier gibt es nichts mehr zu entpacken. Danke fürs Scrollen bis ganz unten.",
-  "arch.tap": "Tippen Sie auf ein Modul, um seine Aufgabe zu sehen."
+  "arch.tap": "Tippen Sie auf ein Modul, um seine Aufgabe zu sehen.",
+  "dl.step.upgrade": "Aktualisieren"
  },
  "lanes": {
   "engine": "Engine",

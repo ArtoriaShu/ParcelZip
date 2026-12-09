@@ -117,7 +117,8 @@
   "egg.h": "Continuez à faire défiler pour extraire la dernière couche",
   "egg.t": "Vous avez atteint la couche la plus profonde.",
   "egg.s": "Plus rien à extraire. Merci d’avoir défilé jusqu’en bas.",
-  "arch.tap": "Touchez un module pour voir son rôle."
+  "arch.tap": "Touchez un module pour voir son rôle.",
+  "dl.step.upgrade": "Mettre à jour"
  },
  "lanes": {
   "engine": "Moteur",

@@ -117,7 +117,8 @@
   "egg.h": "Sigue desplazándote para extraer la última capa",
   "egg.t": "Has llegado a la capa más profunda.",
   "egg.s": "No queda nada por extraer. Gracias por llegar hasta el final.",
-  "arch.tap": "Toca un módulo para ver qué hace."
+  "arch.tap": "Toca un módulo para ver qué hace.",
+  "dl.step.upgrade": "Actualizar"
  },
  "lanes": {
   "engine": "Motor",

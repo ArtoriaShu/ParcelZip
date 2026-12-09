@@ -132,12 +132,12 @@ def draw(lang):
     # ---- file list
     o.append(f'<path d="M232 92.5H760" stroke="{LINE}"/>')
     o.append(icon("chev.left", 244, 64, 14, MUT, 2))
-    pw = 124
+    pw = 142
     o.append(f'<rect x="266" y="60" width="{pw}" height="22" rx="11" fill="#FFEDD5"/>')
     o.append(icon("film", 274, 64, 14, "#C2410C", 1.7))
     o.append(t(294, 75.5, "Demo_Pack.mp4", 11.5, "#C2410C", 600))
-    o.append(icon("chev.right", 394, 65, 12, FAINT, 2))
-    o.append(t(410, 75.5, L["f1"], 12, INK, 600))
+    o.append(icon("chev.right", 414, 65, 12, FAINT, 2))
+    o.append(t(432, 75.5, L["f1"], 12, INK, 600))
     o.append(f'<rect x="596" y="59" width="152" height="24" rx="8" fill="{BG2}" stroke="{LINE}"/>')
     o.append(icon("search", 604, 64, 14, FAINT, 1.8))
     o.append(t(624, 75.5, L["filter"], 11.5, FAINT))
