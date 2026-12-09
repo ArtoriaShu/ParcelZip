@@ -118,7 +118,17 @@
   "egg.t": "Innerste Ebene erreicht.",
   "egg.s": "Hier gibt es nichts mehr zu entpacken. Danke fürs Scrollen bis ganz unten.",
   "arch.tap": "Tippen Sie auf ein Modul, um seine Aufgabe zu sehen.",
-  "dl.step.upgrade": "Aktualisieren"
+  "dl.step.upgrade": "Aktualisieren",
+  "dl.wg.s1": "Eingereicht",
+  "dl.wg.s2": "Automatische Prüfung bestanden",
+  "dl.wg.s3": "Prüfung durch Microsoft",
+  "dl.wg.s4": "In winget",
+  "dl.wg.m0": "Fertig verpackt und wartet am Prüfschalter von Microsoft. Stups es an.",
+  "dl.wg.m1": "Anstupsen beschleunigt die Prüfung nicht, aber danke fürs Mitfiebern.",
+  "dl.wg.m2": "Immer noch in der Schlange. Ein sehr geduldiges Paket.",
+  "dl.wg.m3": "Heute schon gebraucht? Mit Scoop klappt es bereits.",
+  "dl.wg.go": "Zu Scoop wechseln",
+  "dl.wg.poke": "Paket anstupsen"
  },
  "lanes": {
   "engine": "Engine",

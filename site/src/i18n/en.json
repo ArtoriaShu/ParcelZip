@@ -118,7 +118,17 @@
   "egg.t": "You’ve reached the innermost layer.",
   "egg.s": "Nothing left to extract. Thanks for scrolling all the way down.",
   "arch.tap": "Tap a module to see what it does.",
-  "dl.step.upgrade": "Update"
+  "dl.step.upgrade": "Update",
+  "dl.wg.s1": "Submitted",
+  "dl.wg.s2": "Automated checks passed",
+  "dl.wg.s3": "Microsoft review",
+  "dl.wg.s4": "In winget",
+  "dl.wg.m0": "Packed and waiting at Microsoft's review desk. Give it a poke.",
+  "dl.wg.m1": "Poking doesn't make review faster, but thanks for caring.",
+  "dl.wg.m2": "Still in line. It's a very patient parcel.",
+  "dl.wg.m3": "Need it today? Scoop already works.",
+  "dl.wg.go": "Switch to Scoop",
+  "dl.wg.poke": "Poke the parcel"
  },
  "lanes": {
   "engine": "Engine",

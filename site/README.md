@@ -25,7 +25,7 @@ The release timeline is written content, so add each release yourself:
 
 1. In `src/index.html`, append the version to `VER` (before `null`), its change types to `ITT` (before the last entry), and its date key to `ITD` (before `'prog'`).
 2. In every `src/i18n/*.json`, insert the release into `it` before the trailing "Next" entry. Update the previous release's `a` (it is no longer the current one) and the "Next" entry's `b`.
-3. If the release adds a capability to the feature map, add it to `F` in `src/index.html` and to `f` in every locale.
+3. If the release adds a capability to the feature map, add it to `F` in `src/index.html` and to `f` in every locale. Stations sit on their line in release order, so the line grows on its own. Add it to `CORE` only if it is a headline capability, and to `LINKS` only when it really drives a feature on another line.
 
 If the latest release is newer than the timeline, the build still deploys current downloads, prints a warning, and hides the "What's new" badge until the timeline catches up.
 

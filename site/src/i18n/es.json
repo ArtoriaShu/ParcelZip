@@ -118,7 +118,17 @@
   "egg.t": "Has llegado a la capa más profunda.",
   "egg.s": "No queda nada por extraer. Gracias por llegar hasta el final.",
   "arch.tap": "Toca un módulo para ver qué hace.",
-  "dl.step.upgrade": "Actualizar"
+  "dl.step.upgrade": "Actualizar",
+  "dl.wg.s1": "Enviado",
+  "dl.wg.s2": "Comprobaciones automáticas superadas",
+  "dl.wg.s3": "Revisión de Microsoft",
+  "dl.wg.s4": "En winget",
+  "dl.wg.m0": "Empaquetado y esperando en el mostrador de revisión de Microsoft. Dale un toque.",
+  "dl.wg.m1": "Darle toques no acelera la revisión, pero gracias por el interés.",
+  "dl.wg.m2": "Sigue en la cola. Es un paquete muy paciente.",
+  "dl.wg.m3": "¿Lo necesitas hoy? Scoop ya funciona.",
+  "dl.wg.go": "Cambiar a Scoop",
+  "dl.wg.poke": "Dar un toque al paquete"
  },
  "lanes": {
   "engine": "Motor",

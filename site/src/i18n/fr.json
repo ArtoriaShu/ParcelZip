@@ -118,7 +118,17 @@
   "egg.t": "Vous avez atteint la couche la plus profonde.",
   "egg.s": "Plus rien à extraire. Merci d’avoir défilé jusqu’en bas.",
   "arch.tap": "Touchez un module pour voir son rôle.",
-  "dl.step.upgrade": "Mettre à jour"
+  "dl.step.upgrade": "Mettre à jour",
+  "dl.wg.s1": "Soumis",
+  "dl.wg.s2": "Vérifications automatiques réussies",
+  "dl.wg.s3": "Revue Microsoft",
+  "dl.wg.s4": "Dans winget",
+  "dl.wg.m0": "Emballé et en attente au guichet de revue de Microsoft. Donnez-lui une pichenette.",
+  "dl.wg.m1": "Le titiller n'accélère pas la revue, mais merci de suivre.",
+  "dl.wg.m2": "Toujours dans la file. C'est un colis très patient.",
+  "dl.wg.m3": "Besoin aujourd'hui ? Scoop fonctionne déjà.",
+  "dl.wg.go": "Passer à Scoop",
+  "dl.wg.poke": "Titiller le colis"
  },
  "lanes": {
   "engine": "Moteur",

@@ -169,71 +169,85 @@ h1{font-size:clamp(36px,4.2vw,58px);line-height:1.06;letter-spacing:-.035em;marg
 .model.compact{padding-top:0}.model.compact .callouts,.model.compact .lead{display:none}
 .model.compact .anc{width:20px;height:20px;margin:-10px 0 0 -10px;display:grid;place-items:center;box-shadow:0 0 0 3px color-mix(in srgb,var(--acc) 30%,transparent)}.model.compact .anc b{display:block;color:#fff;font-size:11px;line-height:1}
 .model.compact+.mlegend{display:grid;gap:8px;list-style:none;padding:0;margin:18px 0 0;font-size:13.5px;color:var(--mut)}.model.compact+.mlegend li{display:flex;gap:9px;align-items:center}.model.compact+.mlegend b{flex:none;display:grid;place-items:center;width:20px;height:20px;border-radius:50%;background:var(--accbg);color:#fff;font-size:11.5px}
-/* map */
-.ctrl{display:flex;flex-wrap:wrap;gap:10px 20px;align-items:center;margin-bottom:12px}
-.slider{display:flex;align-items:center;gap:12px;flex:1;min-width:280px}
-.slider input{flex:1;accent-color:var(--accbg);height:24px;cursor:pointer}
-.slider output{font-size:13.5px;font-weight:600;min-width:9em;white-space:nowrap}
-.play{width:36px;height:36px;border-radius:50%;border:1px solid var(--line2);background:var(--card);cursor:pointer;display:grid;place-items:center;flex:none;font-size:12px}
+/* map: six metro lines leave one hub; stations sit in release order */
+.ctrl{display:flex;align-items:flex-start;gap:16px;margin-bottom:14px}
+.play{width:36px;height:36px;border-radius:50%;border:1px solid var(--line2);background:var(--card);cursor:pointer;display:grid;place-items:center;flex:none;font-size:12px;transition:border-color .2s,color .2s}
 .play:hover{border-color:var(--acc);color:var(--acc)}
-.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px}
-.legend button{display:flex;align-items:center;gap:6px;background:none;border:0;padding:3px 0;cursor:pointer;color:var(--mut)}
-.legend button:hover,.legend button.on{color:var(--ink)}
-.legend i{width:9px;height:9px;border-radius:3px;background:var(--c)}
+.tl{position:relative;flex:1;height:44px;--th:18px;--k:1}
+.tl input{-webkit-appearance:none;appearance:none;position:absolute;inset:0 0 auto;width:100%;height:36px;margin:0;background:none;opacity:0;cursor:pointer;z-index:2}
+.tl input::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px}
+.tl input::-moz-range-thumb{width:18px;height:18px;border:0}
+.tl-track,.tl-stops{position:absolute;left:calc(var(--th)/2);right:calc(var(--th)/2)}
+.tl-track{top:17px;height:2px;border-radius:2px;background:var(--line2)}
+.tl-track i{position:absolute;inset:0 auto 0 0;width:calc(var(--k)*100%);background:var(--acc);border-radius:inherit;transition:width .46s var(--ease)}
+.tl-stops{top:0;bottom:0}
+.tl-stops button{position:absolute;top:0;width:0;height:100%;padding:0;border:0;background:none;cursor:pointer;color:var(--faint)}
+.tl-stops i{position:absolute;left:-4.5px;top:13.5px;width:9px;height:9px;border-radius:50%;background:var(--card);border:2px solid var(--line2);transition:border-color .3s var(--ease),background .3s var(--ease),transform .3s var(--ease),box-shadow .3s}
+.tl-stops b{position:absolute;left:0;top:28px;transform:translateX(-50%);font-size:11px;font-weight:500;white-space:nowrap;transition:color .25s,opacity .25s}
+.tl-stops button:first-child b{transform:translateX(-5px)}.tl-stops button:last-child b{transform:translateX(calc(-100% + 5px))}
+.tl-stops .on i{border-color:var(--acc);background:var(--acc)}
+.tl-stops .on b{color:var(--mut)}
+.tl-stops .cur i{transform:scale(1.65);background:var(--card);border-width:3px;box-shadow:0 2px 6px -2px color-mix(in srgb,var(--acc) 70%,transparent)}
+.tl-stops .cur b{color:var(--ink);font-weight:700}
+.tl-stops button:hover b{color:var(--ink)}
+.tl:has(input:focus-visible) .cur i{outline:2px solid var(--acc);outline-offset:3px}
+.tl.sparse .tl-stops button:not(.cur) b{opacity:0}
 .box{border:1px solid var(--line);border-radius:18px;background:var(--card);overflow:hidden}
 #map{position:relative}
-#map svg{display:block}
-#map text{font-size:13px;fill:var(--ink);paint-order:stroke;stroke:var(--card);stroke-width:4px;stroke-linejoin:round}
-.mw{fill:none;stroke-width:1.5;transition:stroke-dashoffset 1.1s var(--ease),opacity .35s}
-.mn{transition:opacity .35s}
-.anim #map .mw{stroke-dasharray:1;stroke-dashoffset:1}.anim #map.shown .mw{stroke-dashoffset:0}
-.anim #map .mn{opacity:0}.anim #map.shown .mn{opacity:1}
-#map .leaf{cursor:pointer;outline:none}
-#map .leaf circle{transition:r .25s var(--ease)}
-#map .leaf:hover circle,#map .leaf.sel circle,#map .leaf:focus-visible circle{r:7}
-#map .leaf.sel text{font-weight:650}
-#map .off{opacity:.22}#map .off circle{fill:var(--card)!important;stroke-dasharray:2 2}
-#map.focus .mw:not(.hi),#map.focus .mn:not(.hi){opacity:.12}
-#map .lanep{cursor:pointer}#map .lanep text{fill:#fff;stroke:none;font-weight:600;font-size:12.5px}
-#map .root text{stroke:none;font-weight:700;font-size:15px}
-#map.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;padding:18px}
-.lc{border:1px solid var(--line);border-radius:14px;padding:14px 14px 16px;background:linear-gradient(180deg,color-mix(in srgb,var(--c) 8%,var(--card)),var(--card) 55%);transition:opacity .35s,transform .35s var(--ease),box-shadow .35s}
-.lc:hover{transform:translateY(-2px);box-shadow:0 14px 30px -20px color-mix(in srgb,var(--c) 70%,transparent)}
-#map.dimmed .lc:not(.hi){opacity:.32}
-.lc header{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:9px}
-.ld{display:flex;align-items:center;gap:8px;font-weight:650;font-size:15px}.ld i{width:10px;height:10px;border-radius:3px;background:var(--c)}
-.lnum{font-size:12.5px;color:var(--mut);font-variant-numeric:tabular-nums;white-space:nowrap}.lnum b{font-size:20px;font-weight:700;color:var(--c);margin-right:3px}
-.lbar{height:3px;border-radius:2px;background:color-mix(in srgb,var(--c) 16%,transparent);margin-bottom:12px;overflow:hidden}.lbar i{display:block;height:100%;width:0;background:var(--c);transition:width .5s var(--ease)}
-#map .chips button{transition:border-color .2s,color .2s,background .2s,opacity .3s,box-shadow .3s}
-#map .chips button:hover{border-color:var(--c);color:var(--c)}
-#map .chips button.sel{background:color-mix(in srgb,var(--c) 12%,var(--card))}
-#map .chips button.new{animation:newchip 1.6s var(--ease)}
-@keyframes newchip{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--c) 60%,transparent);border-color:var(--c)}100%{box-shadow:0 0 0 10px transparent}}
-.anim #map .lc{opacity:0;transform:translateY(12px)}.anim #map.shown .lc{opacity:1;transform:none;transition-delay:calc(var(--i) * 70ms)}
-.anim #map.shown .lc:hover{transform:translateY(-2px);transition-delay:0s}
-#map.tabs{display:block;padding:0}
-#map.tabs .lc{margin:6px 14px 16px}
-.ltabs{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding:14px 14px 6px;-webkit-mask-image:linear-gradient(90deg,#000 85%,transparent);mask-image:linear-gradient(90deg,#000 85%,transparent)}.ltabs::-webkit-scrollbar{display:none}
+.mcv{position:relative;--g:light-dark(#E9E9EC,#1F1F23);background:radial-gradient(circle,var(--g) 1px,transparent 1.2px) 0 0/22px 22px}
+.mcv>svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+.ln{fill:none;stroke:var(--c);stroke-width:4;stroke-linecap:round;stroke-linejoin:round;transition:opacity .3s var(--ease),stroke-width .22s var(--ease)}
+.trk{opacity:.3;stroke-dasharray:.1 8}
+.rel path{fill:none;stroke:var(--ink);stroke-width:1.5;stroke-dasharray:3 4;opacity:.5;animation:fdin .3s var(--ease)}
+@keyframes fdin{from{opacity:0}}
+.mhub{position:absolute;z-index:1;display:flex;align-items:center;gap:12px;padding:0 18px;background:var(--card);border:1.5px solid var(--ink);border-radius:16px;box-shadow:0 12px 26px -20px rgb(0 0 0/.5);transition:opacity .5s var(--ease),transform .5s var(--ease)}
+.mhub svg{width:30px;height:30px;flex:none}
+.mhub b{display:block;font-size:15px;line-height:1.2}
+.mhub output{display:block;font-size:12px;color:var(--mut);white-space:nowrap}
+.lh{position:absolute;z-index:1;display:flex;align-items:center;gap:8px;transform:translate(-14px,-50%);white-space:nowrap;font-size:13.5px;font-weight:650;--dl:0ms;transition:opacity .4s var(--ease) var(--dl),translate .4s var(--ease) var(--dl)}
+.lh .bul{min-width:28px;height:22px;padding:0 6px;border-radius:7px;background:var(--c);color:#fff;display:grid;place-items:center;font-size:12px;font-weight:700;font-variant-numeric:tabular-nums;box-shadow:0 0 0 3px var(--card)}
+.lh small{font-size:11.5px;font-weight:500;color:var(--faint);margin-left:-3px}
+.sn{position:absolute;z-index:1;display:flex;align-items:center;gap:8px;height:36px;margin:-18px 0 0 -10px;padding:0 6px 0 0;border:0;border-radius:9px;background:none;text-align:left;font:inherit;font-size:13px;line-height:1.2;color:var(--ink);cursor:pointer;--dl:0ms;transition:opacity .3s var(--ease) var(--dl),translate .45s var(--ease) var(--dl)}
+.sn:focus-visible{outline:2px solid var(--c);outline-offset:1px}
+.sd{position:relative;flex:none;width:20px;height:20px;display:grid;place-items:center}
+.sd::before{content:"";width:9px;height:9px;border-radius:50%;background:var(--card);border:2.5px solid var(--c);transition:transform .22s var(--ease),background .3s var(--ease) var(--dl),border-color .3s var(--ease) var(--dl),box-shadow .3s var(--ease) var(--dl)}
+.sn.core .sd::before{width:16px;height:16px;border-width:3px;box-shadow:inset 0 0 0 2.5px var(--card),inset 0 0 0 9px var(--c)}
+.nm{transition:color .25s var(--ease) var(--dl),opacity .3s var(--ease) var(--dl)}
+.sn.core .nm{font-weight:650}
+.xr{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--x);margin-left:5px;vertical-align:1.5px}
+.xr+.xr{margin-left:3px}
+.sn:hover .sd::before,.sn:focus-visible .sd::before{transform:scale(1.3)}
+.sn.sel .nm{color:var(--c);font-weight:650}
+.sn.sel:not(.core) .sd::before{background:var(--c);box-shadow:0 0 0 3px color-mix(in srgb,var(--c) 22%,transparent)}
+.sn.sel.core .sd::before{box-shadow:inset 0 0 0 2.5px var(--card),inset 0 0 0 9px var(--c),0 0 0 4px color-mix(in srgb,var(--c) 22%,transparent)}
+.sn.off .sd::before{border-color:var(--line2);background:var(--card);box-shadow:none}
+.sn.off .nm{opacity:.36}
+.sn.new .sd::after{content:"";position:absolute;inset:0;border-radius:50%;border:2px solid var(--c);animation:ping 1.1s var(--ease) var(--dl) both}
+.sn.new .nm{animation:nmflash 1.5s var(--ease) var(--dl) both}
+@keyframes ping{0%{transform:scale(.45);opacity:.95}100%{transform:scale(2.2);opacity:0}}
+@keyframes nmflash{0%,45%{color:var(--c)}}
+.mcv.hov:not(.foc) .ln:not(.hv){opacity:.45}.mcv.hov .liv.hv{stroke-width:5.5}
+.mcv.foc .ln:not(.hi){opacity:.14}.mcv.foc .trk.hi{opacity:.3}
+.mcv.foc .sn:not(.hi),.mcv.foc .lh:not(.hi){opacity:.28}
+.anim .mcv.pre .sn,.anim .mcv.pre .lh{opacity:0;translate:0 5px}
+.anim .mcv.pre .mhub{opacity:0;transform:translateY(6px)}
+.ltabs{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding:14px 14px 4px;-webkit-mask-image:linear-gradient(90deg,#000 85%,transparent);mask-image:linear-gradient(90deg,#000 85%,transparent)}.ltabs::-webkit-scrollbar{display:none}
 .ltabs button{flex:none;display:flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--card);border-radius:999px;padding:6px 12px;font-size:13px;color:var(--ink);cursor:pointer}
 .ltabs button[aria-selected=true]{border-color:var(--c);background:color-mix(in srgb,var(--c) 11%,var(--card));color:var(--c);font-weight:600}
 .ltabs i{width:8px;height:8px;border-radius:2px;background:var(--c)}.ltabs b{font-size:11px;font-weight:600;color:var(--faint)}
-@media(max-width:1100px){#map.cards:not(.tabs){grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:700px){#mleg{display:none}}
-#map.list{padding:6px 16px 14px}
-.lane-l{padding:12px 0;border-bottom:1px solid var(--line)}.lane-l:last-child{border:0}
-.lane-l h3{margin:0 0 8px;font-size:14.5px;display:flex;align-items:center;gap:8px}
-.lane-l h3 i{width:9px;height:9px;border-radius:3px;background:var(--c)}
-.chips{display:flex;flex-wrap:wrap;gap:6px}
-.chips button{font-size:13px;border:1px solid var(--line);background:var(--card);border-radius:8px;padding:5px 10px;cursor:pointer}
-.chips button.sel{border-color:var(--c);color:var(--c);font-weight:600}
-.chips button.off{opacity:.35;border-style:dashed}
-.detail{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:16px;align-items:center;padding:12px 20px;border-top:1px solid var(--line);background:var(--bg2);min-height:72px}
-.detail .sw{min-width:44px;height:40px;padding:0 8px;border-radius:11px;background:color-mix(in srgb,var(--c) 14%,transparent);display:grid;place-items:center;color:var(--c);font-weight:700;font-size:12px;white-space:nowrap}
-.detail h3{margin:0 0 1px;font-size:15.5px}
+.detail{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:16px;align-items:center;margin:0 22px;padding:14px 0 16px;border-top:1px solid var(--line);min-height:72px}
+.detail .sw{min-width:46px;height:30px;padding:0 9px;border-radius:9px;border:1.5px solid var(--c);display:grid;place-items:center;color:var(--c);font-weight:700;font-size:12px;white-space:nowrap}
+.detail h3{margin:0 0 2px;font-size:15.5px}
 .detail p{margin:0;color:var(--mut);font-size:13.5px}
-.detail .meta{display:flex;flex-direction:column;gap:4px;align-items:flex-end;font-size:12px;color:var(--mut);white-space:nowrap}
+.detail .meta{display:flex;flex-direction:column;gap:5px;align-items:flex-end;font-size:12px;color:var(--mut);white-space:nowrap}
+.detail .x{animation:dsw .28s var(--ease)}
+@keyframes dsw{from{opacity:0;transform:translateX(-6px)}}
+.rls{display:flex;gap:4px 10px;flex-wrap:wrap;justify-content:flex-end;align-items:center}
+.rl{border:0;background:none;padding:0;font:inherit;color:var(--mut);cursor:pointer;display:inline-flex;gap:5px;align-items:center}.rl:hover{color:var(--ink)}
+.rl i{width:7px;height:7px;border-radius:50%;background:var(--c)}
 .tag{display:inline-block;border:1px solid var(--line2);border-radius:6px;padding:1px 7px}
 .fade{animation:fd .4s var(--ease)}
+@media(max-width:700px){.ctrl{gap:12px}.detail{margin:0 14px}}
 /* flow */
 .scen{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
 .scen button{font-size:13.5px;border:1px solid var(--line);background:var(--card);border-radius:999px;padding:6px 13px;cursor:pointer;transition:background .25s var(--ease),color .25s,border-color .25s}
@@ -365,6 +379,27 @@ h1{font-size:clamp(36px,4.2vw,58px);line-height:1.06;letter-spacing:-.035em;marg
 .pm{display:grid}.pm>.pm-h{grid-row:1}.pm>.pm-p{grid-row:2;grid-column:1;display:grid;align-content:center}
 .pm-p{padding:20px 20px 22px;animation:fd .3s var(--ease)}
 .pm-p.off{visibility:hidden;animation:none}
+.pm>#pm-winget{align-content:space-between}
+.wg{margin-top:20px;padding-top:18px;border-top:1px dashed var(--line2)}
+.wg-t{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));max-width:820px;margin-inline:auto}
+.wg-t li{position:relative;display:flex;flex-direction:column;align-items:center;gap:7px;text-align:center;font-size:13px;line-height:1.3;color:var(--mut);padding:0 6px}
+.wg-t li::before{content:"";position:absolute;top:13px;left:-50%;right:50%;height:3px;border-radius:2px;background:var(--t-add)}
+.wg-t li:first-child::before{display:none}
+.wg-t li:not(.ok):not(.now)::before{background:repeating-linear-gradient(90deg,var(--line2) 0 5px,transparent 5px 10px)}
+.wg-t i{position:relative;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;background:var(--card);border:2px dashed var(--line2);font-style:normal}
+.wg-t .ok i{background:var(--t-add);border:0}
+.wg-t .ok i{color:#fff}.wg-t i svg{width:17px;height:17px}
+.wg-t .ok span,.wg-t .now span{color:var(--ink)}.wg-t .now span{font-weight:650}
+.wg-t a{font-size:11.5px;color:var(--faint);text-decoration:none;margin-top:-3px}.wg-t a:hover{color:var(--acc)}
+.wg-box{position:relative;width:40px;height:40px;margin:-6px 0 -6px;border-radius:12px;border:1.5px solid var(--acc);background:var(--accs);color:var(--acc);display:grid;place-items:center;cursor:pointer;transition:transform .2s var(--ease),box-shadow .2s}
+.wg-box svg{width:22px;height:22px}
+.wg-box:hover{transform:translateY(-2px);box-shadow:0 8px 16px -10px var(--acc)}
+.wg-box.hop{animation:hop .55s var(--ease)}
+@keyframes hop{30%{transform:translateY(-10px) rotate(-8deg)}62%{transform:translateY(0) rotate(5deg)}82%{transform:translateY(-3px) rotate(0)}}
+.wg-msg{margin:12px 0 0;text-align:center;font-size:13px;color:var(--mut);min-height:1.4em}
+.wg-msg span{display:inline-block;animation:fd .3s var(--ease)}
+.wg-go{border:0;background:none;padding:0 0 0 6px;font:inherit;font-weight:600;color:var(--acc);cursor:pointer}.wg-go:hover{text-decoration:underline}
+@media(max-width:600px){.wg-t li{font-size:12px;padding:0 2px}.wg-t a{font-size:10.5px}}
 .st2{list-style:none;margin:0;padding:0;display:grid;gap:18px}
 .st2 li{display:grid;grid-template-columns:26px minmax(0,1fr);gap:14px}
 .st2 .n{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-size:12.5px;font-weight:600;background:var(--ink);color:var(--bg)}
@@ -517,10 +552,7 @@ footer{border-top:1px solid var(--line);font-size:14px;color:var(--mut);backgrou
 
 <section class="band fit" id="map-sec"><div class="w">
   <div class="sec-h rv"><div><span class="eb"><b class="m">01</b><span data-t="nav.map"></span></span><h2 data-t="map.h"></h2><p data-t="map.p"></p></div></div>
-  <div class="ctrl rv">
-    <div class="slider"><button class="play" id="mplay" type="button" aria-label="Play">▶</button><input type="range" id="mver" min="0" aria-label="Version"><output id="mout" class="m"></output></div>
-    <div class="legend" id="mleg"></div>
-  </div>
+  <div class="ctrl rv"><button class="play" id="mplay" type="button" aria-label="Play">▶</button><div class="tl" id="tl"><input type="range" id="mver" min="0" step="1" aria-label="Version"><div class="tl-track"><i></i></div><div class="tl-stops" id="tlstops"></div></div></div>
   <div class="box rv"><div id="map"></div><div class="detail" id="mdet"></div></div>
 </div></section>
 
@@ -557,7 +589,7 @@ footer{border-top:1px solid var(--line);font-size:14px;color:var(--mut);backgrou
     <div class="pm-h"><h3 data-t="dl.pm.h"></h3><div class="seg" role="tablist" id="pmt"><button type="button" role="tab" id="tab-brew" data-p="brew" aria-controls="pm-brew">Homebrew <em class="live">macOS</em></button><button type="button" role="tab" id="tab-scoop" data-p="scoop" aria-controls="pm-scoop">Scoop <em class="live">Windows</em></button><button type="button" role="tab" id="tab-winget" data-p="winget" aria-controls="pm-winget">winget <em data-t="dl.review"></em></button></div></div>
     <div class="pm-p" id="pm-brew" role="tabpanel" aria-labelledby="tab-brew"><ol class="st2 opts"><li><div><span class="lbl" data-t="dl.step.install"></span><div class="cmd"><code class="m" id="c1">brew install --cask artoriashu/tap/parcelzip</code><button class="cp" type="button" data-copy="c1" data-a="ui.copy" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button></div></div></li><li class="or" aria-hidden="true"><span data-t="dl.or"></span></li><li><div><span class="lbl" data-t="dl.brew.b"></span><div class="cmd"><code class="m" id="c1x">brew install --cask artoriashu/tap/parcelzip &amp;&amp; xattr -dr com.apple.quarantine /Applications/ParcelZip.app</code><button class="cp" type="button" data-copy="c1x" data-a="ui.copy" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button></div><p class="why" data-t="dl.brew.why"></p></div></li></ol></div>
     <div class="pm-p" id="pm-scoop" role="tabpanel" aria-labelledby="tab-scoop"><ol class="st2"><li><span class="n">1</span><div><span class="lbl" data-t="dl.step.tap"></span><div class="cmd"><code class="m" id="c2a">scoop bucket add artoriashu https://github.com/ArtoriaShu/scoop-bucket</code><button class="cp" type="button" data-copy="c2a" data-a="ui.copy" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button></div></div></li><li><span class="n">2</span><div><span class="lbl" data-t="dl.step.install"></span><div class="cmd"><code class="m" id="c2b">scoop install artoriashu/parcelzip</code><button class="cp" type="button" data-copy="c2b" data-a="ui.copy" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button></div><p class="why" data-t="dl.scoop.note"></p></div></li><li><span class="n">3</span><div><span class="lbl" data-t="dl.step.upgrade"></span><div class="cmd"><code class="m" id="c2c">scoop update parcelzip</code><button class="cp" type="button" data-copy="c2c" data-a="ui.copy" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button></div></div></li></ol></div>
-    <div class="pm-p" id="pm-winget" role="tabpanel" aria-labelledby="tab-winget"><ol class="st2"><li><span class="n">1</span><div><span class="lbl" data-t="dl.step.install"></span><div class="cmd"><code class="m" id="c3">winget install ArtoriaShu.ParcelZip</code><button class="cp" type="button" data-copy="c3" data-a="ui.copy" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button></div><p class="why" data-t="dl.winget.note"></p></div></li><li><span class="n">2</span><div><span class="lbl" data-t="dl.step.upgrade"></span><div class="cmd"><code class="m" id="c3b">winget upgrade ArtoriaShu.ParcelZip</code><button class="cp" type="button" data-copy="c3b" data-a="ui.copy" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button></div></div></li></ol></div>
+    <div class="pm-p" id="pm-winget" role="tabpanel" aria-labelledby="tab-winget"><ol class="st2"><li><span class="n">1</span><div><span class="lbl" data-t="dl.step.install"></span><div class="cmd"><code class="m" id="c3">winget install ArtoriaShu.ParcelZip</code><button class="cp" type="button" data-copy="c3" data-a="ui.copy" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button></div></div></li><li><span class="n">2</span><div><span class="lbl" data-t="dl.step.upgrade"></span><div class="cmd"><code class="m" id="c3b">winget upgrade ArtoriaShu.ParcelZip</code><button class="cp" type="button" data-copy="c3b" data-a="ui.copy" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button></div></div></li></ol><div class="wg" id="wg"><ol class="wg-t"><li class="ok"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 12.5 4 4 8-9"/></svg></i><span data-t="dl.wg.s1"></span><a class="m" href="https://github.com/microsoft/winget-pkgs/pull/500143" target="_blank" rel="noopener">PR #500143</a></li><li class="ok"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 12.5 4 4 8-9"/></svg></i><span data-t="dl.wg.s2"></span></li><li class="now"><button type="button" class="wg-box" id="wgbox" data-a="dl.wg.poke"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 20 7.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5 12 12l8-4.5M12 12v9M8 5.2l8 4.6"/></svg></button><span data-t="dl.wg.s3"></span></li><li><i></i><span data-t="dl.wg.s4"></span></li></ol><p class="wg-msg" id="wgmsg" aria-live="polite"></p></div></div>
   </div>
   <details class="rv"><summary data-t="dl.sums"></summary><div class="sums m">
     <div>{{A:dmg:sha256}}  {{A:dmg:name}}</div>
@@ -680,6 +712,11 @@ $$('[data-copy]').forEach(b=>{const ic=b.innerHTML;let tm;b.onclick=async()=>{co
 function pmSet(p,focus){$$('#pmt [role=tab]').forEach(b=>{const on=b.dataset.p===p;b.setAttribute('aria-selected',on);b.tabIndex=on?0:-1;if(on&&focus)b.focus()});$$('.pm-p').forEach(x=>{const off=x.id!=='pm-'+p;x.classList.toggle('off',off);x.inert=off;x.setAttribute('aria-hidden',off)})}
 $$('#pmt [role=tab]').forEach((b,i,all)=>{b.onclick=()=>pmSet(b.dataset.p);b.onkeydown=e=>{const k={ArrowRight:1,ArrowLeft:-1}[e.key];if(k){e.preventDefault();pmSet(all[(i+k+all.length)%all.length].dataset.p,true)}}});
 pmSet(isWin?'scoop':'brew');
+{let pk=0;const box=$('#wgbox'),msg=$('#wgmsg');
+  const say=()=>{msg.innerHTML=`<span>${esc(t('dl.wg.m'+Math.min(pk,3)))}</span>`+(pk>=3?`<button type="button" class="wg-go">${esc(t('dl.wg.go'))}</button>`:'');const go=$('.wg-go',msg);if(go)go.onclick=()=>pmSet('scoop',true)};
+  box.onclick=()=>{pk=pk>=3?1:pk+1;box.classList.remove('hop');void box.offsetWidth;if(ANIM)box.classList.add('hop');say()};
+  onLang.push(say);}
+
 
 /* ---------- pause looping animations off-screen ---------- */
 const vis=new IntersectionObserver(es=>es.forEach(e=>e.target.classList.toggle('idle',!e.isIntersecting)),{rootMargin:'80px 0px'});
@@ -762,50 +799,111 @@ onLang.push(setStat);
   for(;;){insp.className='insp';hs=0;setStat();await nap(900);insp.classList.add('s1');await nap(900);insp.classList.add('s2');hs=1;setStat();await nap(1300);insp.classList.add('s3');hs=2;setStat();await nap(7000)}
 })();
 
-/* ---------- feature map ---------- */
-const mapEl=$('#map');let mSel='polyglot',mVer=CUR,mLane=null,mapShown=!ANIM,lastNew=CUR,rLane=null;
-function mOut(){$('#mout').textContent=fmt('map.asof',{v:vLabel(mVer),n:F.filter(f=>f.v<=mVer).length})}
-function legend(){$('#mleg').innerHTML=LANES.map(([id])=>`<button type="button" data-l="${id}" class="${mLane===id?'on':''}" style="--c:var(--l-${id})"><i></i>${esc(pick('lanes',id))}</button>`).join('');$$('#mleg button').forEach(b=>b.onclick=()=>{if(mapEl.classList.contains('tabs')){rLane=b.dataset.l;mSel=F.find(f=>f.lane===rLane).id;drawMap();detail();return}mLane=mLane===b.dataset.l?null:b.dataset.l;legend();applyMap()})}
-function laneCard(l,k){
-  const fs=F.filter(f=>f.lane===l);
-  return`<section class="lc" data-l="${l}" style="--c:var(--l-${l});--i:${k}"><header><span class="ld"><i></i>${esc(pick('lanes',l))}</span><span class="lnum"><b></b>/ ${fs.length}</span></header><div class="lbar"><i></i></div><div class="chips">${fs.map(f=>`<button type="button" data-id="${f.id}">${esc(pick('f',f.id)[0])}</button>`).join('')}</div></section>`;
+/* ---------- feature map: six metro lines leave one hub; stations sit in release order, so lines grow with the timeline ---------- */
+const CORE=new Set(['e7z','polyglot','nested','finder','explorer','slip','inspect','panes','pkgs']);
+// Cross-line links only where one feature really drives another (see the feature copy)
+const LINKS=[['polyglot','finder'],['ipc','hmac'],['smart','dbl'],['bomb','inspect'],['i18n','finder'],['i18n','explorer']];
+const relOf=id=>LINKS.flatMap(([a,b])=>a===id?[b]:b===id?[a]:[]);
+const FL=id=>F.find(f=>f.id===id);
+const LINE=Object.fromEntries(LANES.map(([l])=>[l,F.filter(f=>f.lane===l).sort((a,b)=>a.v-b.v)]));
+const MAXN=Math.max(...Object.values(LINE).map(a=>a.length)),QR=1.1478;
+const mapEl=$('#map');let mSel='polyglot',mVer=CUR,mPrev=CUR,mFocus=false,mapShown=!ANIM,rLane=null,G=null;
+const lenAt=(g,v)=>{const n=g.st.filter(s=>s.f.v<=v).length;return n?g.st[n-1].len:g.head.len};
+function geo(W){
+  const phone=W<960,R=16,lanes=phone?[rLane]:LANES.map(([l])=>l),pad=phone?16:28,top=16,hubH=52,hb=top+hubH,gap=phone?38:35;
+  const colW=phone?W-2*pad:(W-2*pad)/lanes.length,mid=phone?0:3;
+  const xs=lanes.map((l,i)=>Math.round(pad+i*colW+(phone?24:18)));
+  const hubW=phone?Math.min(W-2*pad,320):300,hubX=phone?pad:Math.round(xs[mid]-18-hubW/2);
+  const headY=phone?hb+36:hb+64,y0=headY+40;
+  const lines=lanes.map((l,i)=>{
+    const x=xs[i],p=phone?x:xs[mid]+(i-mid)*16,k=i<mid?i:lanes.length-1-i;
+    let d=`M${p} ${hb}`,pre=0,yTop=hb;
+    if(i!==mid&&!phone){const y=hb+16+k*14,s=x<p?-1:1;
+      d+=`V${y-R}Q${p} ${y} ${p+s*R} ${y}H${x-s*R}Q${x} ${y} ${x} ${y+R}`;
+      pre=(y-R-hb)+2*QR*R+(Math.abs(x-p)-2*R);yTop=y+R}
+    const st=LINE[l].map((f,j)=>{const y=y0+j*gap;return{f,x,y,len:pre+y-yTop}});
+    const end=st[st.length-1].y;d+=`V${end}`;
+    return{l,x,d,st,head:{y:headY,len:pre+headY-yTop},total:pre+end-yTop};
+  });
+  return{phone,pad,W,H:y0+(MAXN-1)*gap+28,hub:{x:hubX,y:top,w:hubW,h:hubH},colW,lines};
 }
+function mOut(){const o=$('#mout');if(o)o.textContent=fmt('map.asof',{v:vLabel(mVer),n:F.filter(f=>f.v<=mVer).length})}
 function drawMap(){
   const W=mapEl.clientWidth;if(!W)return;
-  const phone=W<700;
-  mapEl.classList.add('cards');mapEl.classList.toggle('tabs',phone);
-  if(phone){
-    rLane=rLane||F.find(f=>f.id===mSel).lane;
-    mapEl.innerHTML=`<div class="ltabs" role="tablist">${LANES.map(([l])=>`<button type="button" role="tab" data-l="${l}" aria-selected="${l===rLane}" style="--c:var(--l-${l})"><i></i>${esc(pick('lanes',l))}<b>${F.filter(f=>f.lane===l).length}</b></button>`).join('')}</div>`+laneCard(rLane,0);
-    $$('.ltabs button',mapEl).forEach(b=>b.onclick=()=>{rLane=b.dataset.l;mSel=F.find(f=>f.lane===rLane).id;drawMap();detail();$(`.ltabs [data-l="${rLane}"]`,mapEl)?.scrollIntoView({block:'nearest',inline:'nearest',behavior:ANIM?'smooth':'auto'})});
-  }else mapEl.innerHTML=LANES.map(([l],k)=>laneCard(l,k)).join('');
-  $$('.chips button',mapEl).forEach(b=>b.onclick=()=>{mSel=b.dataset.id;applyMap();detail()});
-  if(mapShown)mapEl.classList.add('shown');
-  applyMap();
+  if(W<960&&!rLane)rLane=FL(mSel).lane;
+  G=geo(W);const lw=Math.round(G.colW-(G.phone?40:12));
+  const tabs=G.phone?`<div class="ltabs" role="tablist">${LANES.map(([l])=>`<button type="button" role="tab" data-l="${l}" aria-selected="${l===rLane}" style="--c:var(--l-${l})"><i></i>${esc(pick('lanes',l))}<b class="m"></b></button>`).join('')}</div>`:'';
+  const svg=`<svg aria-hidden="true">${G.lines.map(g=>`<path class="ln trk" data-l="${g.l}" style="--c:var(--l-${g.l})" d="${g.d}"/><path class="ln liv" data-l="${g.l}" style="--c:var(--l-${g.l});stroke-dasharray:${g.total+1} ${g.total+1};stroke-dashoffset:${g.total+1}" d="${g.d}"/>`).join('')}<g class="rel"></g></svg>`;
+  const hub=`<div class="mhub" style="left:${G.hub.x}px;top:${G.hub.y}px;width:${G.hub.w}px;height:${G.hub.h}px">${LOGO}<span><b>ParcelZip</b><output id="mout" class="m"></output></span></div>`;
+  const heads=G.lines.map(g=>`<div class="lh" data-l="${g.l}" style="left:${g.x}px;top:${g.head.y}px;--c:var(--l-${g.l})"><b class="bul"></b><span>${esc(pick('lanes',g.l))}</span><small class="m">/ ${g.st.length}</small></div>`).join('');
+  const sts=G.lines.flatMap((g,i)=>g.st.map(s=>`<button type="button" class="sn${CORE.has(s.f.id)?' core':''}" data-id="${s.f.id}" data-l="${g.l}" style="left:${g.x}px;top:${s.y}px;max-width:${i===G.lines.length-1?G.W-g.x-8:lw}px;--c:var(--l-${g.l})"><i class="sd"></i><span class="nm">${esc(pick('f',s.f.id)[0])}${relOf(s.f.id).map(r=>`<em class="xr" style="--x:var(--l-${FL(r).lane})"></em>`).join('')}</span></button>`)).join('');
+  mapEl.innerHTML=tabs+`<div class="mcv${mapShown?'':' pre'}" style="height:${G.H}px">${svg}${hub}${heads}${sts}</div>`;
+  const mc=$('.mcv',mapEl);
+  G.lines.forEach(g=>{const p=$(`.liv[data-l="${g.l}"]`,mc),L=p.getTotalLength(),k=L-g.total;g.total=L;g.head.len+=k;g.st.forEach(s=>s.len+=k);p.style.strokeDasharray=`${L+1} ${L+1}`;p.style.strokeDashoffset=L+1});
+  $$('.ltabs button',mapEl).forEach(b=>b.onclick=()=>{rLane=b.dataset.l;mSel=LINE[rLane][0].id;mFocus=false;drawMap();detail();$(`.ltabs [data-l="${rLane}"]`,mapEl)?.scrollIntoView({block:'nearest',inline:'nearest',behavior:ANIM?'smooth':'auto'})});
+  $$('.sn',mc).forEach(b=>{
+    b.onclick=e=>{e.stopPropagation();const id=b.dataset.id;if(mFocus&&mSel===id)mFocus=false;else{mSel=id;mFocus=true}applyMap();detail()};
+    b.onmouseenter=b.onfocus=()=>mHov(b.dataset.l);b.onmouseleave=b.onblur=()=>mHov(null);
+  });
+  mc.onclick=()=>{if(mFocus){mFocus=false;applyMap()}};
+  mapEl.onkeydown=e=>{if(e.key==='Escape'&&mFocus){mFocus=false;applyMap()}};
+  mPrev=mVer;applyMap(true);
 }
-function applyMap(){
-  const changed=mVer!==lastNew;lastNew=mVer;
-  $$('.chips button',mapEl).forEach(g=>{const f=F.find(x=>x.id===g.dataset.id);g.classList.toggle('off',f.v>mVer);g.classList.toggle('sel',f.id===mSel);g.classList.remove('new');if(changed&&f.v===mVer&&mVer>0){void g.offsetWidth;g.classList.add('new')}});
-  $$('.lc',mapEl).forEach(c=>{const fs=F.filter(f=>f.lane===c.dataset.l),n=fs.filter(f=>f.v<=mVer).length;$('.lnum b',c).textContent=n;$('.lbar i',c).style.width=`${n/fs.length*100}%`;c.classList.toggle('hi',mLane===c.dataset.l)});
-  mapEl.classList.toggle('dimmed',!!mLane&&!mapEl.classList.contains('tabs'));
-  mOut();
+function mHov(l){const mc=$('.mcv',mapEl);if(!mc)return;mc.classList.toggle('hov',!!l);$$('[data-l]',mc).forEach(e=>e.classList.toggle('hv',e.dataset.l===l))}
+function countTo(el,n,dur){const n0=parseInt(el.textContent)||0;cancelAnimationFrame(el._r);if(!dur||n0===n||el.textContent===''){el.textContent=n;return}const t0=performance.now();const f=now=>{const k=Math.min(1,(now-t0)/dur);el.textContent=Math.round(n0+(n-n0)*(1-(1-k)**3));if(k<1)el._r=requestAnimationFrame(f)};el._r=requestAnimationFrame(f)}
+function applyMap(instant){
+  const mc=G&&$('.mcv',mapEl);if(!mc)return;
+  const from=mPrev,to=mVer,dur=instant||!ANIM||!mapShown?0:460;mPrev=mVer;
+  const foc=mFocus&&!G.phone,rel=new Set(foc?[mSel,...relOf(mSel)]:[]),sl=FL(mSel).lane;
+  G.lines.forEach(g=>{
+    const a=lenAt(g,from),b=lenAt(g,to),lo=Math.min(a,b),span=Math.abs(b-a)||1;
+    if(mapShown)$(`.liv[data-l="${g.l}"]`,mc).style.strokeDashoffset=g.total+1-b;
+    g.st.forEach(s=>{const el=$(`.sn[data-id="${s.f.id}"]`,mc),on=s.f.v<=to,was=s.f.v<=from;
+      if(dur&&on!==was){const fr=Math.min(1,Math.max(0,(s.len-lo)/span));el.style.setProperty('--dl',Math.round((on?fr:1-fr)*dur)+'ms')}else if(mapShown)el.style.setProperty('--dl','0ms');
+      el.classList.toggle('off',!on);el.classList.toggle('sel',s.f.id===mSel);el.setAttribute('aria-pressed',s.f.id===mSel);
+      el.classList.toggle('hi',foc&&(g.l===sl||rel.has(s.f.id)));
+      el.classList.remove('new');if(dur&&on&&!was&&s.f.v===to&&to>0){void el.offsetWidth;el.classList.add('new')}});
+    const n=g.st.filter(s=>s.f.v<=to).length;countTo($(`.lh[data-l="${g.l}"] .bul`,mc),n,dur);
+    const tb=$(`.ltabs [data-l="${g.l}"] b`,mapEl);
+    $$(`.ln[data-l="${g.l}"],.lh[data-l="${g.l}"]`,mc).forEach(e=>e.classList.toggle('hi',foc&&g.l===sl));
+  });
+  $$('.ltabs button',mapEl).forEach(b=>{$('b',b).textContent=`${LINE[b.dataset.l].filter(f=>f.v<=to).length}/${LINE[b.dataset.l].length}`});
+  mc.classList.toggle('foc',foc);
+  const P=id=>{for(const g of G.lines){const s=g.st.find(s=>s.f.id===id);if(s)return s}};
+  const E=id=>$(`.sn[data-id="${id}"]`,mc);
+  $('.rel',mc).innerHTML=foc?relOf(mSel).map(r=>{let A=P(mSel),B=P(r),ea=E(mSel);if(B.x<A.x){[A,B]=[B,A];ea=E(r)}const sx=ea.offsetLeft+ea.offsetWidth+4,ex=B.x-9,m=(sx+ex)/2;return`<path d="M${sx} ${A.y}C${m} ${A.y} ${m} ${B.y} ${ex} ${B.y}"/>`}).join(''):'';
+  mOut();tlSet();
+}
+function enter(){
+  const mc=G&&$('.mcv',mapEl);if(!mc||!ANIM)return;const D=1000;
+  G.lines.forEach((g,i)=>{const p=$(`.liv[data-l="${g.l}"]`,mc),b=lenAt(g,mVer),dl=180+i*90;
+    p.style.transition=`stroke-dashoffset ${D}ms var(--ease) ${dl}ms`;p.style.strokeDashoffset=g.total+1-b;
+    $(`.lh[data-l="${g.l}"]`,mc).style.setProperty('--dl',dl+120+'ms');
+    g.st.forEach(s=>$(`.sn[data-id="${s.f.id}"]`,mc).style.setProperty('--dl',Math.round(dl+Math.min(1,s.len/Math.max(b,1))*D*.92)+'ms'))});
+  mc.classList.remove('pre');
+  setTimeout(()=>{$$('.liv',mc).forEach(p=>p.style.transition='');$$('.sn,.lh',mc).forEach(e=>e.style.setProperty('--dl','0ms'))},D+1100);
 }
 function lockH(el,vals,apply,restore){if(!el||!el.offsetParent)return;el.style.minHeight='';let m=0;for(const v of vals){apply(v);m=Math.max(m,el.offsetHeight)}restore();el.style.minHeight=m+'px'}
 function lockDetail(){const s=mSel;lockH($('#mdet'),F.map(f=>f.id),id=>{mSel=id;detail()},()=>{mSel=s;detail()})}
 function detail(){
-  const f=F.find(x=>x.id===mSel),[n,d]=pick('f',f.id);
+  const f=FL(mSel),[n,d]=pick('f',f.id);
   const since=f.v>=LAST?t('map.indev'):fmt('map.since',{v:vLabel(f.v)});
+  const rel=relOf(f.id).map(r=>`<button type="button" class="rl" data-id="${r}" style="--c:var(--l-${FL(r).lane})"><i></i>${esc(pick('f',r)[0])}</button>`).join('');
   const box=$('#mdet');box.style.setProperty('--c',`var(--l-${f.lane})`);
-  box.innerHTML=`<div class="sw m">${esc(vLabel(f.v))}</div><div class="fade"><h3>${esc(n)}</h3><p>${esc(d)}</p></div><div class="meta fade"><span class="tag">${esc(since)}</span><span>${esc(pick('lanes',f.lane))} · ${{mw:'macOS · Windows',m:'macOS',w:'Windows'}[f.pl]}</span></div>`;
+  box.innerHTML=`<div class="sw m x">${esc(vLabel(f.v))}</div><div class="x"><h3>${esc(n)}</h3><p>${esc(d)}</p></div><div class="meta x"><span class="tag">${esc(since)}</span><span>${esc(pick('lanes',f.lane))} · ${{mw:'macOS · Windows',m:'macOS',w:'Windows'}[f.pl]}</span>${rel?`<span class="rls"><span aria-hidden="true">⇄</span>${rel}</span>`:''}</div>`;
+  $$('.rl',box).forEach(b=>b.onclick=()=>{mSel=b.dataset.id;mFocus=true;if(G?.phone){rLane=FL(mSel).lane;drawMap()}else applyMap();detail()});
 }
-const mio=new IntersectionObserver(es=>{if(es[0].isIntersecting){mapShown=true;mapEl.classList.add('shown');mio.disconnect()}},{threshold:.15});mio.observe(mapEl);
-{const mv=$('#mver');mv.max=LAST;mv.value=CUR}
-$('#mver').oninput=e=>{mVer=+e.target.value;applyMap()};
+function tlBuild(){const s=$('#tlstops');s.innerHTML=VER.map((_,i)=>`<button type="button" tabindex="-1" aria-hidden="true" data-i="${i}" style="left:${i/LAST*100}%"><i></i><b class="m">${esc(vLabel(i))}</b></button>`).join('');$$('button',s).forEach(b=>b.onclick=()=>{mVer=+b.dataset.i;applyMap()});tlSet()}
+function tlSet(){const mv=$('#mver');mv.value=mVer;mv.setAttribute('aria-valuetext',vLabel(mVer));$('#tl').style.setProperty('--k',mVer/LAST);$$('#tlstops button').forEach((b,i)=>{b.classList.toggle('on',i<=mVer);b.classList.toggle('cur',i===mVer)})}
+const LOGO=$('nav .brand svg').outerHTML;
+const mio=new IntersectionObserver(es=>{if(es[0].isIntersecting){mapShown=true;mio.disconnect();enter()}},{threshold:.2});mio.observe(mapEl);
+{const mv=$('#mver');mv.max=LAST;mv.value=CUR;mv.oninput=e=>{mVer=+e.target.value;applyMap()}}
 let mPlaying=false;
-$('#mplay').onclick=async()=>{if(mPlaying){mPlaying=false;return}mPlaying=true;$('#mplay').textContent='❚❚';for(let i=0;i<=LAST&&mPlaying;i++){mVer=i;$('#mver').value=i;applyMap();await sleep(1000)}mPlaying=false;$('#mplay').textContent='▶'};
-let mw0=0;new ResizeObserver(()=>{const w=mapEl.clientWidth;if((w<700)!==(mw0<700)||!mw0){mw0=w;drawMap()}else mw0=w}).observe(mapEl);
+$('#mplay').onclick=async()=>{if(mPlaying){mPlaying=false;return}mPlaying=true;$('#mplay').textContent='❚❚';for(let i=0;i<=CUR&&mPlaying;i++){mVer=i;applyMap();await sleep(i===0?900:1000)}mPlaying=false;$('#mplay').textContent='▶'};
+{let mw0=0,rq=0;new ResizeObserver(()=>{const w=mapEl.clientWidth;if(w===mw0)return;mw0=w;cancelAnimationFrame(rq);rq=requestAnimationFrame(()=>drawMap())}).observe(mapEl)}
+{const tl=$('#tl');new ResizeObserver(()=>tl.classList.toggle('sparse',tl.clientWidth/LAST<60)).observe(tl)}
 
-onLang.push(()=>{legend();drawMap();detail();lockDetail()});
+onLang.push(()=>{tlBuild();drawMap();detail();lockDetail()});
 {let dw=0;new ResizeObserver(()=>{const w=$('#mdet').clientWidth;if(w!==dw){dw=w;lockDetail()}}).observe($('#mdet'))}
 
 /* ---------- interaction flow ---------- */
