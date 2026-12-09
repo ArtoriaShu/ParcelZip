@@ -32,6 +32,30 @@ public static class DoubleClickArchiveActionExtensions
 
 public sealed class AppSettingsData
 {
+    // First-run onboarding. A null status means the field was never written (older versions);
+    // AppSettingsStore migrates it instead of treating the user as new.
+    public string? OnboardingStatus { get; set; }
+    public int OnboardingVersion { get; set; }
+    public string? OnboardingLastStep { get; set; }
+    public OnboardingDraft? OnboardingDraft { get; set; }
+
+    internal AppSettingsData Clone()
+    {
+        var copy = (AppSettingsData)MemberwiseClone();
+        if (OnboardingDraft is { } draft)
+        {
+            copy.OnboardingDraft = new OnboardingDraft
+            {
+                AssociationSelection = draft.AssociationSelection is null ? null : [.. draft.AssociationSelection],
+                EnableExplorerMenu = draft.EnableExplorerMenu,
+                ExplorerMenuStyle = draft.ExplorerMenuStyle,
+                Theme = draft.Theme,
+                DoubleClickArchiveAction = draft.DoubleClickArchiveAction
+            };
+        }
+        return copy;
+    }
+
     public string AppLanguage { get; set; } = "system";
     public string AppTheme { get; set; } = "light";
     public string DoubleClickArchiveAction { get; set; } = "open_ui";
@@ -62,9 +86,78 @@ public sealed class AppSettingsStore
 
     private AppSettingsStore()
     {
-        _data = LoadInternal();
+        _data = LoadInternal(out bool settingsFileExisted);
+        // Classify before SyncExplorerPrefs below writes explorer_prefs.json, which is itself a legacy signal.
+        bool needsOnboardingMigration = OnboardingPolicy.ParseStatus(_data.OnboardingStatus) is null;
+        if (needsOnboardingMigration)
+        {
+            _data.OnboardingStatus = OnboardingPolicy.Migrate(
+                _data.OnboardingStatus, settingsFileExisted, HasLegacyFootprint()).WireValue();
+        }
         L10n.SetLanguage(AppLanguage);
-        SyncExplorerPrefs();
+        if (needsOnboardingMigration)
+        {
+            // Persist the decision right away so a quit before onboarding never reclassifies a new user as existing.
+            SaveAll();
+        }
+        else
+        {
+            SyncExplorerPrefs();
+        }
+    }
+
+    public OnboardingSnapshot Onboarding
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return new OnboardingSnapshot(
+                    OnboardingPolicy.ParseStatus(_data.OnboardingStatus) ?? OnboardingStatus.Skipped,
+                    _data.OnboardingVersion,
+                    OnboardingPolicy.NormalizeStep(_data.OnboardingLastStep),
+                    _data.Clone().OnboardingDraft);
+            }
+        }
+    }
+
+    /// <summary>Records onboarding progress in one atomic settings write. Never touches system state.</summary>
+    public void UpdateOnboarding(OnboardingStatus status, string? lastStep, OnboardingDraft? draft)
+    {
+        lock (_lock)
+        {
+            _data.OnboardingStatus = status.WireValue();
+            _data.OnboardingLastStep = OnboardingPolicy.NormalizeStep(lastStep);
+            _data.OnboardingDraft = status is OnboardingStatus.Completed or OnboardingStatus.Skipped ? null : draft;
+            if (status is OnboardingStatus.Completed or OnboardingStatus.Skipped)
+            {
+                _data.OnboardingVersion = OnboardingPolicy.CurrentVersion;
+            }
+        }
+        SaveAll();
+    }
+
+    private static bool HasLegacyFootprint()
+    {
+        try
+        {
+            if (File.Exists(SharedConstants.SharedExplorerPrefsPath)) return true;
+            if (OperatingSystem.IsWindows())
+            {
+                foreach (var key in new[]
+                {
+                    @"Software\Classes\ParcelZip.Archive",
+                    @"Software\Classes\*\shell\ParcelZip",
+                    @"Software\ParcelZip\Capabilities"
+                })
+                {
+                    using var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(key);
+                    if (k is not null) return true;
+                }
+            }
+        }
+        catch { }
+        return false;
     }
 
     public AppLanguage AppLanguage
@@ -152,13 +245,15 @@ public sealed class AppSettingsStore
         SyncExplorerPrefs(executablePath);
     }
 
-    private static AppSettingsData LoadInternal()
+    private static AppSettingsData LoadInternal(out bool settingsFileExisted)
     {
+        settingsFileExisted = false;
         try
         {
             var path = SharedConstants.AppSettingsFilePath;
             if (File.Exists(path))
             {
+                settingsFileExisted = true;
                 var json = File.ReadAllText(path);
                 return JsonSerializer.Deserialize<AppSettingsData>(json, JsonOptions) ?? new();
             }
@@ -183,20 +278,7 @@ public sealed class AppSettingsStore
             AppSettingsData snapshot;
             lock (_lock)
             {
-                snapshot = new AppSettingsData
-                {
-                    AppLanguage = _data.AppLanguage,
-                    AppTheme = _data.AppTheme,
-                    DoubleClickArchiveAction = _data.DoubleClickArchiveAction,
-                    ExplorerMenuStyle = _data.ExplorerMenuStyle,
-                    DetectDisguisedInExplorerMenu = _data.DetectDisguisedInExplorerMenu,
-                    SkipMacJunkOnExtract = _data.SkipMacJunkOnExtract,
-                    ExtractConflictPolicy = _data.ExtractConflictPolicy,
-                    RevealInExplorerAfterExtract = _data.RevealInExplorerAfterExtract,
-                    ShowSidebarByDefault = _data.ShowSidebarByDefault,
-                    ShowPreviewInspectorByDefault = _data.ShowPreviewInspectorByDefault,
-                    DefaultPreviewWidthFraction = _data.DefaultPreviewWidthFraction
-                };
+                snapshot = _data.Clone();
             }
 
             var tmp = $"{SharedConstants.AppSettingsFilePath}.{Guid.NewGuid():N}.tmp";

@@ -86,10 +86,30 @@ public final class AppSettings: ObservableObject {
     }
     @Published public var finderSyncEnabled = false
     @Published public var finderSyncStatusMessage = ""
+    /// True once a pluginkit query finished; until then the Finder extension state is unknown.
+    @Published public private(set) var finderSyncStatusKnown = false
+
+    /// First-run onboarding progress (per macOS user, in the app's defaults domain).
+    @Published public private(set) var onboardingStatus: OnboardingStatus
+    public private(set) var onboardingLastStep: OnboardingStep?
 
     private var statusRequest = UUID()
 
     private init() {
+        let defaultsDomain = UserDefaults.standard.persistentDomain(
+            forName: Bundle.main.bundleIdentifier ?? SharedConstants.appBundleID) ?? [:]
+        // Classify before anything in this launch writes defaults or finder_prefs.json: any earlier footprint is an existing user.
+        let hasLegacyFootprint = defaultsDomain.keys.contains { !$0.hasPrefix("onboarding") }
+            || FileManager.default.fileExists(atPath: SharedConstants.sharedPrefsFileURL.path)
+        let storedOnboarding = defaultsDomain["onboardingStatus"] as? String
+        let migratedOnboarding = OnboardingPolicy.migrate(stored: storedOnboarding, hasLegacyFootprint: hasLegacyFootprint)
+        onboardingStatus = migratedOnboarding
+        onboardingLastStep = (defaultsDomain["onboardingLastStep"] as? String).flatMap(OnboardingStep.init(rawValue:))
+        if storedOnboarding != migratedOnboarding.rawValue {
+            // Persist right away so a quit before onboarding never reclassifies a new user as existing.
+            UserDefaults.standard.set(migratedOnboarding.rawValue, forKey: "onboardingStatus")
+        }
+
         let preferences = SharedFinderPreferences.load()
         appLanguage = preferences.appLanguage
         L10n.setLanguage(preferences.appLanguage)
@@ -155,9 +175,14 @@ public final class AppSettings: ObservableObject {
     }
 
     public func refreshFinderSyncStatus() {
+        Task { await refreshFinderSyncStatusNow() }
+    }
+
+    /// Queries pluginkit and publishes the result; returns once the status is known.
+    public func refreshFinderSyncStatusNow() async {
         let request = UUID()
         statusRequest = request
-        Task {
+        do {
             let (enabled, message) = await Task.detached(priority: .utility) {
                 do {
                     let (code, output) = try Self.pluginKit(["-m", "-v", "-i", SharedConstants.finderSyncBundleID])
@@ -175,13 +200,19 @@ public final class AppSettings: ObservableObject {
             guard statusRequest == request else { return }
             finderSyncEnabled = enabled
             finderSyncStatusMessage = message
+            finderSyncStatusKnown = true
         }
     }
 
     public func enableFinderSyncExtension() {
+        Task { await enableFinderSyncExtensionNow() }
+    }
+
+    /// Registers and enables the bundled Finder extension, then re-reads its real state.
+    public func enableFinderSyncExtensionNow() async {
         statusRequest = UUID()
         finderSyncStatusMessage = L10n.s("正在启用 Finder 扩展…")
-        Task {
+        do {
             await Task.detached(priority: .utility) {
                 let bundledPath = Bundle.main.builtInPlugInsURL?
                     .appendingPathComponent("ParcelZipFinderSync.appex").path
@@ -190,7 +221,7 @@ public final class AppSettings: ObservableObject {
                 if FileManager.default.fileExists(atPath: path) { _ = try? Self.pluginKit(["-a", path]) }
                 _ = try? Self.pluginKit(["-e", "use", "-i", SharedConstants.finderSyncBundleID])
             }.value
-            refreshFinderSyncStatus()
+            await refreshFinderSyncStatusNow()
         }
     }
 
@@ -200,13 +231,23 @@ public final class AppSettings: ObservableObject {
         }
     }
 
-    public func registerAsDefaultArchiveHandler() -> String {
-        let types = ["public.zip-archive", "org.7-zip.7-zip-archive", "com.rarlab.rar-archive",
-                     "public.tar-archive", "org.gnu.gnu-zip-archive", "public.bzip2-archive", "org.tukaani.xz-archive"]
-        let failed = types.filter {
-            LSSetDefaultRoleHandlerForContentType($0 as CFString, .all, SharedConstants.appBundleID as CFString) != noErr
+    /// Records onboarding progress. Never changes system state by itself.
+    public func updateOnboarding(status: OnboardingStatus, lastStep: OnboardingStep?, draft: Data?) {
+        let defaults = UserDefaults.standard
+        onboardingStatus = status
+        onboardingLastStep = lastStep
+        defaults.set(status.rawValue, forKey: "onboardingStatus")
+        if let lastStep { defaults.set(lastStep.rawValue, forKey: "onboardingLastStep") }
+        else { defaults.removeObject(forKey: "onboardingLastStep") }
+        if status == .completed || status == .skipped {
+            defaults.set(OnboardingPolicy.currentVersion, forKey: "onboardingVersion")
+            defaults.removeObject(forKey: "onboardingDraft")
+        } else if let draft {
+            defaults.set(draft, forKey: "onboardingDraft")
         }
-        if failed.isEmpty { return L10n.s("已将 ParcelZip 设为这 7 种常用压缩格式的默认打开方式。") }
-        return L10n.f("已设置 %d 种格式。以下格式设置失败：%@。", types.count - failed.count, failed.joined(separator: L10n.s("、")))
+    }
+
+    public var onboardingDraftData: Data? {
+        UserDefaults.standard.data(forKey: "onboardingDraft")
     }
 }

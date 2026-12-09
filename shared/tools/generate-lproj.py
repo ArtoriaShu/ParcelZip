@@ -5085,6 +5085,22 @@ TRANSLATIONS.update({
 })
 
 
+
+# First-run onboarding, file associations and system integration live in their own module.
+# Existing keys win, so this module never changes strings that are already shipped.
+def _merge_onboarding_translations() -> None:
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("l10n_onboarding", Path(__file__).resolve().parent / "l10n_onboarding.py")
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    for key, values in module.ONBOARDING_TRANSLATIONS.items():
+        TRANSLATIONS.setdefault(key, values)
+
+
+_merge_onboarding_translations()
+
 def escape_strings_value(text: str) -> str:
     return (
         text.replace("\\", "\\\\")

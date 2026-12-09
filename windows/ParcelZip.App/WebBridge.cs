@@ -15,7 +15,7 @@ namespace ParcelZip.App;
 
 public sealed record PasswordPromptResponse(string Password, bool RememberForSession, bool Skipped, bool Cancelled);
 
-public sealed class WebBridge : IDisposable
+public sealed partial class WebBridge : IDisposable
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -256,6 +256,9 @@ public sealed class WebBridge : IDisposable
 
     private async Task<object?> DispatchMethodAsync(string method, JsonElement p)
     {
+        var integration = await TryDispatchIntegrationAsync(method, p);
+        if (integration.Handled) return integration.Result;
+
         switch (method)
         {
             case "init":
@@ -265,7 +268,8 @@ public sealed class WebBridge : IDisposable
                     state = BuildArchiveState(fullSnapshot: true),
                     settings = BuildSettingsDto(),
                     i18n = new { lang = L10n.ResolvedLanguageCode(), strings = L10n.GetCurrentCatalog() },
-                    maximized = _window.WindowState == FormWindowState.Maximized
+                    maximized = _window.WindowState == FormWindowState.Maximized,
+                    onboarding = BuildOnboardingLaunchDto()
                 };
 
             case "windowMinimize":

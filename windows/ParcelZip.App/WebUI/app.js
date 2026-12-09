@@ -3821,6 +3821,10 @@
     let activeTab = 'explorer';
     let settingsData = { ...appState.settings };
     let shellStatus = { isEnabled: false, statusMessage: '' };
+    let assocPanel = null;
+    const destroyAssocPanel = () => {
+      if (assocPanel) { assocPanel.destroy(); assocPanel = null; }
+    };
 
     showModal('settings', 'modal-wide', `
       <div class="modal-header">
@@ -3833,7 +3837,7 @@
       <div class="modal-footer">
         <button class="btn btn-primary" type="button" data-close="1">${escapeHtml(t('完成'))}</button>
       </div>
-    `);
+    `, destroyAssocPanel);
     dom.modalContainer.querySelectorAll('[data-close="1"]').forEach((b) => b.addEventListener('click', () => closeModal()));
 
     try {
@@ -3870,6 +3874,7 @@
     function renderSettingsBody() {
       const body = document.getElementById('settings-body');
       if (!body) return;
+      destroyAssocPanel();
 
       const pctWidth = Math.round((settingsData.defaultPreviewWidthFraction || 0.40) * 100);
       const curTheme = settingsData.theme || 'light';
@@ -3877,10 +3882,13 @@
       body.innerHTML = `
         <div class="modal-tabs">
           <button class="modal-tab-btn ${activeTab === 'explorer' ? 'active' : ''}" data-tab="explorer" type="button">${escapeHtml(t('资源管理器右键'))}</button>
+          <button class="modal-tab-btn ${activeTab === 'assoc' ? 'active' : ''}" data-tab="assoc" type="button">${escapeHtml(t('文件关联'))}</button>
           <button class="modal-tab-btn ${activeTab === 'general' ? 'active' : ''}" data-tab="general" type="button">${escapeHtml(t('常规与解压'))}</button>
         </div>
 
-        ${activeTab === 'explorer' ? `
+        ${activeTab === 'assoc' ? `
+          <div id="set-assoc-panel"></div>
+        ` : activeTab === 'explorer' ? `
           <div class="card-box" style="display:flex;flex-direction:column;gap:10px">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
               <div style="display:flex;align-items:center;gap:8px">
@@ -3996,13 +4004,19 @@
           </div>
 
           <div class="card-box" style="display:flex;flex-direction:column;gap:10px">
-            <div class="form-label">${escapeHtml(t('默认打开方式与临时缓存'))}</div>
+            <div class="form-label">${escapeHtml(t('预览与嵌套临时缓存'))}</div>
             <div style="display:flex;flex-wrap:wrap;gap:8px">
-              <button id="set-assoc-reg" class="btn btn-secondary btn-sm" type="button">${escapeHtml(t('关联常见压缩格式'))}</button>
-              <button id="set-assoc-win" class="btn btn-ghost btn-sm" type="button">${escapeHtml(t('打开 Windows 默认应用设置'))}</button>
               <button id="set-clear-cache" class="btn btn-secondary btn-sm" type="button">${escapeHtml(t('立即清理'))}</button>
             </div>
             <div class="form-hint">${escapeHtml(t('一次性清理包内看图缓存与嵌套压缩包临时解压目录'))}</div>
+          </div>
+
+          <div class="card-box" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+            <div style="display:flex;flex-direction:column;gap:2px;min-width:200px;flex:1">
+              <div class="form-label">${escapeHtml(t('首次启动引导'))}</div>
+              <div class="form-hint">${escapeHtml(t('重新查看文件关联、右键菜单和使用偏好。只读取当前状态，确认前不会更改任何设置。'))}</div>
+            </div>
+            <button id="set-rerun-onboarding" class="btn btn-secondary btn-sm" type="button">${escapeHtml(t('重新运行首次启动引导'))}</button>
           </div>
         `}
       `;
@@ -4014,7 +4028,15 @@
         });
       });
 
-      if (activeTab === 'explorer') {
+      if (activeTab === 'assoc') {
+        const host = document.getElementById('set-assoc-panel');
+        if (host && window.ParcelOnboarding) {
+          assocPanel = window.ParcelOnboarding.createAssociationPanel(host, {
+            compact: false,
+            initialSelection: (data) => data.formats.filter((f) => f.state === 'associated').map((f) => f.id)
+          });
+        }
+      } else if (activeTab === 'explorer') {
         document.getElementById('set-shell-enable')?.addEventListener('click', async () => {
           try {
             const res = await invokeHost('enableShellExt');
@@ -4087,14 +4109,9 @@
           appState.previewFraction = frac;
           updatePaneVisibility();
         });
-        document.getElementById('set-assoc-reg')?.addEventListener('click', async () => {
-          try {
-            const res = await invokeHost('registerFileAssociations');
-            if (res && res.message) showToast(res.message);
-          } catch (e) { handleHostError(e); }
-        });
-        document.getElementById('set-assoc-win')?.addEventListener('click', () => {
-          invokeHost('openDefaultApps').catch(handleHostError);
+        document.getElementById('set-rerun-onboarding')?.addEventListener('click', () => {
+          closeModal();
+          window.ParcelOnboarding?.rerun();
         });
         document.getElementById('set-clear-cache')?.addEventListener('click', async () => {
           try {
@@ -4322,6 +4339,33 @@
     if (msg === 'WebView2 bridge unavailable') return;
     showToast(msg);
   }
+
+  // Persists settings through the host and mirrors the result locally (theme, language).
+  async function saveSettings(partial) {
+    const res = await invokeHost('updateSettings', partial);
+    if (res && res.settings) {
+      appState.settings = { ...appState.settings, ...res.settings };
+      if (res.settings.theme) applyTheme(res.settings.theme);
+    }
+    if (res && res.i18n && res.i18n.strings) {
+      currentLang = res.i18n.lang || currentLang;
+      i18nStrings = res.i18n.strings;
+      applyStaticI18n();
+    }
+    return res;
+  }
+
+  // Narrow surface for onboarding.js (first-run onboarding + file-association panel).
+  window.ParcelZipUI = {
+    invokeHost,
+    t,
+    escapeHtml,
+    showToast,
+    applyTheme,
+    handleHostError,
+    saveSettings,
+    getSettings: () => appState.settings
+  };
 
   // =========================================================================
   // 17. Event Bindings & Keyboard Shortcuts
@@ -4743,6 +4787,8 @@
             }
             break;
           default:
+            // windowActivated, onboardingSuspend, … are handled by onboarding.js
+            document.dispatchEvent(new CustomEvent('parcelzip:host-event', { detail: { event: msg.event, data: msg.data } }));
             break;
         }
       }
@@ -4817,6 +4863,10 @@
       }
       if (initData.state) {
         handleStateUpdate(initData.state);
+      }
+      themeBooted = true;
+      if (initData.onboarding && window.ParcelOnboarding) {
+        window.ParcelOnboarding.handleLaunch(initData.onboarding);
       }
     } catch (err) {
       handleHostError(err);

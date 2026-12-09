@@ -17,6 +17,7 @@ internal static class Program
         {
             _ = ShellIntegrationService.DisableExplorerContextMenuAsync().GetAwaiter().GetResult();
             ShellIntegrationService.UnregisterFileAssociationsPerUser();
+            FileAssociationService.RemoveOwnedRegistrations();
             PreviewCacheManager.Shared.ClearCache();
             NestedWorkspaceManager.Shared.ClearInactiveScratchDirectories();
             return;
@@ -86,6 +87,9 @@ public sealed class ParcelZipAppContext : ApplicationContext
         }
 
         _userOpenedWindow = true;
+        // Onboarding may only appear on a normal launch; a cold start from a file or Explorer command serves that request first.
+        if (initialCommand is null) OnboardingLaunchGate.MarkNormalLaunch();
+        else OnboardingLaunchGate.Close();
         var first = CreateNewWindow();
         first.Show();
 
@@ -168,6 +172,14 @@ public sealed class ParcelZipAppContext : ApplicationContext
     private void HandleIncomingIpcCommand(ExplorerCommandPayload payload)
     {
         _headlessExitCts?.Cancel();
+        // A request that arrives before the first window booted cancels this launch's onboarding; one that
+        // arrives while onboarding is open pauses it (progress is kept) so the file is never blocked.
+        // A bare relaunch (no paths) only brings the window forward and leaves onboarding alone.
+        if (payload.Paths.Count > 0)
+        {
+            OnboardingLaunchGate.Close();
+            foreach (var w in _windows) w.Bridge.PushEvent("onboardingSuspend", null);
+        }
 
         // Double-click direct extract & Explorer quick extract always run via the compact floating HUD
         // instead of popping up or hijacking the full 1280×760 main workspace window.

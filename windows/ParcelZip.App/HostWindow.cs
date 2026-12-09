@@ -49,6 +49,8 @@ public sealed class HostWindow : Form
 
         Load += async (_, _) => await InitializeWebViewAsync();
         SizeChanged += (_, _) => Bridge.PushWindowMaximized(WindowState == FormWindowState.Maximized);
+        // Lets the association pages re-read system state when the user comes back from Windows Settings.
+        Activated += (_, _) => Bridge.PushEvent("windowActivated", null);
         FormClosed += (_, _) =>
         {
             _readyTcs.TrySetCanceled();

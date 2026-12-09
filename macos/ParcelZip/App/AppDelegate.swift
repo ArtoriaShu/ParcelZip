@@ -10,6 +10,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let launchedAt = Date()
     private var suppressEmptyLaunchWindow = false
     private var userRequestedMainWindow = false
+    /// Set when this launch carries a file, Finder command or URL to serve; onboarding then waits for a normal launch.
+    private var launchCarriedRequest = false
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         DistributedNotificationCenter.default().addObserver(
@@ -46,12 +48,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !FileManager.default.fileExists(atPath: SharedConstants.sharedPrefsFileURL.path) {
             SharedFinderPreferences.load().save()
         }
-        let defaults = UserDefaults.standard
-        if !defaults.bool(forKey: "didAttemptFinderExtensionActivation") {
-            defaults.set(true, forKey: "didAttemptFinderExtensionActivation")
-            AppSettings.shared.enableFinderSyncExtension()
-        } else {
-            AppSettings.shared.refreshFinderSyncStatus()
+        // The Finder extension is only enabled after the user agrees (onboarding step 3 or Settings);
+        // installs that already went through the old automatic activation keep their state.
+        UserDefaults.standard.set(true, forKey: "didAttemptFinderExtensionActivation")
+        AppSettings.shared.refreshFinderSyncStatus()
+        scheduleOnboardingIfNeeded()
+    }
+
+    /// Shows the first-run onboarding on a normal launch only, after any cold-launch open-file event had time to arrive.
+    private func scheduleOnboardingIfNeeded() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+            MainActor.assumeIsolated {
+                let status = AppSettings.shared.onboardingStatus
+                let carriedRequest = self.launchCarriedRequest || self.suppressEmptyLaunchWindow
+                guard OnboardingPolicy.shouldAutoShow(status, launchedWithRequest: carriedRequest) else { return }
+                OnboardingWindowController.shared.show(rerun: false)
+            }
         }
     }
 
@@ -147,12 +159,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func receiveFinderCommand(_ notification: Notification) {
+        if !finishedLaunching { launchCarriedRequest = true }
         guard let json = notification.object as? String,
               let payload = FinderCommandPayload.fromJSONString(json) else { return }
         AppCoordinator.shared.handleFinderCommand(payload)
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
+        if Date().timeIntervalSince(launchedAt) < 1.0 { launchCarriedRequest = true }
         var files: [URL] = []
         for url in urls {
             if url.isFileURL { files.append(url) }

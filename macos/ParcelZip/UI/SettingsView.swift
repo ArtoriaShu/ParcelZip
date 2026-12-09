@@ -2,8 +2,8 @@ import SwiftUI
 
 public struct SettingsView: View {
     @ObservedObject private var settings = AppSettings.shared
+    @StateObject private var associations = FileAssociationModel()
     @State private var selectedTab: Int = 0
-    @State private var defaultHandlerFeedback: String?
     @State private var cacheClearedFeedback: Bool = false
 
     public init() {}
@@ -15,6 +15,12 @@ public struct SettingsView: View {
                     Label(L10n.s("访达右键"), systemImage: "cursorarrow.click.2")
                 }
                 .tag(0)
+
+            fileAssociationsTab
+                .tabItem {
+                    Label(L10n.s("文件关联"), systemImage: "doc.zipper")
+                }
+                .tag(2)
 
             generalSettingsTab
                 .tabItem {
@@ -28,9 +34,31 @@ public struct SettingsView: View {
             settings.refreshFinderSyncStatus()
         }
         .onChange(of: settings.appLanguage) { _, _ in
-            defaultHandlerFeedback = nil
             cacheClearedFeedback = false
         }
+        .onChange(of: selectedTab) { _, tab in
+            if tab == 2 { associations.refresh() }
+        }
+    }
+
+    private var fileAssociationsTab: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(L10n.s("管理压缩文件的默认打开方式"))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                FileAssociationsPanel(model: associations, layout: .full)
+            }
+            .padding(20)
+        }
+        .onAppear {
+            associations.refresh()
+            if associations.selection.isEmpty {
+                associations.selection = Set(associations.items.filter { $0.state == .associated }.map(\.id))
+            }
+            associations.startObservingActivation()
+        }
+        .onDisappear { associations.stopObservingActivation() }
     }
 
     private var finderMenuSettingsTab: some View {
@@ -138,26 +166,23 @@ public struct SettingsView: View {
                 .padding(.vertical, 2)
             }
 
-            Section(L10n.s("默认打开方式与临时缓存")) {
+            Section(L10n.s("首次启动引导")) {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(L10n.s("关联常见压缩格式"))
+                        Text(L10n.s("重新运行首次启动引导"))
                             .font(.system(size: 13))
-                        Text(L10n.s("将 .zip / .7z / .rar / .tar / .gz / .bz2 / .xz 的默认打开方式设为 ParcelZip"))
+                        Text(L10n.s("重新查看文件关联、右键菜单和使用偏好。只读取当前状态，确认前不会更改任何设置。"))
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button(L10n.s("设为默认应用")) {
-                        defaultHandlerFeedback = settings.registerAsDefaultArchiveHandler()
+                    Button(L10n.s("开始")) {
+                        OnboardingWindowController.shared.show(rerun: true)
                     }
                 }
-                if let fb = defaultHandlerFeedback {
-                    Text(fb)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.green)
-                }
+            }
 
+            Section(L10n.s("预览与嵌套临时缓存")) {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(L10n.s("预览与嵌套临时缓存"))

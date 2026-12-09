@@ -49,6 +49,62 @@ struct ParcelZipVerifier {
         }
     }
 
+    /// File-association catalog + state mapping + onboarding migration (pure logic, no system changes).
+    static func verifyFileAssociationCatalogAndOnboardingPolicy() throws {
+        print("===[0/7] File association catalog & onboarding policy ===")
+        let plistURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("ParcelZip/Info.plist")
+        let data = try Data(contentsOf: plistURL)
+        guard let info = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else {
+            throw fail("Info.plist is not a dictionary")
+        }
+        let formats = ArchiveFormatCatalog.formats(infoDictionary: info)
+        let ids = formats.map(\.id)
+        try assert(!formats.isEmpty, "catalog must not be empty")
+        try assert(Set(ids).count == ids.count, "catalog must not repeat a content type")
+        try assert(!ids.contains("public.archive"), "abstract public.archive must never be offered as a default")
+        for format in formats {
+            try assert(!format.extensions.isEmpty, "\(format.id) has no extensions")
+            for ext in format.extensions {
+                try assert(SharedConstants.knownArchiveExtensions.contains(ext), "\(format.id) offers .\(ext), which the engine does not open")
+            }
+        }
+        let zip = formats.first { $0.id == "public.zip-archive" }
+        try assert(zip?.extensions.contains("zip") == true && zip?.isCommon == true, "ZIP must be listed as a common format")
+        try assert(formats.first { $0.id == "com.parcelzip.extended-archive" }?.extensions.contains("zst") == true,
+                   "declared custom type must take its extensions from UTImportedTypeDeclarations")
+        let common = Set(formats.filter(\.isCommon).map(\.id))
+        try assert(common.isSubset(of: Set(ArchiveFormatCatalog.commonTypeIdentifiers)), "common formats must come from the suggested list")
+        try assert(common.count == 5, "all 5 suggested common formats are declared in Info.plist (got \(common.count))")
+        // A type whose only extension the engine cannot open is dropped instead of shown.
+        let filtered = ArchiveFormatCatalog.formats(
+            infoDictionary: ["CFBundleDocumentTypes": [["LSItemContentTypes": ["public.zip-archive"]]]],
+            supportedExtensions: ["7z"])
+        try assert(filtered.isEmpty, "unsupported extensions must be filtered out")
+        print("  \(formats.count) manageable content types: \(formats.map(\.label).joined(separator: ", "))")
+
+        let me = "com.parcelzip.app"
+        try assert(AssociationState.resolve(defaultBundleID: me, queryFailed: false, ourBundleID: me, isCandidate: true) == .associated, "own default")
+        try assert(AssociationState.resolve(defaultBundleID: me, queryFailed: false, ourBundleID: me, isCandidate: false) == .associated, "default wins over registration")
+        try assert(AssociationState.resolve(defaultBundleID: "com.apple.archiveutility", queryFailed: false, ourBundleID: me, isCandidate: true) == .otherApp, "other app")
+        try assert(AssociationState.resolve(defaultBundleID: "com.apple.archiveutility", queryFailed: false, ourBundleID: me, isCandidate: false) == .notRegistered, "not registered")
+        try assert(AssociationState.resolve(defaultBundleID: nil, queryFailed: false, ourBundleID: me, isCandidate: true) == .noDefault, "no default")
+        try assert(AssociationState.resolve(defaultBundleID: nil, queryFailed: true, ourBundleID: me, isCandidate: true) == .unknown, "unknown is not 'not associated'")
+
+        try assert(OnboardingPolicy.migrate(stored: nil, hasLegacyFootprint: false) == .notStarted, "fresh profile starts onboarding")
+        try assert(OnboardingPolicy.migrate(stored: nil, hasLegacyFootprint: true) == .skipped, "upgrading user is migrated, not re-onboarded")
+        try assert(OnboardingPolicy.migrate(stored: "garbage", hasLegacyFootprint: true) == .skipped, "unreadable status falls back safely")
+        try assert(OnboardingPolicy.migrate(stored: "in_progress", hasLegacyFootprint: true) == .inProgress, "stored status wins")
+        try assert(OnboardingPolicy.migrate(stored: "completed", hasLegacyFootprint: false) == .completed, "completed stays completed")
+        try assert(OnboardingPolicy.shouldAutoShow(.notStarted, launchedWithRequest: false), "new user sees onboarding")
+        try assert(OnboardingPolicy.shouldAutoShow(.inProgress, launchedWithRequest: false), "interrupted onboarding resumes")
+        try assert(!OnboardingPolicy.shouldAutoShow(.notStarted, launchedWithRequest: true), "file/Finder cold start is served first")
+        try assert(!OnboardingPolicy.shouldAutoShow(.completed, launchedWithRequest: false), "completed never re-prompts")
+        try assert(!OnboardingPolicy.shouldAutoShow(.skipped, launchedWithRequest: false), "skipped never re-prompts")
+        print("  ✓ catalog, association state mapping and onboarding policy")
+    }
+
     static func sha256Hex(_ data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
@@ -58,6 +114,8 @@ struct ParcelZipVerifier {
         let workDir = fm.temporaryDirectory.appendingPathComponent("ParcelZipE2E-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: workDir, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: workDir) }
+
+        try verifyFileAssociationCatalogAndOnboardingPolicy()
 
         print("===[1/7] Verify bundled 7zz engine ===")
         guard let bin = SevenZipEngine.shared.binaryURL else {
