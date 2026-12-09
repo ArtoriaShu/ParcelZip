@@ -461,8 +461,13 @@
     prefsSaved: false,
     root: null,
     lastFocus: null,
-    busy: false
+    busy: false,
+    session: 0,
+    resumeStep: null
   };
+
+  // True while the onboarding session that started an async action is still the open one.
+  const alive = (session) => ob.open && ob.session === session;
 
   function currentSettings() { return ui().getSettings() || {}; }
 
@@ -479,6 +484,11 @@
     if (ob.open) return;
     ob.info = info || { status: 'not_started' };
     ob.rerun = rerun;
+    ob.session += 1;
+    ob.busy = false;
+    // Captured once: the first save below overwrites info.lastStep with "welcome".
+    ob.resumeStep = !rerun && ob.info.status === 'in_progress' && ob.info.lastStep
+      && !['welcome', 'done'].includes(ob.info.lastStep) ? ob.info.lastStep : null;
     ob.draft = rerun ? {} : { ...(info && info.draft ? info.draft : {}) };
     ob.outcomes = {};
     ob.stepIndex = 0;
@@ -551,8 +561,13 @@
     }
   }
 
+  function captureAssociationSelection() {
+    if (ob.assocPanel) ob.draft.associationSelection = [...ob.assocPanel.selection];
+  }
+
   function closeForLater({ silent = false } = {}) {
     if (!ob.open) return;
+    captureAssociationSelection();
     revertThemePreview();
     persist();
     teardown();
@@ -561,6 +576,7 @@
 
   function finish(status) {
     if (!ob.open) return;
+    captureAssociationSelection();
     revertThemePreview();
     persist(status);
     teardown();
@@ -581,6 +597,8 @@
     pri.disabled = primaryDisabled || ob.busy;
     r.querySelector('.pz-onb-step-label').textContent = t('第 %d / %d 步', ob.stepIndex + 1, STEPS.length);
     r.querySelector('[data-onb="skip-all"]').classList.toggle('invisible', STEPS[ob.stepIndex] === 'done');
+    r.querySelector('[data-onb="skip-all"]').disabled = ob.busy;
+    r.querySelector('[data-onb="close"]').disabled = ob.busy;
     const segs = r.querySelectorAll('.pz-onb-seg');
     segs.forEach((s, i) => {
       s.classList.toggle('done', i < ob.stepIndex);
@@ -626,8 +644,7 @@
     if (ob.busy) return;
     const step = STEPS[ob.stepIndex];
     if (step === 'welcome') {
-      const resume = !ob.rerun && ob.info && ob.info.status === 'in_progress' && ob.info.lastStep;
-      const target = resume ? Math.max(1, STEPS.indexOf(ob.info.lastStep)) : 1;
+      const target = ob.resumeStep ? Math.max(1, STEPS.indexOf(ob.resumeStep)) : 1;
       go(Math.min(target, STEPS.length - 2));
     } else if (step === 'associations') {
       applyAssociationsAndContinue();
@@ -653,7 +670,7 @@
 
   // ---- Step 1: welcome -------------------------------------------------------
   function renderWelcome(el) {
-    const resuming = !ob.rerun && ob.info && ob.info.status === 'in_progress' && ob.info.lastStep && ob.info.lastStep !== 'welcome';
+    const resuming = !!ob.resumeStep;
     el.innerHTML = `
       <div class="pz-onb-welcome">
         <div class="pz-onb-logo">${LOGO_SVG}</div>
@@ -711,11 +728,12 @@
       go(ob.stepIndex + 1);
       return;
     }
+    const session = ob.session;
     ob.busy = true;
     updateAssociationsFooter();
     const summary = await p.apply();
+    if (!alive(session)) return;
     ob.busy = false;
-    if (!ob.open) return;
     recordAssociationOutcome(p, summary);
     updateAssociationsFooter();
     // Everything confirmed by the system: move on. Otherwise stay so the user sees what still needs action.
@@ -840,6 +858,7 @@
     if (!s) return;
     const style = ob.draft.explorerMenuStyle || 'submenu';
     const styleChanged = style !== (s.menuStyle || 'submenu');
+    const session = ob.session;
     ob.busy = true;
     updateIntegrationFooter();
     const resultEl = ob.root.querySelector('.pz-onb-inline-result');
@@ -849,6 +868,7 @@
         if (resultEl) resultEl.innerHTML = `<div class="form-hint">${esc(t('正在注册右键菜单…'))}</div>`;
         const res = await ui().invokeHost('enableShellExt');
         const after = await ui().invokeHost('integrationState');
+        if (!alive(session)) return;
         ob.integration = after.explorer;
         const ok = !!(res && res.success) && after.explorer.isEnabled;
         ob.outcomes.integration = ok
@@ -865,7 +885,9 @@
       } else {
         ob.outcomes.integration = { skipped: true };
       }
+      if (!alive(session)) return;
     } catch (e) {
+      if (!alive(session)) return;
       ob.busy = false;
       ob.outcomes.integration = { failed: true, message: (e && e.message) || String(e) };
       if (resultEl) resultEl.innerHTML = `<div class="alert alert-danger">${esc(t('启用失败：%@', ob.outcomes.integration.message))}</div>`;
@@ -936,6 +958,7 @@
   }
 
   async function savePreferencesAndContinue() {
+    const session = ob.session;
     ob.busy = true;
     setFooter({ back: true, secondary: t('跳过'), primary: t('保存并继续'), primaryDisabled: true });
     try {
@@ -946,6 +969,7 @@
     } catch (e) {
       ob.outcomes.preferences = { failed: true, message: (e && e.message) || String(e) };
     }
+    if (!alive(session)) return;
     ob.busy = false;
     go(ob.stepIndex + 1);
   }
@@ -990,10 +1014,14 @@
       groups.failed.push(t('无法读取文件关联状态'));
     }
 
+    // Explorer menu: the line reflects the system read-back, the outcome only explains how it got there.
     const i = ob.outcomes.integration;
-    if (i && i.enabled) groups.done.push(i.already ? t('资源管理器右键菜单（之前已启用）') : t('已启用资源管理器右键菜单'));
-    else if (i && i.failed) groups.failed.push(t('资源管理器右键菜单：%@', i.message || ''));
-    else groups.skipped.push(t('资源管理器右键菜单未启用'));
+    let menuEnabled = null;
+    try { menuEnabled = !!(await ui().invokeHost('integrationState')).explorer.isEnabled; } catch { /* unknown */ }
+    if (i && i.failed && !menuEnabled) groups.failed.push(t('资源管理器右键菜单：%@', i.message || ''));
+    else if (menuEnabled === true) groups.done.push(i && i.enabled && !i.already ? t('已启用资源管理器右键菜单') : t('资源管理器右键菜单（之前已启用）'));
+    else if (menuEnabled === false) groups.skipped.push(t('资源管理器右键菜单未启用'));
+    else groups.failed.push(t('资源管理器右键菜单：%@', t('未知')));
 
     const p = ob.outcomes.preferences;
     if (p && p.saved) groups.done.push(t('已保存外观与双击行为'));
@@ -1018,7 +1046,7 @@
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
-      closeForLater();
+      if (!ob.busy) closeForLater();
       return;
     }
     if (e.key === 'Tab') {

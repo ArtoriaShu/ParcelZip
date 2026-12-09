@@ -16,8 +16,9 @@ internal static class Program
         if (args.Any(a => string.Equals(a, "--uninstall-cleanup", StringComparison.OrdinalIgnoreCase)))
         {
             _ = ShellIntegrationService.DisableExplorerContextMenuAsync().GetAwaiter().GetResult();
-            ShellIntegrationService.UnregisterFileAssociationsPerUser();
+            // First: it reads the saved previous defaults under Software\ParcelZip before that key is removed.
             FileAssociationService.RemoveOwnedRegistrations();
+            ShellIntegrationService.UnregisterFileAssociationsPerUser();
             PreviewCacheManager.Shared.ClearCache();
             NestedWorkspaceManager.Shared.ClearInactiveScratchDirectories();
             return;

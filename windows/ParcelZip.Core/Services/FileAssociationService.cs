@@ -42,6 +42,8 @@ public static class FileAssociationService
     private const string CapabilitiesPath = @"Software\ParcelZip\Capabilities";
     private const string ClassesRoot = @"Software\Classes\";
     private const string ApplicationsKeyName = "ParcelZip.exe";
+    /// <summary>Per-user defaults another app had set (no UserChoice) before the user picked ParcelZip; restored on uninstall.</summary>
+    private const string PreviousDefaultsPath = @"Software\ParcelZip\PreviousDefaults";
 
     private const int ShcneAssocChanged = 0x08000000;
     private const uint ShcnfIdList = 0x0000;
@@ -282,6 +284,12 @@ public static class FileAssociationService
             try
             {
                 using var extKey = Registry.CurrentUser.CreateSubKey($"{ClassesRoot}{format.Extension}");
+                if (extKey.GetValue(null) is string previous && !string.IsNullOrWhiteSpace(previous) && !IsOwnProgId(previous))
+                {
+                    // Keep the other app's per-user default so uninstall can put it back.
+                    using var backup = Registry.CurrentUser.CreateSubKey(PreviousDefaultsPath);
+                    if (backup.GetValue(format.Extension) is null) backup.SetValue(format.Extension, previous);
+                }
                 extKey.SetValue(null, ProgId);
                 wrote.Add(format.Id);
             }
@@ -324,18 +332,21 @@ public static class FileAssociationService
         return new AssociationRequestResult(items, opened, QueryAssociations(fullExe));
     }
 
+    private static bool IsOwnProgId(string progId) =>
+        string.Equals(progId, ProgId, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(progId, $@"Applications\{ApplicationsKeyName}", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>A user choice recorded for another app (hash-protected; only Windows Settings may change it).</summary>
     private static bool HasForeignUserChoice(string ext)
     {
         const string root = @"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\";
-        foreach (var leaf in new[] { "UserChoice", "UserChoiceLatest" })
+        // UserChoice keeps ProgId as a value; newer builds' UserChoiceLatest may keep it in a ProgId subkey.
+        foreach (var path in new[] { "UserChoice", "UserChoiceLatest", @"UserChoiceLatest\ProgId" })
         {
             try
             {
-                using var key = Registry.CurrentUser.OpenSubKey(root + ext + "\\" + leaf);
-                if (key?.GetValue("ProgId") is string progId && !string.IsNullOrWhiteSpace(progId)
-                    && !string.Equals(progId, ProgId, StringComparison.OrdinalIgnoreCase)
-                    && !string.Equals(progId, $@"Applications\{ApplicationsKeyName}", StringComparison.OrdinalIgnoreCase))
+                using var key = Registry.CurrentUser.OpenSubKey(root + ext + "\\" + path);
+                if (key?.GetValue("ProgId") is string progId && !string.IsNullOrWhiteSpace(progId) && !IsOwnProgId(progId))
                 {
                     return true;
                 }
@@ -415,6 +426,17 @@ public static class FileAssociationService
     /// </summary>
     public static void RemoveOwnedRegistrations()
     {
+        var previousDefaults = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            using var backup = Registry.CurrentUser.OpenSubKey(PreviousDefaultsPath);
+            foreach (var name in backup?.GetValueNames() ?? [])
+            {
+                if (backup!.GetValue(name) is string value && !string.IsNullOrWhiteSpace(value)) previousDefaults[name] = value;
+            }
+        }
+        catch { }
+
         foreach (var f in ArchiveFormatCatalog.Formats)
         {
             try
@@ -428,7 +450,15 @@ public static class FileAssociationService
                 using var ext = Registry.CurrentUser.OpenSubKey($"{ClassesRoot}{f.Extension}", writable: true);
                 if (ext?.GetValue(null) is string current && string.Equals(current, ProgId, StringComparison.OrdinalIgnoreCase))
                 {
-                    ext.DeleteValue(string.Empty, throwOnMissingValue: false);
+                    // Put back the per-user default another app had, if that app is still registered; else fall back to the system default.
+                    if (previousDefaults.TryGetValue(f.Extension, out var previous) && ProgIdExists(previous))
+                    {
+                        ext.SetValue(null, previous);
+                    }
+                    else
+                    {
+                        ext.DeleteValue(string.Empty, throwOnMissingValue: false);
+                    }
                 }
             }
             catch { }
@@ -443,6 +473,21 @@ public static class FileAssociationService
         }
         catch { }
         NotifyShell();
+    }
+
+    private static bool ProgIdExists(string progId)
+    {
+        try
+        {
+            using var user = Registry.CurrentUser.OpenSubKey(ClassesRoot + progId);
+            if (user is not null) return true;
+            using var machine = Registry.ClassesRoot.OpenSubKey(progId);
+            return machine is not null;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static void NotifyShell()

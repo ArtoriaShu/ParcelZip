@@ -120,7 +120,7 @@ final class OnboardingFlow: ObservableObject {
     // MARK: Navigation
 
     func go(_ target: OnboardingStep) {
-        guard !isBusy, target != step else { return }
+        guard !closed, !isBusy, target != step else { return }
         if step == .preferences && !prefsSaved { revertThemePreview() }
         if step == .associations { draft.associationSelection = Array(associations.selection).sorted() }
         movingForward = (Self.steps.firstIndex(of: target) ?? 0) > stepIndex
@@ -195,6 +195,7 @@ final class OnboardingFlow: ObservableObject {
         isBusy = true
         Task {
             let summary = await associations.applySelection()
+            guard !closed else { return }
             var record = associationOutcome ?? AssociationOutcomeRecord()
             record.confirmed = Array(Set(record.confirmed + summary.confirmed + summary.unchanged))
             record.pending = Array(Set(record.pending + summary.pending + summary.cancelled).subtracting(record.confirmed))
@@ -227,6 +228,7 @@ final class OnboardingFlow: ObservableObject {
         integrationError = nil
         Task {
             await settings.enableFinderSyncExtensionNow()
+            guard !closed else { return }
             isBusy = false
             if settings.finderSyncEnabled {
                 integrationOutcome = .enabled(already: false)
@@ -311,7 +313,7 @@ struct OnboardingView: View {
         }
         .frame(width: 660, height: 580)
         .background(.background)
-        .onExitCommand { flow.closeForLater() }
+        .onExitCommand { if !flow.isBusy { flow.closeForLater() } }
     }
 
     private var stepTransition: AnyTransition {
@@ -340,6 +342,7 @@ struct OnboardingView: View {
                 Image(systemName: "xmark").font(.system(size: 11, weight: .semibold))
             }
             .buttonStyle(.borderless)
+            .disabled(flow.isBusy)
             .help(L10n.s("稍后继续"))
             .accessibilityLabel(L10n.s("稍后继续"))
         }

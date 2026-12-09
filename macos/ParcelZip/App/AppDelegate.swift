@@ -12,6 +12,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var userRequestedMainWindow = false
     /// Set when this launch carries a file, Finder command or URL to serve; onboarding then waits for a normal launch.
     private var launchCarriedRequest = false
+    /// Until the onboarding decision is made, any incoming file/command marks this launch as carrying a request.
+    private var onboardingDecided = false
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         DistributedNotificationCenter.default().addObserver(
@@ -59,6 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func scheduleOnboardingIfNeeded() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
             MainActor.assumeIsolated {
+                self.onboardingDecided = true
                 let status = AppSettings.shared.onboardingStatus
                 let carriedRequest = self.launchCarriedRequest || self.suppressEmptyLaunchWindow
                 guard OnboardingPolicy.shouldAutoShow(status, launchedWithRequest: carriedRequest) else { return }
@@ -159,14 +162,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func receiveFinderCommand(_ notification: Notification) {
-        if !finishedLaunching { launchCarriedRequest = true }
+        if !onboardingDecided { launchCarriedRequest = true }
         guard let json = notification.object as? String,
               let payload = FinderCommandPayload.fromJSONString(json) else { return }
         AppCoordinator.shared.handleFinderCommand(payload)
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        if Date().timeIntervalSince(launchedAt) < 1.0 { launchCarriedRequest = true }
+        if !onboardingDecided { launchCarriedRequest = true }
         var files: [URL] = []
         for url in urls {
             if url.isFileURL { files.append(url) }
