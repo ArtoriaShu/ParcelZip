@@ -8,7 +8,7 @@
   "nav.arch": "Architecture",
   "nav.iter": "Releases",
   "nav.dl": "Download",
-  "hero.h1": "Open any archive.<br>Even the hidden ones.",
+  "hero.h1": "Open archives.<br>Even the hidden ones.",
   "hero.lede": "Opens archives disguised as videos and images without renaming, unwraps nested archives in one click, and previews photos, RAW, Office files and subtitles without extracting.",
   "hero.dl.mac": "Download for macOS",
   "hero.dl.win": "Download for Windows",
@@ -57,7 +57,7 @@
   "arch.play": "Trace an extract",
   "arch.hint": "Hover a module to see what it does.",
   "iter.h": "What each release changed",
-  "iter.p": "Where each release started, what changed, where it ended up. Bar height is the number of changes.",
+  "iter.p": "Where each release started, what changed, and where it ended up.",
   "iter.before": "Before",
   "iter.changed": "What changed",
   "iter.after": "After",
@@ -90,7 +90,7 @@
   "lang": "Language",
   "dl.review": "under review",
   "dl.brew.b": "Install and open right away (also removes the quarantine flag)",
-  "dl.brew.why": "ParcelZip isn’t notarized by Apple, so with the first command macOS may block the first launch.\nThe second command removes the quarantine flag from ParcelZip.app only after the install succeeds (&&), so it opens right away.\nUse it only if you trust this build.",
+  "dl.brew.why": "ParcelZip isn’t notarized by Apple. After the first command, confirm the first launch once in System Settings → Privacy & Security → Open Anyway.\nThe second command skips that step by clearing the quarantine flag after the install succeeds (&&). Use it only if you trust this build.",
   "hero.badge": "What’s new in {v}: {t}",
   "dl.pm.h": "Install with a package manager",
   "dl.step.install": "Install",
@@ -106,7 +106,7 @@
   "nav.skip": "Skip to content",
   "ui.copy": "Copy",
   "dl.or": "or",
-  "dl.note": "Downloaded the DMG? If macOS blocks the first launch and you trust this build, run this once in Terminal:",
+  "dl.note": "First launch from the DMG: ParcelZip isn’t notarized by Apple, so macOS asks you to confirm it once. Open ParcelZip, then go to System Settings → Privacy & Security and click Open Anyway.",
   "flow.step": "Step {i} of {n}",
   "flow.play": "Play",
   "flow.pause": "Pause",
@@ -128,7 +128,10 @@
   "dl.wg.m2": "Still in line. It's a very patient parcel.",
   "dl.wg.m3": "Need it today? Scoop already works.",
   "dl.wg.go": "Switch to Scoop",
-  "dl.wg.poke": "Poke the parcel"
+  "dl.wg.poke": "Poke the parcel",
+  "hero.kick": "Free and open-source archive manager for macOS and Windows",
+  "dl.note2": "Advanced: if you trust this build, you can clear the quarantine flag in Terminal instead:",
+  "dl.more": "More Windows builds"
  },
  "lanes": {
   "engine": "Engine",
@@ -652,7 +655,9 @@
     "Professional wording in 8 languages"
    ],
    "a": [
-    "Current release"
+    "One motion system on both platforms",
+    "Previews crossfade smoothly",
+    "Windows on par with macOS"
    ]
   },
   {

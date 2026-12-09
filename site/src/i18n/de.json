@@ -8,7 +8,7 @@
   "nav.arch": "Architektur",
   "nav.iter": "Versionen",
   "nav.dl": "Download",
-  "hero.h1": "Öffnet jedes Archiv.<br>Auch die versteckten.",
+  "hero.h1": "Archive öffnen.<br>Auch die versteckten.",
   "hero.lede": "Öffnet als Video oder Bild getarnte Archive ohne Umbenennen, entpackt verschachtelte Archive mit einem Klick bis ganz nach innen und zeigt Fotos, RAW, Office-Dateien und Untertitel ohne Entpacken an.",
   "hero.dl.mac": "Für macOS laden",
   "hero.dl.win": "Für Windows laden",
@@ -57,7 +57,7 @@
   "arch.play": "Entpacken verfolgen",
   "arch.hint": "Zeigen Sie auf ein Modul, um seine Aufgabe zu sehen.",
   "iter.h": "Was jede Version geändert hat",
-  "iter.p": "Wo jede Version stand, was sich änderte und wohin sie führte. Die Balkenhöhe zeigt die Zahl der Änderungen.",
+  "iter.p": "Wo jede Version stand, was sich änderte und wohin sie führte.",
   "iter.before": "Vorher",
   "iter.changed": "Änderungen",
   "iter.after": "Nachher",
@@ -90,7 +90,7 @@
   "lang": "Sprache",
   "dl.review": "in Prüfung",
   "dl.brew.b": "Installieren und sofort öffnen (entfernt auch das Quarantäne-Attribut)",
-  "dl.brew.why": "ParcelZip ist nicht von Apple notarisiert; mit dem ersten Befehl kann macOS den ersten Start blockieren.\nDer zweite entfernt nach erfolgreicher Installation (&&) das Quarantäne-Attribut von ParcelZip.app, sodass die App sofort startet.\nNur verwenden, wenn Sie diesem Build vertrauen.",
+  "dl.brew.why": "ParcelZip ist nicht von Apple notarisiert. Nach dem ersten Befehl bestätigen Sie den ersten Start einmal unter Systemeinstellungen → Datenschutz & Sicherheit → „Dennoch öffnen“.\nDer zweite Befehl überspringt das, indem er nach erfolgreicher Installation (&&) das Quarantäne-Attribut entfernt. Nur verwenden, wenn Sie diesem Build vertrauen.",
   "hero.badge": "Neu in {v}: {t}",
   "dl.pm.h": "Mit einem Paketmanager installieren",
   "dl.step.install": "Installieren",
@@ -106,7 +106,7 @@
   "nav.skip": "Zum Inhalt springen",
   "ui.copy": "Kopieren",
   "dl.or": "oder",
-  "dl.note": "DMG direkt geladen? Falls macOS den ersten Start blockiert und Sie dem Build vertrauen, einmal im Terminal ausführen:",
+  "dl.note": "Erster Start aus der DMG: ParcelZip ist nicht von Apple notarisiert, daher fragt macOS einmal nach. Öffnen Sie ParcelZip und klicken Sie dann unter Systemeinstellungen → Datenschutz & Sicherheit auf „Dennoch öffnen“.",
   "flow.step": "Schritt {i} von {n}",
   "flow.play": "Abspielen",
   "flow.pause": "Pause",
@@ -128,7 +128,10 @@
   "dl.wg.m2": "Immer noch in der Schlange. Ein sehr geduldiges Paket.",
   "dl.wg.m3": "Heute schon gebraucht? Mit Scoop klappt es bereits.",
   "dl.wg.go": "Zu Scoop wechseln",
-  "dl.wg.poke": "Paket anstupsen"
+  "dl.wg.poke": "Paket anstupsen",
+  "hero.kick": "Kostenloser Open-Source-Archivmanager für macOS und Windows",
+  "dl.note2": "Für Fortgeschrittene: Wenn Sie diesem Build vertrauen, können Sie stattdessen das Quarantäne-Attribut im Terminal entfernen:",
+  "dl.more": "Weitere Windows-Builds"
  },
  "lanes": {
   "engine": "Engine",
@@ -652,7 +655,9 @@
     "Sachliche Texte in 8 Sprachen"
    ],
    "a": [
-    "Aktuelle Version"
+    "Einheitliche Animationen auf beiden Plattformen",
+    "Bilder blenden weich über",
+    "Windows auf macOS-Niveau"
    ]
   },
   {

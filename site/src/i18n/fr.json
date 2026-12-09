@@ -8,7 +8,7 @@
   "nav.arch": "Architecture",
   "nav.iter": "Versions",
   "nav.dl": "Télécharger",
-  "hero.h1": "Ouvre toutes les archives.<br>Même les cachées.",
+  "hero.h1": "Ouvrez vos archives.<br>Même les cachées.",
   "hero.lede": "Ouvre les archives déguisées en vidéos ou en images sans les renommer, extrait les archives imbriquées jusqu’au cœur en un clic et prévisualise photos, RAW, fichiers Office et sous-titres sans rien extraire.",
   "hero.dl.mac": "Télécharger pour macOS",
   "hero.dl.win": "Télécharger pour Windows",
@@ -57,7 +57,7 @@
   "arch.play": "Suivre une extraction",
   "arch.hint": "Survolez un module pour voir son rôle.",
   "iter.h": "Ce que chaque version a changé",
-  "iter.p": "D’où partait chaque version, ce qui a changé, où elle est arrivée. La hauteur des barres indique le nombre de changements.",
+  "iter.p": "D’où partait chaque version, ce qui a changé et où elle est arrivée.",
   "iter.before": "Avant",
   "iter.changed": "Changements",
   "iter.after": "Après",
@@ -90,7 +90,7 @@
   "lang": "Langue",
   "dl.review": "en examen",
   "dl.brew.b": "Installer et ouvrir tout de suite (retire aussi l’attribut de quarantaine)",
-  "dl.brew.why": "ParcelZip n’est pas notarié par Apple : avec la première commande, macOS peut bloquer le premier lancement.\nLa seconde retire l’attribut de quarantaine de ParcelZip.app une fois l’installation réussie (&&), pour l’ouvrir tout de suite.\nÀ n’utiliser que si vous faites confiance à cette version.",
+  "dl.brew.why": "ParcelZip n’est pas notarisé par Apple. Après la première commande, confirmez le premier lancement une fois dans Réglages Système → Confidentialité et sécurité → « Ouvrir quand même ».\nLa seconde commande évite cette étape en retirant l’attribut de quarantaine une fois l’installation réussie (&&). À utiliser seulement si vous faites confiance à cette version.",
   "hero.badge": "Nouveautés de {v} : {t}",
   "dl.pm.h": "Installer avec un gestionnaire de paquets",
   "dl.step.install": "Installer",
@@ -106,7 +106,7 @@
   "nav.skip": "Aller au contenu",
   "ui.copy": "Copier",
   "dl.or": "ou",
-  "dl.note": "DMG téléchargé directement ? Si macOS bloque le premier lancement et que vous faites confiance à cette version, exécutez une fois dans le Terminal :",
+  "dl.note": "Premier lancement depuis le DMG : ParcelZip n’est pas notarisé par Apple, macOS vous demande donc une confirmation. Ouvrez ParcelZip, puis allez dans Réglages Système → Confidentialité et sécurité et cliquez sur « Ouvrir quand même ».",
   "flow.step": "Étape {i} sur {n}",
   "flow.play": "Lire",
   "flow.pause": "Pause",
@@ -128,7 +128,10 @@
   "dl.wg.m2": "Toujours dans la file. C'est un colis très patient.",
   "dl.wg.m3": "Besoin aujourd'hui ? Scoop fonctionne déjà.",
   "dl.wg.go": "Passer à Scoop",
-  "dl.wg.poke": "Titiller le colis"
+  "dl.wg.poke": "Titiller le colis",
+  "hero.kick": "Gestionnaire d’archives libre et gratuit pour macOS et Windows",
+  "dl.note2": "Avancé : si vous faites confiance à cette version, vous pouvez plutôt retirer l’attribut de quarantaine dans le Terminal :",
+  "dl.more": "Autres versions Windows"
  },
  "lanes": {
   "engine": "Moteur",
@@ -652,7 +655,9 @@
     "Textes professionnels en 8 langues"
    ],
    "a": [
-    "Version actuelle"
+    "Mêmes animations sur les deux plateformes",
+    "Les images s’enchaînent en fondu",
+    "Windows au niveau de macOS"
    ]
   },
   {

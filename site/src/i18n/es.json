@@ -8,7 +8,7 @@
   "nav.arch": "Arquitectura",
   "nav.iter": "Versiones",
   "nav.dl": "Descargar",
-  "hero.h1": "Abre cualquier archivo.<br>Incluso los ocultos.",
+  "hero.h1": "Abre archivos comprimidos.<br>Incluso los ocultos.",
   "hero.lede": "Abre archivos comprimidos disfrazados de vídeo o imagen sin renombrarlos, desanida archivos anidados hasta el fondo con un clic y previsualiza fotos, RAW, Office y subtítulos sin extraer.",
   "hero.dl.mac": "Descargar para macOS",
   "hero.dl.win": "Descargar para Windows",
@@ -57,7 +57,7 @@
   "arch.play": "Seguir una extracción",
   "arch.hint": "Pasa el cursor por un módulo para ver su función.",
   "iter.h": "Qué cambió en cada versión",
-  "iter.p": "De dónde partió cada versión, qué cambió y adónde llegó. La altura de la barra es el número de cambios.",
+  "iter.p": "De dónde partió cada versión, qué cambió y adónde llegó.",
   "iter.before": "Antes",
   "iter.changed": "Cambios",
   "iter.after": "Después",
@@ -90,7 +90,7 @@
   "lang": "Idioma",
   "dl.review": "en revisión",
   "dl.brew.b": "Instalar y abrir enseguida (también quita el atributo de cuarentena)",
-  "dl.brew.why": "ParcelZip no está notarizado por Apple: con el primer comando, macOS puede bloquear el primer inicio.\nEl segundo quita el atributo de cuarentena de ParcelZip.app cuando la instalación termina bien (&&), así se abre enseguida.\nÚsalo solo si confías en esta versión.",
+  "dl.brew.why": "ParcelZip no está notarizado por Apple. Tras el primer comando, confirma el primer inicio una vez en Ajustes del Sistema → Privacidad y seguridad → «Abrir igualmente».\nEl segundo comando se salta ese paso quitando el atributo de cuarentena tras instalar correctamente (&&). Úsalo solo si confías en esta versión.",
   "hero.badge": "Novedades de {v}: {t}",
   "dl.pm.h": "Instalar con un gestor de paquetes",
   "dl.step.install": "Instalar",
@@ -106,7 +106,7 @@
   "nav.skip": "Saltar al contenido",
   "ui.copy": "Copiar",
   "dl.or": "o",
-  "dl.note": "¿Descargaste el DMG? Si macOS bloquea el primer inicio y confías en esta versión, ejecuta una vez en Terminal:",
+  "dl.note": "Primer inicio desde el DMG: ParcelZip no está notarizado por Apple, así que macOS te pedirá confirmarlo una vez. Abre ParcelZip y luego ve a Ajustes del Sistema → Privacidad y seguridad y pulsa «Abrir igualmente».",
   "flow.step": "Paso {i} de {n}",
   "flow.play": "Reproducir",
   "flow.pause": "Pausa",
@@ -128,7 +128,10 @@
   "dl.wg.m2": "Sigue en la cola. Es un paquete muy paciente.",
   "dl.wg.m3": "¿Lo necesitas hoy? Scoop ya funciona.",
   "dl.wg.go": "Cambiar a Scoop",
-  "dl.wg.poke": "Dar un toque al paquete"
+  "dl.wg.poke": "Dar un toque al paquete",
+  "hero.kick": "Gestor de archivos comprimidos gratuito y de código abierto para macOS y Windows",
+  "dl.note2": "Avanzado: si confías en esta versión, puedes quitar el atributo de cuarentena en Terminal:",
+  "dl.more": "Otras versiones de Windows"
  },
  "lanes": {
   "engine": "Motor",
@@ -652,7 +655,9 @@
     "Textos profesionales en 8 idiomas"
    ],
    "a": [
-    "Versión actual"
+    "Mismas animaciones en ambas plataformas",
+    "Las imágenes cambian con fundido",
+    "Windows al nivel de macOS"
    ]
   },
   {
