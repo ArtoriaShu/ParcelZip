@@ -1,0 +1,664 @@
+{
+ "name": "Español",
+ "html": "es",
+ "img": "en",
+ "ui": {
+  "nav.map": "Funciones",
+  "nav.flow": "Flujo",
+  "nav.arch": "Arquitectura",
+  "nav.iter": "Versiones",
+  "nav.dl": "Descargar",
+  "hero.h1": "Abre cualquier archivo.<br>Incluso los ocultos.",
+  "hero.lede": "Abre archivos comprimidos disfrazados de vídeo o imagen sin renombrarlos, desanida archivos anidados hasta el fondo con un clic y previsualiza fotos, RAW, Office y subtítulos sin extraer.",
+  "hero.dl.mac": "Descargar para macOS",
+  "hero.dl.win": "Descargar para Windows",
+  "hero.other.mac": "Windows y otras versiones →",
+  "hero.other.win": "macOS y otras versiones →",
+  "hero.req": "macOS 14+ Apple Silicon · Windows 10/11 x64 · Gratis, GPL-3.0 · Motor 7-Zip 26.02",
+  "sc.s0": "Analizando…",
+  "sc.s1": "ZIP64 oculto encontrado",
+  "sc.s2": "3 niveles abiertos",
+  "sc.eocd": "EOCD encontrado desde el final, normalmente en menos de 1 ms",
+  "sc.a1": "Extraer todo",
+  "sc.a2": "Quitar disfraz",
+  "sc.a3": "Probar CRC",
+  "hl1.t": "Sin renombrar",
+  "hl1.d": "ZIP, 7z y RAR ocultos tras un .mp4 o .jpg se abren directamente.",
+  "hl2.t": "Un clic hasta el fondo",
+  "hl2.d": "Los archivos anidados se extraen hasta el último nivel, sin restos.",
+  "hl3.t": "Primero, mirar",
+  "hl3.d": "Lee solo la entrada elegida: RAW, Office, subtítulos, fuentes, multimedia.",
+  "hl4.t": "Nombres corregidos",
+  "hl4.d": "Cambia entre GBK, Shift-JIS, Big5 y EUC-KR. Detección automática en macOS.",
+  "shot.alt": "Espacio de trabajo de ParcelZip en tres paneles",
+  "map.h": "35 funciones en seis áreas",
+  "map.p": "Arrastra la línea de tiempo para ver qué hacía cada versión. Elige un elemento para ver los detalles.",
+  "map.asof": "En {v} · {n} funciones",
+  "map.planned": "Previsto",
+  "map.indev": "En desarrollo",
+  "map.since": "Desde {v}",
+  "map.next": "Siguiente",
+  "flow.h": "Del clic derecho a la extracción terminada",
+  "flow.p": "Elige un escenario y sigue su recorrido por la app, en macOS o Windows.",
+  "flow.c0": "Entrada",
+  "flow.c1": "Desvío",
+  "flow.c2": "Espacio",
+  "flow.c3": "Acción",
+  "flow.c4": "Resultado",
+  "e.extract": "extraer",
+  "e.open": "abrir",
+  "e.openui": "ventana",
+  "e.enc": "cifrado",
+  "e.unwrap": "todo",
+  "e.cfg": "configura",
+  "arch.h": "Dos apps nativas, un solo diseño",
+  "arch.p": "Las mismas capas y servicios en Swift y C#, con pruebas, herramientas y motor 7-Zip compartidos.",
+  "arch.shared": "Base compartida",
+  "arch.play": "Seguir una extracción",
+  "arch.hint": "Pasa el cursor por un módulo para ver su función.",
+  "iter.h": "Qué cambió en cada versión",
+  "iter.p": "De dónde partió cada versión, qué cambió y adónde llegó. La altura de la barra es el número de cambios.",
+  "iter.before": "Antes",
+  "iter.changed": "Cambios",
+  "iter.after": "Después",
+  "iter.play": "▶ Ver todo",
+  "iter.current": "actual",
+  "t.add": "Nuevo",
+  "t.imp": "Mejora",
+  "t.fix": "Arreglo",
+  "t.ref": "Reforma",
+  "t.perf": "Velocidad",
+  "d.dec7": "7 dic.",
+  "d.dec8": "8 dic.",
+  "d.prog": "En curso",
+  "dl.h": "Descargar ParcelZip {rel}",
+  "dl.p": "Publicada el {date}. Cada archivo incluye su suma SHA-256.",
+  "dl.chip": "Apple Silicon",
+  "dl.mac.d": "App + extensión de Finder",
+  "dl.win.t": "Instalador",
+  "dl.win.d": "Autónomo, no necesita nada más",
+  "dl.port.t": "Portable",
+  "dl.port.d": "Descomprime y ejecuta",
+  "dl.lite.t": "Ligera",
+  "dl.lite.d": "Requiere .NET 10 Desktop Runtime",
+  "dl.rec": "Para este equipo",
+  "dl.planned": "previsto",
+  "dl.sums": "Sumas SHA-256",
+  "ft.engine": "Con 7-Zip 26.02",
+  "ft.all": "Todas las versiones",
+  "ft.issue": "Informar de un problema",
+  "lang": "Idioma",
+  "dl.review": "en revisión",
+  "dl.brew.b": "Instalar y abrir enseguida (también quita el atributo de cuarentena)",
+  "dl.brew.why": "ParcelZip no está notarizado por Apple: con el primer comando, macOS puede bloquear el primer inicio.\nEl segundo quita el atributo de cuarentena de ParcelZip.app cuando la instalación termina bien (&&), así se abre enseguida.\nÚsalo solo si confías en esta versión.",
+  "hero.badge": "Novedades de {v}: {t}",
+  "dl.pm.h": "Instalar con un gestor de paquetes",
+  "dl.step.install": "Instalar",
+  "dl.step.tap": "Añadir el bucket",
+  "dl.scoop.note": "Activa el menú contextual en Ajustes; scoop uninstall lo quita de nuevo.",
+  "dl.winget.note": "Enviado al catálogo de winget; disponible cuando Microsoft lo apruebe.",
+  "ft.tag": "Un gestor de archivos comprimidos nativo para macOS y Windows.",
+  "ft.product": "Producto",
+  "ft.res": "Recursos",
+  "ft.src": "Código fuente",
+  "ft.license": "Licencia",
+  "nav.menu": "Menú",
+  "nav.skip": "Saltar al contenido",
+  "ui.copy": "Copiar",
+  "dl.or": "o",
+  "dl.note": "¿Descargaste el DMG? Si macOS bloquea el primer inicio y confías en esta versión, ejecuta una vez en Terminal:",
+  "flow.step": "Paso {i} de {n}",
+  "flow.play": "Reproducir",
+  "flow.pause": "Pausa",
+  "flow.replay": "Repetir",
+  "shot.l1": "Árbol: archivos anidados, nivel a nivel",
+  "shot.l2": "Lista: explorar sin extraer",
+  "shot.l3": "Vista previa: RAW, Office y subtítulos al instante",
+  "egg.h": "Sigue desplazándote para extraer la última capa",
+  "egg.t": "Has llegado a la capa más profunda.",
+  "egg.s": "No queda nada por extraer. Gracias por llegar hasta el final.",
+  "arch.tap": "Toca un módulo para ver qué hace."
+ },
+ "lanes": {
+  "engine": "Motor",
+  "integration": "Sistema",
+  "security": "Seguridad",
+  "preview": "Vista previa",
+  "workspace": "Interfaz",
+  "delivery": "Entrega"
+ },
+ "f": {
+  "e7z": [
+   "Motor 7-Zip 26.02",
+   "7-Zip oficial en ambas plataformas, verificado con SHA-256 al compilar, para más de 60 formatos de archivo e imagen de disco."
+  ],
+  "fastzip": [
+   "Ruta ZIP nativa",
+   "Los ZIP normales usan una ruta nativa multihilo con comprobación previa de contraseña; el resto pasa a 7-Zip. Rutas críticas en C desde 1.3.7."
+  ],
+  "polyglot": [
+   "Archivos disfrazados",
+   "Localiza el ZIP desde el final del fichero y busca firmas 7z y RAR, así los archivos ocultos tras vídeos o imágenes se abren directamente. Nunca marca archivos de Office."
+  ],
+  "nested": [
+   "Extracción recursiva",
+   "Entra nivel a nivel o extrae hasta el fondo de una vez. Los niveles temporales se borran y se comprueba antes el espacio en disco."
+  ],
+  "smart": [
+   "Extracción inteligente",
+   "Una sola raíz se extrae en su sitio; varios elementos reciben una carpeta. Conflictos: conservar ambos, omitir o sobrescribir, nunca el original."
+  ],
+  "repair": [
+   "Limpiar y rescatar",
+   "El modo 1 quita bytes sobrantes y corrige desplazamientos; el modo 2 rescata los archivos intactos de un archivo dañado, con informe."
+  ],
+  "encoding": [
+   "Codificación de nombres",
+   "UTF-8, GBK, Shift-JIS, Big5, EUC-KR en un clic. macOS detecta páginas de código antiguas desde 1.3.6."
+  ],
+  "create": [
+   "Crear y editar",
+   "Crea zip, 7z y tar con AES-256, nombres cifrados y volúmenes; renombra o borra dentro de zip, 7z y tar."
+  ],
+  "sfx": [
+   "SFX .exe y comentarios",
+   "En ambas plataformas, convierte un 7z en un .exe autoextraíble para Windows; ve comentarios ZIP y RAR y edita los de ZIP, con codificaciones antiguas."
+  ],
+  "finder": [
+   "Extensión de Finder",
+   "Submenú o menú plano. Los archivos disfrazados muestran acciones de extracción y los volúmenes aparecen una vez."
+  ],
+  "explorer": [
+   "Menú de Windows 11",
+   "Menú principal nativo en C++20, sin .NET dentro del Explorador, con menú clásico de respaldo."
+  ],
+  "ipc": [
+   "Instancia única",
+   "Las órdenes del shell van a la app en ejecución. Están firmadas desde 1.3.3."
+  ],
+  "slip": [
+   "Protección Zip Slip",
+   "Bloquea recorridos de ruta, enlaces simbólicos encadenados y puntos de análisis, nombres reservados y flujos NTFS alternativos."
+  ],
+  "pwd": [
+   "Contraseñas en memoria",
+   "Nunca en disco ni en el llavero; solo durante la ventana o el lote actual."
+  ],
+  "bomb": [
+   "Límite antibomba",
+   "Las vistas previas en flujo se detienen en 512 MB y las HTML se ejecutan sin conexión en un entorno aislado."
+  ],
+  "motw": [
+   "Procedencia conservada",
+   "Los archivos extraídos heredan la marca de descarga del archivo (Mark-of-the-Web en Windows)."
+  ],
+  "hmac": [
+   "Órdenes firmadas",
+   "Las órdenes de la extensión del shell van firmadas con HMAC-SHA256; las falsas se ignoran."
+  ],
+  "inspect": [
+   "Vista previa al instante",
+   "Lee solo la entrada elegida cuando se necesita, nunca todo el archivo."
+  ],
+  "ql": [
+   "Vista rápida",
+   "Espacio abre la Vista rápida de macOS o, si lo prefieres, el visor a pantalla completa."
+  ],
+  "raw": [
+   "Animaciones y RAW",
+   "GIF, WebP y APNG animados, y RAW de cámara como CR3, NEF, ARW y DNG."
+  ],
+  "lyrics": [
+   "Subtítulos y hex",
+   "LRC, SRT, ASS, VTT y más; los archivos desconocidos se abren en un visor hexadecimal."
+  ],
+  "film": [
+   "Tira y visor",
+   "Tira de miniaturas abajo y visor a pantalla completa con ← → y datos del archivo."
+  ],
+  "office": [
+   "Office y fuentes",
+   "DOCX, XLSX, PPTX, ODF, CSV y muestras de fuentes, con pestañas de hojas y diapositivas."
+  ],
+  "cache": [
+   "Caché de vistas",
+   "Vistas previas e índices ZIP en memoria para volver rápido."
+  ],
+  "panes": [
+   "Tres paneles",
+   "Árbol de carpetas, lista y vista previa, plegables y con ancho ajustable."
+  ],
+  "crumb": [
+   "Ruta de navegación",
+   "Muestra el nivel y la carpeta; un clic vuelve hacia fuera."
+  ],
+  "hud": [
+   "Ventanas y HUD",
+   "Varias ventanas; desde 1.3.4 un HUD compacto muestra el progreso al extraer directamente."
+  ],
+  "dbl": [
+   "Acción de doble clic",
+   "Abrir la app, extraer de forma inteligente o en una carpeta con el mismo nombre, sin parpadeos."
+  ],
+  "i18n": [
+   "8 idiomas",
+   "Español, inglés, chino simplificado y tradicional, japonés, coreano, alemán y francés, en vivo y en los menús."
+  ],
+  "theme": [
+   "Claro y oscuro",
+   "Seguir al sistema o fijar claro u oscuro."
+  ],
+  "pkgs": [
+   "DMG y versiones Windows",
+   "DMG para macOS; instalador, portable y versión ligera de ~8 MB para Windows."
+  ],
+  "ci": [
+   "CI y corpus de pruebas",
+   "GitHub Actions compila ambas plataformas, probadas con el mismo corpus sintético."
+  ],
+  "bench": [
+   "Pruebas de rendimiento",
+   "Pruebas reproducibles de 10.000 y 100.000 entradas en tu propio equipo."
+  ],
+  "notary": [
+   "Notarización",
+   "Con un Developer ID el DMG puede firmarse y notarizarse; por defecto se firma ad hoc."
+  ],
+  "pm": [
+   "Gestores de paquetes",
+   "Instala en una línea con Homebrew o Scoop; winget está en revisión."
+  ]
+ },
+ "n": {
+  "ctx": [
+   "Menú contextual",
+   "Finder · submenú o plano",
+   "Explorador · menú Win11"
+  ],
+  "dbl": [
+   "Doble clic",
+   "Asociación de archivos"
+  ],
+  "open": [
+   "Abrir un archivo",
+   "⌘O · ⇧⌘O ventana nueva · soltar",
+   "Ctrl+O · Ctrl+Mayús+O · soltar"
+  ],
+  "new": [
+   "Archivo nuevo",
+   "⌘N · o clic derecho Comprimir",
+   "Ctrl+N · o clic derecho Comprimir"
+  ],
+  "set": [
+   "Ajustes",
+   "⌘, · idioma · tema · menús",
+   "Ctrl+, · idioma · tema · menús"
+  ],
+  "cmd": [
+   "11 órdenes del shell",
+   "Abrir · extraer ×5 · probar · reparar"
+  ],
+  "route": [
+   "Acción de doble clic",
+   "Abrir · inteligente · misma carpeta"
+  ],
+  "detect": [
+   "Detectar formato",
+   "EOCD final · firmas 7z / RAR"
+  ],
+  "head": [
+   "Sin ventana",
+   "Sin ventana principal"
+  ],
+  "win": [
+   "Ventana principal",
+   "Ruta · herramientas · codificación"
+  ],
+  "pwd": [
+   "Contraseña",
+   "Solo en memoria · comprobada"
+  ],
+  "pv": [
+   "Elegir → vista",
+   "Una entrada · tira"
+  ],
+  "space": [
+   "Espacio",
+   "Vista rápida (defecto) / visor",
+   "Visor a pantalla completa · ← →"
+  ],
+  "nest": [
+   "Entrar / extraer todo",
+   "⌘↑ para volver",
+   "Retroceso / Alt+↑"
+  ],
+  "ext": [
+   "Extraer / arrastrar",
+   "Inteligente · aquí · carpeta · otra"
+  ],
+  "rep": [
+   "Reparar",
+   "Modo 1 limpiar · modo 2 rescatar"
+  ],
+  "edit": [
+   "Editar dentro",
+   "Añadir, renombrar, borrar"
+  ],
+  "crt": [
+   "Crear",
+   "Formato · nivel · AES-256 · volúmenes"
+  ],
+  "done": [
+   "Listo",
+   "Mostrar en Finder · resumen",
+   "Mostrar en el Explorador · resumen"
+  ],
+  "hud": [
+   "Progreso",
+   "Capa / HUD compacto"
+  ],
+  "conf": [
+   "Conflictos",
+   "Ambos · omitir · sobrescribir"
+  ],
+  "rpt": [
+   "Informe + CRC",
+   "Informe por entrada"
+  ],
+  "gen": [
+   "Archivo nuevo",
+   "Por volúmenes / cifrado"
+  ]
+ },
+ "sc": {
+  "video": [
+   "Abrir un vídeo disfrazado",
+   "El .mp4 se reconoce como archivo, la contraseña se comprueba en memoria y los ficheros se extraen según tu regla de conflictos."
+  ],
+  "ctx": [
+   "Extraer con clic derecho",
+   "Una orden firmada llega a la app, que extrae sin abrir ventana y muestra un HUD compacto."
+  ],
+  "dbl": [
+   "Extraer con doble clic",
+   "Con el doble clic configurado para extraer, el archivo se descomprime en su sitio sin abrir la app."
+  ],
+  "nest": [
+   "Desanidar todo",
+   "Cada archivo interno se abre como un nivel nuevo; un clic lo extrae todo y borra los temporales."
+  ],
+  "pv": [
+   "Solo vista previa",
+   "Solo se lee la entrada elegida. Espacio abre la Vista rápida o el visor."
+  ],
+  "rep": [
+   "Reparar uno roto",
+   "Quita el disfraz para obtener un archivo limpio o rescata lo intacto con un informe."
+  ],
+  "new": [
+   "Crear cifrado",
+   "Elige formato, nivel, AES-256 y tamaño de volumen; 7-Zip escribe el archivo."
+  ]
+ },
+ "al": [
+  "Entrada del shell",
+  "Núcleo de la app",
+  "Interfaz",
+  "Estado",
+  "Servicios",
+  "Motores",
+  "Marcos del SO"
+ ],
+ "am": {
+  "m-fs": "Extensión de Finder aislada",
+  "m-prefs": "Estilo de menú, idioma, clave IPC",
+  "m-app": "Ventanas, órdenes URL, doble clic",
+  "m-ui": "Paneles, lista, vista previa, visor",
+  "m-hud": "Progreso sin ventana",
+  "m-vm": "Estado de cada ventana",
+  "m-core": "Extracción, reparación, niveles, caché",
+  "m-shared": "Detección, L10n, órdenes firmadas",
+  "m-fast": "ZIP multihilo con ruta crítica en C",
+  "m-7z": "CLI oficial de 7-Zip como subproceso",
+  "m-sys": "Vista previa del sistema, imágenes, multimedia",
+  "w-shell": "Extensión C++20 en explorer.exe",
+  "w-prefs": "Lee el JSON de ajustes compartido",
+  "w-prog": "Argumentos, extracción sin ventana",
+  "w-ipc": "Instancia única por tubería con nombre",
+  "w-web": "Ventana Win32 sin marco con UI HTML/JS",
+  "w-hud": "Progreso sin ventana",
+  "w-bridge": "48 tipos de mensaje, estado",
+  "w-core": "Los mismos servicios en C#, más saneado de rutas y vista de Office",
+  "w-fast": "ZIP multihilo",
+  "w-7z": "Binarios oficiales de 7-Zip",
+  "w-sys": "Decodificación de imágenes, shell, renderizado",
+  "s-tools": "Iconos, catálogos, corpus, rendimiento",
+  "s-tests": "Pruebas de extremo a extremo y unitarias",
+  "s-ci": "macos-15 y windows-latest",
+  "s-build": "DMG, instalador Inno Setup, ZIP portables"
+ },
+ "it": [
+  {
+   "t": "Debut nativo en macOS",
+   "s": "Una app nativa para Apple Silicon creada para abrir archivos disfrazados, con extracción recursiva, 8 idiomas y licencia libre desde el primer día.",
+   "b": [
+    "Repositorio vacío"
+   ],
+   "c": [
+    "Tres paneles + menú de Finder",
+    "Detección de archivos disfrazados",
+    "Niveles + extracción recursiva",
+    "Extracción inteligente con conflictos",
+    "7-Zip 26.00 → 26.02",
+    "Vista dividida reescrita dos veces",
+    "8 idiomas + GPL-3.0"
+   ],
+   "a": [
+    "Solo macOS",
+    "7-Zip 26.02",
+    "8 idiomas"
+   ]
+  },
+  {
+   "t": "Diseño ajustable, más vista previa",
+   "s": "La lista se abre amplia y el diseño se puede ajustar; vista previa de animaciones, RAW y Markdown; primer DMG.",
+   "b": [
+    "Lista estrecha",
+    "Vista previa básica"
+   ],
+   "c": [
+    "Lista central amplia",
+    "Anchos ajustables",
+    "Animaciones, RAW, Markdown",
+    "Vista rápida integrada de respaldo",
+    "Empaquetado DMG"
+   ],
+   "a": [
+    "Diseño ajustable",
+    "Primer DMG"
+   ]
+  },
+  {
+   "t": "Llega Windows",
+   "s": "Un solo commit trae una app completa para Windows 10/11: .NET 10 + WebView2, extensión del shell en C++20 y la misma vista previa.",
+   "b": [
+    "Solo macOS",
+    "Vista previa desigual"
+   ],
+   "c": [
+    "App nativa para Windows 10/11",
+    "Menú contextual de Windows 11",
+    "Tira + visor",
+    "Subtítulos, hex, barra de datos",
+    "Protección Zip Slip",
+    "Instalador, portable, ligera"
+   ],
+   "a": [
+    "macOS + Windows",
+    "Vista previa igual"
+   ]
+  },
+  {
+   "t": "Un repositorio, dos plataformas",
+   "s": "1.3.0 a 1.3.2: código ordenado en macos / windows / shared, vista de Office añadida, doble clic configurable y Espacio vuelve a la Vista rápida.",
+   "b": [
+    "Dos árboles separados",
+    "Espacio abre el visor"
+   ],
+   "c": [
+    "Monorepo macos / windows / shared",
+    "Vista de Office, ODF, fuentes, CSV",
+    "Tres acciones de doble clic",
+    "Temas claro / oscuro",
+    "Espacio: Vista rápida por defecto",
+    "Animación de la tira"
+   ],
+   "a": [
+    "Monorepo",
+    "Mismas funciones"
+   ]
+  },
+  {
+   "t": "Seguridad reforzada",
+   "s": "Una revisión completa: órdenes del shell firmadas, procedencia conservada y sin falsos positivos de Office.",
+   "b": [
+    "Órdenes sin firmar",
+    "Barra de datos inestable"
+   ],
+   "c": [
+    "Órdenes firmadas con HMAC",
+    "Propagación de Mark-of-the-Web",
+    "Sin falsos positivos de Office",
+    "Barra de datos estable",
+    "README bilingüe unificado"
+   ],
+   "a": [
+    "Órdenes fiables",
+    "Procedencia conservada"
+   ]
+  },
+  {
+   "t": "FastZip nativo",
+   "s": "Un extractor ZIP multihilo propio va antes de 7-Zip y comprueba la contraseña; la extracción directa tiene HUD compacto y la vista previa ya no parpadea.",
+   "b": [
+    "Todos los ZIP por 7-Zip",
+    "Vista previa con parpadeo"
+   ],
+   "c": [
+    "ZIP nativo multihilo",
+    "Comprobación previa de contraseña",
+    "HUD de extracción compacto",
+    "Vista previa sin parpadeo"
+   ],
+   "a": [
+    "Ruta ZIP nativa",
+    "7-Zip como respaldo"
+   ]
+  },
+  {
+   "t": "Calidad y CI",
+   "s": "GitHub Actions, un corpus de pruebas común y herramientas de rendimiento para ambas plataformas; compilación arreglada para Xcode antiguo.",
+   "b": [
+    "Solo pruebas locales"
+   ],
+   "c": [
+    "CI en ambas plataformas",
+    "Corpus sintético compartido",
+    "Pruebas de 10k / 100k",
+    "Notarización opcional",
+    "Compilación Swift 6.1 / SDK 15.5"
+   ],
+   "a": [
+    "Cada push verificado"
+   ]
+  },
+  {
+   "t": "Arreglos de formatos",
+   "s": "Volúmenes y .tar.bz2 / .tar.xz corregidos; macOS detecta nombres antiguos GBK, Shift-JIS y otros; el rescate limpia temporales dañados.",
+   "b": [
+    "Páginas de código manuales",
+    "Algunos nombres tar mal"
+   ],
+   "c": [
+    "Detección de volúmenes",
+    "Nombres .tar.bz2 / .tar.xz",
+    "Páginas de código automáticas en macOS",
+    "Limpieza al rescatar"
+   ],
+   "a": [
+    "Nombres corregidos solos"
+   ]
+  },
+  {
+   "t": "Rutas críticas en C",
+   "s": "Los bucles más intensos de FastZip pasan a C, con la misma mejora en Windows.",
+   "b": [
+    "Rutas críticas en Swift / C#"
+   ],
+   "c": [
+    "FastZipAccel.c",
+    "Rutas críticas más rápidas en Windows",
+    "Pruebas que cubren el C"
+   ],
+   "a": [
+    "Extracción ZIP más rápida"
+   ]
+  },
+  {
+   "t": "Autoextraíbles y comentarios",
+   "s": "Crea .exe autoextraíbles de Windows en ambas plataformas, ve y edita comentarios, mantiene las contraseñas fuera de los argumentos y conserva las marcas de descarga.",
+   "b": [
+    "Contraseñas en argumentos",
+    "Sin comentarios"
+   ],
+   "c": [
+    "SFX .exe de Windows desde 7z",
+    "Ver y editar comentarios ZIP / RAR",
+    "Contraseñas por stdin",
+    "Cuarentena de macOS conservada",
+    "Comentarios con línea --",
+    "Traducciones completas en 8 idiomas"
+   ],
+   "a": [
+    "SFX y comentarios en ambas plataformas"
+   ]
+  },
+  {
+   "t": "Animación unificada y pulido",
+   "s": "Mismas curvas y duraciones en ambas plataformas, vistas previas que se funden sin fotogramas en blanco, barra de herramientas nativa en macOS y una barra lateral fluida incluso con archivos enormes.",
+   "b": [
+    "Animaciones por pantalla",
+    "Fotograma en blanco al cambiar de imagen",
+    "Windows por detrás de macOS"
+   ],
+   "c": [
+    "Curvas y duraciones comunes, respeta «Reducir movimiento»",
+    "Vistas previas con fundido",
+    "Barra de herramientas nativa agrupada en macOS",
+    "Árbol lateral con carga diferida",
+    "Windows: tarjetas de bienvenida y zona de soltar",
+    "Encabezados y descripciones corregidos",
+    "Textos profesionales en 8 idiomas"
+   ],
+   "a": [
+    "Versión actual"
+   ]
+  },
+  {
+   "t": "Próxima versión",
+   "s": "En curso: este sitio y los gestores de paquetes. Homebrew y Scoop ya están disponibles; winget está en revisión.",
+   "b": [
+    "1.3.9"
+   ],
+   "c": [
+    "Sitio web",
+    "Tap de Homebrew",
+    "Bucket de Scoop",
+    "winget (en revisión)"
+   ],
+   "a": [
+    "Muy pronto"
+   ]
+  }
+ ]
+}

@@ -115,6 +115,7 @@ Before tagging `vX.Y.Z`, update all 9 version locations (and increment `CFBundle
 4. **Commit, tag, and publish**:
    - Create an annotated tag `git tag -a vX.Y.Z -m "ParcelZip vX.Y.Z"` and push `origin main vX.Y.Z`.
    - Upload all **8 assets** (4 binaries + 4 `.sha256` files) via `gh release create vX.Y.Z` using the mandatory bilingual template above.
+5. **Website**: Publishing the release redeploys <https://artoriashu.github.io/ParcelZip/> with the new version, sizes and checksums (`.github/workflows/site.yml`). Add the release to the site's timeline in all 8 languages as described in `site/README.md`; until then the build warns and hides the "What's new" badge.
 
 ## 3. Cross-Toolchain & CI Compatibility Notes
 

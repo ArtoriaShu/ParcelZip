@@ -7,11 +7,15 @@ on:
       - 'AGENTS.md'
       - 'README.md'
       - 'README.zh-CN.md'
+      - 'site/**'
+      - '.github/workflows/site.yml'
   pull_request:
     paths-ignore:
       - 'AGENTS.md'
       - 'README.md'
       - 'README.zh-CN.md'
+      - 'site/**'
+      - '.github/workflows/site.yml'
   workflow_dispatch:
 
 permissions:
