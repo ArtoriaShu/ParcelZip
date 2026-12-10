@@ -66,10 +66,7 @@ public enum ArchiveFormatCatalog {
                 var extensions = declared[identifier]?.extensions ?? system?.tags[.filenameExtension] ?? []
                 extensions = orderedUnique(extensions.map { $0.lowercased() }).filter { supportedExtensions.contains($0) }
                 guard !extensions.isEmpty else { continue }
-                let description = system?.localizedDescription
-                    ?? declared[identifier]?.description
-                    ?? (documentType["CFBundleTypeName"] as? String)
-                    ?? identifier
+                let description = describe(identifier: identifier, extensions: extensions)
                 result.append(ArchiveFormatEntry(
                     id: identifier,
                     label: label(for: extensions),
@@ -79,6 +76,34 @@ public enum ArchiveFormatCatalog {
             }
         }
         return result
+    }
+
+    /// Same wording as the Windows catalog (`ArchiveFormatCatalog.Describe`), in the app language
+    /// rather than the system's UTType description, so both platforms read alike.
+    static func describe(identifier: String, extensions: [String]) -> String {
+        if identifier == "com.parcelzip.extended-archive" { return L10n.s("其他压缩格式") }
+        switch extensions.first ?? "" {
+        case "zip", "zipx": return L10n.f("%@ 压缩包", "ZIP")
+        case "7z": return L10n.f("%@ 压缩包", "7-Zip")
+        case "rar": return L10n.f("%@ 压缩包", "RAR")
+        case "tar": return L10n.s("TAR 归档")
+        case "gz", "gzip": return L10n.f("%@ 压缩文件", "Gzip")
+        case "bz2", "bz": return L10n.f("%@ 压缩文件", "Bzip2")
+        case "xz": return L10n.f("%@ 压缩文件", "XZ")
+        case "zst": return L10n.f("%@ 压缩文件", "Zstandard")
+        case "tgz": return L10n.f("%@ 压缩的 TAR 归档", "Gzip")
+        case "tbz", "tbz2": return L10n.f("%@ 压缩的 TAR 归档", "Bzip2")
+        case "txz": return L10n.f("%@ 压缩的 TAR 归档", "XZ")
+        case "tzst": return L10n.f("%@ 压缩的 TAR 归档", "Zstandard")
+        case "cbz": return L10n.f("漫画压缩包（%@）", "ZIP")
+        case "cbr": return L10n.f("漫画压缩包（%@）", "RAR")
+        case "cb7": return L10n.f("漫画压缩包（%@）", "7-Zip")
+        case "cbt": return L10n.f("漫画压缩包（%@）", "TAR")
+        case "iso": return L10n.s("光盘映像")
+        case "dmg", "img": return L10n.s("磁盘映像")
+        case "wim": return L10n.s("Windows 映像")
+        case let ext: return L10n.f("%@ 压缩包", ext.uppercased())
+        }
     }
 
     static func label(for extensions: [String]) -> String {

@@ -21,6 +21,11 @@ struct FileAssociationsPanel: View {
                 Text(L10n.s("没有可管理的压缩格式。")).foregroundStyle(.secondary)
             } else if layout == .compact {
                 compactGrid
+                legend
+                Text("\(L10n.f("已选择 %d 项", model.selection.count)) · \(L10n.s("勾选只表示本次要设置的格式，点击按钮后才会生效。"))")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             } else {
                 list
             }
@@ -96,7 +101,44 @@ struct FileAssociationsPanel: View {
         .disabled(model.isBusy)
     }
 
+    private var legend: some View {
+        HStack(spacing: 14) {
+            legendItem(.green, L10n.s("已关联"))
+            legendItem(.secondary, L10n.s("其他应用"))
+            legendItem(.orange, L10n.s("待系统确认"))
+            legendItem(.secondary, "\(L10n.s("尚未注册")) / \(L10n.s("无默认应用"))", faded: true)
+        }
+        .font(.system(size: 11))
+        .foregroundStyle(.secondary)
+        .accessibilityHidden(true)
+    }
+
+    private func legendItem(_ tint: Color, _ text: String, faded: Bool = false) -> some View {
+        HStack(spacing: 5) {
+            Circle().fill(tint).frame(width: 7, height: 7).opacity(faded ? 0.45 : 1)
+            Text(text)
+        }
+    }
+
+    private var listHeader: some View {
+        HStack(spacing: 10) {
+            Color.clear.frame(width: 14, height: 1)
+            Text(L10n.s("格式")).frame(maxWidth: .infinity, alignment: .leading)
+            Text(L10n.s("当前默认应用")).frame(width: 110, alignment: .leading)
+            Text(L10n.s("状态")).frame(width: 150, alignment: .leading)
+        }
+        .font(.system(size: 11, weight: .medium))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(Color.primary.opacity(0.03))
+        .accessibilityHidden(true)
+    }
+
     private var list: some View {
+        VStack(spacing: 0) {
+        listHeader
+        Divider().opacity(0.5)
         ScrollView {
             LazyVStack(spacing: 0) {
                 ForEach(model.items) { item in
@@ -136,7 +178,9 @@ struct FileAssociationsPanel: View {
                 }
             }
         }
-        .frame(minHeight: 160, maxHeight: 280)
+        }
+        .frame(minHeight: 160, maxHeight: 300)
+        .clipShape(RoundedRectangle(cornerRadius: PZRadius.medium))
         .background(RoundedRectangle(cornerRadius: PZRadius.medium).fill(Color.primary.opacity(0.02)))
         .overlay(RoundedRectangle(cornerRadius: PZRadius.medium).strokeBorder(Color.primary.opacity(0.1)))
         .disabled(model.isBusy)
@@ -160,7 +204,7 @@ struct FileAssociationsPanel: View {
                     .help(L10n.s("重新向系统登记 ParcelZip 可以打开的格式，不会更改默认应用"))
                 Spacer()
                 if model.isBusy { ProgressView().controlSize(.small) }
-                Button(L10n.s("应用文件关联")) { Task { await model.applySelection() } }
+                Button(L10n.s("设置默认应用")) { Task { await model.applySelection() } }
                     .buttonStyle(.borderedProminent)
                     .disabled(model.isBusy || model.selection.isEmpty)
             }

@@ -113,6 +113,7 @@
 "共 %d 个文件 · %@" = "%d Dateien · %@";
 "关联常见压缩格式" = "Gängige Archivformate verknüpfen";
 "关闭" = "Schließen";
+"其他压缩格式" = "Weitere Archivformate";
 "其他应用" = "Andere App";
 "内层压缩包「%@」受密码保护。" = "Das innere Archiv „%@“ ist passwortgeschützt.";
 "内层压缩包需要密码" = "Inneres Archiv erfordert ein Passwort";
@@ -527,6 +528,7 @@
 "点击右上角添加需要压缩的文件或文件夹" = "Klicke oben rechts, um Dateien oder Ordner hinzuzufügen";
 "点击返回第 %d 层：%@" = "Klicken, um zu Ebene %d zurückzukehren: %@";
 "版本" = "Version";
+"状态" = "Status";
 "用 ParcelZip 打开" = "In ParcelZip öffnen";
 "用当前程序路径重新写入 ParcelZip 的注册信息，不会更改默认应用" = "Schreibt die Registrierung von ParcelZip mit dem aktuellen Programmpfad neu. Standard-Apps bleiben unverändert";
 "用默认应用打开" = "Mit Standard-App öffnen";
@@ -540,6 +542,7 @@
 "确定从压缩包中删除选中的 %d 个项目？" = "%d ausgewählte Objekte aus dem Archiv löschen?";
 "确认密码" = "Passwort bestätigen";
 "磁盘可用空间不足：需要约 %@，当前仅剩余 %@。" = "Nicht genügend freier Speicherplatz: ca. %@ benötigt, nur %@ verfügbar.";
+"磁盘映像" = "Datenträgerabbild";
 "移除前置数据并修复…" = "Vorangestellte Daten entfernen und reparieren…";
 "移除前置数据并另存到原目录…" = "Vorangestellte Daten entfernen und im Originalordner sichern…";
 "移除压缩包前附加的视频或图片数据及尾部多余字节，校正 ZIP 中央目录，另存为标准压缩包" = "Entfernt vorangestellte Video- oder Bilddaten und überzählige Bytes am Ende, korrigiert das ZIP-Zentralverzeichnis und speichert ein Standardarchiv";

@@ -16,6 +16,9 @@ ONBOARDING_TRANSLATIONS: dict[str, tuple[str, str, str, str, str, str, str]] = {
     "漫画压缩包（%@）": ("Comic book archive (%@)", "漫畫壓縮檔（%@）", "コミックアーカイブ（%@）", "만화 압축 파일(%@)", "Comic-Archiv (%@)", "Archive de bande dessinée (%@)", "Archivo de cómic (%@)"),
     "光盘映像": ("Disc image", "光碟映像檔", "ディスクイメージ", "디스크 이미지", "Disk-Image", "Image disque", "Imagen de disco"),
     "Windows 映像": ("Windows image", "Windows 映像檔", "Windows イメージ", "Windows 이미지", "Windows-Abbild", "Image Windows", "Imagen de Windows"),
+    "磁盘映像": ("Disk image", "磁碟映像檔", "ディスクイメージ", "디스크 이미지", "Datenträgerabbild", "Image disque", "Imagen de disco"),
+    "其他压缩格式": ("Other archive formats", "其他壓縮格式", "その他の圧縮形式", "기타 압축 형식", "Weitere Archivformate", "Autres formats d’archive", "Otros formatos de archivo"),
+    "状态": ("Status", "狀態", "状態", "상태", "Status", "État", "Estado"),
 
     # ---- Association states & outcomes --------------------------------------------------------
     "已关联": ("Associated", "已關聯", "関連付け済み", "연결됨", "Verknüpft", "Associé", "Asociado"),
