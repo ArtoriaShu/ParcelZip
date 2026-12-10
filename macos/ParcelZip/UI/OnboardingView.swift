@@ -411,16 +411,21 @@ struct OnboardingView: View {
     }
 
     private var footer: some View {
-        HStack {
-            if flow.step != .welcome {
-                Button(L10n.s("返回")) { flow.back() }.disabled(flow.isBusy)
+        // Three columns like the Windows footer (1fr auto 1fr): equal-width sides keep the step
+        // label in the true center whether or not "Back" is shown.
+        HStack(spacing: 12) {
+            HStack {
+                if flow.step != .welcome {
+                    Button(L10n.s("返回")) { flow.back() }.disabled(flow.isBusy)
+                }
             }
-            Spacer()
+            .frame(maxWidth: .infinity, alignment: .leading)
             Text(L10n.f("第 %d / %d 步", flow.stepIndex + 1, OnboardingFlow.steps.count))
                 .font(.system(size: 11.5))
                 .foregroundStyle(.tertiary)
-            Spacer()
+                .fixedSize()
             footerButtons
+                .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .controlSize(.large)
         .padding(.horizontal, 18)
