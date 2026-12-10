@@ -1,11 +1,12 @@
 <p align="center">
-  <img src="shared/assets/AppIcon.svg" width="112" height="112" alt="ParcelZip 图标" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/parcelzip_banner_zh_dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/parcelzip_banner_zh_light.svg" />
+    <img src="docs/images/parcelzip_banner_zh_light.svg" width="100%" alt="ParcelZip — 不止于解压。" />
+  </picture>
 </p>
 
-<h1 align="center">ParcelZip</h1>
-
 <p align="center">
-  <strong>打开压缩包，包括藏起来的那些。</strong><br/>
   免费的原生 macOS / Windows 压缩工具。伪装成视频和图片的压缩包免改后缀直接打开，套娃压缩包一键解到最里层，大包里的图片、RAW、Office 和字幕不解压就能看。
 </p>
 
@@ -21,10 +22,6 @@
   <img src="https://img.shields.io/badge/内核-7--Zip%2026.02-2563EB?style=flat-square" alt="7-Zip 26.02" />
   <img src="https://img.shields.io/badge/多语言-8%20种主流语言-7C3AED?style=flat-square" alt="8 种语言" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/协议-GPL--3.0-16A34A?style=flat-square" alt="GPL-3.0 License" /></a>
-</p>
-
-<p align="center">
-  <img src="site/src/assets/workspace-zh.svg" width="100%" alt="ParcelZip 主窗口：目录树、文件列表与预览面板" />
 </p>
 
 ---
@@ -68,6 +65,10 @@
 | **不解压预览** | 只读取选中的文件：图片、相机 RAW、Office、PDF、字幕、字体、音视频，加密大包也一样。 |
 | **乱码一键修** | 工具栏随时切换 `GBK`、`Shift-JIS`、`Big5`、`EUC-KR`，macOS 自动识别。 |
 | **融入系统** | 访达 / 资源管理器右键菜单、文件关联、可配置的双击行为，内置 8 种语言。 |
+
+<p align="center">
+  <img src="site/src/assets/workspace-zh.svg" width="100%" alt="ParcelZip 主窗口：目录树、文件列表与预览面板" />
+</p>
 
 [官网](https://artoriashu.github.io/ParcelZip/) 提供可交互的功能地图、使用场景演示和完整的版本历程。
 
@@ -242,3 +243,15 @@ ParcelZip/
 ## 开源协议
 
 ParcelZip 基于 **GNU General Public License v3.0（GPL-3.0）** 开源，完整条款见 [LICENSE](LICENSE)。
+
+<details>
+<summary>ParcelZip 标志动画</summary>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/ParcelZip_logo_zip_zh_dark.gif" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/ParcelZip_logo_zip_zh_light.gif" />
+    <img src="docs/images/ParcelZip_logo_zip_zh_light.gif" width="520" alt="ParcelZip 动态标志 — 不止于解压。" />
+  </picture>
+</p>
+</details>

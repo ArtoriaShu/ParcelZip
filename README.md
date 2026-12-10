@@ -1,11 +1,12 @@
 <p align="center">
-  <img src="shared/assets/AppIcon.svg" width="112" height="112" alt="ParcelZip App Icon" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/parcelzip_banner_dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/parcelzip_banner_light.svg" />
+    <img src="docs/images/parcelzip_banner_light.svg" width="100%" alt="ParcelZip — Beyond extraction." />
+  </picture>
 </p>
 
-<h1 align="center">ParcelZip</h1>
-
 <p align="center">
-  <strong>Open archives. Even the hidden ones.</strong><br/>
   A free, native archive manager for macOS and Windows. Opens archives disguised as videos and images without renaming, unwraps nested archives in one click, and previews photos, RAW, Office files and subtitles without extracting.
 </p>
 
@@ -21,10 +22,6 @@
   <img src="https://img.shields.io/badge/Engine-7--Zip%2026.02-2563EB?style=flat-square&logoColor=white" alt="7-Zip 26.02" />
   <img src="https://img.shields.io/badge/Languages-8%20Locales-7C3AED?style=flat-square" alt="8 Languages" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-16A34A?style=flat-square" alt="GPL-3.0 License" /></a>
-</p>
-
-<p align="center">
-  <img src="site/src/assets/workspace-en.svg" width="100%" alt="ParcelZip main window: folder tree, file list and preview pane" />
 </p>
 
 ---
@@ -68,6 +65,10 @@ Native apps for **macOS (Apple Silicon)** and **Windows 10/11 (x64)** with the s
 | **Preview first** | Reads only the selected entry: photos, Camera RAW, Office, PDF, subtitles, fonts, audio and video, even in large encrypted archives. |
 | **Fix garbled names** | Switch between `GBK`, `Shift-JIS`, `Big5` and `EUC-KR` from the toolbar; auto-detected on macOS. |
 | **Fits into your system** | Finder and Explorer context menus, file associations, a configurable double-click action, and 8 languages. |
+
+<p align="center">
+  <img src="site/src/assets/workspace-en.svg" width="100%" alt="ParcelZip main window: folder tree, file list and preview pane" />
+</p>
 
 The [website](https://artoriashu.github.io/ParcelZip/) has an interactive feature map, scenario walkthroughs and the full release history.
 
@@ -242,3 +243,15 @@ ParcelZip/
 ## License
 
 ParcelZip is free and open-source software licensed under the **GNU General Public License v3.0 (GPL-3.0)**. See [LICENSE](LICENSE) for the full license text.
+
+<details>
+<summary>ParcelZip logo animation</summary>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/ParcelZip_logo_zip_en_dark.gif" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/ParcelZip_logo_zip_en_light.gif" />
+    <img src="docs/images/ParcelZip_logo_zip_en_light.gif" width="520" alt="Animated ParcelZip logo — Beyond extraction." />
+  </picture>
+</p>
+</details>
