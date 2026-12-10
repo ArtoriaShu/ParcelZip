@@ -688,10 +688,30 @@
    ]
   },
   {
+   "t": "Corrections de la configuration initiale après tests réels",
+   "s": "La configuration initiale a été parcourue de bout en bout sur un vrai Mac et un vrai PC Windows 11. Les demandes de confirmation de macOS ne la bloquent plus, et les deux plateformes affichent des résultats exacts.",
+   "b": [
+    "La configuration pouvait attendre indéfiniment",
+    "Garder l’app actuelle s’affichait comme un échec",
+    "Le message Windows accusait toujours une autre app"
+   ],
+   "c": [
+    "Attente limitée à 45 s, confirmation ultérieure prise en compte",
+    "« Garder » s’affiche comme « inchangé »",
+    "Le récapitulatif ne liste plus un format deux fois",
+    "Message plus juste pour les Paramètres Windows",
+    "En-tête macOS plus compact, icône Windows harmonisée"
+   ],
+   "a": [
+    "La configuration ne reste plus bloquée",
+    "Les résultats reflètent le système"
+   ]
+  },
+  {
    "t": "Prochaine version",
    "s": "En cours : ce site et les gestionnaires de paquets. Homebrew et Scoop sont en ligne, winget est en examen.",
    "b": [
-    "1.4.0"
+    "1.4.1"
    ],
    "c": [
     "Site web",

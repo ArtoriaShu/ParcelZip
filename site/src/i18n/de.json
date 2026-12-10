@@ -688,10 +688,30 @@
    ]
   },
   {
+   "t": "Korrekturen an der Ersteinrichtung aus Praxistests",
+   "s": "Die Ersteinrichtung wurde auf einem echten Mac und einem echten Windows-11-PC vollständig durchlaufen. macOS-Bestätigungsdialoge halten sie nicht mehr auf, und beide Plattformen zeigen die Ergebnisse korrekt an.",
+   "b": [
+    "Einrichtung konnte an einem Dialog hängen",
+    "„Aktuelle App behalten“ galt als Fehler",
+    "Windows-Hinweis nannte immer andere Apps"
+   ],
+   "c": [
+    "Wartet höchstens 45 s, spätere Bestätigung wird übernommen",
+    "„Behalten“ erscheint als „nicht geändert“",
+    "Zusammenfassung listet kein Format doppelt",
+    "Genauerer Hinweis zu den Windows-Einstellungen",
+    "Kompakterer macOS-Kopf, einheitliches Windows-Symbol"
+   ],
+   "a": [
+    "Einrichtung bleibt nie hängen",
+    "Ergebnisse entsprechen dem System"
+   ]
+  },
+  {
    "t": "Nächste Version",
    "s": "In Arbeit: diese Website und Paketmanager. Homebrew und Scoop sind live, winget ist in Prüfung.",
    "b": [
-    "1.4.0"
+    "1.4.1"
    ],
    "c": [
     "Website",

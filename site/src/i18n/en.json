@@ -688,10 +688,30 @@
    ]
   },
   {
+   "t": "Onboarding fixes from real-device testing",
+   "s": "Fixes found by running first-run setup end to end on a real Mac and a real Windows 11 PC: macOS confirmation prompts no longer stall setup, and both platforms report results accurately.",
+   "b": [
+    "Setup could wait forever on a prompt",
+    "Keeping the current app showed as a failure",
+    "Windows message always blamed other apps"
+   ],
+   "c": [
+    "Stops waiting after 45 s; a later confirmation still shows up",
+    "\"Keep current app\" shows as not changed",
+    "Summary no longer lists a format twice",
+    "Accurate Windows Settings message",
+    "Tighter macOS header, matching Windows icon"
+   ],
+   "a": [
+    "Setup never gets stuck",
+    "Results match what the system did"
+   ]
+  },
+  {
    "t": "Next",
    "s": "In the works: this website and package managers. Homebrew and Scoop are live; winget is under review.",
    "b": [
-    "1.4.0"
+    "1.4.1"
    ],
    "c": [
     "Website",

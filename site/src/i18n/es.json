@@ -688,10 +688,30 @@
    ]
   },
   {
+   "t": "Correcciones de la configuración inicial tras pruebas reales",
+   "s": "La configuración inicial se recorrió de principio a fin en un Mac y un PC con Windows 11 reales. Las confirmaciones de macOS ya no la bloquean y ambas plataformas muestran resultados exactos.",
+   "b": [
+    "La configuración podía esperar sin fin",
+    "Mantener la app actual se mostraba como error",
+    "El aviso de Windows siempre culpaba a otra app"
+   ],
+   "c": [
+    "Espera como máximo 45 s; una confirmación posterior se refleja",
+    "«Mantener» aparece como «sin cambios»",
+    "El resumen ya no repite un formato",
+    "Aviso más preciso sobre Configuración de Windows",
+    "Cabecera de macOS más compacta e icono de Windows unificado"
+   ],
+   "a": [
+    "La configuración ya no se queda atascada",
+    "Los resultados coinciden con el sistema"
+   ]
+  },
+  {
    "t": "Próxima versión",
    "s": "En curso: este sitio y los gestores de paquetes. Homebrew y Scoop ya están disponibles; winget está en revisión.",
    "b": [
-    "1.4.0"
+    "1.4.1"
    ],
    "c": [
     "Sitio web",
