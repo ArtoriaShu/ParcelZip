@@ -1,0 +1,249 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 680" width="1120" height="680">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#EEF2F7"/>
+      <stop offset="100%" stop-color="#E2E8F0"/>
+    </linearGradient>
+    <linearGradient id="art-sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1E3A5F"/>
+      <stop offset="55%" stop-color="#3B82A6"/>
+      <stop offset="100%" stop-color="#F6C794"/>
+    </linearGradient>
+    <filter id="win-shadow" x="-6%" y="-6%" width="112%" height="116%">
+      <feDropShadow dx="0" dy="18" stdDeviation="20" flood-color="#0F172A" flood-opacity="0.18"/>
+    </filter>
+    <clipPath id="win-clip">
+      <rect x="28" y="20" width="1064" height="632" rx="14"/>
+    </clipPath>
+    <clipPath id="art-clip">
+      <rect x="774" y="138" width="276" height="316" rx="10"/>
+    </clipPath>
+  </defs>
+
+  <!-- Soft Canvas -->
+  <rect width="1120" height="680" rx="18" fill="url(#bg)"/>
+
+  <!-- macOS App Window -->
+  <g filter="url(#win-shadow)">
+    <rect x="28" y="20" width="1064" height="632" rx="14" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+  </g>
+
+  <g clip-path="url(#win-clip)" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Helvetica Neue, sans-serif">
+    <!-- Top Unified macOS Titlebar / Toolbar -->
+    <rect x="28" y="20" width="1064" height="52" fill="#F8FAFC"/>
+    <line x1="28" y1="72" x2="1092" y2="72" stroke="#E2E8F0" stroke-width="1"/>
+
+    <!-- Traffic Lights -->
+    <circle cx="52" cy="46" r="6" fill="#FF5F57" stroke="#E0443E" stroke-width="0.6"/>
+    <circle cx="72" cy="46" r="6" fill="#FEBC2E" stroke="#D89E24" stroke-width="0.6"/>
+    <circle cx="92" cy="46" r="6" fill="#28C840" stroke="#1AAB29" stroke-width="0.6"/>
+
+    <!-- Left Nav Pills -->
+    <rect x="114" y="33" width="76" height="26" rx="13" fill="#FFFFFF" stroke="#E2E8F0"/>
+    <rect x="125" y="40" width="14" height="12" rx="2" fill="none" stroke="#475569" stroke-width="1.5"/>
+    <line x1="130" y1="40" x2="130" y2="52" stroke="#475569" stroke-width="1.5"/>
+    <path d="M153 41 h6 l2 2 h7 v8 h-15 z" fill="none" stroke="#475569" stroke-width="1.5" stroke-linejoin="round"/>
+    <circle cx="177" cy="46" r="5.5" fill="none" stroke="#475569" stroke-width="1.5"/>
+    <path d="M177 43.5 v5 M174.5 46 h5" stroke="#475569" stroke-width="1.4" stroke-linecap="round"/>
+
+    <text x="206" y="51" font-size="14" font-weight="600" fill="#0F172A">Demo_Pack.mp4</text>
+
+    <!-- Right Action Toolbar Pills -->
+    <!-- Extract Pill -->
+    <rect x="742" y="33" width="60" height="26" rx="13" fill="#FFFFFF" stroke="#E2E8F0"/>
+    <circle cx="761" cy="46" r="8" fill="#0F172A"/>
+    <path d="M761 42 v7 M758 46.5 l3 3 3-3" fill="none" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M782 44 l4 4 4-4" fill="none" stroke="#475569" stroke-width="1.5" stroke-linecap="round"/>
+    <!-- Test / Repair / Edit / Encoding / Preview -->
+    <rect x="812" y="33" width="152" height="26" rx="13" fill="#FFFFFF" stroke="#E2E8F0"/>
+    <path d="M830 40 l6 2 v5 c0 3.5-2.5 5.5-6 7 c-3.5-1.5-6-3.5-6-7 v-5 z" fill="none" stroke="#475569" stroke-width="1.4"/>
+    <path d="M827.5 46 l2 2 3.5-3.5" fill="none" stroke="#475569" stroke-width="1.4" stroke-linecap="round"/>
+    <path d="M858 40 l10 10 M868 40 l-10 10" stroke="#475569" stroke-width="1.5" stroke-linecap="round"/>
+    <rect x="892" y="40" width="11" height="12" rx="1.5" fill="none" stroke="#94A3B8" stroke-width="1.4"/>
+    <path d="M926 41 h10 M928 41 v10 h6 v-10" fill="none" stroke="#94A3B8" stroke-width="1.4"/>
+
+    <rect x="968" y="33" width="60" height="26" rx="13" fill="#FFFFFF" stroke="#E2E8F0"/>
+    <text x="998" y="50" text-anchor="middle" font-size="11.5" font-weight="600" fill="#334155">UTF-8</text>
+
+    <rect x="1036" y="33" width="38" height="26" rx="13" fill="#EFF6FF" stroke="#BFDBFE"/>
+    <rect x="1047" y="40" width="16" height="12" rx="2" fill="none" stroke="#2563EB" stroke-width="1.5"/>
+    <line x1="1058" y1="40" x2="1058" y2="52" stroke="#2563EB" stroke-width="1.5"/>
+
+    <!-- LEFT SIDEBAR -->
+    <rect x="28" y="72" width="218" height="546" fill="#F1F5F9"/>
+    <line x1="246" y1="72" x2="246" y2="618" stroke="#CBD5E1" stroke-width="1"/>
+
+    <!-- Tree Items -->
+    <g font-size="12.5" fill="#1E293B">
+      <text x="44" y="102" font-size="10" fill="#64748B">⌄</text>
+      <rect x="58" y="91" width="13" height="13" rx="2.5" fill="#2563EB"/>
+      <text x="78" y="102" font-weight="600">Demo_Pack.mp4</text>
+      <rect x="206" y="90" width="28" height="16" rx="8" fill="#E2E8F0"/>
+      <text x="220" y="102" text-anchor="middle" font-size="10.5" fill="#475569">128</text>
+
+      <!-- Selected folder -->
+      <rect x="36" y="114" width="202" height="28" rx="7" fill="#DBEAFE"/>
+      <text x="56" y="132" font-size="10" fill="#2563EB">⌄</text>
+      <path d="M70 123 h6 l2 2 h7 v8 h-15 z" fill="#3B82F6"/>
+      <text x="92" y="132" font-weight="600" fill="#1D4ED8">photos</text>
+      <rect x="206" y="120" width="28" height="16" rx="8" fill="#BFDBFE"/>
+      <text x="220" y="132" text-anchor="middle" font-size="10.5" fill="#1D4ED8">128</text>
+
+      <!-- Subfolder -->
+      <path d="M84 152 h6 l2 2 h7 v8 h-15 z" fill="none" stroke="#3B82F6" stroke-width="1.4"/>
+      <text x="106" y="161" fill="#334155">raw_shots</text>
+      <rect x="210" y="149" width="24" height="16" rx="8" fill="#E2E8F0"/>
+      <text x="222" y="161" text-anchor="middle" font-size="10.5" fill="#475569">24</text>
+    </g>
+
+    <!-- Sidebar Footer -->
+    <line x1="28" y1="564" x2="246" y2="564" stroke="#E2E8F0" stroke-width="1"/>
+    <rect x="40" y="574" width="34" height="18" rx="9" fill="#DBEAFE"/>
+    <text x="57" y="587" text-anchor="middle" font-size="10" font-weight="700" fill="#2563EB">ZIP</text>
+    <rect x="80" y="574" width="44" height="18" rx="9" fill="#E2E8F0"/>
+    <text x="102" y="587" text-anchor="middle" font-size="10" font-weight="600" fill="#475569">ZIP64</text>
+    <text x="40" y="608" font-size="11" fill="#64748B">Archive: 2.46 GB</text>
+
+    <!-- CENTER PANE -->
+    <rect x="247" y="72" width="484" height="546" fill="#FFFFFF"/>
+    <!-- Breadcrumb + Search Bar -->
+    <rect x="247" y="72" width="484" height="36" fill="#F8FAFC"/>
+    <line x1="247" y1="108" x2="731" y2="108" stroke="#E2E8F0" stroke-width="1"/>
+    <text x="260" y="95" font-size="12" fill="#64748B">↑</text>
+    <rect x="278" y="80" width="118" height="21" rx="10.5" fill="#FFEDD5"/>
+    <text x="290" y="94" font-size="11" font-weight="600" fill="#C2410C">🎬 Demo_Pack.mp4 ▾</text>
+    <text x="402" y="94" font-size="11" fill="#94A3B8">›</text>
+    <text x="414" y="94" font-size="11.5" font-weight="600" fill="#0F172A">photos</text>
+
+    <!-- Search field -->
+    <rect x="556" y="79" width="162" height="22" rx="7" fill="#E2E8F0" opacity="0.7"/>
+    <text x="568" y="94" font-size="11" fill="#64748B">🔍 Filter files… (⌘F)</text>
+
+    <!-- Table Header -->
+    <rect x="247" y="108" width="484" height="24" fill="#FFFFFF"/>
+    <line x1="247" y1="132" x2="731" y2="132" stroke="#E2E8F0" stroke-width="1"/>
+    <g font-size="11" font-weight="600" fill="#64748B">
+      <text x="262" y="124">Name</text>
+      <text x="512" y="124" text-anchor="end">Original</text>
+      <text x="598" y="124" text-anchor="end">Packed</text>
+      <text x="616" y="124">Method</text>
+    </g>
+
+    <!-- Table Rows -->
+    <g font-size="12">
+      <!-- Row 0: folder -->
+      <rect x="255" y="138" width="468" height="28" rx="6" fill="#FFFFFF"/>
+      <path d="M266 147 h6 l2 2 h7 v8 h-15 z" fill="#3B82F6"/>
+      <text x="288" y="156" fill="#0F172A">raw_shots</text>
+      <text x="512" y="156" text-anchor="end" fill="#94A3B8">—</text>
+      <text x="598" y="156" text-anchor="end" fill="#94A3B8">—</text>
+      <text x="616" y="156" fill="#64748B">Store</text>
+
+      <!-- Row 1 -->
+      <rect x="255" y="168" width="468" height="28" rx="6" fill="#F8FAFC"/>
+      <rect x="266" y="175" width="14" height="14" rx="2" fill="#E2E8F0"/>
+      <text x="288" y="186" fill="#0F172A">cover_preview.jpg</text>
+      <text x="444" y="186" font-size="10.5" fill="#F59E0B">🔒</text>
+      <text x="512" y="186" text-anchor="end" fill="#334155">2.4 MB</text>
+      <text x="598" y="186" text-anchor="end" fill="#64748B">2.3 MB</text>
+      <text x="616" y="186" fill="#64748B">AES-256</text>
+
+      <!-- Row 2: SELECTED -->
+      <rect x="255" y="198" width="468" height="28" rx="6" fill="#2563EB"/>
+      <rect x="266" y="205" width="14" height="14" rx="2" fill="#93C5FD"/>
+      <text x="288" y="216" font-weight="600" fill="#FFFFFF">studio_frame_002.jpg</text>
+      <text x="444" y="216" font-size="10.5" fill="#FDE68A">🔒</text>
+      <text x="512" y="216" text-anchor="end" fill="#FFFFFF">18.4 MB</text>
+      <text x="598" y="216" text-anchor="end" fill="#DBEAFE">18.1 MB</text>
+      <text x="616" y="216" fill="#DBEAFE">AES-256</text>
+
+      <!-- Row 3..8 -->
+      <rect x="255" y="228" width="468" height="28" rx="6" fill="#FFFFFF"/>
+      <rect x="266" y="235" width="14" height="14" rx="2" fill="#E2E8F0"/>
+      <text x="288" y="246" fill="#0F172A">studio_frame_003.jpg</text>
+      <text x="444" y="246" font-size="10.5" fill="#F59E0B">🔒</text>
+      <text x="512" y="246" text-anchor="end" fill="#334155">21.6 MB</text>
+      <text x="598" y="246" text-anchor="end" fill="#64748B">21.3 MB</text>
+      <text x="616" y="246" fill="#64748B">AES-256</text>
+
+      <rect x="255" y="258" width="468" height="28" rx="6" fill="#F8FAFC"/>
+      <rect x="266" y="265" width="14" height="14" rx="2" fill="#E2E8F0"/>
+      <text x="288" y="276" fill="#0F172A">studio_frame_004.jpg</text>
+      <text x="444" y="276" font-size="10.5" fill="#F59E0B">🔒</text>
+      <text x="512" y="276" text-anchor="end" fill="#334155">19.2 MB</text>
+      <text x="598" y="276" text-anchor="end" fill="#64748B">18.9 MB</text>
+      <text x="616" y="276" fill="#64748B">AES-256</text>
+
+      <rect x="255" y="288" width="468" height="28" rx="6" fill="#FFFFFF"/>
+      <rect x="266" y="295" width="14" height="14" rx="2" fill="#E2E8F0"/>
+      <text x="288" y="306" fill="#0F172A">studio_frame_005.jpg</text>
+      <text x="444" y="306" font-size="10.5" fill="#F59E0B">🔒</text>
+      <text x="512" y="306" text-anchor="end" fill="#334155">24.8 MB</text>
+      <text x="598" y="306" text-anchor="end" fill="#64748B">24.5 MB</text>
+      <text x="616" y="306" fill="#64748B">AES-256</text>
+
+      <rect x="255" y="318" width="468" height="28" rx="6" fill="#F8FAFC"/>
+      <rect x="266" y="325" width="14" height="14" rx="2" fill="#E2E8F0"/>
+      <text x="288" y="336" fill="#0F172A">notes_metadata.md</text>
+      <text x="512" y="336" text-anchor="end" fill="#334155">14 KB</text>
+      <text x="598" y="336" text-anchor="end" fill="#64748B">4 KB</text>
+      <text x="616" y="336" fill="#64748B">Deflate</text>
+    </g>
+
+    <!-- Draggable Split Divider 2 -->
+    <line x1="732" y1="72" x2="732" y2="618" stroke="#CBD5E1" stroke-width="1"/>
+
+    <!-- RIGHT PREVIEW INSPECTOR -->
+    <rect x="733" y="72" width="359" height="546" fill="#FFFFFF"/>
+    <rect x="733" y="72" width="359" height="36" fill="#FFFFFF"/>
+    <line x1="733" y1="108" x2="1092" y2="108" stroke="#E2E8F0" stroke-width="1"/>
+
+    <text x="748" y="95" font-size="12" font-weight="600" fill="#475569">Quick Preview</text>
+    <rect x="844" y="81" width="54" height="19" rx="9.5" fill="#DBEAFE"/>
+    <text x="871" y="94" text-anchor="middle" font-size="10.5" font-weight="600" fill="#2563EB">2 / 128</text>
+    <text x="976" y="95" font-size="12" fill="#64748B">◫ ▾   ⌃  ⌄   ⤢   👁</text>
+
+    <!-- Preview Canvas Area (Full height!) -->
+    <rect x="733" y="109" width="359" height="378" fill="#F1F5F9"/>
+    <!-- Clean Privacy-Safe Minimalist Architectural Sunset Poster Artwork -->
+    <g clip-path="url(#art-clip)">
+      <rect x="774" y="138" width="276" height="316" fill="url(#art-sky)"/>
+      <!-- Glowing Sun -->
+      <circle cx="912" cy="264" r="56" fill="#FFF7ED" opacity="0.92"/>
+      <!-- Minimalist Layered Mountain Silhouettes -->
+      <path d="M774 360 L848 274 L922 332 L988 266 L1050 344 L1050 454 L774 454 Z" fill="#1E293B" opacity="0.72"/>
+      <path d="M774 398 L874 328 L964 388 L1050 350 L1050 454 L774 454 Z" fill="#0F172A"/>
+      <!-- Reflection line -->
+      <line x1="874" y1="416" x2="950" y2="416" stroke="#FDBA74" stroke-width="2" opacity="0.55" stroke-linecap="round"/>
+      <line x1="892" y1="428" x2="932" y2="428" stroke="#FDBA74" stroke-width="1.5" opacity="0.4" stroke-linecap="round"/>
+    </g>
+    <!-- Resolution Pill -->
+    <rect x="962" y="454" width="114" height="22" rx="11" fill="#FFFFFF" opacity="0.92" stroke="#E2E8F0"/>
+    <text x="1019" y="469" text-anchor="middle" font-size="10.5" font-weight="600" fill="#1E293B">3,840 × 2,560 px</text>
+
+    <!-- Metadata Footer -->
+    <line x1="733" y1="487" x2="1092" y2="487" stroke="#E2E8F0" stroke-width="1"/>
+    <rect x="733" y="488" width="359" height="130" fill="#F8FAFC"/>
+    <text x="748" y="510" font-size="12.5" font-weight="600" fill="#0F172A">studio_frame_002.jpg</text>
+    <g font-size="11">
+      <text x="748" y="532" fill="#64748B">Resolution</text>
+      <text x="826" y="532" fill="#0F172A">3,840 × 2,560 px</text>
+      <text x="748" y="551" fill="#64748B">Original</text>
+      <text x="826" y="551" fill="#0F172A">18.4 MB</text>
+      <text x="748" y="570" fill="#64748B">Packed</text>
+      <text x="826" y="570" fill="#0F172A">18.1 MB (98%)</text>
+      <text x="748" y="589" fill="#64748B">Method</text>
+      <text x="826" y="589" fill="#0F172A">AES-256 Deflate</text>
+      <text x="748" y="608" fill="#64748B">CRC32</text>
+      <text x="826" y="608" font-family="ui-monospace, Menlo, monospace" fill="#334155">A64047C3</text>
+    </g>
+
+    <!-- BOTTOM STATUS BAR -->
+    <line x1="28" y1="618" x2="1092" y2="618" stroke="#E2E8F0" stroke-width="1"/>
+    <rect x="28" y="619" width="1064" height="33" fill="#F8FAFC"/>
+    <rect x="40" y="625" width="342" height="21" rx="10.5" fill="#FFEDD5"/>
+    <text x="52" y="639" font-size="10.5" font-weight="600" fill="#C2410C">✨ Disguised ZIP (MP4 Video) · Offset 1.45 MB   <tspan text-decoration="underline">Strip &amp; Repair</tspan></text>
+    <text x="398" y="639" font-size="11" fill="#475569">128 files · 2.48 GB  |  1 selected (18.4 MB)</text>
+    <text x="1078" y="639" text-anchor="end" font-size="10.5" fill="#94A3B8">Drag out to extract · Space Quick Look</text>
+  </g>
+</svg>
