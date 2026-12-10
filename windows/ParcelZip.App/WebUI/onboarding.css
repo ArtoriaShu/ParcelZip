@@ -68,7 +68,7 @@
   font-size: 13px;
   color: var(--text-primary);
 }
-.pz-onb-brand-logo svg { width: 22px; height: 22px; display: block; }
+.pz-onb-brand-logo svg { width: 20px; height: 20px; display: block; }
 .pz-onb-header-actions { display: flex; align-items: center; gap: 6px; }
 .pz-onb-header-actions .btn-ghost { border-color: transparent; background: transparent; color: var(--text-secondary); }
 .pz-onb-header-actions .btn-ghost:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-primary); }
@@ -160,7 +160,7 @@
   margin: auto 0;
   padding: 8px 12px 0;
 }
-.pz-onb-logo svg { width: 88px; height: 88px; display: block; }
+.pz-onb-logo svg { width: 64px; height: 64px; display: block; filter: drop-shadow(0 6px 14px color-mix(in srgb, var(--accent) 28%, transparent)); }
 .pz-onb-logo { animation: pz-logo-in 300ms var(--ease-emphasized, ease-out) both; }
 @keyframes pz-logo-in {
   from { opacity: 0; transform: scale(0.94); }
@@ -457,7 +457,7 @@
   .pz-col-app { display: none; }
 }
 @media (max-height: 560px) {
-  .pz-onb-logo svg { width: 56px; height: 56px; }
+  .pz-onb-logo svg { width: 48px; height: 48px; }
   .pz-assoc-grid { max-height: 150px; }
 }
 

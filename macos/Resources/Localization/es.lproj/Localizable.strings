@@ -11,10 +11,10 @@
 "%d 分 %d 秒" = "%d min %d s";
 "%d 列 · %d 行" = "%d columnas · %d filas";
 "%d 小时 %d 分" = "%d h %d min";
-"%d 种格式已被其他应用设为默认，Windows 只允许在系统设置中更改。已打开 ParcelZip 的「默认应用」页面，请将这些格式改选为 ParcelZip，返回后状态会自动刷新。" = "%d formatos ya se abren con otra app y Windows solo permite cambiarlo en Configuración. Se abrió la página «Aplicaciones predeterminadas» de ParcelZip: cambia ahí estos formatos a ParcelZip; el estado se actualiza al volver.";
 "%d 种格式没有改变。可以在访达中手动设置：选中该类型的文件 → 显示简介 → 打开方式 → 选择 ParcelZip → 全部更改。" = "%d formatos no cambiaron. Configúralos en Finder: selecciona un archivo de ese tipo → Obtener información → Abrir con → ParcelZip → Cambiar todo.";
 "%d 种格式设置失败，可展开查看原因。" = "No se pudieron configurar %d formatos. Despliega los detalles para ver el motivo.";
 "%d 种格式需要在 Windows 设置中确认。" = "%d formatos deben confirmarse en Configuración de Windows.";
+"%d 种格式需要在 Windows 设置中确认：它们已被其他应用占用，或 Windows 要求你自己选择默认应用。已打开 ParcelZip 的「默认应用」页面，请把这些格式逐个改为 ParcelZip，返回后状态会自动刷新。" = "%d formatos deben confirmarse en Configuración de Windows: otra app los usa o Windows pide elegir la app predeterminada manualmente. Se abrió la página «Aplicaciones predeterminadas» de ParcelZip: cambia ahí cada uno de estos formatos a ParcelZip; el estado se actualiza al volver.";
 "%d 秒" = "%d s";
 "BMP 图片" = "Imagen BMP";
 "FLV 视频" = "Video FLV";

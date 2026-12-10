@@ -109,6 +109,10 @@ public final class FileAssociationModel: ObservableObject {
 
     // MARK: Apply
 
+    /// How long one default-app request may wait for the system (and any confirmation prompt) before
+    /// the UI stops waiting. The request itself keeps going; a later confirmation shows up on refresh.
+    static let requestTimeout: Duration = .seconds(45)
+
     /// Asks Launch Services to make ParcelZip the default for each selected type (deduplicated by UTType),
     /// then reads each one back. Cancelled, failed and partial results are reported as such.
     @discardableResult
@@ -124,6 +128,7 @@ public final class FileAssociationModel: ObservableObject {
         var details: [String: String] = [:]
         let before = Dictionary(uniqueKeysWithValues: formats.map(Self.query).map { ($0.id, $0) })
 
+        var systemStoppedAnswering = false
         for format in formats where selection.contains(format.id) {
             if let prior = before[format.id], prior.state == .associated, prior.registrationHealthy {
                 outcomes[format.id] = .unchanged
@@ -133,17 +138,24 @@ public final class FileAssociationModel: ObservableObject {
                 outcomes[format.id] = .unsupported
                 continue
             }
-            do {
-                try await NSWorkspace.shared.setDefaultApplication(at: appURL, toOpen: type)
-                let now = Self.query(format)
-                outcomes[format.id] = now.state == .associated ? .defaultConfirmed : .needsUserAction
-            } catch {
-                let ns = error as NSError
-                if ns.domain == NSCocoaErrorDomain && ns.code == NSUserCancelledError {
+            // macOS may hold the request until the user confirms in a system prompt; once one request
+            // goes unanswered, don't queue more prompts behind it.
+            if systemStoppedAnswering {
+                outcomes[format.id] = .needsUserAction
+                continue
+            }
+            switch await requestDefaultApplication(appURL: appURL, type: type, timeout: Self.requestTimeout) {
+            case .done:
+                outcomes[format.id] = Self.query(format).state == .associated ? .defaultConfirmed : .needsUserAction
+            case .timedOut:
+                systemStoppedAnswering = true
+                outcomes[format.id] = Self.query(format).state == .associated ? .defaultConfirmed : .needsUserAction
+            case .failed(let domain, let code, let message):
+                if domain == NSCocoaErrorDomain && code == NSUserCancelledError {
                     outcomes[format.id] = .cancelled
                 } else {
                     outcomes[format.id] = Self.query(format).state == .associated ? .defaultConfirmed : .failed
-                    details[format.id] = ns.localizedDescription
+                    details[format.id] = message
                 }
             }
         }
@@ -197,5 +209,45 @@ public final class FileAssociationModel: ObservableObject {
         banner = status == noErr
             ? Banner(kind: .success, text: L10n.s("已修复 ParcelZip 的注册信息，默认应用未被更改。"))
             : Banner(kind: .danger, text: L10n.f("修复注册信息失败：%@", "OSStatus \(status)"))
+    }
+}
+
+// MARK: - Default-app request with a timeout (file scope: the system calls back off the main thread)
+
+enum DefaultRequestResult: Sendable {
+    case done
+    case timedOut
+    case failed(domain: String, code: Int, message: String)
+}
+
+/// Resumes exactly once: with the system's answer, or with `.timedOut`.
+private final class DefaultRequestResumeOnce: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<DefaultRequestResult, Never>?
+    init(_ continuation: CheckedContinuation<DefaultRequestResult, Never>) { self.continuation = continuation }
+    func resume(_ result: DefaultRequestResult) {
+        lock.lock()
+        let pending = continuation
+        continuation = nil
+        lock.unlock()
+        pending?.resume(returning: result)
+    }
+}
+
+func requestDefaultApplication(appURL: URL, type: UTType, timeout: Duration) async -> DefaultRequestResult {
+    await withCheckedContinuation { continuation in
+        let once = DefaultRequestResumeOnce(continuation)
+        NSWorkspace.shared.setDefaultApplication(at: appURL, toOpen: type) { @Sendable error in
+            if let error {
+                let ns = error as NSError
+                once.resume(.failed(domain: ns.domain, code: ns.code, message: ns.localizedDescription))
+            } else {
+                once.resume(.done)
+            }
+        }
+        Task {
+            try? await Task.sleep(for: timeout)
+            once.resume(.timedOut)
+        }
     }
 }

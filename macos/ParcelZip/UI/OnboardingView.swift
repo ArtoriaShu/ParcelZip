@@ -366,7 +366,7 @@ struct OnboardingView: View {
         }
         .padding(.leading, 20)
         .padding(.trailing, 16)
-        .padding(.top, 30) // below the transparent title bar's traffic lights
+        .padding(.top, 4) // the title bar's safe area already keeps this below the traffic lights
         .padding(.bottom, 8)
     }
 

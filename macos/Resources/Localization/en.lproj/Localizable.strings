@@ -11,10 +11,10 @@
 "%d 分 %d 秒" = "%dm %ds";
 "%d 列 · %d 行" = "%d columns · %d rows";
 "%d 小时 %d 分" = "%dh %dm";
-"%d 种格式已被其他应用设为默认，Windows 只允许在系统设置中更改。已打开 ParcelZip 的「默认应用」页面，请将这些格式改选为 ParcelZip，返回后状态会自动刷新。" = "%d formats already open with another app, and Windows only lets you change that in Settings. ParcelZip’s Default apps page is open: switch these formats to ParcelZip there; the status refreshes when you come back.";
 "%d 种格式没有改变。可以在访达中手动设置：选中该类型的文件 → 显示简介 → 打开方式 → 选择 ParcelZip → 全部更改。" = "%d formats did not change. Set them in Finder: select a file of that type → Get Info → Open with → ParcelZip → Change All.";
 "%d 种格式设置失败，可展开查看原因。" = "%d formats could not be set. Expand the details to see why.";
 "%d 种格式需要在 Windows 设置中确认。" = "%d formats must be confirmed in Windows Settings.";
+"%d 种格式需要在 Windows 设置中确认：它们已被其他应用占用，或 Windows 要求你自己选择默认应用。已打开 ParcelZip 的「默认应用」页面，请把这些格式逐个改为 ParcelZip，返回后状态会自动刷新。" = "%d formats need your confirmation in Windows Settings: another app owns them, or Windows asks you to pick the default yourself. ParcelZip’s Default apps page is open: switch each of these formats to ParcelZip there; the status refreshes when you come back.";
 "%d 秒" = "%ds";
 "BMP 图片" = "BMP Image";
 "FLV 视频" = "FLV Video";

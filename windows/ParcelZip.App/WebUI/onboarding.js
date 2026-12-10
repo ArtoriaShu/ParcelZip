@@ -9,16 +9,8 @@
   const esc = (s) => ui().escapeHtml(s == null ? '' : String(s));
   const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  const LOGO_SVG = `<svg viewBox="0 0 1024 1024" aria-hidden="true">
-    <rect x="88" y="88" width="848" height="848" rx="192" fill="#FCFCFA" stroke="#E3E1D8" stroke-width="4"/>
-    <g fill="none" stroke="#1D1D1F" stroke-width="34" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M512 248 L742 374 L742 644 L512 770 L282 644 L282 374 Z"/><path d="M282 374 L512 500 L742 374"/><path d="M512 500 L512 770"/>
-    </g>
-    <g fill="none" stroke="#E85D3F" stroke-width="26" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M397 311 L627 437" stroke-dasharray="1 46"/><path d="M417 299 L647 425" stroke-dasharray="1 46"/><path d="M627 437 L627 520"/>
-      <rect x="601" y="518" width="52" height="72" rx="18" fill="#FCFCFA"/>
-    </g>
-  </svg>`;
+  // Same emblem as the main window's welcome card (index.html .welcome-emblem), so both read as one app.
+  const logoSvg = (gid) => `<svg viewBox="0 0 48 48" aria-hidden="true"><defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:color-mix(in srgb, var(--accent) 72%, #fff)"/><stop offset="1" style="stop-color:var(--accent)"/></linearGradient></defs><path d="M24 5.5 40.5 14 24 22.5 7.5 14z" fill="url(#${gid})" opacity=".72"/><path d="M6 16.6 22.6 25v18.6L8.2 36.3A4 4 0 0 1 6 32.7z" fill="url(#${gid})"/><path d="M42 16.6 25.4 25v18.6l14.4-7.3a4 4 0 0 0 2.2-3.6z" fill="url(#${gid})" opacity=".86"/><path d="m15.5 9.8 16.6 8.5v6.4l-4 2V20.3L11.6 11.8z" fill="#fff" opacity=".55"/></svg>`;
 
   // Host events (windowActivated, onboardingSuspend) arrive through app.js.
   const hostListeners = new Set();
@@ -240,7 +232,7 @@
         return {
           kind: 'pending',
           text: openedSettings
-            ? t('%d 种格式已被其他应用设为默认，Windows 只允许在系统设置中更改。已打开 ParcelZip 的「默认应用」页面，请将这些格式改选为 ParcelZip，返回后状态会自动刷新。', s.pending.length)
+            ? t('%d 种格式需要在 Windows 设置中确认：它们已被其他应用占用，或 Windows 要求你自己选择默认应用。已打开 ParcelZip 的「默认应用」页面，请把这些格式逐个改为 ParcelZip，返回后状态会自动刷新。', s.pending.length)
             : t('%d 种格式需要在 Windows 设置中确认。', s.pending.length)
         };
       }
@@ -510,7 +502,7 @@
     root.innerHTML = `
       <div class="pz-onb-window" role="dialog" aria-modal="true" aria-labelledby="pz-onb-title">
         <header class="pz-onb-header">
-          <div class="pz-onb-brand"><span class="pz-onb-brand-logo">${LOGO_SVG}</span><span>ParcelZip</span></div>
+          <div class="pz-onb-brand"><span class="pz-onb-brand-logo">${logoSvg('pz-onb-emb-brand')}</span><span>ParcelZip</span></div>
           <div class="pz-onb-header-actions">
             <button class="btn btn-ghost btn-xs" type="button" data-onb="skip-all">${esc(t('跳过引导'))}</button>
             <button class="modal-close" type="button" data-onb="close" aria-label="${esc(t('稍后继续'))}" title="${esc(t('稍后继续'))}">✕</button>
@@ -706,7 +698,7 @@
     const resuming = !!ob.resumeStep;
     el.innerHTML = `
       <div class="pz-onb-welcome">
-        <div class="pz-onb-logo">${LOGO_SVG}</div>
+        <div class="pz-onb-logo">${logoSvg('pz-onb-emb-hero')}</div>
         <h1 id="pz-onb-title" class="pz-onb-title">${esc(t('欢迎使用 ParcelZip'))}</h1>
         <p class="pz-onb-lead">${esc(t('快速浏览、预览和解压各种压缩包。接下来用几步完成常用设置，每一步都可以跳过，之后也能在设置中修改。'))}</p>
         ${resuming ? `<div class="alert pz-onb-resume">${esc(t('上次的设置还没有完成，可以从中断的位置继续。'))}</div>` : ''}
