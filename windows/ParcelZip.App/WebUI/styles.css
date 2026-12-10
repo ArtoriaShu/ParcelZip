@@ -3341,7 +3341,6 @@ html.theme-transition #btn-theme-toggle svg:not(.hidden) {
 .welcome-emblem svg {
   width: 100%;
   height: 100%;
-  filter: drop-shadow(0 6px 14px color-mix(in srgb, var(--accent) 28%, transparent));
   animation: float-soft 6s ease-in-out 2;
 }
 
@@ -4060,18 +4059,32 @@ body.is-file-dragover .welcome-drop-hint { max-height: 40px; margin-top: 18px; }
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05), 0 12px 48px rgba(0, 0, 0, 0.08);
 }
 [data-theme="dark"] .welcome-card { box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 16px 48px rgba(0, 0, 0, 0.42); }
+/* The app icon itself (index.html #pz-appicon), like the macOS welcome card; a drop pins an arrow badge to it. */
 .welcome-emblem {
-  width: 88px;
-  height: 88px;
-  margin: 0 auto 18px;
+  position: relative;
+  width: 96px;
+  height: 96px;
+  margin: 0 auto 14px;
+}
+.welcome-emblem svg { width: 96px; height: 96px; filter: none; }
+.welcome-drop-badge {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  width: 30px;
+  height: 30px;
   display: grid;
   place-items: center;
-  border-radius: 24px;
-  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 20%, transparent), rgba(48, 176, 199, 0.16));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), inset 0 0 0 1px rgba(255, 255, 255, 0.12), 0 8px 32px color-mix(in srgb, var(--accent) 25%, transparent);
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  box-shadow: 0 0 0 3px var(--bg-surface), 0 6px 14px color-mix(in srgb, var(--accent) 35%, transparent);
+  opacity: 0;
+  transform: scale(0.6);
+  transition: opacity var(--dur-fast) var(--ease-standard), transform var(--dur-base) var(--ease-spring);
 }
-.welcome-emblem svg { width: 44px; height: 44px; filter: none; }
-body.is-file-dragover .welcome-emblem { background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 32%, transparent), rgba(48, 176, 199, 0.16)); }
+.welcome-drop-badge svg { width: 16px; height: 16px; animation: none; }
+body.is-file-dragover .welcome-drop-badge { opacity: 1; transform: scale(1); }
 .welcome-title { margin: 0 0 7px; font-size: 26px; font-weight: 700; letter-spacing: -0.3px; }
 .welcome-subtitle { margin: 0 auto; font-size: 13px; line-height: 1.45; }
 .welcome-actions { margin: 22px 0 0; gap: 10px; }
@@ -4115,10 +4128,9 @@ body.is-file-dragover .welcome-emblem { background: linear-gradient(135deg, colo
     var(--bg-main);
 }
 
-/* Title bar carries the real app icon (shared/assets/AppIcon.svg, small-size weights) */
+/* Title bar carries the real app icon (index.html #pz-appicon, from shared/assets/brand/appicon-windows.svg) */
 .brand-mark { width: 28px; height: 28px; }
-.brand-icon { width: 24px; height: 24px; filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.12)); }
-[data-theme="dark"] .brand-icon { filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.5)); }
+.brand-icon { width: 24px; height: 24px; }
 
 /* ==========================================================================
    Motion parity with macOS (SidebarTreeView / MainWindowView)
@@ -4759,3 +4771,7 @@ button, input, select, textarea { font-family: inherit; }
   background: rgba(40, 40, 42, 0.78);
   box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.14), 0 0.5px 2px rgba(0, 0, 0, 0.4);
 }
+
+/* Icon sprite holder: in the layout tree (gradients and filters must render) but takes no space. */
+.pz-sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+body.is-file-dragover .welcome-emblem .welcome-drop-badge svg { animation: none; }

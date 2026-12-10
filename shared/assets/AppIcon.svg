@@ -1,27 +1,23 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>ParcelZip macOS App Icon</title>
   <defs>
-    <linearGradient id="a1-bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#FCFCFA"/>
-      <stop offset="100%" stop-color="#F0EFE9"/>
+    <linearGradient id="whiteBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#F1F4F8"/>
     </linearGradient>
-    <filter id="a1-shadow" x="-10%" y="-10%" width="120%" height="125%">
-      <feDropShadow dx="0" dy="18" stdDeviation="20" flood-color="#1C1C1E" flood-opacity="0.14"/>
+    <linearGradient id="brandOrange" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FF7E48"/>
+      <stop offset="100%" stop-color="#EC622C"/>
+    </linearGradient>
+    <filter id="dropShadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="20" stdDeviation="20" flood-color="#0F172A" flood-opacity="0.20"/>
     </filter>
   </defs>
-  <!-- macOS Squircle Base -->
-  <rect x="88" y="88" width="848" height="848" rx="192" fill="url(#a1-bg)" stroke="#E3E1D8" stroke-width="4" filter="url(#a1-shadow)"/>
-  <!-- Minimalist Monoline Isometric Parcel -->
-  <g fill="none" stroke="#1D1D1F" stroke-width="34" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M512 248 L742 374 L742 644 L512 770 L282 644 L282 374 Z"/>
-    <path d="M282 374 L512 500 L742 374"/>
-    <path d="M512 500 L512 770"/>
-  </g>
-  <!-- Crisp Minimalist Zipper Teeth across Top Face -->
-  <g fill="none" stroke="#E85D3F" stroke-width="26" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M397 311 L627 437" stroke-dasharray="1 46"/>
-    <path d="M417 299 L647 425" stroke-dasharray="1 46"/>
-    <path d="M627 437 L627 520"/>
-    <rect x="601" y="518" width="52" height="72" rx="18" fill="#FCFCFA" stroke="#E85D3F" stroke-width="26"/>
-    <circle cx="627" cy="560" r="8" fill="#E85D3F" stroke="none"/>
+  <rect x="100" y="100" width="824" height="824" rx="173.5" ry="173.5" fill="url(#whiteBg)" stroke="#0F172A" stroke-opacity="0.10" stroke-width="3" filter="url(#dropShadow)"/>
+  <g id="icon">
+    <path d="M 512.00 208.77 L 754.58 348.82 L 512.00 488.88 L 269.42 348.82 Z" fill="#262A30"/>
+    <path d="M 249.39 383.51 L 249.39 663.62 L 491.98 803.67 L 491.98 523.56 Z M 285.15 445.44 L 285.15 642.97 L 456.22 741.74 L 456.22 544.21 Z" fill="#1E2022" fill-rule="evenodd"/>
+    <path d="M 619.35 473.14 L 672.72 503.95 L 672.72 630.00 L 532.02 711.23 L 532.02 548.34 L 510.57 535.95 Z" fill="url(#brandOrange)"/>
+    <path d="M 774.61 383.51 L 774.61 663.62 L 532.02 803.67 L 532.02 711.23 L 672.72 630.00 L 672.72 503.95 L 619.35 473.14 Z" fill="#181A1E"/>
   </g>
 </svg>

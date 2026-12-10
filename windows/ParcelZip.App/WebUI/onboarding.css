@@ -159,7 +159,7 @@
   margin: auto 0;
   padding: 8px 12px 0;
 }
-.pz-onb-logo svg { width: 64px; height: 64px; display: block; filter: drop-shadow(0 6px 14px color-mix(in srgb, var(--accent) 28%, transparent)); }
+.pz-onb-logo svg { width: 72px; height: 72px; display: block; }
 .pz-onb-logo { animation: pz-logo-in 300ms var(--ease-emphasized, ease-out) both; }
 @keyframes pz-logo-in {
   from { opacity: 0; transform: scale(0.94); }
@@ -456,7 +456,7 @@
   .pz-col-app { display: none; }
 }
 @media (max-height: 560px) {
-  .pz-onb-logo svg { width: 48px; height: 48px; }
+  .pz-onb-logo svg { width: 56px; height: 56px; }
   .pz-assoc-grid { max-height: 150px; }
 }
 

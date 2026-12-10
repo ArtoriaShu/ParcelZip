@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>ParcelZip Windows App Icon</title>
+  <defs>
+    <linearGradient id="whiteBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#F1F4F8"/>
+    </linearGradient>
+    <linearGradient id="brandOrange" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FF7E48"/>
+      <stop offset="100%" stop-color="#EC622C"/>
+    </linearGradient>
+    <filter id="dropShadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#0F172A" flood-opacity="0.18"/>
+    </filter>
+  </defs>
+  <rect x="28" y="28" width="456" height="456" rx="96.0" ry="96.0" fill="url(#whiteBg)" stroke="#0F172A" stroke-opacity="0.10" stroke-width="2" filter="url(#dropShadow)"/>
+  <g id="icon">
+    <path d="M 256.00 88.19 L 390.24 165.70 L 256.00 243.20 L 121.76 165.70 Z" fill="#262A30"/>
+    <path d="M 110.67 184.89 L 110.67 339.90 L 244.92 417.41 L 244.92 262.40 Z M 130.46 219.17 L 130.46 328.48 L 225.13 383.14 L 225.13 273.82 Z" fill="#1E2022" fill-rule="evenodd"/>
+    <path d="M 315.41 234.50 L 344.94 251.55 L 344.94 321.30 L 267.08 366.26 L 267.08 276.11 L 255.21 269.25 Z" fill="url(#brandOrange)"/>
+    <path d="M 401.33 184.89 L 401.33 339.90 L 267.08 417.41 L 267.08 366.26 L 344.94 321.30 L 344.94 251.55 L 315.41 234.50 Z" fill="#181A1E"/>
+  </g>
+</svg>

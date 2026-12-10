@@ -870,33 +870,28 @@ public struct MainWindowView: View {
         .background(welcomeBackdrop)
     }
 
+    /// The app icon itself (the brand cube), as in onboarding and on the Windows welcome card; a drop
+    /// target lifts it and pins an arrow badge to its corner.
     private var welcomeEmblem: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [Color.accentColor.opacity(isDropTargeted ? 0.32 : 0.2), Color.teal.opacity(0.16)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 24, style: .continuous)
-                        .strokeBorder(
-                            LinearGradient(colors: [Color.white.opacity(0.45), Color.white.opacity(0.05)],
-                                           startPoint: .top, endPoint: .bottom),
-                            lineWidth: 1
-                        )
-                )
-                .frame(width: 88, height: 88)
-                .shadow(color: Color.accentColor.opacity(0.25), radius: 16, x: 0, y: 8)
-            Image(systemName: isDropTargeted ? "arrow.down.to.line.compact" : "shippingbox.fill")
-                .font(.system(size: 38, weight: .medium))
-                .foregroundStyle(Color.accentColor.gradient)
-                .contentTransition(.symbolEffect(.replace))
-                .symbolEffect(.bounce, value: isDropTargeted)
-        }
-        .scaleEffect(isDropTargeted && !PZMotion.reduceMotion ? 1.06 : 1)
+        Image(nsImage: NSApp.applicationIconImage)
+            .resizable()
+            .interpolation(.high)
+            .frame(width: 104, height: 104)
+            .overlay(alignment: .bottomTrailing) {
+                if isDropTargeted {
+                    Image(systemName: "arrow.down")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 30, height: 30)
+                        .background(Circle().fill(Color.accentColor))
+                        .overlay(Circle().strokeBorder(Color(nsColor: .windowBackgroundColor), lineWidth: 3))
+                        .shadow(color: Color.accentColor.opacity(0.35), radius: 7, y: 3)
+                        .offset(x: -6, y: -6)
+                        .transition(.scale(scale: 0.6).combined(with: .opacity))
+                }
+            }
+            .scaleEffect(isDropTargeted && !PZMotion.reduceMotion ? 1.06 : 1)
+            .animation(PZMotion.snappy, value: isDropTargeted)
     }
 
     private var welcomeCardBorder: some View {

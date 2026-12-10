@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>ParcelZip Icon (Light)</title>
+  <g id="icon">
+    <path id="cube-top" d="M 256.00 44.00 L 426.10 142.21 L 256.00 240.41 L 85.90 142.21 Z" fill="#1E2022"/>
+    <path id="cube-left" d="M 72.40 165.59 L 72.40 362.00 L 242.50 460.21 L 242.50 263.79 Z M 95.40 205.43 L 95.40 348.72 L 219.50 420.37 L 219.50 277.07 Z" fill="#1E2022" fill-rule="evenodd"/>
+    <path id="cube-right-orange" d="M 330.74 228.44 L 368.16 250.05 L 368.16 338.43 L 269.50 395.39 L 269.50 281.11 L 254.50 272.45 Z" fill="#F4713D"/>
+    <path id="cube-right-dark" d="M 439.60 165.59 L 439.60 362.00 L 269.50 460.21 L 269.50 395.39 L 368.16 338.43 L 368.16 250.05 L 330.74 228.44 Z" fill="#1E2022"/>
+  </g>
+</svg>

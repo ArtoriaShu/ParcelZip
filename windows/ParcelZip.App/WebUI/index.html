@@ -8,12 +8,14 @@
   <link rel="stylesheet" href="onboarding.css" />
 </head>
 <body>
+  <!-- App icon (shared/assets/brand/appicon-windows.svg), used by the title bar, the welcome card and onboarding -->
+  <svg class="pz-sprite" width="0" height="0" aria-hidden="true" focusable="false"><defs><linearGradient id="pz-icon-bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="100%" stop-color="#F1F4F8"/></linearGradient><linearGradient id="pz-icon-orange" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#FF7E48"/><stop offset="100%" stop-color="#EC622C"/></linearGradient><filter id="pz-icon-shadow" x="-10%" y="-10%" width="120%" height="125%"><feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#0F172A" flood-opacity="0.18"/></filter><symbol id="pz-appicon" viewBox="0 0 512 512"><rect x="28" y="28" width="456" height="456" rx="96" fill="url(#pz-icon-bg)" stroke="#0F172A" stroke-opacity="0.10" stroke-width="2" filter="url(#pz-icon-shadow)"/><path d="M 256.00 88.19 L 390.24 165.70 L 256.00 243.20 L 121.76 165.70 Z" fill="#262A30"/><path d="M 110.67 184.89 L 110.67 339.90 L 244.92 417.41 L 244.92 262.40 Z M 130.46 219.17 L 130.46 328.48 L 225.13 383.14 L 225.13 273.82 Z" fill="#1E2022" fill-rule="evenodd"/><path d="M 315.41 234.50 L 344.94 251.55 L 344.94 321.30 L 267.08 366.26 L 267.08 276.11 L 255.21 269.25 Z" fill="url(#pz-icon-orange)"/><path d="M 401.33 184.89 L 401.33 339.90 L 267.08 417.41 L 267.08 366.26 L 344.94 321.30 L 344.94 251.55 L 315.41 234.50 Z" fill="#181A1E"/></symbol></defs></svg>
   <div id="app" class="app-shell">
     <!-- Custom Frameless Titlebar -->
     <header id="titlebar" class="titlebar" data-drag-region="true">
       <div class="titlebar-left">
         <div class="brand-mark" title="ParcelZip" data-drag-region="true">
-          <svg class="brand-icon" viewBox="88 88 848 848" aria-hidden="true"><rect x="93" y="93" width="838" height="838" rx="190" fill="#FCFCFA" stroke="#DEDCD3" stroke-width="10"/><g fill="none" stroke="#1D1D1F" stroke-width="46" stroke-linecap="round" stroke-linejoin="round"><path d="M512 248 L742 374 L742 644 L512 770 L282 644 L282 374 Z"/><path d="M282 374 L512 500 L742 374"/><path d="M512 500 L512 770"/></g><g fill="none" stroke="#E85D3F" stroke-width="32" stroke-linecap="round"><path d="M627 437 L627 520"/><rect x="601" y="518" width="52" height="72" rx="18" fill="#FCFCFA"/></g></svg>
+          <svg class="brand-icon" viewBox="0 0 512 512" aria-hidden="true"><use href="#pz-appicon"/></svg>
         </div>
         <div class="tool-cluster">
           <button id="btn-toggle-sidebar" class="tool-btn icon-only active" type="button" data-i18n-title="侧边栏" data-shortcut="Ctrl+Alt+S">
@@ -169,7 +171,7 @@
       <section id="welcome-view" class="welcome-view welcome-stack">
         <div class="welcome-card">
           <div class="welcome-emblem">
-            <svg viewBox="0 0 48 48" aria-hidden="true"><defs><linearGradient id="pz-emb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:color-mix(in srgb, var(--accent) 72%, #fff)"/><stop offset="1" style="stop-color:var(--accent)"/></linearGradient></defs><path d="M24 5.5 40.5 14 24 22.5 7.5 14z" fill="url(#pz-emb)" opacity=".72"/><path d="M6 16.6 22.6 25v18.6L8.2 36.3A4 4 0 0 1 6 32.7z" fill="url(#pz-emb)"/><path d="M42 16.6 25.4 25v18.6l14.4-7.3a4 4 0 0 0 2.2-3.6z" fill="url(#pz-emb)" opacity=".86"/><path d="m15.5 9.8 16.6 8.5v6.4l-4 2V20.3L11.6 11.8z" fill="#fff" opacity=".55"/></svg>
+            <svg viewBox="0 0 512 512" aria-hidden="true"><use href="#pz-appicon"/></svg><span class="welcome-drop-badge" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v12M6.5 11.5 12 17l5.5-5.5"/></svg></span>
           </div>
           <h1 class="welcome-title" data-i18n="欢迎使用 ParcelZip">欢迎使用 ParcelZip</h1>
           <p class="welcome-subtitle" data-i18n="支持常见压缩格式，也能直接打开嵌在视频或图片中的压缩包">支持常见压缩格式，也能直接打开嵌在视频或图片中的压缩包</p>

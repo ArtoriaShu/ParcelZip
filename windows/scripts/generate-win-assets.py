@@ -2,7 +2,7 @@
 """Generate Windows assets for ParcelZip from shared macOS sources:
 1. 8-language JSON localization catalogs (windows/ParcelZip.App/Assets/Localization/*.json)
 2. 8-language C++ wide-string header for native Explorer ShellExt (windows/ParcelZip.ShellExt/LocalizedMenuStrings.hpp)
-3. Multi-resolution AppIcon.ico + WinUI / SparsePackage PNG logos from the shared icon renderer.
+3. AppIcon.ico + WinUI / SparsePackage PNG logos from the shared brand kit (shared/assets/brand).
 
 Usage:
     python3 windows/scripts/generate-win-assets.py
@@ -14,10 +14,7 @@ import importlib.util
 import json
 import re
 import pathlib
-import struct
-import subprocess
 import sys
-import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 WIN_ROOT = ROOT / "windows"
@@ -794,69 +791,14 @@ def generate_shellext_header(translations: dict[str, tuple[str, str, str, str, s
     print(f"Generated C++ ShellExt 8-language header: {header_path}")
 
 
-def pack_ico(png_entries: list[tuple[int, bytes]]) -> bytes:
-    """Pack PNG buffers into a standard Windows .ico file."""
-    count = len(png_entries)
-    header = struct.pack("<HHH", 0, 1, count)
-    offset = 6 + 16 * count
-    directory = bytearray()
-    payload = bytearray()
-    for size, data in png_entries:
-        dim = 0 if size >= 256 else size
-        directory.extend(struct.pack("<BBBBHHII", dim, dim, 0, 0, 1, 32, len(data), offset))
-        payload.extend(data)
-        offset += len(data)
-    return bytes(header) + bytes(directory) + bytes(payload)
-
-
 def generate_icons() -> None:
-    """Render 1024x1024 master PNG via macOS Swift renderer and slice Windows ICO + WinUI PNG assets."""
-    APP_ASSETS.mkdir(parents=True, exist_ok=True)
-    SPARSE_ASSETS.mkdir(parents=True, exist_ok=True)
-
+    """Install the Windows ICO and package logos from the shared brand kit (shared/assets/brand)."""
     icon_script = ROOT / "shared" / "tools" / "generate-icon.py"
     spec = importlib.util.spec_from_file_location("generate_icon", icon_script)
     assert spec and spec.loader
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-
-    with tempfile.TemporaryDirectory() as tmp:
-        tmp_dir = pathlib.Path(tmp)
-        swift_file = tmp_dir / "render.swift"
-        swift_file.write_text(mod.SWIFT_RENDERER, encoding="utf-8")
-        master_png = tmp_dir / "icon_1024.png"
-
-        if sys.platform == "darwin":
-            subprocess.run(["swift", str(swift_file), str(master_png)], check=True)
-            def resize(size: int, out_path: pathlib.Path) -> bytes:
-                subprocess.run(
-                    ["sips", "-z", str(size), str(size), str(master_png), "--out", str(out_path)],
-                    check=True,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                )
-                return out_path.read_bytes()
-
-            ico_sizes = [16, 24, 32, 48, 64, 128, 256]
-            ico_entries = [(sz, resize(sz, tmp_dir / f"ico_{sz}.png")) for sz in ico_sizes]
-            ico_bytes = pack_ico(ico_entries)
-            (APP_ASSETS / "AppIcon.ico").write_bytes(ico_bytes)
-
-            # WinUI & Sparse Package logos
-            logo_targets = [
-                (256, APP_ASSETS / "AppIcon-256.png"),
-                (44, APP_ASSETS / "Square44x44Logo.png"),
-                (150, APP_ASSETS / "Square150x150Logo.png"),
-                (50, APP_ASSETS / "StoreLogo.png"),
-                (44, SPARSE_ASSETS / "Square44x44Logo.png"),
-                (150, SPARSE_ASSETS / "Square150x150Logo.png"),
-                (50, SPARSE_ASSETS / "StoreLogo.png"),
-            ]
-            for sz, path in logo_targets:
-                resize(sz, path)
-            print(f"Generated Windows ICO ({len(ico_bytes)} bytes) and WinUI/SparsePackage PNG logos.")
-        else:
-            print("Skipping icon re-render on non-macOS host (checked-in ICO/PNG assets used).")
+    mod.install_windows()
 
 
 def main() -> None:

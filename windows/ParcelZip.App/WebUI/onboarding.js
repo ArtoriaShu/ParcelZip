@@ -9,8 +9,8 @@
   const esc = (s) => ui().escapeHtml(s == null ? '' : String(s));
   const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  // Same emblem as the main window's welcome card (index.html .welcome-emblem), so both read as one app.
-  const logoSvg = (gid) => `<svg viewBox="0 0 48 48" aria-hidden="true"><defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:color-mix(in srgb, var(--accent) 72%, #fff)"/><stop offset="1" style="stop-color:var(--accent)"/></linearGradient></defs><path d="M24 5.5 40.5 14 24 22.5 7.5 14z" fill="url(#${gid})" opacity=".72"/><path d="M6 16.6 22.6 25v18.6L8.2 36.3A4 4 0 0 1 6 32.7z" fill="url(#${gid})"/><path d="M42 16.6 25.4 25v18.6l14.4-7.3a4 4 0 0 0 2.2-3.6z" fill="url(#${gid})" opacity=".86"/><path d="m15.5 9.8 16.6 8.5v6.4l-4 2V20.3L11.6 11.8z" fill="#fff" opacity=".55"/></svg>`;
+  // The app icon (index.html #pz-appicon), as on the main window's welcome card and the macOS onboarding.
+  const logoSvg = () => '<svg viewBox="0 0 512 512" aria-hidden="true"><use href="#pz-appicon"/></svg>';
 
   // Host events (windowActivated, onboardingSuspend) arrive through app.js.
   const hostListeners = new Set();
@@ -502,7 +502,7 @@
     root.innerHTML = `
       <div class="pz-onb-window" role="dialog" aria-modal="true" aria-labelledby="pz-onb-title">
         <header class="pz-onb-header">
-          <div class="pz-onb-brand"><span class="pz-onb-brand-logo">${logoSvg('pz-onb-emb-brand')}</span><span>ParcelZip</span></div>
+          <div class="pz-onb-brand"><span class="pz-onb-brand-logo">${logoSvg()}</span><span>ParcelZip</span></div>
           <div class="pz-onb-header-actions">
             <button class="btn btn-ghost btn-xs" type="button" data-onb="skip-all">${esc(t('跳过引导'))}</button>
             <button class="modal-close" type="button" data-onb="close" aria-label="${esc(t('稍后继续'))}" title="${esc(t('稍后继续'))}">✕</button>
@@ -707,7 +707,7 @@
     const resuming = !!ob.resumeStep;
     el.innerHTML = `
       <div class="pz-onb-welcome">
-        <div class="pz-onb-logo">${logoSvg('pz-onb-emb-hero')}</div>
+        <div class="pz-onb-logo">${logoSvg()}</div>
         <h1 id="pz-onb-title" class="pz-onb-title">${esc(t('欢迎使用 ParcelZip'))}</h1>
         <p class="pz-onb-lead">${esc(t('快速浏览、预览和解压各种压缩包。接下来用几步完成常用设置，每一步都可以跳过，之后也能在设置中修改。'))}</p>
         ${resuming ? `<div class="alert pz-onb-resume">${esc(t('上次的设置还没有完成，可以从中断的位置继续。'))}</div>` : ''}
