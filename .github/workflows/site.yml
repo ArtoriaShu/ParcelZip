@@ -21,8 +21,24 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Pages only serves deployments made from main; a run triggered by a release runs on the tag,
+  # so it hands off to a fresh run on main instead of deploying itself.
+  redeploy-from-main:
+    name: Redeploy from main
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Start the website workflow on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run site.yml --ref main --repo "$GITHUB_REPOSITORY"
+
   build:
     name: Build site
+    if: github.event_name != 'release'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
