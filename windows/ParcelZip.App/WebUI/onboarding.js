@@ -274,7 +274,7 @@
           <div class="pz-assoc-bulk" role="group" aria-label="${esc(t('批量选择'))}">
             <button class="btn btn-secondary btn-xs" type="button" data-act="all">${esc(compact ? t('全部格式') : t('全选'))}</button>
             <button class="btn btn-secondary btn-xs" type="button" data-act="common">${esc(t('常用格式'))}</button>
-            <button class="btn btn-ghost btn-xs" type="button" data-act="clear">${esc(compact ? t('清除') : t('清除选择'))}</button>
+            <button class="btn btn-secondary btn-xs" type="button" data-act="clear">${esc(compact ? t('清除') : t('清除选择'))}</button>
           </div>
           ${compact ? `<span class="pz-assoc-count">${esc(t('已默认关联 %d / %d', counts().associated, counts().total))}</span>` : ''}
         </div>`;

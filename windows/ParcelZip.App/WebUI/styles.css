@@ -1473,17 +1473,28 @@ body.is-file-dragover::after {
 }
 
 .code-line-num {
-  width: 1%;
-  min-width: 44px;
+  width: var(--gutter-w, 44px);
+  min-width: var(--gutter-w, 44px);
+  max-width: var(--gutter-w, 44px);
+  box-sizing: border-box;
   padding: 0 10px 0 12px;
   text-align: right;
   vertical-align: top;
   color: var(--text-tertiary);
-  background: var(--code-gutter-bg);
-  border-right: 1px solid var(--border-subtle);
   user-select: none;
   font-variant-numeric: tabular-nums;
   font-size: 12px;
+}
+/* The gutter (and its 1px edge) is the viewer's background, scrolling with the text, so it runs the
+   full height of the pane even when the file is shorter than the pane. */
+.text-viewer:has(> .code-table) {
+  background:
+    linear-gradient(to right,
+      var(--code-gutter-bg) 0, var(--code-gutter-bg) calc(var(--gutter-w, 44px) - 1px),
+      var(--border-subtle) calc(var(--gutter-w, 44px) - 1px), var(--border-subtle) var(--gutter-w, 44px),
+      transparent var(--gutter-w, 44px)),
+    var(--code-bg);
+  background-attachment: local, local;
 }
 
 .code-line-text {
@@ -2422,6 +2433,10 @@ body.is-file-dragover::after {
 }
 
 .modal-dialog.modal-wide { max-width: 660px; }
+/* Settings keeps one height for every tab, so switching tabs never moves or resizes the dialog
+   (each tab's content scrolls inside the body instead). */
+.modal-dialog.modal-settings { height: min(732px, calc(100vh - 48px)); }
+.modal-dialog.modal-settings > .modal-body { flex: 1 1 auto; min-height: 0; }
 .modal-dialog.modal-sm { max-width: 420px; }
 
 @keyframes modal-in {
@@ -2678,12 +2693,33 @@ body.is-file-dragover::after {
   font-weight: 600;
   box-shadow: var(--shadow-sm);
 }
+/* In dark mode the track, the active tab and the dialog were all #2C2C2E: only the bold text told
+   the selected tab apart. Translucent fills keep the segmented control readable on the dialog. */
+[data-theme="dark"] .modal-tabs { background: rgba(255, 255, 255, 0.06); }
+[data-theme="dark"] .modal-tab-btn.active { background: rgba(255, 255, 255, 0.14); box-shadow: none; }
 
 /* KV Stats Grid (Reports) */
 .stats-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
+}
+.stats-grid.stats-grid-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.integrity-archive {
+  margin-top: 2px;
+  font-size: 12px;
+  opacity: 0.8;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.integrity-errors-title {
+  margin: 14px 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--danger);
 }
 
 .stat-tile {
@@ -2987,6 +3023,10 @@ body.is-file-dragover::after {
 }
 .lightbox-filmstrip .film-thumb.active {
   border-color: var(--accent);
+}
+/* Document tiles keep the lightbox's dark glass tile instead of the light page surface. */
+.lightbox-filmstrip .film-thumb.film-thumb-doc {
+  background: rgba(255, 255, 255, 0.08);
 }
 
 /* ==========================================================================
@@ -4001,6 +4041,10 @@ body.is-file-dragover .welcome-drop-hint { max-height: 40px; margin-top: 18px; }
 .btn-primary:active:not(:disabled) { background: var(--accent-active); }
 .btn-secondary { background: var(--chip); border-color: transparent; }
 .btn-secondary:hover:not(:disabled) { background: var(--chip-hover); }
+/* Dark surfaces (dialogs, onboarding) use the same grey as --chip, which made the button vanish;
+   a translucent fill stays visible on every dark surface, like macOS bordered buttons. */
+[data-theme="dark"] .btn-secondary { background: rgba(255, 255, 255, 0.10); }
+[data-theme="dark"] .btn-secondary:hover:not(:disabled) { background: rgba(255, 255, 255, 0.15); }
 .btn-ghost { border-color: var(--capsule-border); color: var(--text-primary); }
 .btn-ghost:hover:not(:disabled) { background: var(--bg-hover); }
 .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -4620,3 +4664,98 @@ button, input, select, textarea { font-family: inherit; }
 .pz-stable > span { grid-area: 1 / 1; white-space: nowrap; }
 .pz-stable-ghost { visibility: hidden; }
 .mini-pill .pz-stable, #lb-zoom-reset .pz-stable { font-variant-numeric: tabular-nums; }
+
+/* Syntax colours for code previews (highlight.js token classes). Same palette as the macOS
+   app's CodeHighlighter: GitHub light / dark. */
+.text-viewer.is-highlighted .code-line-text { color: #24292f; }
+.hljs-doctag, .hljs-keyword, .hljs-template-tag, .hljs-template-variable, .hljs-type,
+.hljs-variable.language_, .hljs-meta .hljs-keyword { color: #cf222e; }
+.hljs-title, .hljs-title.class_, .hljs-title.class_.inherited__, .hljs-title.function_ { color: #8250df; }
+.hljs-attr, .hljs-attribute, .hljs-literal, .hljs-meta, .hljs-number, .hljs-operator,
+.hljs-selector-attr, .hljs-selector-class, .hljs-selector-id, .hljs-variable, .hljs-property { color: #0550ae; }
+.hljs-string, .hljs-regexp, .hljs-meta .hljs-string { color: #0a3069; }
+.hljs-built_in, .hljs-symbol { color: #953800; }
+.hljs-comment, .hljs-code, .hljs-formula, .hljs-quote { color: #6e7781; font-style: italic; }
+.hljs-name, .hljs-selector-tag, .hljs-selector-pseudo, .hljs-tag { color: #116329; }
+.hljs-section { color: #0550ae; font-weight: 600; }
+.hljs-bullet { color: #953800; }
+.hljs-emphasis { font-style: italic; }
+.hljs-strong { font-weight: 600; }
+.hljs-addition { color: #116329; background: #dafbe1; }
+.hljs-deletion { color: #82071e; background: #ffebe9; }
+[data-theme="dark"] .text-viewer.is-highlighted .code-line-text { color: #e6edf3; }
+[data-theme="dark"] .hljs-doctag, [data-theme="dark"] .hljs-keyword, [data-theme="dark"] .hljs-template-tag,
+[data-theme="dark"] .hljs-template-variable, [data-theme="dark"] .hljs-type,
+[data-theme="dark"] .hljs-variable.language_, [data-theme="dark"] .hljs-meta .hljs-keyword { color: #ff7b72; }
+[data-theme="dark"] .hljs-title, [data-theme="dark"] .hljs-title.class_,
+[data-theme="dark"] .hljs-title.class_.inherited__, [data-theme="dark"] .hljs-title.function_ { color: #d2a8ff; }
+[data-theme="dark"] .hljs-attr, [data-theme="dark"] .hljs-attribute, [data-theme="dark"] .hljs-literal,
+[data-theme="dark"] .hljs-meta, [data-theme="dark"] .hljs-number, [data-theme="dark"] .hljs-operator,
+[data-theme="dark"] .hljs-selector-attr, [data-theme="dark"] .hljs-selector-class,
+[data-theme="dark"] .hljs-selector-id, [data-theme="dark"] .hljs-variable, [data-theme="dark"] .hljs-property { color: #79c0ff; }
+[data-theme="dark"] .hljs-string, [data-theme="dark"] .hljs-regexp, [data-theme="dark"] .hljs-meta .hljs-string { color: #a5d6ff; }
+[data-theme="dark"] .hljs-built_in, [data-theme="dark"] .hljs-symbol { color: #ffa657; }
+[data-theme="dark"] .hljs-comment, [data-theme="dark"] .hljs-code, [data-theme="dark"] .hljs-formula,
+[data-theme="dark"] .hljs-quote { color: #8b949e; }
+[data-theme="dark"] .hljs-name, [data-theme="dark"] .hljs-selector-tag, [data-theme="dark"] .hljs-selector-pseudo,
+[data-theme="dark"] .hljs-tag { color: #7ee787; }
+[data-theme="dark"] .hljs-section { color: #79c0ff; }
+[data-theme="dark"] .hljs-bullet { color: #ffa657; }
+[data-theme="dark"] .hljs-addition { color: #aff5b4; background: #033a16; }
+[data-theme="dark"] .hljs-deletion { color: #ffdcd7; background: #67060c; }
+
+/* Filmstrip "All files": PDF pages, video frames and type icons are shown whole, on a plain tile. */
+.film-thumb.film-thumb-doc { background: var(--bg-surface); }
+.film-thumb.film-thumb-doc img { object-fit: contain; padding: 4px; box-sizing: border-box; }
+/* Icons and pages sit above the format badge instead of under it. */
+.film-thumb.film-thumb-doc.has-badge img { padding: 3px 7px 14px; }
+/* "All files" filmstrip: text / code tiles show their first lines (same layout as macOS, from
+   ParcelHighlight.thumbnailLayout), and every tile carries a format badge in its corner. */
+.film-thumb.film-thumb-text,
+.lightbox-filmstrip .film-thumb.film-thumb-text { background: var(--code-bg); }
+.film-snippet {
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  top: 4px;
+  bottom: 15px;
+  overflow: hidden;
+  white-space: pre;
+  text-align: left;
+  font-family: "Cascadia Mono", "Cascadia Code", Consolas, monospace;
+  line-height: 1.3;
+  color: #24292f;
+  pointer-events: none;
+}
+[data-theme="dark"] .film-snippet { color: #e6edf3; }
+.film-badge {
+  position: absolute;
+  left: 3.5px;
+  bottom: 3.5px;
+  height: 11px;
+  display: flex;
+  align-items: center;
+  gap: 2.5px;
+  padding: 0 4px 0 3px;
+  border-radius: 999px;
+  font: 600 6.8px/1 "Segoe UI Variable Text", "Segoe UI", sans-serif;
+  letter-spacing: 0.03em;
+  color: #1d1d1f;
+  white-space: nowrap;
+  background: rgba(255, 255, 255, 0.82);
+  -webkit-backdrop-filter: blur(6px) saturate(160%);
+  backdrop-filter: blur(6px) saturate(160%);
+  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.12), 0 0.5px 2px rgba(0, 0, 0, 0.12);
+  pointer-events: none;
+}
+.film-badge i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  flex: none;
+}
+[data-theme="dark"] .film-badge {
+  color: #f5f5f7;
+  background: rgba(40, 40, 42, 0.78);
+  box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.14), 0 0.5px 2px rgba(0, 0, 0, 0.4);
+}

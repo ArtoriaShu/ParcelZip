@@ -111,6 +111,53 @@ struct ParcelZipVerifier {
         try assert(!isDefaultAppRequestCancellation(domain: "NSOSStatusErrorDomain", code: -10814, underlyingDomain: nil, underlyingCode: nil),
                    "Launch Services 'app not found' stays a failure")
         print("  ✓ catalog, association state mapping and onboarding policy")
+        try verifyCodeHighlighter()
+    }
+
+    /// The macOS highlighter runs the same shared scripts as the Windows WebUI.
+    static func verifyCodeHighlighter() throws {
+        let vendor = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("shared/vendor/highlight")
+        let engine = try String(contentsOf: vendor.appendingPathComponent("highlight.min.js"), encoding: .utf8)
+        let entry = try String(contentsOf: vendor.appendingPathComponent("parcel-highlight.js"), encoding: .utf8)
+        guard let highlighter = CodeHighlighter(engineSource: engine, entrySource: entry) else {
+            throw fail("CodeHighlighter could not load the shared highlight.js scripts")
+        }
+        for (name, expected) in [("a.js", "javascript"), ("b.tsx", "typescript"), ("Program.cs", "csharp"),
+                                 ("Info.plist", "xml"), ("Makefile", "makefile"), ("x.h", "c"), ("notes.txt", nil),
+                                 ("data.bin", nil)] as [(String, String?)] {
+            try assert(highlighter.language(forFileName: name) == expected, "\(name) → \(String(describing: expected))")
+        }
+        let code = "let s = \"<a & b>\" // note\r\nfunc f() {}"
+        guard let result = highlighter.highlight(code, fileName: "x.swift") else { throw fail("swift not highlighted") }
+        try assert(result.text == code.replacingOccurrences(of: "\r\n", with: "\n"), "decoded text must equal the source")
+        let ns = result.text as NSString
+        func role(of word: String) -> CodeTokenRole? {
+            let r = ns.range(of: word)
+            return result.tokens.first { NSLocationInRange(r.location, $0.range) }?.role
+        }
+        try assert(role(of: "let") == .keyword, "keyword")
+        try assert(role(of: "\"<a & b>\"") == .string, "string with entities")
+        try assert(role(of: "// note") == .comment, "comment")
+        try assert(role(of: "f()") == .title, "function title")
+        try assert(highlighter.highlight("x", fileName: "readme.txt") == nil, "plain text stays plain")
+        try assert(highlighter.highlight(String(repeating: "x", count: 300_000), fileName: "a.js") == nil,
+                   "files above the shared limit stay plain")
+        // Filmstrip "All files": badges and text snapshots follow the shared rules (same as Windows).
+        try assert(highlighter.badge(forFileName: "Viewer.swift", isText: true) == FileBadge(label: "SWIFT", colorHex: 0xF05138), "swift badge")
+        try assert(highlighter.badge(forFileName: "photo.JPG", isText: false) == FileBadge(label: "JPG", colorHex: nil), "media badge is neutral")
+        try assert(highlighter.badge(forFileName: "README", isText: true)?.label == "TXT", "extension-less text gets TXT")
+        try assert(highlighter.badge(forFileName: "blob", isText: false) == nil, "unknown extension-less file has no badge")
+        try assert(highlighter.badge(forFileName: "x.entitlements", isText: true)?.label == "ENTI", "long extensions are shortened")
+        guard let note = highlighter.thumbnailSnapshot(text: "release notes\n", fileName: "notes.txt", side: 50) else {
+            throw fail("no text snapshot")
+        }
+        try assert(note.text == "release\nnotes" && note.fontSize == 9, "a short note is wrapped and set large: \(note.text) @\(note.fontSize)")
+        guard let swift = highlighter.thumbnailSnapshot(text: "import SwiftUI\n\nstruct A: View {}\n", fileName: "A.swift", side: 50) else {
+            throw fail("no code snapshot")
+        }
+        try assert(swift.tokens.contains { $0.role == .keyword }, "code snapshot keeps its colours")
+        print("  ✓ code highlighting (shared highlight.js entry point, filmstrip badges and snapshots)")
     }
 
     static func sha256Hex(_ data: Data) -> String {

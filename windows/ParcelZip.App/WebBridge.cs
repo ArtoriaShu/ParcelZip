@@ -493,7 +493,7 @@ public sealed partial class WebBridge : IDisposable
                 return await LoadOfficeSheetDtoAsync(GetString(p, "entryId"), GetInt(p, "sheetIndex", -1));
 
             case "preloadThumbnails":
-                return await PreloadThumbnailsAsync(GetStringArray(p, "entryIds"), GetInt(p, "maxSize", 160));
+                return await PreloadThumbnailsAsync(GetStringArray(p, "entryIds"), GetInt(p, "maxSize", 160), GetBool(p, "allFiles"));
 
             case "openExternal":
             {
@@ -945,7 +945,7 @@ public sealed partial class WebBridge : IDisposable
         });
     }
 
-    private async Task<object> PreloadThumbnailsAsync(List<string> entryIds, int maxSize = 160)
+    private async Task<object> PreloadThumbnailsAsync(List<string> entryIds, int maxSize = 160, bool allFiles = false)
     {
         if (_vm.CurrentFrame is null || entryIds.Count == 0)
         {
@@ -965,27 +965,47 @@ public sealed partial class WebBridge : IDisposable
         var targets = new List<ArchiveEntry>();
         var skippedIds = new ConcurrentBag<string>();
         var lockedIds = new List<string>();
+        var iconOnly = new List<ArchiveEntry>();
         foreach (var id in entryIds)
         {
             if (targets.Count >= 48) break;
             if (!seen.Add(id)) continue;
             var entry = FindVisibleEntry(id);
-            if (entry is null || (!entry.IsImageFile && !entry.IsSvgFile)) continue;
+            if (entry is null || entry.IsDirectory) continue;
+            bool isPicture = entry.IsImageFile || entry.IsSvgFile;
+            if (!isPicture && !allFiles) continue;
             if (entry.Size > 50UL * 1024 * 1024)
             {
-                skippedIds.Add(entry.Id);
+                if (isPicture) skippedIds.Add(entry.Id);
+                else iconOnly.Add(entry);
                 continue;
             }
             if (entry.IsEncrypted && string.IsNullOrEmpty(pwd))
             {
-                // Not a failure: these load as soon as a password is known.
-                lockedIds.Add(entry.Id);
+                // Not a failure: these load as soon as a password is known (other files show their icon).
+                if (isPicture) lockedIds.Add(entry.Id);
+                else iconOnly.Add(entry);
                 continue;
             }
             targets.Add(entry);
         }
 
-        if (targets.Count == 0) return new { items = Array.Empty<object>(), skippedIds = skippedIds.ToArray(), lockedIds };
+        // Files that are not extracted (too large, or locked): Explorer's type icon, by extension only.
+        var iconItems = new List<object>();
+        try
+        {
+            foreach (var entry in iconOnly)
+            {
+                var iconPath = await Task.Run(() => ShellThumbnailService.TypeIconPng(entry.FileExtension, maxDim), ct).ConfigureAwait(false);
+                if (iconPath is not null) iconItems.Add(new { entryId = entry.Id, url = PreviewUrl(iconPath) });
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            return new { items = Array.Empty<object>() }; // superseded by a newer request
+        }
+
+        if (targets.Count == 0) return new { items = iconItems, skippedIds = skippedIds.ToArray(), lockedIds };
 
         var results = new object?[targets.Count];
         int nextIndex = -1;
@@ -1005,6 +1025,26 @@ public sealed partial class WebBridge : IDisposable
                         var cached = await PreviewCacheManager.Shared.GetCachedFilePathAsync(
                             archivePath, entry, pwd, cp, null, PreviewPriority.Background, ct).ConfigureAwait(false);
                         ct.ThrowIfCancellationRequested();
+                        if (entry.IsTextLikeFile)
+                        {
+                            // Text and code: the first lines, drawn by the WebUI as a coloured snapshot.
+                            var snippet = ReadThumbnailSnippet(cached, cp);
+                            if (snippet is not null && !ct.IsCancellationRequested)
+                            {
+                                results[idx] = new { entryId = entry.Id, snippet };
+                                continue;
+                            }
+                        }
+                        if (!entry.IsImageFile && !entry.IsSvgFile)
+                        {
+                            // Explorer's own thumbnail (PDF page, video frame, document…), or its type icon.
+                            var shellPath = await ShellThumbnailService.ThumbnailPngAsync(cached, entry.FileExtension, maxDim).ConfigureAwait(false);
+                            if (shellPath is not null && !ct.IsCancellationRequested)
+                                results[idx] = new { entryId = entry.Id, url = PreviewUrl(shellPath) };
+                            else if (!ct.IsCancellationRequested)
+                                skippedIds.Add(entry.Id);
+                            continue;
+                        }
                         var prepared = PreviewImageTranscoder.PrepareThumbnailForWeb(cached, entry.FileExtension, maxDim);
                         if (prepared.Supported && !ct.IsCancellationRequested)
                         {
@@ -1037,13 +1077,41 @@ public sealed partial class WebBridge : IDisposable
         }
         catch (OperationCanceledException) { }
 
-        var items = new List<object>(targets.Count);
+        var items = new List<object>(targets.Count + iconItems.Count);
+        items.AddRange(iconItems);
         foreach (var item in results)
         {
             if (item is not null) items.Add(item);
         }
         return new { items, skippedIds = skippedIds.ToArray(), lockedIds };
     }
+
+    /// <summary>First characters of a text file for its filmstrip snapshot; null when it is really binary.</summary>
+    private static string? ReadThumbnailSnippet(string path, CodePageOption codePage)
+    {
+        try
+        {
+            const int max = 4096;
+            using var stream = File.OpenRead(path);
+            var buffer = new byte[max];
+            int read = 0;
+            while (read < max)
+            {
+                int n = stream.Read(buffer, read, max - read);
+                if (n <= 0) break;
+                read += n;
+            }
+            var bytes = read == max ? buffer : buffer[..read];
+            if (IsLikelyBinaryData(bytes)) return null;
+            return DecodeTextSmart(bytes, stream.Length > read, codePage).Text;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string PreviewUrl(string filePath) => $"https://parcelzip.preview/{Uri.EscapeDataString(Path.GetFileName(filePath))}";
 
     private static CancellationTokenSource ReplaceManagedCts(ref CancellationTokenSource? slot)
     {
@@ -1251,6 +1319,7 @@ public sealed partial class WebBridge : IDisposable
         if (TryGetBool(p, "revealInExplorerAfterExtract", out var rev)) s.RevealInExplorerAfterExtract = rev;
         if (TryGetBool(p, "showSidebarByDefault", out var sb)) s.ShowSidebarByDefault = sb;
         if (TryGetBool(p, "showPreviewInspectorByDefault", out var pv)) s.ShowPreviewInspectorByDefault = pv;
+        if (TryGetString(p, "filmstripContent", out var film)) s.FilmstripContent = film;
         if (p.TryGetProperty("defaultPreviewWidthFraction", out var frac) && frac.ValueKind == JsonValueKind.Number && frac.TryGetDouble(out var fv))
             s.DefaultPreviewWidthFraction = fv;
 
@@ -1277,7 +1346,8 @@ public sealed partial class WebBridge : IDisposable
             revealInExplorerAfterExtract = s.RevealInExplorerAfterExtract,
             showSidebarByDefault = s.ShowSidebarByDefault,
             showPreviewInspectorByDefault = s.ShowPreviewInspectorByDefault,
-            defaultPreviewWidthFraction = s.DefaultPreviewWidthFraction
+            defaultPreviewWidthFraction = s.DefaultPreviewWidthFraction,
+            filmstripContent = s.FilmstripContent
         };
     }
 

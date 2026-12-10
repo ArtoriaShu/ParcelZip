@@ -56,6 +56,10 @@ public final class AppSettings: ObservableObject {
     @Published public var skipMacJunkOnExtract: Bool {
         didSet { UserDefaults.standard.set(skipMacJunkOnExtract, forKey: "skipMacJunkOnExtract") }
     }
+    /// What the preview filmstrip lists: the folder's images, or every file like Finder's gallery view.
+    @Published public var filmstripContent: FilmstripContent {
+        didSet { UserDefaults.standard.set(filmstripContent.rawValue, forKey: "filmstripContent") }
+    }
     @Published public var doubleClickArchiveAction: DoubleClickArchiveAction {
         didSet { UserDefaults.standard.set(doubleClickArchiveAction.rawValue, forKey: "doubleClickArchiveAction") }
     }
@@ -128,6 +132,7 @@ public final class AppSettings: ObservableObject {
             "defaultPreviewWidthFraction": 0.26
         ])
         appTheme = defaults.string(forKey: "appTheme").flatMap(AppThemeMode.init(rawValue:)) ?? .system
+        filmstripContent = defaults.string(forKey: "filmstripContent").flatMap(FilmstripContent.init(rawValue:)) ?? .allFiles
         doubleClickArchiveAction = defaults.string(forKey: "doubleClickArchiveAction")
             .flatMap(DoubleClickArchiveAction.init(rawValue:)) ?? .openUI
         skipMacJunkOnExtract = defaults.bool(forKey: "skipMacJunkOnExtract")
@@ -250,4 +255,13 @@ public final class AppSettings: ObservableObject {
     public var onboardingDraftData: Data? {
         UserDefaults.standard.data(forKey: "onboardingDraft")
     }
+}
+
+/// Preview filmstrip contents (Settings → General, and the preview "…" menu).
+public enum FilmstripContent: String, CaseIterable, Sendable {
+    /// Only images in the current folder.
+    case images
+    /// Every file in the current folder (the default): real previews where the system has one (images,
+    /// PDF, video…), the first lines of text and code, the type icon otherwise; each with a format badge.
+    case allFiles = "all"
 }

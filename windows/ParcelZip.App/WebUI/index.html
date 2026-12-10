@@ -376,6 +376,12 @@
                     <button class="dropdown-item seg-btn" data-preset="72" role="menuitemradio"><span class="dropdown-title" data-i18n="沉浸大图（72% 宽）">沉浸大图（72% 宽）</span></button>
                   </div>
                   <div class="dropdown-sep"></div>
+                  <div class="dropdown-section" data-i18n="缩略图栏">缩略图栏</div>
+                  <div class="preset-list" role="group">
+                    <button class="dropdown-item seg-btn" data-filmstrip="images" role="menuitemradio"><span class="dropdown-title" data-i18n="仅图片">仅图片</span></button>
+                    <button class="dropdown-item seg-btn" data-filmstrip="all" role="menuitemradio"><span class="dropdown-title" data-i18n="所有文件">所有文件</span></button>
+                  </div>
+                  <div class="dropdown-sep"></div>
                   <button class="dropdown-item" data-more="focus" role="menuitem"><span id="more-focus-label" class="dropdown-title" data-i18n="隐藏侧边栏 · 专注看图">隐藏侧边栏 · 专注看图</span></button>
                 </div>
               </div>
@@ -503,6 +509,9 @@
     </div>
   </div>
 
+  <!-- Code highlighting, shared with the macOS app: shared/vendor/highlight (linked by the csproj) -->
+  <script src="vendor/highlight.min.js"></script>
+  <script src="vendor/parcel-highlight.js"></script>
   <script src="onboarding.js"></script>
   <script src="app.js"></script>
 </body>

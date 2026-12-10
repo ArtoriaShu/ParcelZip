@@ -743,9 +743,7 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
                     archivePath, pwd, totalExpectedBytes: total,
                     taskHandle: handle, onProgress: p => ReportTaskProgress(taskId, p)));
 
-            ShowToast(report.Passed
-                ? L10n.F("完整性校验通过（%d 个文件，耗时 %.2f 秒）", report.TestedFilesCount, report.DurationSeconds)
-                : L10n.F("完整性校验发现 %d 项错误", report.Errors.Count));
+            // The result dialog shows the outcome; a toast on top of it would only repeat it (as on macOS).
             return report;
         }
         catch (ArchiveEngineException ex) when (ex.Kind == ArchiveEngineErrorKind.Cancelled)

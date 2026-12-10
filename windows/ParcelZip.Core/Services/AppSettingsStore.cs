@@ -67,6 +67,8 @@ public sealed class AppSettingsData
     public bool ShowSidebarByDefault { get; set; } = true;
     public bool ShowPreviewInspectorByDefault { get; set; } = true;
     public double DefaultPreviewWidthFraction { get; set; } = 0.32;
+    /// <summary>"all" (default: every file) or "images": what the preview filmstrip lists.</summary>
+    public string FilmstripContent { get; set; } = "all";
 }
 
 public sealed class AppSettingsStore
@@ -232,6 +234,13 @@ public sealed class AppSettingsStore
     {
         get { lock (_lock) return _data.ShowPreviewInspectorByDefault; }
         set { lock (_lock) _data.ShowPreviewInspectorByDefault = value; SaveAll(); }
+    }
+
+    /// <summary>Preview filmstrip contents: "all" (every file, the default) or "images" (only images).</summary>
+    public string FilmstripContent
+    {
+        get { lock (_lock) return _data.FilmstripContent == "images" ? "images" : "all"; }
+        set { lock (_lock) _data.FilmstripContent = value == "images" ? "images" : "all"; SaveAll(); }
     }
 
     public double DefaultPreviewWidthFraction

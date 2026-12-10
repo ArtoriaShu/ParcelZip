@@ -144,6 +144,11 @@ public struct SettingsView: View {
                 Toggle(L10n.s("打开压缩包时默认显示左侧目录树"), isOn: $settings.showSidebarByDefault)
                 Toggle(L10n.s("打开压缩包时默认显示右侧快速预览面板"), isOn: $settings.showPreviewInspectorByDefault)
                 Toggle(L10n.s("按空格键时使用全窗口预览（关闭则使用系统快速查看）"), isOn: $settings.useLightboxOnSpacebar)
+                Picker(L10n.s("缩略图栏显示"), selection: $settings.filmstripContent) {
+                    Text(L10n.s("仅图片")).tag(FilmstripContent.images)
+                    Text(L10n.s("所有文件")).tag(FilmstripContent.allFiles)
+                }
+                .help(L10n.s("所有文件：图片、PDF、视频显示画面，文本和代码显示开头几行，每个缩略图都标出文件格式。"))
 
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {

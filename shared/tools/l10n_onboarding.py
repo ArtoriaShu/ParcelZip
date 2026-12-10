@@ -20,6 +20,21 @@ ONBOARDING_TRANSLATIONS: dict[str, tuple[str, str, str, str, str, str, str]] = {
     "其他压缩格式": ("Other archive formats", "其他壓縮格式", "その他の圧縮形式", "기타 압축 형식", "Weitere Archivformate", "Autres formats d’archive", "Otros formatos de archivo"),
     "状态": ("Status", "狀態", "状態", "상태", "Status", "État", "Estado"),
 
+    # ---- Preview filmstrip --------------------------------------------------------------------
+    "缩略图栏": ("Filmstrip", "縮圖列", "フィルムストリップ", "필름스트립", "Filmstreifen", "Pellicule", "Tira de miniaturas"),
+    "缩略图栏显示": ("Filmstrip shows", "縮圖列顯示", "フィルムストリップの表示", "필름스트립 표시", "Filmstreifen zeigt", "La pellicule affiche", "La tira muestra"),
+    "仅图片": ("Images only", "僅圖片", "画像のみ", "이미지만", "Nur Bilder", "Images uniquement", "Solo imágenes"),
+    "所有文件": ("All files", "所有檔案", "すべてのファイル", "모든 파일", "Alle Dateien", "Tous les fichiers", "Todos los archivos"),
+    "所有文件：图片、PDF、视频显示画面，文本和代码显示开头几行，每个缩略图都标出文件格式。": (
+        "All files: images, PDFs and videos show their picture, text and code show their first lines, and every thumbnail is labelled with its format.",
+        "所有檔案：圖片、PDF、影片顯示畫面，文字和程式碼顯示開頭幾行，每個縮圖都標示檔案格式。",
+        "すべてのファイル：画像・PDF・ビデオは内容を、テキストやコードは先頭の数行を表示し、各サムネールにファイル形式を表示します。",
+        "모든 파일: 이미지, PDF, 동영상은 내용을, 텍스트와 코드는 처음 몇 줄을 표시하고 모든 썸네일에 파일 형식을 표시합니다.",
+        "Alle Dateien: Bilder, PDFs und Videos zeigen ihr Bild, Text und Code ihre ersten Zeilen, und jede Miniatur ist mit ihrem Format beschriftet.",
+        "Tous les fichiers : les images, PDF et vidéos affichent leur aperçu, le texte et le code leurs premières lignes, et chaque miniature indique son format.",
+        "Todos los archivos: las imágenes, PDF y vídeos muestran su imagen, el texto y el código sus primeras líneas, y cada miniatura indica su formato.",
+    ),
+
     # ---- Association states & outcomes --------------------------------------------------------
     "已关联": ("Associated", "已關聯", "関連付け済み", "연결됨", "Verknüpft", "Associé", "Asociado"),
     "其他应用": ("Other app", "其他 App", "他のアプリ", "다른 앱", "Andere App", "Autre app", "Otra app"),

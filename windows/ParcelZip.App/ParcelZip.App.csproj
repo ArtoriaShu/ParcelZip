@@ -36,5 +36,7 @@
     <Content Include="Assets\AppIcon-256.png" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\Localization\*.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="WebUI\**\*.*" CopyToOutputDirectory="PreserveNewest" />
+    <!-- highlight.js + ParcelZip entry point, shared with macOS (same tokens and colours on both) -->
+    <Content Include="..\..\shared\vendor\highlight\*.js" Link="WebUI\vendor\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

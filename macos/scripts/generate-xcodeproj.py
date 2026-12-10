@@ -79,14 +79,17 @@ def generate():
         for p in (ROOT / "Resources" / "Localization").glob("*.lproj")
         if p.is_dir()
     )
+    # highlight.js + ParcelZip entry point, shared with the Windows WebUI (same tokens and colours).
+    highlight_paths = ["../shared/vendor/highlight/highlight.min.js", "../shared/vendor/highlight/parcel-highlight.js"]
     resource_children = [file(bin_path, "compiled.mach-o.executable"), file(sfx_path, "file"),
                          file(icon_path, "image.icns")]
+    resource_children += [file(path, "sourcecode.javascript") for path in highlight_paths]
     for lproj in lproj_dirs:
         resource_children.append(file(lproj, "folder"))
     groups.append(group("Resources", resource_children))
     frameworks = {name: add("framework:" + name, "PBXFileReference", lastKnownFileType="wrapper.framework",
                             name=name + ".framework", path=f"System/Library/Frameworks/{name}.framework", sourceTree="SDKROOT")
-                  for name in ("Cocoa", "FinderSync", "AVKit", "AVFoundation", "PDFKit", "Quartz", "WebKit", "CoreText")}
+                  for name in ("Cocoa", "FinderSync", "AVKit", "AVFoundation", "PDFKit", "Quartz", "WebKit", "CoreText", "JavaScriptCore")}
     groups.append(group("Frameworks", list(frameworks.values())))
     product_group = group("Products", list(products.values()))
     groups.append(product_group)
@@ -128,7 +131,7 @@ def generate():
         is_app = name == APP
         paths = sources["Shared"] + sources[name]
         source_entries = [build_file(name, path, files[path]) for path in paths]
-        app_frameworks = {"Cocoa", "AVKit", "AVFoundation", "PDFKit", "Quartz", "WebKit", "CoreText"}
+        app_frameworks = {"Cocoa", "AVKit", "AVFoundation", "PDFKit", "Quartz", "WebKit", "CoreText", "JavaScriptCore"}
         ext_frameworks = {"Cocoa", "FinderSync"}
         links = [build_file(name, fw, ref) for fw, ref in frameworks.items()
                  if fw in (app_frameworks if is_app else ext_frameworks)]
@@ -136,7 +139,8 @@ def generate():
                   phase(name, "PBXFrameworksBuildPhase", "Frameworks", links)]
         lproj_build_files = [build_file(name, lproj, files[lproj]) for lproj in lproj_dirs]
         if is_app:
-            phases.append(phase(name, "PBXResourcesBuildPhase", "Resources", [build_file(name, icon_path, files[icon_path])] + lproj_build_files))
+            phases.append(phase(name, "PBXResourcesBuildPhase", "Resources", [build_file(name, icon_path, files[icon_path])]
+                                + [build_file(name, path, files[path]) for path in highlight_paths] + lproj_build_files))
             phases.append(phase(name, "PBXCopyFilesBuildPhase", "Engine",
                                 [build_file(name, bin_path, files[bin_path]), build_file(name, sfx_path, files[sfx_path])],
                                 dstPath="Bin", dstSubfolderSpec=7, name="Copy 7zz"))

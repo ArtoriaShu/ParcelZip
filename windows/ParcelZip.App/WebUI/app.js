@@ -140,6 +140,15 @@
     setTimeout(() => el.remove(), reducedMotionQuery.matches ? 0 : 180);
   }
 
+  /** Name of the archive being browsed (the innermost one when nested), never the window title. */
+  function currentArchiveLabel(st) {
+    const arcs = (st.breadcrumbs || []).filter((c) => c.isArchiveFrame);
+    const current = arcs[arcs.length - 1];
+    if (current && current.label) return current.label;
+    const fromPath = String(st.archivePath || '').split(/[\\/]/).pop();
+    return fromPath || st.windowTitle || 'ParcelZip';
+  }
+
   function showToast(message) {
     if (!message) return;
     const el = document.createElement('div');
@@ -236,7 +245,7 @@
     previewImageSize: null,
     previewRawMode: false,
     previewReqSeq: 0,
-    thumbCache: new Map(), // entryId -> url
+    thumbCache: new Map(), // entryId -> image url, or { snippet } for text / code tiles
     thumbFailed: new Set(), // entryIds skipped/uncacheable in current directory
     thumbLocked: new Set(), // encrypted entryIds waiting for a password (retried once one is known)
     thumbGen: 0,
@@ -801,10 +810,9 @@
     const titleEl = document.getElementById('titlebar-title');
     if (titleEl) {
       const arcs = (st.breadcrumbs || []).filter(c => c.isArchiveFrame);
-      const current = arcs[arcs.length - 1];
       titleEl.textContent = !st.isOpen
         ? 'ParcelZip'
-        : (current ? current.label : (st.windowTitle || 'ParcelZip')) + (arcs.length > 1 ? ` (${t('第 %d 层', arcs.length)})` : '');
+        : currentArchiveLabel(st) + (arcs.length > 1 ? ` (${t('第 %d 层', arcs.length)})` : '');
     }
 
     if (!st.isOpen || !Array.isArray(st.breadcrumbs) || st.breadcrumbs.length === 0) {
@@ -1636,12 +1644,41 @@
     });
   }
 
-  function renderCodeTableHtml(text) {
-    const lines = String(text ?? '').replace(/\r\n/g, '\n').split('\n');
+  // Splits highlight.js output into per-line HTML. A token can span lines (block comments,
+  // template strings), so spans still open at a line break are closed there and reopened on the
+  // next line; every line stays well-formed on its own.
+  function splitHighlightedLines(html) {
+    const lines = [];
+    const open = [];
+    let current = '';
+    const re = /(<span[^>]*>)|(<\/span>)|(\n)|([^<\n]+)/g;
+    let m;
+    while ((m = re.exec(html)) !== null) {
+      if (m[1]) { open.push(m[1]); current += m[1]; }
+      else if (m[2]) { open.pop(); current += m[2]; }
+      else if (m[3]) {
+        lines.push(current + '</span>'.repeat(open.length));
+        current = open.join('');
+      } else { current += m[4]; }
+    }
+    lines.push(current + '</span>'.repeat(open.length));
+    return lines;
+  }
+
+  // Code and text previews: line numbers, plus syntax colours when the file type is known
+  // (shared/vendor/highlight/parcel-highlight.js, the same entry point the macOS app runs).
+  function renderCodeTableHtml(text, fileName = '') {
+    const source = String(text ?? '').replace(/\r\n/g, '\n');
+    const highlighted = window.ParcelHighlight ? window.ParcelHighlight.highlight(source, fileName) : null;
+    const lines = highlighted ? splitHighlightedLines(highlighted.html) : source.split('\n').map(escapeHtml);
     const rows = lines.map((line, i) =>
-      `<tr><td class="code-line-num">${i + 1}</td><td class="code-line-text">${escapeHtml(line) || '&nbsp;'}</td></tr>`
+      `<tr><td class="code-line-num">${i + 1}</td><td class="code-line-text">${line || '&nbsp;'}</td></tr>`
     ).join('');
-    return `<div class="text-viewer"><table class="code-table"><tbody>${rows}</tbody></table></div>`;
+    const lang = highlighted ? ` data-language="${escapeHtml(highlighted.language)}"` : '';
+    // Fixed gutter width from the digit count, so the viewer's background can paint the gutter down
+    // to the bottom of the pane (as on macOS) instead of stopping after the last line.
+    const gutter = Math.max(44, Math.ceil(String(lines.length).length * 7.5 + 22));
+    return `<div class="text-viewer${highlighted ? ' is-highlighted' : ''}"${lang} style="--gutter-w:${gutter}px"><table class="code-table"><tbody>${rows}</tbody></table></div>`;
   }
 
   function renderSubtitleRichHtml(text, fileName) {
@@ -1744,7 +1781,7 @@
     }
 
     if (!cues.length && !metaChips.length) {
-      return renderCodeTableHtml(raw);
+      return renderCodeTableHtml(raw, fileName);
     }
 
     const metaHtml = metaChips.length
@@ -2645,7 +2682,7 @@
 
     if (kind === 'office') {
       if (appState.previewRawMode && data.hasRawSource && data.text) {
-        targetStage.innerHTML = renderCodeTableHtml(data.text);
+        targetStage.innerHTML = renderCodeTableHtml(data.text, data.name);
         return;
       }
       targetStage.innerHTML = `
@@ -2782,14 +2819,14 @@
 
     if (kind === 'tabular') {
       targetStage.innerHTML = appState.previewRawMode
-        ? renderCodeTableHtml(data.text || '')
+        ? renderCodeTableHtml(data.text || '', data.name || '')
         : renderTabularHtml(data.text || '', data.name || '');
       return;
     }
 
     if (kind === 'html') {
       if (appState.previewRawMode) {
-        targetStage.innerHTML = renderCodeTableHtml(data.text || '');
+        targetStage.innerHTML = renderCodeTableHtml(data.text || '', data.name || '');
       } else {
         const frame = document.createElement('iframe');
         frame.className = 'preview-html-frame';
@@ -2804,20 +2841,20 @@
 
     if (kind === 'markdown') {
       targetStage.innerHTML = appState.previewRawMode
-        ? renderCodeTableHtml(data.text || '')
+        ? renderCodeTableHtml(data.text || '', data.name || '')
         : renderMarkdownSafeHtml(data.text || '');
       return;
     }
 
     if (kind === 'subtitle') {
       targetStage.innerHTML = appState.previewRawMode
-        ? renderCodeTableHtml(data.text || '')
+        ? renderCodeTableHtml(data.text || '', data.name || '')
         : renderSubtitleRichHtml(data.text || '', data.name || '');
       return;
     }
 
     if (kind === 'text') {
-      targetStage.innerHTML = renderCodeTableHtml(data.text || '');
+      targetStage.innerHTML = renderCodeTableHtml(data.text || '', data.name || '');
       return;
     }
 
@@ -2917,9 +2954,14 @@
   let lastThumbRequestSig = '';
   let thumbRequestInFlight = false;
 
+  // Settings → General / preview "…" menu: 'all' (default: every file, with content snapshots and format
+  // badges) or 'images'.
+  const filmstripShowsAllFiles = () => appState.settings.filmstripContent !== 'images';
+
   function syncFilmstripModel() {
     const entries = appState.archive.entries || [];
-    if (filmstripModel.entriesRef === entries && filmstripModel.dirKey === lastDirKey) {
+    const allFiles = filmstripShowsAllFiles();
+    if (filmstripModel.entriesRef === entries && filmstripModel.dirKey === lastDirKey && filmstripModel.allFiles === allFiles) {
       return filmstripModel;
     }
     const dirChanged = filmstripModel.dirKey !== lastDirKey;
@@ -2927,12 +2969,12 @@
     const positions = new Map();
     for (let i = 0; i < entries.length; i++) {
       const e = entries[i];
-      if (!e.isDirectory && e.fileType === 'image') {
+      if (!e.isDirectory && (allFiles || e.fileType === 'image')) {
         positions.set(e.id, images.length);
         images.push(e);
       }
     }
-    filmstripModel = { entriesRef: entries, dirKey: lastDirKey, images, positions };
+    filmstripModel = { entriesRef: entries, dirKey: lastDirKey, allFiles, images, positions };
     mainFilmstripState.first = -1;
     mainFilmstripState.end = -1;
     mainFilmstripState.imagesRef = null;
@@ -2973,29 +3015,67 @@
     return spacer;
   }
 
+  const FILMSTRIP_TEXT_TYPES = new Set(['text', 'markdown', 'subtitle', 'tabular', 'html']);
+
+  /**
+   * Tile content: an image URL, a `{ snippet }` text snapshot (first lines, coloured like the
+   * preview), or nothing yet. In "All files" mode every tile also carries its format badge; the
+   * layout and badge colours come from shared/vendor/highlight/parcel-highlight.js, like macOS.
+   */
+  function fillFilmstripTile(btn, entry, content) {
+    const allFiles = filmstripShowsAllFiles();
+    const P = window.ParcelHighlight;
+    const children = [];
+    const isSnippet = !!(content && typeof content === 'object' && P);
+    btn.classList.toggle('film-thumb-text', isSnippet);
+    if (isSnippet) {
+      const metrics = P.thumbnailMetrics(FILMSTRIP_THUMB_SIZE);
+      const layout = P.thumbnailLayout(content.snippet, metrics.width, metrics.height);
+      const joined = layout.lines.join('\n');
+      const highlighted = joined ? P.highlight(joined, entry.name) : null;
+      const snap = document.createElement('span');
+      snap.className = 'film-snippet';
+      snap.style.fontSize = `${layout.fontSize}px`;
+      snap.innerHTML = highlighted ? highlighted.html : escapeHtml(joined);
+      children.push(snap);
+    } else if (typeof content === 'string') {
+      const im = document.createElement('img');
+      im.src = content;
+      im.alt = entry.name;
+      im.decoding = 'async';
+      children.push(im);
+    } else if (!allFiles) {
+      const ph = document.createElement('span');
+      ph.className = 'film-thumb-placeholder';
+      ph.textContent = (getFileExtension(entry.name) || 'IMG').toUpperCase().slice(0, 4);
+      children.push(ph);
+    }
+    const badge = allFiles && P ? P.badgeFor(entry.name, FILMSTRIP_TEXT_TYPES.has(entry.fileType)) : null;
+    btn.classList.toggle('has-badge', !!badge);
+    if (badge) {
+      // Frosted pill: neutral material, the type colour only in the dot (media files get a grey dot).
+      const b = document.createElement('span');
+      b.className = 'film-badge';
+      const dot = document.createElement('i');
+      dot.style.background = badge.color || '#8E8E93';
+      b.append(dot, badge.label);
+      children.push(b);
+    }
+    btn.replaceChildren(...children);
+  }
+
   function createFilmstripThumbButton(imgEntry, imgIndex, totalCount) {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = 'film-thumb' + (imgEntry.id === appState.primarySelectedId ? ' active' : '');
+    btn.className = 'film-thumb' + (imgEntry.fileType !== 'image' ? ' film-thumb-doc' : '')
+      + (imgEntry.id === appState.primarySelectedId ? ' active' : '');
     btn.dataset.id = imgEntry.id;
     btn.dataset.imgIndex = String(imgIndex);
     btn.setAttribute('aria-posinset', String(imgIndex + 1));
     btn.setAttribute('aria-setsize', String(totalCount));
     btn.title = imgEntry.name;
 
-    const cachedUrl = appState.thumbCache.get(imgEntry.id);
-    if (cachedUrl) {
-      const im = document.createElement('img');
-      im.src = cachedUrl;
-      im.alt = imgEntry.name;
-      im.decoding = 'async';
-      btn.appendChild(im);
-    } else {
-      const ph = document.createElement('span');
-      ph.className = 'film-thumb-placeholder';
-      ph.textContent = (getFileExtension(imgEntry.name) || 'IMG').toUpperCase().slice(0, 4);
-      btn.appendChild(ph);
-    }
+    fillFilmstripTile(btn, imgEntry, appState.thumbCache.get(imgEntry.id));
 
     btn.addEventListener('click', () => {
       const idx = entryPositions.get(imgEntry.id) ?? -1;
@@ -3198,17 +3278,14 @@
     else thumbLoadTimer = setTimeout(run, 50);
   }
 
-  function applyLoadedThumbnail(entryId, url) {
+  function applyLoadedThumbnail(entryId, content) {
+    const entry = findArchiveEntry(entryId);
+    if (!entry) return;
     [dom.filmstripTrack, dom.lightboxFilmstripTrack].forEach((trk) => {
       const thumbBtn = trk?.querySelector(`.film-thumb[data-id="${CSS.escape(entryId)}"]`);
       if (!thumbBtn) return;
-      const existingImg = thumbBtn.querySelector('img');
-      if (existingImg && existingImg.getAttribute('src') === url) return;
-      const im = document.createElement('img');
-      im.src = url;
-      im.alt = thumbBtn.title || '';
-      im.decoding = 'async';
-      thumbBtn.replaceChildren(im);
+      if (typeof content === 'string' && thumbBtn.querySelector('img')?.getAttribute('src') === content) return;
+      fillFilmstripTile(thumbBtn, entry, content);
     });
   }
 
@@ -3220,15 +3297,19 @@
         const chunk = ids.slice(i, i + FILMSTRIP_THUMB_BATCH_SIZE);
         const res = await invokeHost('preloadThumbnails', {
           entryIds: chunk,
-          maxSize: FILMSTRIP_THUMB_MAX_PX
+          maxSize: FILMSTRIP_THUMB_MAX_PX,
+          allFiles: filmstripShowsAllFiles()
         });
         if (gen !== appState.thumbGen) return;
         const items = (res && Array.isArray(res.items)) ? res.items : [];
         for (const item of items) {
-          if (!item || !item.entryId || !item.url) continue;
+          if (!item || !item.entryId) continue;
+          // Text and code come back as their first characters (drawn as a snapshot), the rest as images.
+          const content = typeof item.snippet === 'string' ? { snippet: item.snippet } : item.url;
+          if (!content) continue;
           appState.thumbFailed.delete(item.entryId);
-          appState.thumbCache.set(item.entryId, item.url);
-          applyLoadedThumbnail(item.entryId, item.url);
+          appState.thumbCache.set(item.entryId, content);
+          applyLoadedThumbnail(item.entryId, content);
         }
         const skippedIds = (res && Array.isArray(res.skippedIds)) ? res.skippedIds : [];
         for (const sid of skippedIds) {
@@ -3246,6 +3327,15 @@
         thumbRequestInFlight = false;
         lastThumbRequestSig = '';
       }
+    }
+  }
+
+  // The filmstrip content setting changed: rebuild both strips (preview pane and full-window).
+  function refreshFilmstripForSetting() {
+    lastThumbRequestSig = '';
+    if (appState.previewVisible && appState.archive.isOpen) renderFilmstrip();
+    if (appState.lightboxOpen && dom.lightboxFilmstripTrack) {
+      renderVirtualFilmstripTrack(dom.lightboxFilmstripBar, dom.lightboxFilmstripTrack, lightboxFilmstripState, true);
     }
   }
 
@@ -3478,9 +3568,12 @@
     }
 
     dom.contextMenu.classList.remove('hidden');
-    const rect = dom.contextMenu.getBoundingClientRect();
-    const left = Math.min(x, window.innerWidth - rect.width - 8);
-    const top = Math.min(y, window.innerHeight - rect.height - 8);
+    // Layout size, not getBoundingClientRect(): the open animation starts scaled down, which
+    // would under-measure the menu and let it end up flush against the window edge.
+    const menuWidth = dom.contextMenu.offsetWidth;
+    const menuHeight = dom.contextMenu.offsetHeight;
+    const left = Math.min(x, window.innerWidth - menuWidth - 8);
+    const top = Math.min(y, window.innerHeight - menuHeight - 8);
     dom.contextMenu.style.left = `${Math.max(8, left)}px`;
     dom.contextMenu.style.top = `${Math.max(8, top)}px`;
   }
@@ -4256,7 +4349,7 @@
       if (assocPanel) { assocPanel.destroy(); assocPanel = null; }
     };
 
-    showModal('settings', 'modal-wide', `
+    showModal('settings', 'modal-wide modal-settings', `
       <div class="modal-header">
         <h2 class="modal-title">${escapeHtml(t('设置'))}</h2>
         <button class="modal-close" type="button" data-close="1">✕</button>
@@ -4425,6 +4518,14 @@
               <span>${escapeHtml(t('打开压缩包时默认显示右侧快速预览面板'))}</span>
             </label>
             <div class="form-group" style="margin-top:4px">
+              <span class="form-label">${escapeHtml(t('缩略图栏显示'))}</span>
+              <select id="set-filmstrip-content" class="form-select">
+                <option value="images" ${settingsData.filmstripContent === 'images' ? 'selected' : ''}>${escapeHtml(t('仅图片'))}</option>
+                <option value="all" ${settingsData.filmstripContent !== 'images' ? 'selected' : ''}>${escapeHtml(t('所有文件'))}</option>
+              </select>
+              <span class="form-hint">${escapeHtml(t('所有文件：图片、PDF、视频显示画面，文本和代码显示开头几行，每个缩略图都标出文件格式。'))}</span>
+            </div>
+            <div class="form-group" style="margin-top:4px">
               <span class="form-label">${escapeHtml(t('默认右侧预览宽度'))}</span>
               <div class="range-row">
                 <input id="set-preview-width" type="range" min="20" max="72" value="${pctWidth}" />
@@ -4455,6 +4556,7 @@
         btn.addEventListener('click', () => {
           activeTab = btn.dataset.tab;
           renderSettingsBody();
+          body.scrollTop = 0; // a new tab starts at its top, not half-scrolled under the header
         });
       });
 
@@ -4528,6 +4630,10 @@
         document.getElementById('set-show-preview')?.addEventListener('change', (e) => {
           patchSettings({ showPreviewInspectorByDefault: e.target.checked });
         });
+        document.getElementById('set-filmstrip-content')?.addEventListener('change', async (e) => {
+          await patchSettings({ filmstripContent: e.target.value });
+          refreshFilmstripForSetting();
+        });
         const range = document.getElementById('set-preview-width');
         const rangeVal = document.getElementById('set-preview-width-val');
         range?.addEventListener('input', () => {
@@ -4573,6 +4679,8 @@
     const totalSize = payload.formattedTotalSize || formatBytes(payload.totalUncompressedBytes || 0);
     const dur = typeof payload.durationSeconds === 'number' ? t('%.2f 秒', payload.durationSeconds) : '—';
 
+    const archiveName = String(payload.archivePath || '').split(/[\\/]/).pop();
+    // Same content as the macOS report sheet: outcome, three figures, and errors only when there are any.
     showModal('integrity', '', `
       <div class="modal-header">
         <h2 class="modal-title">${escapeHtml(t('完整性测试结果'))}</h2>
@@ -4581,13 +4689,12 @@
       <div class="modal-body">
         <div class="alert ${passed ? 'alert-success' : 'alert-danger'}">
           <strong>${escapeHtml(passed ? t('完整性校验通过') : t('检测到压缩包错误'))}</strong>
-          ${payload.rawSummary ? `<div style="margin-top:4px">${escapeHtml(payload.rawSummary)}</div>` : ''}
+          ${archiveName ? `<div class="integrity-archive" title="${escapeHtml(payload.archivePath)}">${escapeHtml(archiveName)}</div>` : ''}
         </div>
-        ${payload.archivePath ? `<div class="form-hint" style="word-break:break-all">${escapeHtml(payload.archivePath)}</div>` : ''}
-        <div class="stats-grid">
+        <div class="stats-grid stats-grid-3">
           <div class="stat-tile">
             <div class="stat-label">${escapeHtml(t('校验文件数'))}</div>
-            <div class="stat-value">${escapeHtml(String(payload.testedFilesCount ?? 0))}</div>
+            <div class="stat-value">${escapeHtml(t('%d 个', payload.testedFilesCount ?? 0))}</div>
           </div>
           <div class="stat-tile">
             <div class="stat-label">${escapeHtml(t('校验数据总量'))}</div>
@@ -4597,12 +4704,9 @@
             <div class="stat-label">${escapeHtml(t('耗时'))}</div>
             <div class="stat-value">${escapeHtml(dur)}</div>
           </div>
-          <div class="stat-tile">
-            <div class="stat-label">${escapeHtml(t('错误详情（%d 条）', errors.length))}</div>
-            <div class="stat-value">${escapeHtml(String(errors.length))}</div>
-          </div>
         </div>
         ${errors.length > 0 ? `
+          <div class="integrity-errors-title">${escapeHtml(t('错误详情（%d 条）', errors.length))}</div>
           <div class="report-list">
             ${errors.map((e) => `<div class="report-row" style="color:var(--danger)">${escapeHtml(e)}</div>`).join('')}
           </div>
@@ -4610,7 +4714,7 @@
       </div>
       <div class="modal-footer">
         <button id="int-copy" class="btn btn-secondary" type="button">${escapeHtml(t('复制报告'))}</button>
-        <button class="btn btn-primary" type="button" data-close="1">${escapeHtml(t('好'))}</button>
+        <button class="btn btn-primary" type="button" data-close="1">${escapeHtml(t('完成'))}</button>
       </div>
     `);
 
@@ -4623,7 +4727,6 @@
         `Files: ${payload.testedFilesCount ?? 0}`,
         `Total Size: ${totalSize}`,
         `Duration: ${dur}`,
-        payload.rawSummary ? `Summary: ${payload.rawSummary}` : '',
         errors.length ? `Errors:\n${errors.join('\n')}` : ''
       ].filter(Boolean).join('\n');
       invokeHost('copyText', { text }).then(() => showToast(t('已复制报告'))).catch(handleHostError);
@@ -4733,7 +4836,7 @@
       </div>
       <div class="modal-body">
         <div>${escapeHtml(t('确定从压缩包中删除选中的 %d 个项目？', entryIds.length))}</div>
-        <div class="form-hint">${escapeHtml(t('此操作将直接修改「%@」，无法撤销。', appState.archive.windowTitle || ''))}</div>
+        <div class="form-hint">${escapeHtml(t('此操作将直接修改「%@」，无法撤销。', currentArchiveLabel(appState.archive)))}</div>
       </div>
       <div class="modal-footer">
         <button class="btn btn-secondary" type="button" data-close="1">${escapeHtml(t('取消'))}</button>
@@ -4914,6 +5017,11 @@
         moreMenu.querySelector('[data-more="extract"]').disabled = !appState.primarySelectedId || dom.btnPreviewExtract.classList.contains('hidden');
         const focused = !appState.sidebarVisible;
         document.getElementById('more-focus-label').textContent = focused ? t('恢复三栏布局') : t('隐藏侧边栏 · 专注看图');
+        moreMenu.querySelectorAll('[data-filmstrip]').forEach((b) => {
+          const on = b.dataset.filmstrip === (filmstripShowsAllFiles() ? 'all' : 'images');
+          b.classList.toggle('active', on);
+          b.setAttribute('aria-checked', String(on));
+        });
       }
       moreMenu.classList.toggle('hidden', !willOpen);
       moreBtn.setAttribute('aria-expanded', String(willOpen));
@@ -4938,6 +5046,13 @@
       }
     }));
     moreMenu?.querySelectorAll('.seg-btn').forEach((b) => b.addEventListener('click', () => closeDropdowns()));
+    moreMenu?.querySelectorAll('[data-filmstrip]').forEach((b) => b.addEventListener('click', async () => {
+      closeDropdowns();
+      if ((filmstripShowsAllFiles() ? 'all' : 'images') === b.dataset.filmstrip) return;
+      appState.settings = { ...appState.settings, filmstripContent: b.dataset.filmstrip };
+      refreshFilmstripForSetting();
+      try { await saveSettings({ filmstripContent: b.dataset.filmstrip }); } catch (e) { handleHostError(e); }
+    }));
 
     dom.btnExtractMenu.addEventListener('click', (e) => {
       e.stopPropagation();

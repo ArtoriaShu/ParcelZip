@@ -148,7 +148,7 @@ public struct PreviewInspectorView: View {
             contentArea
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .pzRevealOnChange(of: contentRevealKey)
-            if viewModel.imageEntriesInCurrentView.count >= 2 && !viewModel.isLightboxPresented {
+            if viewModel.filmstripEntriesInCurrentView.count >= 2 && !viewModel.isLightboxPresented {
                 Divider()
                 ImageFilmstripBar(viewModel: viewModel, darkAppearance: false)
             }
@@ -339,6 +339,13 @@ public struct PreviewInspectorView: View {
                 .disabled(!isPreviewMatchingSelection || viewModel.previewFileURL == nil || viewModel.primarySelectedEntry?.isDirectory != false)
 
                 Divider()
+
+                Picker(selection: $settings.filmstripContent) {
+                    Text(L10n.s("仅图片")).tag(FilmstripContent.images)
+                    Text(L10n.s("所有文件")).tag(FilmstripContent.allFiles)
+                } label: {
+                    Label(L10n.s("缩略图栏"), systemImage: "photo.on.rectangle")
+                }
 
                 Menu {
                     Button(L10n.s("紧凑预览（26% 宽）")) { onSelectProportion(0.26) }
@@ -597,13 +604,7 @@ public struct PreviewInspectorView: View {
                         SandboxedHTMLPreviewView(html: text)
                             .background(Color(nsColor: .textBackgroundColor))
                     } else {
-                        ScrollView([.vertical, .horizontal]) {
-                            Text(text)
-                                .font(.system(size: 11.5, design: .monospaced))
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(12)
-                        }
+                        CodeTextView(text: text, fileName: entry.name)
                     }
                 }
             } else {
@@ -613,13 +614,7 @@ public struct PreviewInspectorView: View {
             }
         } else if entry.isRTFFile {
             if markdownShowSource, let text = loadedText {
-                ScrollView([.vertical, .horizontal]) {
-                    Text(text)
-                        .font(.system(size: 11.5, design: .monospaced))
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(12)
-                }
+                CodeTextView(text: text, fileName: entry.name)
             } else {
                 RTFPreviewView(url: cachedURL)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)

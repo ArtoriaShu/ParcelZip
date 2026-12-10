@@ -4,8 +4,20 @@ import AppKit
 import ImageIO
 import PDFKit
 import SwiftUI
+import QuickLookThumbnailing
+import UniformTypeIdentifiers
 
 // MARK: - Thumbnail Cache for Filmstrip
+
+extension ArchiveDocumentViewModel {
+    /// What the filmstrip shows for the current folder: its images, or every file when the user
+    /// picked "All files" (Settings → General, or the preview "…" menu).
+    var filmstripEntriesInCurrentView: [ArchiveEntry] {
+        AppSettings.shared.filmstripContent == .allFiles
+            ? displayedEntries.filter { !$0.isDirectory }
+            : imageEntriesInCurrentView
+    }
+}
 
 /// Freshly decoded thumbnail handed from a detached decode task to the main actor (not mutated after creation).
 private struct DecodedThumbnailBox: @unchecked Sendable {
@@ -31,6 +43,39 @@ final class FilmstripThumbnailCache: @unchecked Sendable {
 
     func clear() {
         cache.removeAllObjects()
+        snapshots.removeAllObjects()
+    }
+
+    private final class SnapshotBox {
+        let snapshot: TextThumbnailSnapshot
+        init(_ snapshot: TextThumbnailSnapshot) { self.snapshot = snapshot }
+    }
+
+    /// Text tiles cache their layout (not a bitmap), so they redraw for light / dark.
+    private let snapshots: NSCache<NSString, SnapshotBox> = {
+        let c = NSCache<NSString, SnapshotBox>()
+        c.countLimit = 300
+        return c
+    }()
+
+    func cachedSnapshot(for key: String) -> TextThumbnailSnapshot? {
+        snapshots.object(forKey: key as NSString)?.snapshot
+    }
+
+    func storeSnapshot(_ snapshot: TextThumbnailSnapshot, for key: String) {
+        snapshots.setObject(SnapshotBox(snapshot), forKey: key as NSString)
+    }
+
+    /// Quick Look's thumbnail for any file type (only real previews, not the generic icon).
+    fileprivate nonisolated static func systemThumbnail(at url: URL, maxPixelSize: Int = 140) async -> DecodedThumbnailBox {
+        await withCheckedContinuation { continuation in
+            let side = CGFloat(maxPixelSize) / 2
+            let request = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: side, height: side),
+                                                       scale: 2, representationTypes: .thumbnail)
+            QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { representation, _ in
+                continuation.resume(returning: DecodedThumbnailBox(image: representation?.nsImage))
+            }
+        }
     }
 
     nonisolated static func decodeThumbnail(at url: URL, maxPixelSize: Int = 140) -> NSImage? {
@@ -52,6 +97,7 @@ final class FilmstripThumbnailCache: @unchecked Sendable {
 
 public struct ImageFilmstripBar: View {
     @ObservedObject public var viewModel: ArchiveDocumentViewModel
+    @ObservedObject private var settings = AppSettings.shared
     public let darkAppearance: Bool
 
     public init(viewModel: ArchiveDocumentViewModel, darkAppearance: Bool = false) {
@@ -61,13 +107,14 @@ public struct ImageFilmstripBar: View {
 
     public var body: some View {
         NativeFilmstripScrollView(
-            images: viewModel.imageEntriesInCurrentView,
+            images: viewModel.filmstripEntriesInCurrentView,
             selectedID: viewModel.primarySelectedEntry?.id,
             archiveURL: viewModel.archiveURL,
             password: viewModel.sessionPassword,
             codePage: viewModel.codePage,
             explicitType: viewModel.explicitArchiveType,
             darkAppearance: darkAppearance,
+            showsFormatBadges: settings.filmstripContent == .allFiles,
             onSelect: { entryID in
                 viewModel.updateSelection([entryID])
             }
@@ -139,11 +186,68 @@ private final class FlippedFilmstripDocumentView: NSView {
     override var isFlipped: Bool { true }
 }
 
+/// Draws a text thumbnail: page background, then the first lines in the preview's monospace font
+/// and colours, inside the same insets the Windows WebUI uses (4 pt; the badge row below).
+@MainActor
+private enum FilmstripTextSnapshotRenderer {
+    static func image(for snapshot: TextThumbnailSnapshot, side: CGFloat, scale: CGFloat) -> NSImage? {
+        let pixels = Int((side * scale).rounded())
+        guard pixels > 0, let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels, bitsPerSample: 8,
+            samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+            bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+        rep.size = NSSize(width: side, height: side)
+        guard let context = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        defer { NSGraphicsContext.restoreGraphicsState() }
+
+        NSColor.textBackgroundColor.setFill()
+        NSRect(x: 0, y: 0, width: side, height: side).fill()
+
+        let font = NSFont.monospacedSystemFont(ofSize: snapshot.fontSize, weight: .regular)
+        let paragraph = NSMutableParagraphStyle()
+        let lineHeight = (snapshot.fontSize * snapshot.lineHeight).rounded(.toNearestOrEven)
+        paragraph.minimumLineHeight = lineHeight
+        paragraph.maximumLineHeight = lineHeight
+        paragraph.lineBreakMode = .byClipping
+        let text = NSMutableAttributedString(string: snapshot.text, attributes: [
+            .font: font, .paragraphStyle: paragraph,
+            .foregroundColor: CodePalette.dynamic(light: 0x24292F, dark: 0xE6EDF3),
+        ])
+        for token in snapshot.tokens where NSMaxRange(token.range) <= text.length {
+            var attributes = CodePalette.attributes(for: token.role)
+            if attributes[.font] != nil {
+                attributes[.font] = token.role == .comment || token.role == .emphasis
+                    ? NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask)
+                    : NSFont.monospacedSystemFont(ofSize: snapshot.fontSize, weight: .semibold)
+            }
+            attributes.removeValue(forKey: .backgroundColor)
+            text.addAttributes(attributes, range: token.range)
+        }
+        // Text box: 4 pt from the top and sides, ending 15 pt above the bottom (badge row).
+        let box = NSRect(x: 4, y: 15, width: side - 8, height: side - 19)
+        NSBezierPath(rect: box).setClip()
+        text.draw(with: box, options: [.usesLineFragmentOrigin])
+
+        let image = NSImage(size: NSSize(width: side, height: side))
+        image.addRepresentation(rep)
+        return image
+    }
+}
+
 private final class FilmstripTileNSView: NSView {
     let entryID: String
     private let imageLayer = CALayer()
     private let borderLayer = CALayer()
     private let badgeLabel = NSTextField(labelWithString: "")
+    /// "All files" format badge (bottom-left): a frosted pill with the type colour in a dot, same
+    /// geometry and colours as the Windows WebUI.
+    private let formatBadgeLayer = CALayer()
+    private let formatBadgeDot = CALayer()
+    private let formatBadgeText = CATextLayer()
+    private var formatBadge: FileBadge?
+    private var textSnapshot: TextThumbnailSnapshot?
     private var isSelectedState: Bool = false
     private var darkAppearance: Bool = false
     var onClick: (() -> Void)?
@@ -173,6 +277,17 @@ private final class FilmstripTileNSView: NSView {
         badgeLabel.frame = NSRect(x: 2, y: (bounds.height - 14) / 2, width: bounds.width - 4, height: 14)
         addSubview(badgeLabel)
 
+        formatBadgeLayer.cornerRadius = 5.5
+        formatBadgeLayer.borderWidth = 0.5
+        formatBadgeLayer.shadowOffset = CGSize(width: 0, height: -0.5)
+        formatBadgeLayer.shadowRadius = 1
+        formatBadgeLayer.isHidden = true
+        formatBadgeDot.cornerRadius = 2
+        formatBadgeText.alignmentMode = .left
+        formatBadgeLayer.addSublayer(formatBadgeDot)
+        formatBadgeLayer.addSublayer(formatBadgeText)
+        layer?.addSublayer(formatBadgeLayer)
+
         borderLayer.frame = bounds
         borderLayer.cornerRadius = 7
         borderLayer.backgroundColor = NSColor.clear.cgColor
@@ -191,6 +306,76 @@ private final class FilmstripTileNSView: NSView {
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applyAppearance()
+        layoutFormatBadge()
+        if let textSnapshot { setTextSnapshot(textSnapshot) }
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        layoutFormatBadge()
+        if let textSnapshot { setTextSnapshot(textSnapshot) }
+    }
+
+    func setFormatBadge(_ badge: FileBadge?) {
+        formatBadge = badge
+        layoutFormatBadge()
+    }
+
+    private static let badgeFont = NSFont.systemFont(ofSize: 6.8, weight: .semibold)
+
+    private func layoutFormatBadge() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        guard let badge = formatBadge else {
+            formatBadgeLayer.isHidden = true
+            return
+        }
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        let text = NSAttributedString(string: badge.label, attributes: [
+            .font: Self.badgeFont,
+            .kern: 6.8 * 0.03,
+            .foregroundColor: dark ? NSColor(srgbRed: 0.96, green: 0.96, blue: 0.97, alpha: 1)
+                                   : NSColor(srgbRed: 0.114, green: 0.114, blue: 0.122, alpha: 1),
+        ])
+        let textSize = text.size()
+        // Pill: 11 pt high, 3 pt + 4 pt dot + 2.5 pt gap + label + 4 pt, 3.5 pt from the corner.
+        let width = ceil(3 + 4 + 2.5 + textSize.width + 4)
+        formatBadgeLayer.frame = NSRect(x: 3.5, y: 3.5, width: width, height: 11)
+        formatBadgeLayer.backgroundColor = (dark ? NSColor(srgbRed: 0.157, green: 0.157, blue: 0.165, alpha: 0.86)
+                                                 : NSColor.white.withAlphaComponent(0.88)).cgColor
+        formatBadgeLayer.borderColor = (dark ? NSColor.white.withAlphaComponent(0.14)
+                                             : NSColor.black.withAlphaComponent(0.12)).cgColor
+        formatBadgeLayer.shadowColor = NSColor.black.cgColor
+        formatBadgeLayer.shadowOpacity = dark ? 0.4 : 0.12
+        formatBadgeDot.frame = NSRect(x: 3, y: 3.5, width: 4, height: 4)
+        formatBadgeDot.backgroundColor = CodePalette.color(hex: badge.colorHex ?? 0x8E8E93).cgColor
+        formatBadgeText.string = text
+        formatBadgeText.contentsScale = scale
+        // CATextLayer draws from the top of its frame: a frame exactly one line tall centres it.
+        let lineHeight = ceil(Self.badgeFont.ascender - Self.badgeFont.descender)
+        formatBadgeText.frame = NSRect(x: 3 + 4 + 2.5, y: (11 - lineHeight) / 2, width: ceil(textSize.width) + 1, height: lineHeight)
+        formatBadgeLayer.isHidden = false
+    }
+
+    /// Text / code: draws the first lines like the preview (colours, monospace) at the tile's size.
+    func setTextSnapshot(_ snapshot: TextThumbnailSnapshot) {
+        textSnapshot = snapshot
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        let side = bounds.width
+        var rendered: NSImage?
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            rendered = FilmstripTextSnapshotRenderer.image(for: snapshot, side: side, scale: scale)
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        imageLayer.contentsGravity = .resizeAspectFill
+        imageLayer.frame = bounds
+        imageLayer.contentsScale = scale
+        imageLayer.contents = rendered?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        badgeLabel.isHidden = true
+        CATransaction.commit()
     }
 
     func setDarkAppearance(_ dark: Bool) {
@@ -205,9 +390,17 @@ private final class FilmstripTileNSView: NSView {
         applyAppearance()
     }
 
-    func setImage(_ image: NSImage?) {
+    /// `fitted`: show the whole image inset (file-type icons, document pages) instead of filling the tile.
+    func setImage(_ image: NSImage?, fitted: Bool = false) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        textSnapshot = nil
+        imageLayer.contentsGravity = fitted ? .resizeAspect : .resizeAspectFill
+        // Icons and pages sit above the format badge instead of under it (same as Windows).
+        let fittedRect = formatBadge == nil
+            ? bounds.insetBy(dx: 5, dy: 5)
+            : NSRect(x: 7, y: 14, width: bounds.width - 14, height: bounds.height - 17)
+        imageLayer.frame = fitted ? fittedRect : bounds
         if let image {
             let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
             imageLayer.contentsScale = scale
@@ -215,7 +408,7 @@ private final class FilmstripTileNSView: NSView {
             badgeLabel.isHidden = true
         } else {
             imageLayer.contents = nil
-            badgeLabel.isHidden = false
+            badgeLabel.isHidden = formatBadge != nil // the corner badge already names the format
         }
         CATransaction.commit()
     }
@@ -262,6 +455,7 @@ private struct NativeFilmstripScrollView: NSViewRepresentable {
     let codePage: CodePageOption
     let explicitType: DetectedArchiveType?
     let darkAppearance: Bool
+    let showsFormatBadges: Bool
     let onSelect: (String) -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -292,6 +486,7 @@ private struct NativeFilmstripScrollView: NSViewRepresentable {
             codePage: codePage,
             explicitType: explicitType,
             darkAppearance: darkAppearance,
+            showsFormatBadges: showsFormatBadges,
             onSelect: onSelect
         )
         return scrollView
@@ -306,6 +501,7 @@ private struct NativeFilmstripScrollView: NSViewRepresentable {
             codePage: codePage,
             explicitType: explicitType,
             darkAppearance: darkAppearance,
+            showsFormatBadges: showsFormatBadges,
             onSelect: onSelect
         )
     }
@@ -336,6 +532,7 @@ private struct NativeFilmstripScrollView: NSViewRepresentable {
         private var codePage: CodePageOption = .auto
         private var explicitType: DetectedArchiveType?
         private var darkAppearance: Bool = false
+        private var showsFormatBadges: Bool = false
 
         private var mountedTiles: [Int: FilmstripTileNSView] = [:]
         private var lastClickedID: String?
@@ -416,9 +613,16 @@ private struct NativeFilmstripScrollView: NSViewRepresentable {
             codePage newCodePage: CodePageOption,
             explicitType newExplicitType: DetectedArchiveType?,
             darkAppearance newDark: Bool,
+            showsFormatBadges newBadges: Bool,
             onSelect newOnSelect: @escaping (String) -> Void
         ) {
             self.onSelect = newOnSelect
+            if newBadges != showsFormatBadges {
+                // Images-only ↔ all files with the same list (a folder of images): rebuild the tiles.
+                showsFormatBadges = newBadges
+                clearAllMountedTiles()
+                syncVisibleTiles()
+            }
 
             let newIdentity = newArchiveURL.flatMap(FastZipExtractor.IndexIdentity.readArchive(at:))
             let listChanged = newImages.count != images.count || zip(newImages, images).contains { $0.id != $1.id }
@@ -566,11 +770,25 @@ private struct NativeFilmstripScrollView: NSViewRepresentable {
                 documentView.addSubview(tile)
                 mountedTiles[idx] = tile
 
+                if showsFormatBadges {
+                    tile.setFormatBadge(CodeHighlighter.thumbnails?.badge(forFileName: entry.name, isText: entry.isTextLikeFile))
+                }
                 let cacheKey = thumbnailCacheKey(for: entry)
-                if let cacheKey, let hit = FilmstripThumbnailCache.shared.cachedImage(for: cacheKey) {
-                    tile.setImage(hit)
-                } else {
+                let isPicture = entry.isImageFile
+                if let cacheKey, let snapshot = FilmstripThumbnailCache.shared.cachedSnapshot(for: cacheKey) {
+                    tile.setTextSnapshot(snapshot)
+                } else if let cacheKey, let hit = FilmstripThumbnailCache.shared.cachedImage(for: cacheKey) {
+                    tile.setImage(hit, fitted: !isPicture)
+                } else if isPicture {
                     startThumbnailLoad(for: tile, entry: entry, cacheKey: cacheKey)
+                } else if entry.isTextLikeFile, canExtractForThumbnail(entry) {
+                    // Text and code: the first lines as a snapshot (an empty page until it is read).
+                    tile.setImage(nil, fitted: true)
+                    startTextSnapshotLoad(for: tile, entry: entry, cacheKey: cacheKey)
+                } else {
+                    // Other files: the type icon right away, then the system preview when there is one.
+                    tile.setImage(Self.typeIcon(for: entry), fitted: true)
+                    startSystemThumbnailLoad(for: tile, entry: entry, cacheKey: cacheKey)
                 }
             }
         }
@@ -582,6 +800,83 @@ private struct NativeFilmstripScrollView: NSViewRepresentable {
                     String(identity.device), String(identity.inode), String(identity.size), String(identity.modifiedSeconds),
                     String(identity.modifiedNanos), String(identity.changedSeconds), String(identity.changedNanos)]
                 .joined(separator: "\0")
+        }
+
+        private func canExtractForThumbnail(_ entry: ArchiveEntry) -> Bool {
+            archiveURL != nil && entry.size <= Self.maxAutoThumbBytes
+                && (!entry.isEncrypted || !(password?.isEmpty ?? true))
+        }
+
+        /// Reads the first 4 KB like the text preview does and lays it out with the shared rules;
+        /// binary content after all falls back to the system thumbnail / icon.
+        private func startTextSnapshotLoad(for tile: FilmstripTileNSView, entry: ArchiveEntry, cacheKey: String?) {
+            guard let archiveURL else { return }
+            let pw = password
+            let cp = codePage
+            let explicit = explicitType
+            let side = Double(Self.tileSize)
+            tile.loadTask = Task { [weak self, weak tile] in
+                do { try await ThumbnailExtractionLimiter.shared.acquire() } catch { return }
+                defer { Task { await ThumbnailExtractionLimiter.shared.release() } }
+                guard !Task.isCancelled else { return }
+                guard let cached = try? await PreviewCacheManager.shared.cachedFileURL(
+                    for: archiveURL,
+                    entry: entry,
+                    password: pw,
+                    codePage: cp,
+                    explicitType: explicit
+                ) else { return }
+                guard !Task.isCancelled else { return }
+                let name = entry.name
+                let snapshot = await Task.detached(priority: .utility) { () -> TextThumbnailSnapshot? in
+                    let read = PreviewInspectorView.readTextPreview(at: cached, maxBytes: 4096, preferredCodePage: cp)
+                    guard let text = read.text, !read.isBinary else { return nil }
+                    return CodeHighlighter.thumbnails?.thumbnailSnapshot(text: text, fileName: name, side: side)
+                }.value
+                guard !Task.isCancelled, let tile else { return }
+                if let snapshot {
+                    if let cacheKey { FilmstripThumbnailCache.shared.storeSnapshot(snapshot, for: cacheKey) }
+                    tile.setTextSnapshot(snapshot)
+                } else {
+                    tile.setImage(Self.typeIcon(for: entry), fitted: true)
+                    self?.startSystemThumbnailLoad(for: tile, entry: entry, cacheKey: cacheKey)
+                }
+            }
+        }
+
+        private static func typeIcon(for entry: ArchiveEntry) -> NSImage {
+            let type = UTType(filenameExtension: entry.fileExtension) ?? .data
+            return NSWorkspace.shared.icon(for: type)
+        }
+
+        /// Finder-style preview (PDF page, video frame, document…) from Quick Look; keeps the icon when
+        /// the system has none. Files above the auto-thumbnail size limit are never extracted for it.
+        private func startSystemThumbnailLoad(for tile: FilmstripTileNSView, entry: ArchiveEntry, cacheKey: String?) {
+            guard let archiveURL,
+                  entry.size <= Self.maxAutoThumbBytes,
+                  (!entry.isEncrypted || !(password?.isEmpty ?? true)) else {
+                return
+            }
+            let pw = password
+            let cp = codePage
+            let explicit = explicitType
+            tile.loadTask = Task { [weak tile] in
+                do { try await ThumbnailExtractionLimiter.shared.acquire() } catch { return }
+                defer { Task { await ThumbnailExtractionLimiter.shared.release() } }
+                guard !Task.isCancelled else { return }
+                guard let cached = try? await PreviewCacheManager.shared.cachedFileURL(
+                    for: archiveURL,
+                    entry: entry,
+                    password: pw,
+                    codePage: cp,
+                    explicitType: explicit
+                ) else { return }
+                guard !Task.isCancelled else { return }
+                let preview = await FilmstripThumbnailCache.systemThumbnail(at: cached, maxPixelSize: 140)
+                guard !Task.isCancelled, let img = preview.image else { return }
+                if let cacheKey { FilmstripThumbnailCache.shared.store(img, for: cacheKey) }
+                tile?.setImage(img, fitted: true)
+            }
         }
 
         private func startThumbnailLoad(for tile: FilmstripTileNSView, entry: ArchiveEntry, cacheKey: String?) {
@@ -728,7 +1023,7 @@ public struct PreviewLightboxOverlay: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                if viewModel.imageEntriesInCurrentView.count >= 2 {
+                if viewModel.filmstripEntriesInCurrentView.count >= 2 {
                     ImageFilmstripBar(viewModel: viewModel, darkAppearance: true)
                 }
 
@@ -1121,14 +1416,7 @@ public struct PreviewLightboxOverlay: View {
                             SandboxedHTMLPreviewView(html: text)
                                 .background(Color(nsColor: .textBackgroundColor))
                         } else {
-                            ScrollView([.vertical, .horizontal]) {
-                                Text(text)
-                                    .font(.system(size: 12, design: .monospaced))
-                                    .textSelection(.enabled)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(16)
-                            }
-                            .background(Color(nsColor: .textBackgroundColor))
+                            CodeTextView(text: text, fileName: entry.name)
                         }
                     }
                 }
@@ -1143,14 +1431,7 @@ public struct PreviewLightboxOverlay: View {
         } else if entry.isRTFFile {
             Group {
                 if showRawSource, let text = loadedText {
-                    ScrollView([.vertical, .horizontal]) {
-                        Text(text)
-                            .font(.system(size: 12, design: .monospaced))
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(16)
-                    }
-                    .background(Color(nsColor: .textBackgroundColor))
+                    CodeTextView(text: text, fileName: entry.name)
                 } else {
                     RTFPreviewView(url: cachedURL)
                 }
