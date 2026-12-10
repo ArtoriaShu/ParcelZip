@@ -301,3 +301,26 @@ private struct PZRevealOnChange<K: Equatable>: ViewModifier {
             }
     }
 }
+
+/// A label that always takes the width of its widest variant, so switching it (Clear ↔ Cleared,
+/// Close ↔ Stop, Fit ↔ 100%) never moves the controls next to it.
+struct PZStableLabel: View {
+    let text: String
+    let variants: [String]
+
+    init(_ text: String, variants: [String]) {
+        self.text = text
+        self.variants = variants
+    }
+
+    var body: some View {
+        ZStack {
+            ForEach(Array(Set(variants + [text])).sorted(), id: \.self) { variant in
+                Text(variant).hidden()
+            }
+            Text(text)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(text)
+    }
+}

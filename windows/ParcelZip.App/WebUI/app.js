@@ -509,6 +509,18 @@
     };
   }
 
+  // The preview width is a share of the workspace, but never more than what is left once the
+  // sidebar and the file list's minimum width have their room; otherwise it runs past the window.
+  const FILE_LIST_MIN_WIDTH = 240;
+  const SPLITTER_WIDTH = 5;
+  function previewPercentToApply() {
+    const ws = dom.workspace.getBoundingClientRect().width || window.innerWidth;
+    const sidebar = appState.sidebarVisible ? appState.sidebarWidth + SPLITTER_WIDTH : 0;
+    const room = ws - sidebar - FILE_LIST_MIN_WIDTH - SPLITTER_WIDTH;
+    const frac = Math.min(appState.previewFraction, Math.max(0.20, room / Math.max(1, ws)));
+    return Math.round(frac * 1000) / 10;
+  }
+
   function updatePaneVisibility(opts = {}) {
     const animate = !!opts.animate && paneMotionAllowed();
     const fromSidebar = animate ? paneWidthNow(dom.sidebarPane) : 0;
@@ -518,7 +530,7 @@
     dom.btnTogglePreview.classList.toggle('active', appState.previewVisible);
 
     dom.sidebarPane.style.width = `${appState.sidebarWidth}px`;
-    dom.previewPane.style.width = `${Math.round(appState.previewFraction * 1000) / 10}%`;
+    dom.previewPane.style.width = `${previewPercentToApply()}%`;
 
     setPaneShown(dom.sidebarPane, dom.splitterLeft, appState.sidebarVisible, animate, fromSidebar);
     setPaneShown(dom.previewPane, dom.splitterRight, appState.previewVisible, animate, fromPreview);
@@ -592,7 +604,9 @@
         dom.sidebarPane.style.width = `${nextW}px`;
       } else if (dragging === 'right') {
         const dx = startX - e.clientX;
-        const nextPx = Math.max(260, Math.min(wsRect.width * 0.80, startWidth + dx));
+        const sidebarRoom = appState.sidebarVisible ? appState.sidebarWidth + SPLITTER_WIDTH : 0;
+        const maxPx = Math.min(wsRect.width * 0.80, wsRect.width - sidebarRoom - FILE_LIST_MIN_WIDTH - SPLITTER_WIDTH);
+        const nextPx = Math.max(260, Math.min(maxPx, startWidth + dx));
         appState.previewFraction = Math.max(0.20, Math.min(0.80, nextPx / Math.max(1, wsRect.width)));
         appState.activePreset = '';
         dom.previewPane.style.width = `${(appState.previewFraction * 100).toFixed(2)}%`;
@@ -641,6 +655,14 @@
       ro.observe(dom.filelistPane);
     }
     window.addEventListener('resize', positionFloatingStack);
+    // Re-fit the preview share when the window gets narrower or wider (no animation while resizing).
+    let refitFrame = 0;
+    window.addEventListener('resize', () => {
+      cancelAnimationFrame(refitFrame);
+      refitFrame = requestAnimationFrame(() => {
+        if (appState.previewVisible) dom.previewPane.style.width = `${previewPercentToApply()}%`;
+      });
+    });
   }
 
   // Toasts and the task card centre on the file list column while an archive is open
@@ -909,7 +931,7 @@
     if (!btn) return;
     btn.classList.toggle('hidden', !hasComment && !canEdit);
     btn.classList.toggle('has-comment', hasComment);
-    btn.textContent = hasComment ? `💬 ${t('注释')}` : `＋ ${t('添加注释')}`;
+    setStableLabel(btn, hasComment ? `💬 ${t('注释')}` : `＋ ${t('添加注释')}`, [`💬 ${t('注释')}`, `＋ ${t('添加注释')}`]);
     btn.title = hasComment ? t('查看压缩包注释') : t('为当前 ZIP 添加注释');
   }
 
@@ -1456,6 +1478,21 @@
   // =========================================================================
   // 9. Image Zoom / Pan Controller (Shared by Preview Pane & Lightbox)
   // =========================================================================
+  // A label that always takes the width of its widest variant, so switching it (Fit ↔ 100%,
+  // Start ↔ Running…) never nudges the controls next to it.
+  const ZOOM_LABEL_VARIANTS = () => [t('适应'), '800%'];
+  function setStableLabel(el, text, variants = []) {
+    if (!el) return;
+    const all = [...new Set([text, ...variants])];
+    const key = all.join('\u0001');
+    if (el.dataset.stableKey !== key) {
+      el.dataset.stableKey = key;
+      el.innerHTML = `<span class="pz-stable"><span class="pz-stable-text"></span>${all
+        .map((v) => `<span class="pz-stable-ghost" aria-hidden="true">${escapeHtml(v)}</span>`).join('')}</span>`;
+    }
+    el.querySelector('.pz-stable-text').textContent = text;
+  }
+
   class ImageZoomController {
     constructor(viewportEl, imgEl, labelEl) {
       this.viewport = viewportEl;
@@ -1524,11 +1561,11 @@
       if (this.mode === 'fit') {
         this.viewport.classList.remove('zoomed', 'panning');
         this.img.style.transform = '';
-        if (this.labelEl) this.labelEl.textContent = t('适应');
+        setStableLabel(this.labelEl, t('适应'), ZOOM_LABEL_VARIANTS());
       } else {
         this.viewport.classList.add('zoomed');
         this.img.style.transform = `translate3d(${this.panX}px, ${this.panY}px, 0) scale(${this.scale})`;
-        if (this.labelEl) this.labelEl.textContent = `${Math.round(this.scale * 100)}%`;
+        setStableLabel(this.labelEl, `${Math.round(this.scale * 100)}%`, ZOOM_LABEL_VARIANTS());
       }
     }
 
@@ -2388,9 +2425,10 @@
       if (dom.lbModeToggle) {
         dom.lbModeToggle.classList.toggle('hidden', !hasToggle);
         if (hasToggle) {
-          dom.lbModeToggle.textContent = kind === 'binary'
+          const lbVariants = kind === 'binary' ? [t('卡片'), 'HEX'] : [t('渲染'), t('源码')];
+          setStableLabel(dom.lbModeToggle, kind === 'binary'
             ? (appState.previewRawMode ? t('卡片') : 'HEX')
-            : (appState.previewRawMode ? t('渲染') : t('源码'));
+            : (appState.previewRawMode ? t('渲染') : t('源码')), lbVariants);
         }
       }
     }
@@ -4061,7 +4099,7 @@
         }
         const runBtn = document.getElementById('repair-run-btn');
         runBtn.disabled = true;
-        runBtn.textContent = t('正在执行修复…');
+        setStableLabel(runBtn, t('正在执行修复…'), [t('开始修复')]);
         try {
           lastReport = await invokeHost('runRepair', {
             sourcePath: defaults.sourcePath,
@@ -4074,7 +4112,7 @@
           errEl.textContent = err.message || String(err);
           errEl.classList.remove('hidden');
           runBtn.disabled = false;
-          runBtn.textContent = t('开始修复');
+          setStableLabel(runBtn, t('开始修复'), [t('正在执行修复…')]);
         }
       });
     }
@@ -4758,6 +4796,7 @@
     handleHostError,
     saveSettings,
     getSettings: () => appState.settings,
+    setStableLabel,
     hasActiveModal: () => !!appState.activeModal
   };
 

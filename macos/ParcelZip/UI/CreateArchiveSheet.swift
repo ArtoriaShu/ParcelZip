@@ -307,13 +307,16 @@ public struct CreateArchiveSheet: View {
 
             HStack {
                 Spacer()
-                Button(isCreating ? L10n.s("停止") : L10n.s("取消"), role: .cancel) {
+                Button(role: .cancel) {
                     if isCreating {
                         taskHandle?.cancel()
                     } else {
                         onCancel()
                     }
-                }
+                } label: {
+            PZStableLabel(isCreating ? L10n.s("停止") : L10n.s("取消"),
+                          variants: [L10n.s("停止"), L10n.s("取消")])
+        }
                 .keyboardShortcut(.cancelAction)
 
                 Button(L10n.s("开始压缩")) {

@@ -192,13 +192,16 @@ public struct SettingsView: View {
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button(cacheClearedFeedback ? L10n.s("已全部清理") : L10n.s("立即清理")) {
+                    Button {
                         PreviewCacheManager.shared.clearCache()
                         FilmstripThumbnailCache.shared.clear()
                         PreviewDisplayImageCache.shared.clear()
                         NestedWorkspaceManager.shared.clearInactiveScratchDirectories()
                         cacheClearedFeedback = true
-                    }
+                    } label: {
+            PZStableLabel(cacheClearedFeedback ? L10n.s("已全部清理") : L10n.s("立即清理"),
+                          variants: [L10n.s("已全部清理"), L10n.s("立即清理")])
+        }
                 }
             }
         }

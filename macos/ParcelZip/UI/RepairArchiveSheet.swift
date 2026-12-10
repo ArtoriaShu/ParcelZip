@@ -236,9 +236,12 @@ public struct RepairArchiveSheet: View {
                     Button(L10n.s("在访达中显示")) {
                         NSWorkspace.shared.activateFileViewerSelecting([rep.outputURL])
                     }
-                    Button(copiedReport ? L10n.s("已复制报告") : L10n.s("复制报告")) {
+                    Button {
                         copyReportToPasteboard(rep)
-                    }
+                    } label: {
+            PZStableLabel(copiedReport ? L10n.s("已复制报告") : L10n.s("复制报告"),
+                          variants: [L10n.s("已复制报告"), L10n.s("复制报告")])
+        }
                     if rep.mode == .stripDisguiseAndFixStructure {
                         Button(L10n.s("校验完整性")) {
                             verifyRepairedArchive(rep.outputURL)
@@ -251,13 +254,16 @@ public struct RepairArchiveSheet: View {
                     }
                 }
                 Spacer()
-                Button((isRunning || isVerifyingRepaired) ? L10n.s("停止") : L10n.s("关闭")) {
+                Button {
                     if isRunning || isVerifyingRepaired {
                         taskHandle?.cancel()
                     } else {
                         onClose()
                     }
-                }
+                } label: {
+            PZStableLabel((isRunning || isVerifyingRepaired) ? L10n.s("停止") : L10n.s("关闭"),
+                          variants: [L10n.s("停止"), L10n.s("关闭")])
+        }
                 .keyboardShortcut(.cancelAction)
 
                 if report == nil || report?.succeeded == false {

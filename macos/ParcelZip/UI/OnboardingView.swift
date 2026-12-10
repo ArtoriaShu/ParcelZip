@@ -438,18 +438,25 @@ struct OnboardingView: View {
             switch flow.step {
             case .welcome:
                 Button(L10n.s("跳过全部")) { flow.finish(.skipped) }
-                Button(flow.resumeStep.map { $0 != .welcome && $0 != .done } == true ? L10n.s("继续设置") : L10n.s("开始设置")) {
+                Button {
                     flow.startFromWelcome()
+                } label: {
+                    PZStableLabel(flow.resumeStep.map { $0 != .welcome && $0 != .done } == true ? L10n.s("继续设置") : L10n.s("开始设置"),
+                                  variants: [L10n.s("继续设置"), L10n.s("开始设置")])
                 }
                 .keyboardShortcut(.defaultAction)
             case .associations:
                 Button(L10n.s("稍后设置")) { flow.skipAssociations() }.disabled(flow.isBusy)
-                Button(flow.associationsPrimaryTitle) { flow.applyAssociations() }
+                Button { flow.applyAssociations() } label: {
+                    PZStableLabel(flow.associationsPrimaryTitle, variants: [L10n.s("应用并继续"), L10n.s("继续")])
+                }
                     .keyboardShortcut(.defaultAction)
                     .disabled(flow.isBusy)
             case .integration:
                 Button(L10n.s("跳过")) { flow.skipIntegration() }.disabled(flow.isBusy)
-                Button(integrationPrimaryTitle) { flow.applyIntegration() }
+                Button { flow.applyIntegration() } label: {
+                    PZStableLabel(integrationPrimaryTitle, variants: [L10n.s("启用并继续"), L10n.s("继续")])
+                }
                     .keyboardShortcut(.defaultAction)
                     .disabled(flow.isBusy || !settings.finderSyncStatusKnown)
             case .preferences:

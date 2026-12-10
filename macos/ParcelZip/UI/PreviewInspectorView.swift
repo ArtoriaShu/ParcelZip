@@ -249,26 +249,6 @@ public struct PreviewInspectorView: View {
             }
             Spacer(minLength: 4)
 
-            HStack(spacing: 2) {
-                Button {
-                    viewModel.selectPreviousPreviewItem()
-                } label: {
-                    Image(systemName: "chevron.up")
-                        .frame(width: 22, height: 22)
-                }
-                .buttonStyle(.borderless)
-                .help(L10n.s("上一项 / 上一张图 (↑)"))
-
-                Button {
-                    viewModel.selectNextPreviewItem()
-                } label: {
-                    Image(systemName: "chevron.down")
-                        .frame(width: 22, height: 22)
-                }
-                .buttonStyle(.borderless)
-                .help(L10n.s("下一项 / 下一张图 (↓)"))
-            }
-
             if let entry = viewModel.primarySelectedEntry,
                (entry.isMarkdownFile || entry.isSubtitleFile || entry.isHTMLFile || entry.isTabularFile || entry.isRTFFile) {
                 Button {
@@ -310,6 +290,28 @@ public struct PreviewInspectorView: View {
                 .buttonStyle(.borderless)
                 .disabled(!isPreviewMatchingSelection || loadedImage == nil || animatedImageURL != nil)
                 .help(zoomActualSize ? L10n.s("适应窗口（双击图片也可切换）") : L10n.s("查看原图尺寸 1:1（双击图片也可切换）"))
+            }
+
+            // Prev / Next sit right next to "…"; controls that come and go with the file type stay to
+            // their left, so stepping through files never moves these two buttons.
+            HStack(spacing: 2) {
+                Button {
+                    viewModel.selectPreviousPreviewItem()
+                } label: {
+                    Image(systemName: "chevron.up")
+                        .frame(width: 22, height: 22)
+                }
+                .buttonStyle(.borderless)
+                .help(L10n.s("上一项 / 上一张图 (↑)"))
+
+                Button {
+                    viewModel.selectNextPreviewItem()
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .frame(width: 22, height: 22)
+                }
+                .buttonStyle(.borderless)
+                .help(L10n.s("下一项 / 下一张图 (↓)"))
             }
 
             Menu {
@@ -825,9 +827,12 @@ public struct PreviewInspectorView: View {
                     .controlSize(.small)
                 }
                 if hexPreview != nil {
-                    Button(showHexInspector ? L10n.s("返回快速预览") : L10n.s("十六进制查看")) {
+                    Button {
                         showHexInspector.toggle()
-                    }
+                    } label: {
+            PZStableLabel(showHexInspector ? L10n.s("返回快速预览") : L10n.s("十六进制查看"),
+                          variants: [L10n.s("返回快速预览"), L10n.s("十六进制查看")])
+        }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                 }

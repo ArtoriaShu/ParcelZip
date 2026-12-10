@@ -1199,7 +1199,9 @@ body.is-file-dragover::after {
   width: 40%;
   min-width: 260px;
   max-width: 82%;
-  flex-shrink: 0;
+  /* The width is a share of the whole workspace; when the sidebar and the file list's minimum
+     don't leave that much room, the preview gives way instead of running past the window edge. */
+  flex-shrink: 1;
   display: flex;
   flex-direction: column;
   background: var(--bg-stage);
@@ -4611,3 +4613,10 @@ button, input, select, textarea { font-family: inherit; }
 .modal-dialog strong, .radio-card-title, .checkbox-row strong { font-weight: 500; }
 .btn { font-weight: 500; }
 .modal-title, .modal-header h2, .modal-header h3 { font-weight: 600; }
+
+/* Labels that switch text (zoom Fit ↔ 100%, Start ↔ Running…) keep the width of their widest
+   variant: every variant sits in the same grid cell, only the current one is visible. */
+.pz-stable { display: inline-grid; justify-items: center; align-items: center; }
+.pz-stable > span { grid-area: 1 / 1; white-space: nowrap; }
+.pz-stable-ghost { visibility: hidden; }
+.mini-pill .pz-stable, #lb-zoom-reset .pz-stable { font-variant-numeric: tabular-nums; }

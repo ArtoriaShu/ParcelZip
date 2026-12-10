@@ -324,11 +324,6 @@
               <div id="preview-subtitle" class="preview-subtitle"></div>
             </div>
             <div class="preview-actions" id="preview-actions">
-              <!-- Prev / Next quick item stepper -->
-              <div class="zoom-controls" id="preview-nav-controls">
-                <button id="btn-preview-prev" class="mini-btn" type="button" data-i18n-title="上一项" data-shortcut="↑"><svg class="icon-xs" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m4 10 4-4 4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-                <button id="btn-preview-next" class="mini-btn" type="button" data-i18n-title="下一项" data-shortcut="↓"><svg class="icon-xs" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m4 6 4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-              </div>
               <!-- Image zoom controls -->
               <div id="preview-zoom-controls" class="zoom-controls hidden">
                 <button id="btn-zoom-out" class="mini-btn" type="button" data-i18n-title="缩小">−</button>
@@ -357,6 +352,12 @@
                   <path d="M12.5 9.5V12A1.5 1.5 0 0 1 11 13.5H4A1.5 1.5 0 0 1 2.5 12V5A1.5 1.5 0 0 1 4 3.5H6.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>
                 </svg>
               </button>
+              <!-- Prev / Next stay right next to "…": controls that come and go with the file type sit to
+                   their left, so stepping through files never moves these buttons. -->
+              <div class="zoom-controls" id="preview-nav-controls">
+                <button id="btn-preview-prev" class="mini-btn" type="button" data-i18n-title="上一项" data-shortcut="↑"><svg class="icon-xs" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m4 10 4-4 4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+                <button id="btn-preview-next" class="mini-btn" type="button" data-i18n-title="下一项" data-shortcut="↓"><svg class="icon-xs" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m4 6 4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+              </div>
               <!-- macOS "…" menu: full-window preview, open with default app, preview ratio, focus layout -->
               <div class="preview-more-wrap">
                 <button id="btn-preview-more" class="mini-btn" type="button" data-i18n-title="更多" aria-haspopup="menu" aria-expanded="false">

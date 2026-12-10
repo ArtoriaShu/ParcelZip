@@ -825,7 +825,8 @@ public struct PreviewLightboxOverlay: View {
                     Button {
                         toggleFitOrActual()
                     } label: {
-                        Text(isActualSizeMode ? "1:1" : (zoomScale == 1.0 ? L10n.s("适应") : "\(Int((zoomScale * 100).rounded()))%"))
+                        PZStableLabel(isActualSizeMode ? "1:1" : (zoomScale == 1.0 ? L10n.s("适应") : "\(Int((zoomScale * 100).rounded()))%"),
+                                      variants: ["1:1", L10n.s("适应"), "800%"])
                             .font(.system(size: 11, weight: .medium).monospacedDigit())
                             .foregroundStyle(.white)
                             .padding(.horizontal, 8)

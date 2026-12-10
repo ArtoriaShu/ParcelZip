@@ -608,6 +608,12 @@
     if (status === 'skipped') ui().showToast(t('已跳过引导，可随时在 设置 → 常规与解压 中重新运行。'));
   }
 
+  const PRIMARY_VARIANTS = {
+    welcome: ['开始设置', '继续设置'],
+    associations: ['应用并继续', '继续'],
+    integration: ['启用并继续', '继续'],
+  };
+
   function setFooter({ back = true, secondary = null, primary = null, primaryDisabled = false }) {
     const r = ob.root;
     const backBtn = r.querySelector('[data-onb="back"]');
@@ -618,7 +624,10 @@
     sec.textContent = secondary || '';
     sec.disabled = ob.busy;
     const pri = r.querySelector('[data-onb="primary"]');
-    pri.textContent = primary || t('继续');
+    // Within a step the primary label can switch (Apply and continue ↔ Continue); reserve the
+    // widest one so the secondary button beside it never moves.
+    const variants = PRIMARY_VARIANTS[STEPS[ob.stepIndex]] || [];
+    ui().setStableLabel(pri, primary || t('继续'), variants.map((v) => t(v)));
     pri.disabled = primaryDisabled || ob.busy;
     r.querySelector('.pz-onb-step-label').textContent = t('第 %d / %d 步', ob.stepIndex + 1, STEPS.length);
     r.querySelector('[data-onb="skip-all"]').classList.toggle('invisible', STEPS[ob.stepIndex] === 'done');
