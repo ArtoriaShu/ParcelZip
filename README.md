@@ -169,7 +169,7 @@ With `NOTARY_KEYCHAIN_PROFILE` set, `build-dmg.sh` signs `7zz`, the FinderSync e
 ```powershell
 git clone https://github.com/ArtoriaShu/ParcelZip.git
 cd ParcelZip
-powershell -ExecutionPolicy Bypass -File windows\scripts\build-release.ps1 -Version 1.4.1 -IncludeFrameworkDependent
+powershell -ExecutionPolicy Bypass -File windows\scripts\build-release.ps1 -Version 1.5.0 -IncludeFrameworkDependent
 ```
 This verifies bundled official `7z.exe` / `7z.dll` 26.02 x64 binaries, runs all xUnit tests, compiles the C++20 `ParcelZip.ShellExt.dll` and Win11 Sparse Package, publishes self-contained & framework-dependent builds, and packages the Inno Setup installer and portable ZIPs with `.sha256` files.
 

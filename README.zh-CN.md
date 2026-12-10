@@ -169,7 +169,7 @@ NOTARY_KEYCHAIN_PROFILE="parcelzip-notary" \
 ```powershell
 git clone https://github.com/ArtoriaShu/ParcelZip.git
 cd ParcelZip
-powershell -ExecutionPolicy Bypass -File windows\scripts\build-release.ps1 -Version 1.4.1 -IncludeFrameworkDependent
+powershell -ExecutionPolicy Bypass -File windows\scripts\build-release.ps1 -Version 1.5.0 -IncludeFrameworkDependent
 ```
 脚本会自动校验官方 `7z.exe` / `7z.dll` 26.02 x64 哈希、运行全量 xUnit 测试、编译纯 C++20 `ParcelZip.ShellExt.dll` 与 Win11 Sparse Package、发布独立版与轻量版，并打包 Inno Setup 8 语言安装包与便携版 ZIP（附 `.sha256` 校验文件）。
 
