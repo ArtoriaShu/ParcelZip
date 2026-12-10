@@ -131,7 +131,8 @@
   "dl.wg.poke": "Poke the parcel",
   "hero.kick": "Free and open-source archive manager for macOS and Windows",
   "dl.note2": "Advanced: if you trust this build, you can clear the quarantine flag in Terminal instead:",
-  "dl.more": "More Windows builds"
+  "dl.step.remove": "Uninstall",
+  "dl.src": "Source"
  },
  "lanes": {
   "engine": "Engine",

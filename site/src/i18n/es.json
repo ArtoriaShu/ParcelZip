@@ -131,7 +131,8 @@
   "dl.wg.poke": "Dar un toque al paquete",
   "hero.kick": "Gestor de archivos comprimidos gratuito y de código abierto para macOS y Windows",
   "dl.note2": "Avanzado: si confías en esta versión, puedes quitar el atributo de cuarentena en Terminal:",
-  "dl.more": "Otras versiones de Windows"
+  "dl.step.remove": "Desinstalar",
+  "dl.src": "Ver el código"
  },
  "lanes": {
   "engine": "Motor",
