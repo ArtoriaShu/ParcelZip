@@ -95,6 +95,8 @@
   "dl.brew.why": "ParcelZip ist nicht von Apple notarisiert. Nach dem ersten Befehl bestätigen Sie den ersten Start einmal unter Systemeinstellungen → Datenschutz & Sicherheit → „Dennoch öffnen“.\nDer zweite Befehl überspringt das, indem er nach erfolgreicher Installation (&&) das Quarantäne-Attribut entfernt. Nur verwenden, wenn Sie diesem Build vertrauen.",
   "hero.badge": "Neu in {v}: {t}",
   "dl.pm.h": "Mit einem Paketmanager installieren",
+  "dl.step.trust": "Tap vertrauen (einmalig)",
+  "dl.brew.trust": "Ab Homebrew 7 werden Casks aus Drittanbieter-Taps nur geladen, wenn du ihnen vertraust. Das ist nur einmal nötig.",
   "dl.step.install": "Installieren",
   "dl.step.tap": "Bucket hinzufügen",
   "dl.scoop.note": "Das Kontextmenü lässt sich in den Einstellungen einschalten; scoop uninstall entfernt es wieder.",

@@ -95,6 +95,8 @@
   "dl.brew.why": "ParcelZip no está notarizado por Apple. Tras el primer comando, confirma el primer inicio una vez en Ajustes del Sistema → Privacidad y seguridad → «Abrir igualmente».\nEl segundo comando se salta ese paso quitando el atributo de cuarentena tras instalar correctamente (&&). Úsalo solo si confías en esta versión.",
   "hero.badge": "Novedades de {v}: {t}",
   "dl.pm.h": "Instalar con un gestor de paquetes",
+  "dl.step.trust": "Confiar en el tap (una vez)",
+  "dl.brew.trust": "Desde Homebrew 7, solo se cargan casks de taps de terceros en los que confías. Basta con hacerlo una vez.",
   "dl.step.install": "Instalar",
   "dl.step.tap": "Añadir el bucket",
   "dl.scoop.note": "Activa el menú contextual en Ajustes; scoop uninstall lo quita de nuevo.",

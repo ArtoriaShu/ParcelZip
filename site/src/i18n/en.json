@@ -95,6 +95,8 @@
   "dl.brew.why": "ParcelZip isn’t notarized by Apple. After the first command, confirm the first launch once in System Settings → Privacy & Security → Open Anyway.\nThe second command skips that step by clearing the quarantine flag after the install succeeds (&&). Use it only if you trust this build.",
   "hero.badge": "What’s new in {v}: {t}",
   "dl.pm.h": "Install with a package manager",
+  "dl.step.trust": "Trust the tap (once)",
+  "dl.brew.trust": "Homebrew 7 and later only load casks from third-party taps you have trusted. You need to do this only once.",
   "dl.step.install": "Install",
   "dl.step.tap": "Add the bucket",
   "dl.scoop.note": "Turn on the right-click menu in Settings. scoop uninstall removes it again.",

@@ -95,6 +95,8 @@
   "dl.brew.why": "ParcelZip n’est pas notarisé par Apple. Après la première commande, confirmez le premier lancement une fois dans Réglages Système → Confidentialité et sécurité → « Ouvrir quand même ».\nLa seconde commande évite cette étape en retirant l’attribut de quarantaine une fois l’installation réussie (&&). À utiliser seulement si vous faites confiance à cette version.",
   "hero.badge": "Nouveautés de {v} : {t}",
   "dl.pm.h": "Installer avec un gestionnaire de paquets",
+  "dl.step.trust": "Faire confiance au tap (une fois)",
+  "dl.brew.trust": "À partir de Homebrew 7, les casks des taps tiers ne sont chargés que si vous leur faites confiance. Une seule fois suffit.",
   "dl.step.install": "Installer",
   "dl.step.tap": "Ajouter le bucket",
   "dl.scoop.note": "Activez le menu contextuel dans les Réglages ; scoop uninstall le retire.",

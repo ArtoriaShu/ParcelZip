@@ -95,6 +95,8 @@
   "dl.brew.why": "ParcelZip 沒有經過 Apple 公證。用第一條指令安裝後，首次開啟時到「系統設定 → 隱私權與安全性」按「仍要打開」確認一次即可。\n第二條會在安裝成功後（&&）移除隔離標記，略過這一步。只在你信任這個版本時使用。",
   "hero.badge": "{v} 更新：{t}",
   "dl.pm.h": "用套件管理器安裝",
+  "dl.step.trust": "信任軟體來源（只需一次）",
+  "dl.brew.trust": "Homebrew 7 起只會載入你信任過的第三方軟體來源中的安裝套件，執行一次即可。",
   "dl.step.install": "安裝",
   "dl.step.tap": "新增軟體來源",
   "dl.scoop.note": "右鍵選單可在設定中開啟；scoop uninstall 時會一併移除。",
