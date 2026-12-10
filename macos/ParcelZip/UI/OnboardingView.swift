@@ -209,9 +209,13 @@ final class OnboardingFlow: ObservableObject {
             let summary = await associations.applySelection()
             guard !closed else { return }
             var record = associationOutcome ?? AssociationOutcomeRecord()
-            record.confirmed = Array(Set(record.confirmed + summary.confirmed + summary.unchanged))
-            record.pending = Array(Set(record.pending + summary.pending + summary.cancelled).subtracting(record.confirmed))
-            record.failed = Array(Set(record.failed + summary.failed.map(\.id)))
+            // Latest answer per format wins: a later success clears an earlier failure or pending state.
+            let confirmed = Set(record.confirmed + summary.confirmed + summary.unchanged)
+            let failedNow = Set(summary.failed.map(\.id))
+            let pendingNow = Set(summary.pending + summary.cancelled)
+            record.confirmed = Array(confirmed)
+            record.failed = Array(Set(record.failed).subtracting(pendingNow).union(failedNow).subtracting(confirmed))
+            record.pending = Array(Set(record.pending).subtracting(failedNow).union(pendingNow).subtracting(confirmed))
             associationOutcome = record
             associationsSkipped = false
             isBusy = false

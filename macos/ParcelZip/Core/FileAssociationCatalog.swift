@@ -29,6 +29,16 @@ public enum AssociationState: String, Sendable {
     }
 }
 
+/// True when a default-app request ended because the user chose to keep the current app in the
+/// system's confirmation prompt. macOS reports that as a generic Cocoa error (256, "The file couldn't
+/// be opened") whose underlying error is `userCanceledErr` (-128), not as `NSUserCancelledError`.
+public func isDefaultAppRequestCancellation(domain: String, code: Int, underlyingDomain: String?, underlyingCode: Int?) -> Bool {
+    let cocoa = "NSCocoaErrorDomain", osStatus = "NSOSStatusErrorDomain", userCanceled = -128, cocoaUserCancelled = 3072
+    if domain == cocoa && code == cocoaUserCancelled { return true }
+    if domain == osStatus && code == userCanceled { return true }
+    return underlyingDomain == osStatus && underlyingCode == userCanceled
+}
+
 /// Per-type outcome of an association request.
 public enum AssociationOutcome: String, Sendable {
     case registered

@@ -102,6 +102,14 @@ struct ParcelZipVerifier {
         try assert(!OnboardingPolicy.shouldAutoShow(.notStarted, launchedWithRequest: true), "file/Finder cold start is served first")
         try assert(!OnboardingPolicy.shouldAutoShow(.completed, launchedWithRequest: false), "completed never re-prompts")
         try assert(!OnboardingPolicy.shouldAutoShow(.skipped, launchedWithRequest: false), "skipped never re-prompts")
+        // "Keep <current app>" in the system prompt arrives as Cocoa 256 wrapping userCanceledErr (-128).
+        try assert(isDefaultAppRequestCancellation(domain: "NSCocoaErrorDomain", code: 256, underlyingDomain: "NSOSStatusErrorDomain", underlyingCode: -128),
+                   "keeping the current app in the system prompt is a cancellation, not a failure")
+        try assert(isDefaultAppRequestCancellation(domain: "NSCocoaErrorDomain", code: 3072, underlyingDomain: nil, underlyingCode: nil), "NSUserCancelledError")
+        try assert(!isDefaultAppRequestCancellation(domain: "NSCocoaErrorDomain", code: 256, underlyingDomain: nil, underlyingCode: nil),
+                   "a plain open failure stays a failure")
+        try assert(!isDefaultAppRequestCancellation(domain: "NSOSStatusErrorDomain", code: -10814, underlyingDomain: nil, underlyingCode: nil),
+                   "Launch Services 'app not found' stays a failure")
         print("  ✓ catalog, association state mapping and onboarding policy")
     }
 

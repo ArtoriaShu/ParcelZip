@@ -150,13 +150,12 @@ public final class FileAssociationModel: ObservableObject {
             case .timedOut:
                 systemStoppedAnswering = true
                 outcomes[format.id] = Self.query(format).state == .associated ? .defaultConfirmed : .needsUserAction
-            case .failed(let domain, let code, let message):
-                if domain == NSCocoaErrorDomain && code == NSUserCancelledError {
-                    outcomes[format.id] = .cancelled
-                } else {
-                    outcomes[format.id] = Self.query(format).state == .associated ? .defaultConfirmed : .failed
-                    details[format.id] = message
-                }
+            case .cancelled:
+                // The user kept the current app in the system prompt; read back in case it still changed.
+                outcomes[format.id] = Self.query(format).state == .associated ? .defaultConfirmed : .cancelled
+            case .failed(_, _, let message):
+                outcomes[format.id] = Self.query(format).state == .associated ? .defaultConfirmed : .failed
+                details[format.id] = message
             }
         }
 
@@ -217,6 +216,7 @@ public final class FileAssociationModel: ObservableObject {
 enum DefaultRequestResult: Sendable {
     case done
     case timedOut
+    case cancelled
     case failed(domain: String, code: Int, message: String)
 }
 
@@ -240,7 +240,13 @@ func requestDefaultApplication(appURL: URL, type: UTType, timeout: Duration) asy
         NSWorkspace.shared.setDefaultApplication(at: appURL, toOpen: type) { @Sendable error in
             if let error {
                 let ns = error as NSError
-                once.resume(.failed(domain: ns.domain, code: ns.code, message: ns.localizedDescription))
+                let underlying = ns.userInfo[NSUnderlyingErrorKey] as? NSError
+                if isDefaultAppRequestCancellation(domain: ns.domain, code: ns.code,
+                                                   underlyingDomain: underlying?.domain, underlyingCode: underlying?.code) {
+                    once.resume(.cancelled)
+                } else {
+                    once.resume(.failed(domain: ns.domain, code: ns.code, message: ns.localizedDescription))
+                }
             } else {
                 once.resume(.done)
             }
