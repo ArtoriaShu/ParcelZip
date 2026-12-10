@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/workspace-showcase-en.svg" width="100%" alt="ParcelZip Three-Pane Workspace" />
+  <img src="site/src/assets/workspace-en.svg" width="100%" alt="ParcelZip main window: folder tree, file list and preview pane" />
 </p>
 
 ---
@@ -52,7 +52,7 @@ On first launch, ParcelZip walks you through a short setup: **file associations 
 
 - Rerun the setup anytime from **Settings → General & Extract**.
 - **Settings → File Associations** shows the default app the system really uses for each format, with Set as Default and Repair Registration.
-- **Settings → Finder Menu** (macOS) / **Explorer Menu** (Windows) shows the extension status, enables it in one click, and switches between the Compact Submenu and Flat layouts.
+- **Settings → Finder Menu** (macOS) / **Explorer Menu** (Windows) shows the extension status, enables it in one click, and switches between the two menu layouts.
 - On macOS the Finder extension is opt-in; enable it in the setup or in Settings.
 
 ---
@@ -81,7 +81,7 @@ The [website](https://artoriashu.github.io/ParcelZip/) has an interactive featur
 - **Safe managed workspace**: Checks available disk space before opening large nested layers and automatically cleans up temporary scratch directories when stepping back or closing the window.
 
 <p align="center">
-  <img src="docs/images/nested-unpack-en.svg" width="100%" alt="Multi-Layer Nested Archives & Recursive Unpack Flow" />
+  <img src="docs/images/nested-unpack-en.svg" width="100%" alt="A disguised MP4 holding payload.zip and inner.7z, extracted to its innermost files in one click" />
 </p>
 
 ### Zero-Rename Polyglot Detection & Dual-Mode Repair
@@ -90,7 +90,7 @@ The [website](https://artoriashu.github.io/ParcelZip/) has an interactive featur
 - **Mode 2 — Salvage Damaged Archives**: Recovers intact files from incomplete downloads or CRC-corrupted archives through an isolated staging pass and generates a copyable per-entry damage report.
 
 <p align="center">
-  <img src="docs/images/polyglot-repair-en.svg" width="100%" alt="Zero-Rename Polyglot Detection & Streaming Strip Repair" />
+  <img src="docs/images/polyglot-repair-en.svg" width="100%" alt="A disguised MP4: video data followed by a hidden ZIP64 archive, with Open, Strip &amp; Repair and Test Integrity" />
 </p>
 
 ### Instant In-Archive Preview, Filmstrip, Quick Look & Lightbox (macOS & Windows)
@@ -116,12 +116,12 @@ The [website](https://artoriashu.github.io/ParcelZip/) has an interactive featur
 - **macOS (`ParcelZipFinderSync`)**: Lightweight sandboxed Finder Sync extension monitoring your Home directory and `/Volumes`, communicating with the main app over HMAC-SHA256 authenticated IPC.
 - **Windows (`ParcelZip.ShellExt`)**: Pure native C++20 `IExplorerCommand` COM DLL (zero `.NET` runtime inside `explorer.exe`) packaged with a Windows 11 External Location Sparse Package for native top-level context menus (plus automatic per-user classic menu fallback).
 - **Two menu layouts** configurable in Settings on both platforms:
-  - **Compact Submenu (default)**: Keeps context menus tidy with a single `ParcelZip ▸` submenu.
-  - **Flat Frequent Actions**: Surfaces common actions directly at the top level with a `More ParcelZip Actions ▸` submenu.
+  - **Group under one submenu (Recommended, default)**: Keeps context menus tidy with a single `ParcelZip ▸` submenu.
+  - **Show common actions at the top level**: Surfaces common actions directly in the menu, with the rest under `More ParcelZip Actions ▸`.
 - **Millisecond polyglot pre-check & split-volume grouping**: Automatically exposes hidden-archive actions when right-clicking disguised `.mp4` / `.jpg` / `.png` files, skips cloud-only placeholders, and deduplicates multi-volume selections into a single action.
 
 <p align="center">
-  <img src="docs/images/finder-menus-en.svg" width="100%" alt="Context Menu Modes" />
+  <img src="docs/images/context-menus-en.svg" width="100%" alt="The two context-menu layouts" />
 </p>
 
 ### 8 Languages, Security-First & Privacy-First Design
@@ -230,7 +230,7 @@ ParcelZip/
 ├── shared/                      # Cross-platform single sources of truth
 │   ├── assets/AppIcon.svg       # Master vector icon
 │   └── tools/                   # Icon/lproj generators, shared test corpus & opt-in perf harness
-└── docs/                        # Benchmark guide (BENCHMARKS.md) & bilingual SVG visual guides
+└── docs/                        # Benchmark guide (BENCHMARKS.md), README diagrams & their generator (tools/make_images.py)
 ```
 
 ---

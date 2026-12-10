@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/workspace-showcase-zh.svg" width="100%" alt="ParcelZip 原生三栏主界面展示" />
+  <img src="site/src/assets/workspace-zh.svg" width="100%" alt="ParcelZip 主窗口：目录树、文件列表与预览面板" />
 </p>
 
 ---
@@ -52,7 +52,7 @@
 
 - 随时可在 **设置 → 常规与解压** 中重新运行引导。
 - **设置 → 文件关联** 显示每种格式在系统中实际使用的默认应用，支持设为默认与修复注册。
-- **设置 → 访达右键**（macOS）/ **资源管理器右键**（Windows）查看扩展状态、一键启用，并切换方案 B（子菜单）/ 方案 A（平铺）。
+- **设置 → 访达右键**（macOS）/ **资源管理器右键**（Windows）查看扩展状态、一键启用，并切换两种菜单布局。
 - macOS 的访达扩展需要手动开启，可在引导或设置中启用。
 
 ---
@@ -81,7 +81,7 @@
 - **受控缓存与磁盘预检**：进入大体积嵌套包前自动检查磁盘剩余空间，返回上层或关闭窗口时自动回收临时工作区，不留垃圾缓存。
 
 <p align="center">
-  <img src="docs/images/nested-unpack-zh.svg" width="100%" alt="多层嵌套压缩包穿透浏览与一键解压到底流程" />
+  <img src="docs/images/nested-unpack-zh.svg" width="100%" alt="藏有 payload.zip 与 inner.7z 的伪装 MP4，一键解压到最里层" />
 </p>
 
 ### 视频种 / 图种免改后缀识别与双模式修复
@@ -90,7 +90,7 @@
 - **模式 2 · 残缺 / 损坏包抢救提取**：针对下载不完整或局部 CRC 损坏的压缩包，经独立安全暂存区过滤危险路径后尽量抢救完好文件，并生成可复制的逐条损坏清单。
 
 <p align="center">
-  <img src="docs/images/polyglot-repair-zh.svg" width="100%" alt="视频种与图种伪装压缩包免改后缀探测与流式剥离修复原理" />
+  <img src="docs/images/polyglot-repair-zh.svg" width="100%" alt="伪装 MP4 的结构：视频数据后面藏着 ZIP64 压缩包，可直接打开、剥离修复或测试完整性" />
 </p>
 
 ### 包内全格式极速预览、胶片条、Quick Look 与全窗灯箱（双端一致）
@@ -116,12 +116,12 @@
 - **macOS（`ParcelZipFinderSync`）**：轻量沙盒访达同步扩展，监听用户主目录与 `/Volumes` 外接硬盘，通过每用户私密 HMAC-SHA256 签名通道向主程序派发命令。
 - **Windows（`ParcelZip.ShellExt`）**：纯原生 C++20 `IExplorerCommand` COM DLL（`explorer.exe` 进程零 `.NET` 注入），配合 Windows 11 External Location Sparse Package 提供原生顶层右键菜单，并自动兼容经典右键菜单回退。
 - **双端一致的两种菜单布局**（可在设置中随时切换）：
-  - **方案 B（默认 · 最清爽）**：全部操作收进 1 行 `ParcelZip ▸` 子菜单。
-  - **方案 A（高频平铺）**：常用操作直接平铺在一级菜单，其余收进 `更多 ParcelZip 操作 ▸`。
+  - **收进一个子菜单（推荐，默认）**：全部操作收进 1 行 `ParcelZip ▸` 子菜单。
+  - **在顶层显示常用操作**：常用操作直接显示在一级菜单，其余收进 `更多 ParcelZip 操作 ▸`。
 - **右键伪装预检 & 分卷合并**：右键非压缩包后缀文件时毫秒级预检，命中隐藏压缩包直接露出专属解压/浏览菜单；自动跳过云端离线文件，多选分卷自动去重合并为首个主卷。
 
 <p align="center">
-  <img src="docs/images/finder-menus-zh.svg" width="100%" alt="系统右键菜单方案 B 与方案 A 对比" />
+  <img src="docs/images/context-menus-zh.svg" width="100%" alt="两种右键菜单布局对比" />
 </p>
 
 ### 8 种主流语言、安全加固与隐私优先
@@ -230,7 +230,7 @@ ParcelZip/
 ├── shared/                      # 双端共享单一真源
 │   ├── assets/AppIcon.svg       # 矢量主图标
 │   └── tools/                   # 图标/多语言生成器、共享合成测试语料与可选性能基准脚本
-└── docs/                        # 基准与测试文档（BENCHMARKS.md）及中英文 README 矢量配图
+└── docs/                        # 基准与测试文档（BENCHMARKS.md）、README 配图及生成脚本（tools/make_images.py）
 ```
 
 ---

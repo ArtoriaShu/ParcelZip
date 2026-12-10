@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 452" width="1080" height="452">
+<defs><filter id="sh" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#0F172A" flood-opacity=".12"/></filter></defs>
+<rect x=".5" y=".5" width="1079" height="451" rx="16" fill="#F7F8FA" stroke="#E5E7EB"/>
+<text x="32" y="48" font-size="20" font-weight="700" fill="#1F2328" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">访达与资源管理器右键菜单</text>
+<text x="32" y="74" font-size="13" font-weight="400" fill="#6B7280" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">两种布局，可在设置中切换，Windows 11 资源管理器同样支持；伪装成视频、图片的压缩包会显示专属操作。</text>
+<text x="32" y="114" font-size="13.5" font-weight="650" fill="#1F2328" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">收进一个子菜单</text>
+<rect x="136.5" y="100" width="42" height="20" rx="10" fill="#EAF1FE"/><text x="146.5" y="114" font-size="11" font-weight="600" fill="#2563EB" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">推荐</text>
+<text x="32" y="140" font-size="12" font-weight="400" fill="#6B7280" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">右键点按</text>
+<g transform="translate(88 128) scale(0.6250)" fill="none" stroke="#2563EB" stroke-width="2.72" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 4.5h17v4h-17zM5 8.5h14V19a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 19zM10 12h4"/></g>
+<text x="108" y="140" font-size="12" font-weight="600" fill="#1F2328" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">photos.zip</text>
+<rect x="32" y="156" width="196" height="126" rx="10" fill="#FFFFFF" stroke="#D9DDE3" filter="url(#sh)"/>
+<text x="46" y="178.5" font-size="12.5" font-weight="400" fill="#1F2328" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">打开</text>
+<text x="46" y="202.5" font-size="12.5" font-weight="400" fill="#1F2328" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">快速查看</text>
+<path d="M44 215.0h172" stroke="#E5E7EB"/>
+<rect x="37" y="219" width="186" height="24" rx="6" fill="#2563EB"/>
+<g transform="translate(46 224) scale(0.5833)" fill="none" stroke="#FFFFFF" stroke-width="2.91" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 4.5h17v4h-17zM5 8.5h14V19a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 19zM10 12h4"/></g>
+<text x="68" y="235.5" font-size="12.5" font-weight="600" fill="#FFFFFF" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">ParcelZip</text>
+<g transform="translate(204 225) scale(0.5000)" fill="none" stroke="#FFFFFF" stroke-width="4.00" stroke-linecap="round" stroke-linejoin="round"><path d="m10 7.5 4.5 4.5-4.5 4.5"/></g>
+<path d="M44 248.0h172" stroke="#E5E7EB"/>
+<text x="46" y="268.5" font-size="12.5" font-weight="400" fill="#1F2328" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">拷贝</text>
+<rect x="220" y="213" width="236" height="180" rx="10" fill="#FFFFFF" stroke="#D9DDE3" filter="url(#sh)"/>
+<text x="234" y="235.5" font-size="12.5" font-weight="400" fill="#1F2328" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">用 ParcelZip 打开</text>
+<rect x="225" y="243" width="226" height="24" rx="6" fill="#EAF1FE"/>
+<text x="234" y="259.5" font-size="12.5" font-weight="600" fill="#2563EB" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">智能解压到此处</text>
+<text x="234" y="283.5" font-size="12.5" font-weight="400" fill="#1F2328" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">解压到当前文件夹</text>
+<text x="234" y="307.5" font-size="12.5" font-weight="400" fill="#1F2328" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">解压到同名文件夹</text>
+<text x="234" y="331.5" font-size="12.5" font-weight="400" fill="#1F2328" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">解压到…</text>
+<text x="234" y="355.5" font-size="12.5" font-weight="400" fill="#1F2328" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">测试完整性</text>
+<text x="234" y="379.5" font-size="12.5" font-weight="400" fill="#1F2328" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">修复压缩包</text>
+<text x="556" y="114" font-size="13.5" font-weight="650" fill="#1F2328" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">在顶层显示常用操作</text>
+<text x="556" y="140" font-size="12" font-weight="400" fill="#6B7280" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">右键点按</text>
+<g transform="translate(612 128) scale(0.6250)" fill="none" stroke="#C2410C" stroke-width="2.72" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="6" width="17" height="12" rx="2.5"/><path d="M8 6v12M16 6v12M3.5 10h4.5M3.5 14h4.5M16 10h4.5M16 14h4.5"/></g>
+<text x="632" y="140" font-size="12" font-weight="600" fill="#1F2328" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">Demo_Pack.mp4</text>
+<rect x="556" y="156" width="238" height="174" rx="10" fill="#FFFFFF" stroke="#D9DDE3" filter="url(#sh)"/>
+<text x="570" y="178.5" font-size="12.5" font-weight="400" fill="#1F2328" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">打开</text>
+<text x="570" y="202.5" font-size="12.5" font-weight="400" fill="#1F2328" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">快速查看</text>
+<path d="M568 215.0h214" stroke="#E5E7EB"/>
+<text x="570" y="235.5" font-size="12.5" font-weight="400" fill="#1F2328" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">用 ParcelZip 打开</text>
+<rect x="561" y="243" width="228" height="24" rx="6" fill="#FFEDD5"/>
+<text x="570" y="259.5" font-size="12.5" font-weight="600" fill="#C2410C" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">智能解压（隐藏压缩包）</text>
+<rect x="561" y="267" width="228" height="24" rx="6" fill="#2563EB"/>
+<g transform="translate(570 272) scale(0.5833)" fill="none" stroke="#FFFFFF" stroke-width="2.91" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 4.5h17v4h-17zM5 8.5h14V19a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 19zM10 12h4"/></g>
+<text x="592" y="283.5" font-size="12.5" font-weight="600" fill="#FFFFFF" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">更多 ParcelZip 操作</text>
+<g transform="translate(770 273) scale(0.5000)" fill="none" stroke="#FFFFFF" stroke-width="4.00" stroke-linecap="round" stroke-linejoin="round"><path d="m10 7.5 4.5 4.5-4.5 4.5"/></g>
+<path d="M568 296.0h214" stroke="#E5E7EB"/>
+<text x="570" y="316.5" font-size="12.5" font-weight="400" fill="#1F2328" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">拷贝</text>
+<rect x="786" y="261" width="252" height="165" rx="10" fill="#FFFFFF" stroke="#D9DDE3" filter="url(#sh)"/>
+<text x="800" y="283.5" font-size="12.5" font-weight="400" fill="#1F2328" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">移除前置数据并修复…</text>
+<text x="800" y="307.5" font-size="12.5" font-weight="400" fill="#1F2328" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">测试隐藏包完整性</text>
+<path d="M798 320.0h228" stroke="#E5E7EB"/>
+<text x="800" y="340.5" font-size="12.5" font-weight="400" fill="#1F2328" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">压缩为 .zip</text>
+<text x="800" y="364.5" font-size="12.5" font-weight="400" fill="#1F2328" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">压缩为 .7z</text>
+<text x="800" y="388.5" font-size="12.5" font-weight="400" fill="#1F2328" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">无损仅存储打包 (.zip)</text>
+<text x="800" y="412.5" font-size="12.5" font-weight="400" fill="#1F2328" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">添加到压缩包…</text>
+</svg>

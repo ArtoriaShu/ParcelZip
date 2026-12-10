@@ -1,45 +1,43 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 310" width="1040" height="310">
-  <rect width="1040" height="310" rx="16" fill="#F8FAFC" stroke="#E2E8F0"/>
-  <g font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Helvetica Neue, sans-serif">
-    <text x="36" y="42" font-size="18" font-weight="700" fill="#0F172A">多层嵌套压缩包：一体化面包屑穿透 &amp; 一键解压到底</text>
-    <text x="36" y="65" font-size="12.5" fill="#64748B">自动预检磁盘剩余空间 · 返回上层/关闭窗口自动回收 GB 级临时缓存 · 解压默认落盘到最外层原目录</text>
-
-    <!-- 4 Flow Nodes -->
-    <rect x="36" y="96" width="198" height="122" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
-    <rect x="52" y="110" width="108" height="20" rx="10" fill="#EFF6FF"/>
-    <text x="62" y="124" font-size="10.5" font-weight="600" fill="#2563EB">第 1 层 · 外层包</text>
-    <text x="52" y="156" font-size="13.5" font-weight="700" fill="#0F172A">📦 archive_pack.7z</text>
-    <text x="52" y="180" font-size="11.5" fill="#64748B">LZMA2 · 6.15 GB</text>
-
-    <path d="M238 157 L262 157" stroke="#94A3B8" stroke-width="2.2" stroke-linecap="round"/>
-    <polygon points="260,151 270,157 260,163" fill="#94A3B8"/>
-
-    <rect x="274" y="96" width="212" height="122" rx="12" fill="#FFF7ED" stroke="#FB923C" stroke-width="1.5"/>
-    <rect x="290" y="110" width="126" height="20" rx="10" fill="#FFEDD5"/>
-    <text x="300" y="124" font-size="10.5" font-weight="600" fill="#C2410C">第 2 层 · 伪装视频种</text>
-    <text x="290" y="156" font-size="13.5" font-weight="700" fill="#0F172A">🎬 video_seed.mp4</text>
-    <text x="290" y="180" font-size="11.5" fill="#C2410C">自动识别 ZIP64 · 偏移 1.45 MB</text>
-
-    <path d="M490 157 L514 157" stroke="#FB923C" stroke-width="2.2" stroke-linecap="round"/>
-    <polygon points="512,151 522,157 512,163" fill="#FB923C"/>
-
-    <rect x="526" y="96" width="214" height="122" rx="12" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.5"/>
-    <rect x="542" y="110" width="116" height="20" rx="10" fill="#DBEAFE"/>
-    <text x="552" y="124" font-size="10.5" font-weight="600" fill="#1D4ED8">第 3 层 · 真实内容</text>
-    <text x="542" y="156" font-size="13.5" font-weight="700" fill="#0F172A">🔒 photos/ (249 JPG)</text>
-    <text x="542" y="180" font-size="11.5" fill="#64748B">会话密码解锁 · 极速看图</text>
-
-    <path d="M744 157 L768 157" stroke="#22C55E" stroke-width="2.2" stroke-linecap="round"/>
-    <polygon points="766,151 776,157 766,163" fill="#22C55E"/>
-
-    <rect x="780" y="96" width="224" height="122" rx="12" fill="#F0FDF4" stroke="#22C55E" stroke-width="1.5"/>
-    <rect x="796" y="110" width="108" height="20" rx="10" fill="#DCFCE7"/>
-    <text x="806" y="124" font-size="10.5" font-weight="600" fill="#15803D">最终干净输出</text>
-    <text x="796" y="156" font-size="13" font-weight="700" fill="#14532D">📁 ~/Downloads/photos/</text>
-    <text x="796" y="180" font-size="11" fill="#15803D">中间 6 GB 临时文件自动销毁</text>
-
-    <!-- Bottom Unified Breadcrumb Preview Pill -->
-    <rect x="36" y="242" width="968" height="42" rx="10" fill="#FFFFFF" stroke="#E2E8F0"/>
-    <text x="56" y="268" font-size="12.5" font-weight="600" fill="#334155">顶部一体化面包屑： 📦 archive_pack.7z  ›  🎬 video_seed.mp4 (第2层)  ›  📁 photos</text>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 316" width="1080" height="316">
+<defs><filter id="sh" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#0F172A" flood-opacity=".12"/></filter></defs>
+<rect x=".5" y=".5" width="1079" height="315" rx="16" fill="#F7F8FA" stroke="#E5E7EB"/>
+<text x="32" y="48" font-size="20" font-weight="700" fill="#1F2328" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">压缩包套压缩包，一键解到最里层</text>
+<text x="32" y="74" font-size="13" font-weight="400" fill="#6B7280" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">可以逐层进入浏览，也可以把所有层级一次解压到底，直接得到最里层的文件，中间压缩包自动清理。</text>
+<rect x="32.5" y="100.5" width="224" height="112" rx="12" fill="#FFF7ED" stroke="#FDBA74" stroke-width="1.2"/>
+<rect x="48" y="116" width="62" height="20" rx="10" fill="#FFEDD5"/><text x="58" y="130" font-size="11" font-weight="600" fill="#C2410C" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">第 1 层</text>
+<g transform="translate(48 148) scale(0.8333)" fill="none" stroke="#C2410C" stroke-width="2.16" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="6" width="17" height="12" rx="2.5"/><path d="M8 6v12M16 6v12M3.5 10h4.5M3.5 14h4.5M16 10h4.5M16 14h4.5"/></g>
+<text x="78" y="164" font-size="15" font-weight="650" fill="#1F2328" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">Demo_Pack.mp4</text>
+<text x="48" y="194" font-size="12" font-weight="500" fill="#C2410C" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">MP4 视频 · 藏有 ZIP64</text>
+<path d="M264 156h22" stroke="#FDBA74" stroke-width="2" stroke-linecap="round"/><path d="m282 151 6 5-6 5" fill="none" stroke="#FDBA74" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="296.5" y="100.5" width="224" height="112" rx="12" fill="#FFFFFF" stroke="#E5E7EB" stroke-width="1.2"/>
+<rect x="312" y="116" width="62" height="20" rx="10" fill="#EAF1FE"/><text x="322" y="130" font-size="11" font-weight="600" fill="#2563EB" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">第 2 层</text>
+<g transform="translate(312 148) scale(0.8333)" fill="none" stroke="#2563EB" stroke-width="2.16" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 4.5h17v4h-17zM5 8.5h14V19a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 19zM10 12h4"/></g>
+<text x="342" y="164" font-size="15" font-weight="650" fill="#1F2328" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">payload.zip</text>
+<text x="312" y="194" font-size="12" font-weight="500" fill="#6B7280" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">ZIP · AES-256</text>
+<path d="M528 156h22" stroke="#93A3B8" stroke-width="2" stroke-linecap="round"/><path d="m546 151 6 5-6 5" fill="none" stroke="#93A3B8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="560.5" y="100.5" width="224" height="112" rx="12" fill="#FFFFFF" stroke="#E5E7EB" stroke-width="1.2"/>
+<rect x="576" y="116" width="62" height="20" rx="10" fill="#EAF1FE"/><text x="586" y="130" font-size="11" font-weight="600" fill="#2563EB" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">第 3 层</text>
+<g transform="translate(576 148) scale(0.8333)" fill="none" stroke="#2563EB" stroke-width="2.16" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 4.5h17v4h-17zM5 8.5h14V19a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 19zM10 12h4"/></g>
+<text x="606" y="164" font-size="15" font-weight="650" fill="#1F2328" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">inner.7z</text>
+<text x="576" y="194" font-size="12" font-weight="500" fill="#6B7280" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">7z · LZMA2</text>
+<path d="M792 156h22" stroke="#93A3B8" stroke-width="2" stroke-linecap="round"/><path d="m810 151 6 5-6 5" fill="none" stroke="#93A3B8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="824.5" y="100.5" width="224" height="112" rx="12" fill="#F0FDF4" stroke="#86EFAC" stroke-width="1.2"/>
+<rect x="840" y="116" width="42" height="20" rx="10" fill="#DCFCE7"/><text x="850" y="130" font-size="11" font-weight="600" fill="#15803D" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">结果</text>
+<g transform="translate(1012 114) scale(0.9167)" fill="#DCFCE7" stroke="#15803D" stroke-width="2.07" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="m8.3 12.3 2.5 2.5 5-5.2"/></g>
+<g transform="translate(840 148) scale(0.8333)" fill="#DCFCE7" stroke="#15803D" stroke-width="2.16" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></g>
+<text x="870" y="164" font-size="15" font-weight="650" fill="#1F2328" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">Demo_Pack</text>
+<text x="840" y="194" font-size="12" font-weight="500" fill="#15803D" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">412 个文件 · 不留中间文件</text>
+<rect x="32.5" y="232.5" width="1015" height="52" rx="12" fill="#FFFFFF" stroke="#E5E7EB"/>
+<text x="52" y="263" font-size="12.5" font-weight="500" fill="#6B7280" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">逐层浏览</text>
+<rect x="118.0" y="247" width="128" height="22" rx="11" fill="#FFEDD5"/>
+<g transform="translate(126.0 251) scale(0.5833)" fill="none" stroke="#C2410C" stroke-width="2.91" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="6" width="17" height="12" rx="2.5"/><path d="M8 6v12M16 6v12M3.5 10h4.5M3.5 14h4.5M16 10h4.5M16 14h4.5"/></g>
+<text x="146.0" y="262.5" font-size="11.5" font-weight="600" fill="#C2410C" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">Demo_Pack.mp4</text>
+<g transform="translate(253.70000000000002 252) scale(0.5000)" fill="none" stroke="#9CA3AF" stroke-width="4.00" stroke-linecap="round" stroke-linejoin="round"><path d="m10 7.5 4.5 4.5-4.5 4.5"/></g>
+<rect x="271.70000000000005" y="247" width="98" height="22" rx="11" fill="#EEF0F3"/><text x="282.70000000000005" y="262.5" font-size="11.5" font-weight="600" fill="#1F2328" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">payload.zip</text>
+<g transform="translate(377.6 252) scale(0.5000)" fill="none" stroke="#9CA3AF" stroke-width="4.00" stroke-linecap="round" stroke-linejoin="round"><path d="m10 7.5 4.5 4.5-4.5 4.5"/></g>
+<rect x="395.6" y="247" width="77" height="22" rx="11" fill="#1F2328"/><text x="406.6" y="262.5" font-size="11.5" font-weight="600" fill="#FFFFFF" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">inner.7z</text>
+<text x="866.0" y="263" font-size="12.5" font-weight="500" fill="#9CA3AF" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif" text-anchor="end">或</text>
+<rect x="880" y="244" width="152" height="28" rx="14" fill="#2563EB"/>
+<g transform="translate(894.0 250) scale(0.6667)" fill="none" stroke="#FFFFFF" stroke-width="2.70" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v8.5M8.5 12.5 12 16l3.5-3.5"/></g>
+<text x="918.0" y="262.5" font-size="12.5" font-weight="600" fill="#FFFFFF" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif">逐层解压全部内容</text>
 </svg>
