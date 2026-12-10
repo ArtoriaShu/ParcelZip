@@ -70,6 +70,7 @@
   "t.perf": "Tempo",
   "d.dec7": "7. Dez.",
   "d.dec8": "8. Dez.",
+  "d.dec9": "9. Dez.",
   "d.prog": "In Arbeit",
   "dl.h": "ParcelZip {rel} laden",
   "dl.p": "Veröffentlicht am {date}. Jede Datei hat eine SHA-256-Prüfsumme.",
@@ -282,6 +283,10 @@
   "pm": [
    "Paketmanager",
    "Installation per Einzeiler über Homebrew oder Scoop; winget ist in Prüfung."
+  ],
+  "assoc": [
+   "Dateizuordnungen",
+   "Zeigt, welche App jedes Archivformat öffnet, und wechselt den Standard nach einer Bestätigung. Unter Windows führen von anderen Apps belegte Formate zur passenden Einstellungsseite."
   ]
  },
  "n": {
@@ -662,10 +667,31 @@
    ]
   },
   {
+   "t": "Ersteinrichtung und Dateizuordnungen",
+   "s": "Eine fünfstufige Ersteinrichtung und eine Seite für Dateizuordnungen auf beiden Plattformen. Jedes Format zeigt die Standard-App, die das System tatsächlich nutzt, und ohne Bestätigung ändert sich nichts.",
+   "b": [
+    "Standards per Klick übernommen",
+    "Aktuelle Standard-App nicht sichtbar",
+    "Finder-Menü ungefragt aktiviert"
+   ],
+   "c": [
+    "Fünfstufige Ersteinrichtung, überspringbar und fortsetzbar",
+    "Dateizuordnungen mit echtem Systemstatus",
+    "Alle, gängige oder einzelne Formate wählen",
+    "Direktlink zu den Windows-Einstellungen für belegte Formate",
+    "Finder-Menü erst nach Bestätigung",
+    "Registrierung reparieren, sauber deinstallieren"
+   ],
+   "a": [
+    "Standards ändern sich nur nach Bestätigung",
+    "Beide Plattformen zeigen den echten Systemstatus"
+   ]
+  },
+  {
    "t": "Nächste Version",
    "s": "In Arbeit: diese Website und Paketmanager. Homebrew und Scoop sind live, winget ist in Prüfung.",
    "b": [
-    "1.3.9"
+    "1.4.0"
    ],
    "c": [
     "Website",

@@ -70,6 +70,7 @@
   "t.perf": "Velocidad",
   "d.dec7": "7 dic.",
   "d.dec8": "8 dic.",
+  "d.dec9": "9 dic.",
   "d.prog": "En curso",
   "dl.h": "Descargar ParcelZip {rel}",
   "dl.p": "Publicada el {date}. Cada archivo incluye su suma SHA-256.",
@@ -282,6 +283,10 @@
   "pm": [
    "Gestores de paquetes",
    "Instala en una línea con Homebrew o Scoop; winget está en revisión."
+  ],
+  "assoc": [
+   "Asociaciones de archivos",
+   "Muestra qué app abre cada formato de archivo y cambia la predeterminada tras una confirmación; en Windows, los formatos ocupados por otras apps abren la página de Configuración adecuada."
   ]
  },
  "n": {
@@ -662,10 +667,31 @@
    ]
   },
   {
+   "t": "Configuración inicial y asociaciones de archivos",
+   "s": "Una configuración inicial de cinco pasos y una página de asociaciones de archivos en ambas plataformas. Cada formato muestra la app predeterminada que el sistema usa de verdad, y nada cambia sin confirmación.",
+   "b": [
+    "Predeterminados tomados con un clic",
+    "Sin ver la app predeterminada actual",
+    "Menú de Finder activado sin preguntar"
+   ],
+   "c": [
+    "Configuración de cinco pasos, omitible y reanudable",
+    "Página de asociaciones con el estado real del sistema",
+    "Todos, los comunes o formatos sueltos",
+    "Enlace directo a Configuración de Windows para formatos ocupados",
+    "Menú de Finder solo tras confirmar",
+    "Reparar registro y desinstalación limpia"
+   ],
+   "a": [
+    "Los predeterminados solo cambian al confirmar",
+    "Ambas plataformas muestran el estado real"
+   ]
+  },
+  {
    "t": "Próxima versión",
    "s": "En curso: este sitio y los gestores de paquetes. Homebrew y Scoop ya están disponibles; winget está en revisión.",
    "b": [
-    "1.3.9"
+    "1.4.0"
    ],
    "c": [
     "Sitio web",

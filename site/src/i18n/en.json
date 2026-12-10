@@ -70,6 +70,7 @@
   "t.perf": "Speed",
   "d.dec7": "Dec 7",
   "d.dec8": "Dec 8",
+  "d.dec9": "Dec 9",
   "d.prog": "In progress",
   "dl.h": "Download ParcelZip {rel}",
   "dl.p": "Released {date}. Every file ships with a SHA-256 checksum.",
@@ -282,6 +283,10 @@
   "pm": [
    "Package managers",
    "Install with Homebrew or Scoop in one line; winget is under review."
+  ],
+  "assoc": [
+   "File associations",
+   "See which app opens each archive format and switch defaults with one confirmation; on Windows, formats owned by other apps open the right Settings page."
   ]
  },
  "n": {
@@ -662,10 +667,31 @@
    ]
   },
   {
+   "t": "First-run setup and file associations",
+   "s": "A five-step first-run setup and a File Associations page on both platforms. Each format shows the default app the system really uses, and nothing changes until you confirm.",
+   "b": [
+    "Defaults claimed in one click",
+    "Current default app not visible",
+    "Finder menu enabled without asking"
+   ],
+   "c": [
+    "Five-step first-run setup, skippable and resumable",
+    "File Associations page with live system state",
+    "Choose all, common or single formats",
+    "Windows Settings deep link for formats other apps own",
+    "Finder menu enabled only after you confirm",
+    "Repair registration, clean uninstall"
+   ],
+   "a": [
+    "Defaults change only when you confirm",
+    "Both platforms show the real system state"
+   ]
+  },
+  {
    "t": "Next",
    "s": "In the works: this website and package managers. Homebrew and Scoop are live; winget is under review.",
    "b": [
-    "1.3.9"
+    "1.4.0"
    ],
    "c": [
     "Website",
