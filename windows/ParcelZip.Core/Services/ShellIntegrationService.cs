@@ -118,10 +118,10 @@ public static class ShellIntegrationService
                     };
                     for (int attempt = 0; attempt < 2 && !modernRegistered; attempt++)
                     {
-                        var (code, _) = RunPowerShell(
+                        var (code, _, _) = RunPowerShell(
                             "Add-AppxPackage -Register $env:PZ_PATH -ExternalLocation $env:PZ_EXT_LOC",
                             env);
-                        modernRegistered = code == 0;
+                        modernRegistered = code == 0 && CheckSparsePackageInstalled();
                     }
                 }
 
@@ -132,10 +132,10 @@ public static class ShellIntegrationService
                         ["PZ_PATH"] = msixPath,
                         ["PZ_EXT_LOC"] = externalLocation
                     };
-                    var (code, _) = RunPowerShell(
+                    var (code, _, _) = RunPowerShell(
                         "Add-AppxPackage -Path $env:PZ_PATH -ExternalLocation $env:PZ_EXT_LOC -ForceApplicationShutdown",
                         env);
-                    modernRegistered = code == 0;
+                    modernRegistered = code == 0 && CheckSparsePackageInstalled();
                 }
 
                 if (modernRegistered)
@@ -183,66 +183,6 @@ public static class ShellIntegrationService
         });
     }
 
-    public static string RegisterFileAssociationsPerUser(string appExePath)
-    {
-        var fullExe = Path.GetFullPath(appExePath);
-        var iconSpec = $"\"{fullExe}\",0";
-        var openCommand = $"\"{fullExe}\" \"%1\"";
-
-        UnregisterUrlProtocol();
-
-        // Register ProgID
-        using (var progKey = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{ProgId}"))
-        {
-            progKey.SetValue(null, "ParcelZip Archive");
-            using var iconKey = progKey.CreateSubKey("DefaultIcon");
-            iconKey.SetValue(null, iconSpec);
-            using var cmdKey = progKey.CreateSubKey(@"shell\open\command");
-            cmdKey.SetValue(null, openCommand);
-        }
-
-        // Register Application entry for "Open With" and Default Apps
-        var exeName = Path.GetFileName(fullExe);
-        using (var appKey = Registry.CurrentUser.CreateSubKey($@"Software\Classes\Applications\{exeName}"))
-        {
-            appKey.SetValue("FriendlyAppName", "ParcelZip");
-            using var cmdKey = appKey.CreateSubKey(@"shell\open\command");
-            cmdKey.SetValue(null, openCommand);
-            using var supportedKey = appKey.CreateSubKey("SupportedTypes");
-            foreach (var ext in SharedConstants.DefaultAssociatedExtensions)
-            {
-                supportedKey.SetValue(ext, string.Empty);
-            }
-        }
-
-        // Register RegisteredApplications capabilities for Windows Default Apps UI
-        const string capPath = @"Software\ParcelZip\Capabilities";
-        using (var capKey = Registry.CurrentUser.CreateSubKey(capPath))
-        {
-            capKey.SetValue("ApplicationName", "ParcelZip");
-            capKey.SetValue("ApplicationDescription", "Fast native archive manager for Windows");
-            using var assocKey = capKey.CreateSubKey("FileAssociations");
-            foreach (var ext in SharedConstants.DefaultAssociatedExtensions)
-            {
-                assocKey.SetValue(ext, ProgId);
-            }
-        }
-        using (var regApps = Registry.CurrentUser.CreateSubKey(@"Software\RegisteredApplications"))
-        {
-            regApps.SetValue("ParcelZip", capPath);
-        }
-
-        // Associate OpenWithProgids for each extension
-        foreach (var ext in SharedConstants.DefaultAssociatedExtensions)
-        {
-            using var extKey = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{ext}\OpenWithProgids");
-            extKey.SetValue(ProgId, Array.Empty<byte>(), RegistryValueKind.None);
-        }
-
-        SHChangeNotify(ShcneAssocChanged, ShcnfIdList, IntPtr.Zero, IntPtr.Zero);
-        return L10n.S("已将 ParcelZip 设为常用压缩格式的默认打开方式。");
-    }
-
     public static void UnregisterFileAssociationsPerUser()
     {
         try { Registry.CurrentUser.DeleteSubKeyTree($@"Software\Classes\{SharedConstants.UrlScheme}", throwOnMissingSubKey: false); } catch { }
@@ -266,15 +206,6 @@ public static class ShellIntegrationService
             catch { }
         }
         SHChangeNotify(ShcneAssocChanged, ShcnfIdList, IntPtr.Zero, IntPtr.Zero);
-    }
-
-    public static void OpenWindowsDefaultAppsSettings()
-    {
-        try
-        {
-            Process.Start(new ProcessStartInfo("ms-settings:defaultapps") { UseShellExecute = true });
-        }
-        catch { }
     }
 
     public static void RevealInExplorer(string path)
@@ -411,11 +342,13 @@ public static class ShellIntegrationService
 
     private static bool CheckSparsePackageInstalled()
     {
-        var (code, output) = RunPowerShell($"(Get-AppxPackage -Name '{SharedConstants.SparsePackageFamilyPrefix}*').PackageFullName");
-        return code == 0 && !string.IsNullOrWhiteSpace(output);
+        // Only stdout carries the package name; stderr can hold unrelated noise (for example log lines
+        // from other shell extensions loaded into PowerShell), which used to read as "installed".
+        var (code, output, _) = RunPowerShell($"(Get-AppxPackage -Name '{SharedConstants.SparsePackageFamilyPrefix}*').PackageFullName");
+        return code == 0 && output.Contains(SharedConstants.SparsePackageFamilyPrefix, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static (int ExitCode, string Output) RunPowerShell(
+    private static (int ExitCode, string Output, string Error) RunPowerShell(
         string script,
         IReadOnlyDictionary<string, string>? environment = null)
     {
@@ -437,17 +370,17 @@ public static class ShellIntegrationService
             }
         }
         using var proc = Process.Start(psi);
-        if (proc is null) return (-1, string.Empty);
+        if (proc is null) return (-1, string.Empty, string.Empty);
         var stdoutTask = Task.Run(() => { try { return proc.StandardOutput.ReadToEnd(); } catch { return string.Empty; } });
         var stderrTask = Task.Run(() => { try { return proc.StandardError.ReadToEnd(); } catch { return string.Empty; } });
         if (!proc.WaitForExit(15000))
         {
             try { proc.Kill(entireProcessTree: true); } catch { }
             try { Task.WhenAll(stdoutTask, stderrTask).Wait(1000); } catch { }
-            return (-1, "PowerShell command timed out.");
+            return (-1, string.Empty, "PowerShell command timed out.");
         }
         var stdout = stdoutTask.GetAwaiter().GetResult();
         var stderr = stderrTask.GetAwaiter().GetResult();
-        return (proc.ExitCode, string.IsNullOrWhiteSpace(stdout) ? stderr : stdout);
+        return (proc.ExitCode, stdout, stderr);
     }
 }

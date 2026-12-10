@@ -13,26 +13,118 @@
     <header id="titlebar" class="titlebar" data-drag-region="true">
       <div class="titlebar-left">
         <div class="brand-mark" title="ParcelZip" data-drag-region="true">
-          <svg class="brand-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <rect x="2.5" y="3.5" width="19" height="17" rx="4.5" fill="currentColor" fill-opacity="0.12" stroke="currentColor" stroke-width="1.6"/>
-            <path d="M12 3.5V11.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="2 2.2"/>
-            <rect x="9.5" y="10.5" width="5" height="4.2" rx="1.4" fill="currentColor"/>
-          </svg>
+          <svg class="brand-icon" viewBox="88 88 848 848" aria-hidden="true"><rect x="93" y="93" width="838" height="838" rx="190" fill="#FCFCFA" stroke="#DEDCD3" stroke-width="10"/><g fill="none" stroke="#1D1D1F" stroke-width="46" stroke-linecap="round" stroke-linejoin="round"><path d="M512 248 L742 374 L742 644 L512 770 L282 644 L282 374 Z"/><path d="M282 374 L512 500 L742 374"/><path d="M512 500 L512 770"/></g><g fill="none" stroke="#E85D3F" stroke-width="32" stroke-linecap="round"><path d="M627 437 L627 520"/><rect x="601" y="518" width="52" height="72" rx="18" fill="#FCFCFA"/></g></svg>
         </div>
-        <nav id="breadcrumbs" class="breadcrumbs" aria-label="Breadcrumb"></nav>
+        <div class="tool-cluster">
+          <button id="btn-toggle-sidebar" class="tool-btn icon-only active" type="button" data-i18n-title="侧边栏" data-shortcut="Ctrl+Alt+S">
+          <svg class="tbi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M9 5v14"/></svg>
+        </button>
+          <button id="btn-open" class="tool-btn" type="button" data-i18n-title="打开压缩包…" data-shortcut="Ctrl+O">
+            <svg class="tbi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7.5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+            <span data-i18n="打开">打开</span>
+          </button>
+
+          <button id="btn-new" class="tool-btn" type="button" data-i18n-title="新建压缩包…" data-shortcut="Ctrl+N">
+            <svg class="tbi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7.5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 10.5v6M9 13.5h6"/></svg>
+            <span data-i18n="新建">新建</span>
+          </button>
+        </div>
+        <div class="title-stack" data-drag-region="true"><span id="titlebar-title" class="titlebar-title" data-drag-region="true">ParcelZip</span></div>
       </div>
 
       <div class="titlebar-drag-spacer" data-drag-region="true"></div>
 
-      <div class="titlebar-right">
-        <button id="polyglot-badge-btn" class="polyglot-badge hidden" type="button" title="">
-          <svg class="icon-xs" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <path d="M8 1.75L14.25 12.75H1.75L8 1.75Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
-            <path d="M8 6V9.25" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
-            <circle cx="8" cy="11.25" r="0.8" fill="currentColor"/>
-          </svg>
-          <span id="polyglot-badge-text"></span>
+      <div id="toolbar" class="toolbar hidden">
+      <div class="toolbar-group toolbar-left">
+
+
+        <div class="toolbar-sep"></div>
+
+
+        <div class="toolbar-sep"></div>
+
+        <!-- Extract Split Button -->
+        <div class="split-btn-wrap" id="extract-split-wrap">
+          <button id="btn-extract-primary" class="tool-btn primary split-main" type="button" data-i18n-title="智能解压">
+            <svg class="tbi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v8.5M8.5 12.5 12 16l3.5-3.5"/></svg>
+            <span data-i18n="解压">解压</span>
+          </button>
+          <button id="btn-extract-menu" class="tool-btn primary split-caret" type="button" aria-haspopup="menu" aria-expanded="false">
+            <svg class="tbi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7.5 10 4.5 4.5 4.5-4.5"/></svg>
+          </button>
+          <div id="extract-dropdown" class="dropdown-menu hidden" role="menu">
+            <button class="dropdown-item" data-extract="smart" role="menuitem">
+              <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l1.7 5.1 5.3 1.9-5.3 1.9L12 17.5l-1.7-5.1L5 10.5l5.3-1.9z"/><path d="M18.5 16.5l.6 1.6 1.4.4-1.4.5-.6 1.5-.6-1.5-1.4-.5 1.4-.4z"/></svg>
+              <span class="dropdown-title" data-i18n="智能解压到此处">智能解压到此处</span>
+            </button>
+            <button class="dropdown-item" data-extract="here" role="menuitem">
+              <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7.5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+              <span class="dropdown-title" data-i18n="解压到当前文件夹">解压到当前文件夹</span>
+            </button>
+            <button class="dropdown-item" data-extract="folder" role="menuitem">
+              <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7.5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 10.5v6M9.5 14l2.5 2.5 2.5-2.5"/></svg>
+              <span class="dropdown-title" data-i18n="解压到同名文件夹">解压到同名文件夹</span>
+            </button>
+            <button class="dropdown-item" data-extract="custom" role="menuitem">
+              <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7.5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M8.5 14h.01M12 14h.01M15.5 14h.01"/></svg>
+              <span class="dropdown-title" data-i18n="解压到指定目录…">解压到指定目录…</span>
+            </button>
+            <div class="dropdown-sep"></div>
+            <button class="dropdown-item accent-item" data-extract="recursive" id="menu-extract-recursive" role="menuitem">
+              <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5 3.5 8 12 12.5 20.5 8z"/><path d="m3.5 12 8.5 4.5 8.5-4.5"/><path d="m3.5 16 8.5 4.5 8.5-4.5"/></svg>
+              <span class="dropdown-title" data-i18n="逐层解压全部内容">逐层解压全部内容</span>
+            </button>
+            <button class="dropdown-item" data-extract="selected" id="menu-extract-selected" role="menuitem">
+              <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="m8.5 12.2 2.4 2.4 4.6-4.8"/></svg>
+              <span class="dropdown-title" data-i18n="仅提取选中项到…">仅提取选中项到…</span>
+            </button>
+          </div>
+        </div>
+
+
+        <div class="tool-cluster">
+          <button id="btn-test" class="tool-btn" type="button" data-i18n-title="测试压缩包完整性">
+            <svg class="tbi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.2 19 6v5.2c0 4.4-2.9 7.9-7 9.6-4.1-1.7-7-5.2-7-9.6V6z"/><path d="m8.8 12.2 2.2 2.2 4.3-4.4"/></svg>
+            <span data-i18n="测试">测试</span>
+          </button>
+
+          <button id="btn-repair" class="tool-btn" type="button" data-i18n-title="修复压缩包">
+            <svg class="tbi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.6 4.2a4.6 4.6 0 0 0-5.5 6L3.8 15.5a1.9 1.9 0 0 0 2.7 2.7l5.3-5.3a4.6 4.6 0 0 0 6-5.5l-2.6 2.6-2.4-.3-.3-2.4z"/></svg>
+            <span data-i18n="修复">修复</span>
+          </button>
+        </div>
+        <div class="tool-cluster">
+          <button id="btn-add-files" class="tool-btn" type="button" data-i18n-title="添加文件到当前压缩包">
+            <svg class="tbi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 3h7l4.5 4.5V21h-11.5z"/><path d="M13.5 3v4.5H18M12 11v6M9 14h6"/></svg>
+            <span data-i18n="添加">添加</span>
+          </button>
+
+          <button id="btn-delete-entries" class="tool-btn" type="button" disabled data-i18n-title="删除选中条目" data-shortcut="Del">
+            <svg class="tbi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 7h15M9.5 7V5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v2M6.5 7l.8 11.6A1.5 1.5 0 0 0 8.8 20h6.4a1.5 1.5 0 0 0 1.5-1.4L17.5 7M10.2 10.5v6M13.8 10.5v6"/></svg>
+            <span data-i18n="删除">删除</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="toolbar-group toolbar-right">
+        <label class="codepage-picker" data-i18n-title="切换文件名编码以消除乱码">
+          <svg class="tbi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.5A1.5 1.5 0 0 0 5 19.5v-15Z"/><path d="M5 19.5A1.5 1.5 0 0 0 6.5 21H19v-3"/><path d="M9.5 13l2.5-6 2.5 6M10.4 11h3.2"/></svg>
+          <select id="codepage-select" class="codepage-select">
+            <option value="auto" data-i18n="编码: 自动">编码: 自动</option>
+            <option value="65001">UTF-8</option>
+            <option value="936">GBK</option>
+            <option value="932">Shift-JIS</option>
+            <option value="950">Big5</option>
+            <option value="949">EUC-KR</option>
+          </select>
+        </label>
+
+        <button id="btn-toggle-preview" class="tool-btn icon-only active" type="button" data-i18n-title="预览面板" data-shortcut="Ctrl+Alt+P">
+          <svg class="tbi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M15 5v14"/></svg>
         </button>
+      </div>
+    </div>
+      <div class="titlebar-right">
 
         <button id="btn-theme-toggle" class="title-icon-btn" type="button" data-i18n-title="切换深浅主题">
           <svg id="icon-theme-sun" class="icon-sm" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -70,124 +162,6 @@
     </header>
 
     <!-- Primary Toolbar -->
-    <div id="toolbar" class="toolbar hidden">
-      <div class="toolbar-group toolbar-left">
-        <button id="btn-toggle-sidebar" class="tool-btn icon-only active" type="button" data-i18n-title="侧边栏" data-shortcut="Ctrl+Alt+S">
-          <svg class="icon-sm" viewBox="0 0 16 16" fill="none">
-            <rect x="1.75" y="2.5" width="12.5" height="11" rx="2" stroke="currentColor" stroke-width="1.35"/>
-            <path d="M5.75 2.75V13.25" stroke="currentColor" stroke-width="1.35"/>
-          </svg>
-        </button>
-
-        <button id="btn-nav-up" class="tool-btn icon-only" type="button" disabled data-i18n-title="返回上一级" data-shortcut="Alt+↑">
-          <svg class="icon-sm" viewBox="0 0 16 16" fill="none">
-            <path d="M8 12.5V3.5M4 7.25L8 3.25L12 7.25" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-        </button>
-
-        <div class="toolbar-sep"></div>
-
-        <button id="btn-open" class="tool-btn" type="button" data-i18n-title="打开压缩包…" data-shortcut="Ctrl+O">
-          <svg class="icon-sm" viewBox="0 0 16 16" fill="none">
-            <path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3.1l1.3 1.5h4.6A1.5 1.5 0 0 1 14 6v5.5A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5v-7Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/>
-          </svg>
-          <span data-i18n="打开">打开</span>
-        </button>
-
-        <button id="btn-new" class="tool-btn" type="button" data-i18n-title="新建压缩包…" data-shortcut="Ctrl+N">
-          <svg class="icon-sm" viewBox="0 0 16 16" fill="none">
-            <rect x="2.25" y="2.25" width="11.5" height="11.5" rx="2.5" stroke="currentColor" stroke-width="1.35"/>
-            <path d="M8 5V11M5 8H11" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
-          </svg>
-          <span data-i18n="新建">新建</span>
-        </button>
-
-        <div class="toolbar-sep"></div>
-
-        <!-- Extract Split Button -->
-        <div class="split-btn-wrap" id="extract-split-wrap">
-          <button id="btn-extract-primary" class="tool-btn primary split-main" type="button" data-i18n-title="智能解压">
-            <svg class="icon-sm" viewBox="0 0 16 16" fill="none">
-              <path d="M8 2.5V10M5 7L8 10L11 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-              <path d="M2.5 10.5V12A1.5 1.5 0 0 0 4 13.5H12A1.5 1.5 0 0 0 13.5 12V10.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
-            </svg>
-            <span data-i18n="解压">解压</span>
-          </button>
-          <button id="btn-extract-menu" class="tool-btn primary split-caret" type="button" aria-haspopup="menu" aria-expanded="false">
-            <svg class="icon-xs" viewBox="0 0 12 12" fill="none"><path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          </button>
-          <div id="extract-dropdown" class="dropdown-menu hidden" role="menu">
-            <button class="dropdown-item" data-extract="smart" role="menuitem">
-              <span class="dropdown-title" data-i18n="智能解压到此处">智能解压到此处</span>
-            </button>
-            <button class="dropdown-item" data-extract="here" role="menuitem">
-              <span class="dropdown-title" data-i18n="解压到当前文件夹">解压到当前文件夹</span>
-            </button>
-            <button class="dropdown-item" data-extract="folder" role="menuitem">
-              <span class="dropdown-title" data-i18n="解压到同名文件夹">解压到同名文件夹</span>
-            </button>
-            <button class="dropdown-item" data-extract="custom" role="menuitem">
-              <span class="dropdown-title" data-i18n="解压到指定目录…">解压到指定目录…</span>
-            </button>
-            <div class="dropdown-sep"></div>
-            <button class="dropdown-item accent-item" data-extract="recursive" id="menu-extract-recursive" role="menuitem">
-              <span class="dropdown-title" data-i18n="逐层解压全部内容">逐层解压全部内容</span>
-            </button>
-            <button class="dropdown-item" data-extract="selected" id="menu-extract-selected" role="menuitem">
-              <span class="dropdown-title" data-i18n="仅提取选中项到…">仅提取选中项到…</span>
-            </button>
-          </div>
-        </div>
-
-        <button id="btn-add-files" class="tool-btn" type="button" data-i18n-title="添加文件到当前压缩包">
-          <svg class="icon-sm" viewBox="0 0 16 16" fill="none">
-            <path d="M8.5 2.5H4.5A1.5 1.5 0 0 0 3 4V12A1.5 1.5 0 0 0 4.5 13.5H11.5A1.5 1.5 0 0 0 13 12V7" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>
-            <path d="M11.5 2V6M9.5 4H13.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
-          </svg>
-          <span data-i18n="添加">添加</span>
-        </button>
-
-        <button id="btn-delete-entries" class="tool-btn" type="button" disabled data-i18n-title="删除选中条目" data-shortcut="Del">
-          <svg class="icon-sm" viewBox="0 0 16 16" fill="none">
-            <path d="M3 4.5H13M6 4.5V3.2A1.2 1.2 0 0 1 7.2 2h1.6A1.2 1.2 0 0 1 10 3.2V4.5M5 4.5L5.6 12.6A1.2 1.2 0 0 0 6.8 13.7h2.4a1.2 1.2 0 0 0 1.2-1.1L11 4.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-          <span data-i18n="删除">删除</span>
-        </button>
-
-        <button id="btn-test" class="tool-btn" type="button" data-i18n-title="测试压缩包完整性">
-          <svg class="icon-sm" viewBox="0 0 16 16" fill="none">
-            <path d="M8 1.8L13.2 4V7.8C13.2 11 10.95 13.35 8 14.3C5.05 13.35 2.8 11 2.8 7.8V4L8 1.8Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/>
-            <path d="M5.6 8.1L7.3 9.8L10.6 6.3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-          <span data-i18n="测试">测试</span>
-        </button>
-
-        <button id="btn-repair" class="tool-btn" type="button" data-i18n-title="修复压缩包">
-          <svg class="icon-sm" viewBox="0 0 16 16" fill="none">
-            <path d="M10.8 2.6A3.4 3.4 0 0 0 6.5 6.8L2.7 10.6a1.4 1.4 0 0 0 2 2l3.8-3.8a3.4 3.4 0 0 0 4.2-4.3l-1.9 1.9-1.5-1.5 1.5-2.3Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>
-          </svg>
-          <span data-i18n="修复">修复</span>
-        </button>
-      </div>
-
-      <div class="toolbar-group toolbar-right">
-        <div class="search-box">
-          <svg class="search-icon icon-xs" viewBox="0 0 16 16" fill="none">
-            <circle cx="7.2" cy="7.2" r="4.6" stroke="currentColor" stroke-width="1.4"/>
-            <path d="M10.8 10.8L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-          </svg>
-          <input id="search-input" type="text" autocomplete="off" spellcheck="false" placeholder="筛选文件名… (Ctrl+F)" />
-          <button id="btn-search-clear" class="search-clear hidden" type="button" data-i18n-title="清除">×</button>
-        </div>
-
-        <button id="btn-toggle-preview" class="tool-btn icon-only active" type="button" data-i18n-title="预览面板" data-shortcut="Ctrl+Alt+P">
-          <svg class="icon-sm" viewBox="0 0 16 16" fill="none">
-            <rect x="1.75" y="2.5" width="12.5" height="11" rx="2" stroke="currentColor" stroke-width="1.35"/>
-            <path d="M10.25 2.75V13.25" stroke="currentColor" stroke-width="1.35"/>
-          </svg>
-        </button>
-      </div>
-    </div>
 
     <!-- Main Body -->
     <main class="main-body">
@@ -195,34 +169,22 @@
       <section id="welcome-view" class="welcome-view welcome-stack">
         <div class="welcome-card">
           <div class="welcome-emblem">
-            <svg viewBox="0 0 64 64" fill="none" aria-hidden="true">
-              <rect x="6" y="10" width="52" height="44" rx="13" fill="var(--accent-tint)" stroke="var(--accent)" stroke-width="2.4"/>
-              <path d="M32 10V31" stroke="var(--accent)" stroke-width="2.6" stroke-linecap="round" stroke-dasharray="4 4.5"/>
-              <rect x="25.5" y="29" width="13" height="10.5" rx="3.2" fill="var(--accent)"/>
-              <circle cx="32" cy="34.25" r="1.7" fill="#FFFFFF"/>
-            </svg>
+            <svg viewBox="0 0 48 48" aria-hidden="true"><defs><linearGradient id="pz-emb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:color-mix(in srgb, var(--accent) 72%, #fff)"/><stop offset="1" style="stop-color:var(--accent)"/></linearGradient></defs><path d="M24 5.5 40.5 14 24 22.5 7.5 14z" fill="url(#pz-emb)" opacity=".72"/><path d="M6 16.6 22.6 25v18.6L8.2 36.3A4 4 0 0 1 6 32.7z" fill="url(#pz-emb)"/><path d="M42 16.6 25.4 25v18.6l14.4-7.3a4 4 0 0 0 2.2-3.6z" fill="url(#pz-emb)" opacity=".86"/><path d="m15.5 9.8 16.6 8.5v6.4l-4 2V20.3L11.6 11.8z" fill="#fff" opacity=".55"/></svg>
           </div>
           <h1 class="welcome-title" data-i18n="欢迎使用 ParcelZip">欢迎使用 ParcelZip</h1>
           <p class="welcome-subtitle" data-i18n="支持常见压缩格式，也能直接打开嵌在视频或图片中的压缩包">支持常见压缩格式，也能直接打开嵌在视频或图片中的压缩包</p>
 
           <div class="welcome-actions">
             <button id="welcome-open-btn" class="btn btn-primary btn-lg" type="button">
-              <svg class="icon-sm" viewBox="0 0 16 16" fill="none">
-                <path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3.1l1.3 1.5h4.6A1.5 1.5 0 0 1 14 6v5.5A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5v-7Z" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"/>
-              </svg>
+              <svg class="tbi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 12v5.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-10a2 2 0 0 1 2-2h4l2 2h1.5"/><path d="M18.5 3.5v5M16 6h5"/></svg>
               <span data-i18n="打开压缩包…">打开压缩包…</span>
             </button>
             <button id="welcome-new-btn" class="btn btn-secondary btn-lg" type="button">
-              <svg class="icon-sm" viewBox="0 0 16 16" fill="none">
-                <rect x="2.25" y="2.25" width="11.5" height="11.5" rx="2.5" stroke="currentColor" stroke-width="1.4"/>
-                <path d="M8 5V11M5 8H11" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/>
-              </svg>
+              <svg class="tbi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 17V8a2 2 0 0 1 2-2h3.5l1.8 1.8"/><rect x="7.5" y="9" width="14" height="10.5" rx="2"/><path d="M14.5 11.8v5M12 14.3h5"/></svg>
               <span data-i18n="新建压缩包…">新建压缩包…</span>
             </button>
             <button id="welcome-repair-btn" class="btn btn-ghost btn-lg" type="button">
-              <svg class="icon-sm" viewBox="0 0 16 16" fill="none">
-                <path d="M10.8 2.6A3.4 3.4 0 0 0 6.5 6.8L2.7 10.6a1.4 1.4 0 0 0 2 2l3.8-3.8a3.4 3.4 0 0 0 4.2-4.3l-1.9 1.9-1.5-1.5 1.5-2.3Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/>
-              </svg>
+              <svg class="tbi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.6 4.2a4.6 4.6 0 0 0-5.5 6L3.8 15.5a1.9 1.9 0 0 0 2.7 2.7l5.3-5.3a4.6 4.6 0 0 0 6-5.5l-2.6 2.6-2.4-.3-.3-2.4z"/></svg>
               <span data-i18n="修复压缩包">修复压缩包</span>
             </button>
           </div>
@@ -233,7 +195,7 @@
         <div class="welcome-features">
           <div class="feature-card">
             <span class="feature-icon tint-orange" aria-hidden="true">
-              <svg viewBox="0 0 16 16" fill="none"><rect x="2.5" y="3" width="11" height="10" rx="2" stroke="currentColor" stroke-width="1.4"/><path d="M5 3V13M11 3V13M2.5 6.3H5M2.5 9.7H5M11 6.3H13.5M11 9.7H13.5" stroke="currentColor" stroke-width="1.2"/></svg>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3.5h10"/><rect x="4" y="6.5" width="16" height="14" rx="2.5"/><path d="M8 6.5v14M16 6.5v14M4 11h4M4 16h4M16 11h4M16 16h4"/></svg>
             </span>
             <div class="feature-text">
               <div class="feature-title" data-i18n="识别伪装压缩包">识别伪装压缩包</div>
@@ -242,7 +204,7 @@
           </div>
           <div class="feature-card">
             <span class="feature-icon tint-blue" aria-hidden="true">
-              <svg viewBox="0 0 16 16" fill="none"><path d="M1.8 8C3.2 5.2 5.4 3.8 8 3.8S12.8 5.2 14.2 8C12.8 10.8 10.6 12.2 8 12.2S3.2 10.8 1.8 8Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><circle cx="8" cy="8" r="2.1" stroke="currentColor" stroke-width="1.4"/></svg>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12C4.6 7.8 8 5.5 12 5.5s7.4 2.3 9.5 6.5c-2.1 4.2-5.5 6.5-9.5 6.5S4.6 16.2 2.5 12z"/><circle cx="12" cy="12" r="2.8" fill="currentColor"/></svg>
             </span>
             <div class="feature-text">
               <div class="feature-title" data-i18n="包内图片预览">包内图片预览</div>
@@ -251,7 +213,7 @@
           </div>
           <div class="feature-card">
             <span class="feature-icon tint-green" aria-hidden="true">
-              <svg viewBox="0 0 16 16" fill="none"><rect x="5" y="5" width="8.5" height="8.5" rx="1.8" stroke="currentColor" stroke-width="1.4"/><path d="M3 10.5V4.2A1.7 1.7 0 0 1 4.7 2.5H11" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="8.5" y="8.5" width="12" height="12" rx="2.5"/><path d="M5.5 16.5V7a2 2 0 0 1 2-2h9.5"/><path d="M2.5 13.5V4.5a2 2 0 0 1 2-2h9"/></svg>
             </span>
             <div class="feature-text">
               <div class="feature-title" data-i18n="嵌套压缩包逐层解压">嵌套压缩包逐层解压</div>
@@ -278,6 +240,15 @@
             </button>
           </div>
           <div id="dir-tree" class="dir-tree" role="tree"></div>
+          <!-- macOS SidebarTreeView archiveSummaryFooter -->
+          <div id="sidebar-footer" class="sidebar-footer hidden">
+            <div class="sidebar-badges">
+              <span id="sb-type" class="pz-badge"></span>
+              <span id="sb-zip64" class="pz-badge pz-badge-muted hidden">ZIP64</span>
+              <span id="status-editable-pill" class="pz-badge hidden"></span>
+            </div>
+            <div id="sb-size" class="sidebar-size"></div>
+          </div>
         </aside>
 
         <!-- Splitter Left -->
@@ -285,6 +256,21 @@
 
         <!-- Center Pane: File List -->
         <section id="filelist-pane" class="filelist-pane">
+          <div class="pathbar">
+            <button id="btn-nav-up" class="tool-btn icon-only" type="button" disabled data-i18n-title="返回上一级" data-shortcut="Alt+↑">
+          <svg class="tbi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5.5M6.5 11 12 5.5l5.5 5.5"/></svg>
+        </button>
+            <nav id="breadcrumbs" class="breadcrumbs" aria-label="Breadcrumb"></nav>
+            <div class="pathbar-spacer"></div>
+            <div class="search-box">
+          <svg class="search-icon icon-xs" viewBox="0 0 16 16" fill="none">
+            <circle cx="7.2" cy="7.2" r="4.6" stroke="currentColor" stroke-width="1.4"/>
+            <path d="M10.8 10.8L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+          </svg>
+          <input id="search-input" type="text" autocomplete="off" spellcheck="false" placeholder="筛选文件名… (Ctrl+F)" />
+          <button id="btn-search-clear" class="search-clear hidden" type="button" data-i18n-title="清除">×</button>
+        </div>
+          </div>
           <div id="nested-banner" class="nested-banner hidden" role="status">
             <span class="nested-banner-icon" aria-hidden="true">
               <svg viewBox="0 0 16 16" fill="none"><rect x="5" y="5" width="8.5" height="8.5" rx="1.8" stroke="currentColor" stroke-width="1.4"/><path d="M3 10.5V4.2A1.7 1.7 0 0 1 4.7 2.5H11" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
@@ -340,8 +326,8 @@
             <div class="preview-actions" id="preview-actions">
               <!-- Prev / Next quick item stepper -->
               <div class="zoom-controls" id="preview-nav-controls">
-                <button id="btn-preview-prev" class="mini-btn" type="button" data-i18n-title="上一项" data-shortcut="↑">↑</button>
-                <button id="btn-preview-next" class="mini-btn" type="button" data-i18n-title="下一项" data-shortcut="↓">↓</button>
+                <button id="btn-preview-prev" class="mini-btn" type="button" data-i18n-title="上一项" data-shortcut="↑"><svg class="icon-xs" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m4 10 4-4 4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+                <button id="btn-preview-next" class="mini-btn" type="button" data-i18n-title="下一项" data-shortcut="↓"><svg class="icon-xs" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m4 6 4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
               </div>
               <!-- Image zoom controls -->
               <div id="preview-zoom-controls" class="zoom-controls hidden">
@@ -350,7 +336,7 @@
                 <button id="btn-zoom-in" class="mini-btn" type="button" data-i18n-title="放大">+</button>
               </div>
               <!-- Markdown / Subtitle raw toggle -->
-              <button id="btn-preview-mode-toggle" class="mini-pill hidden" type="button">源码</button>
+              <button id="btn-preview-mode-toggle" class="mini-btn hidden" type="button"></button>
               <!-- Copy text -->
               <button id="btn-preview-copy" class="mini-btn hidden" type="button" data-i18n-title="复制文本">
                 <svg class="icon-xs" viewBox="0 0 16 16" fill="none">
@@ -371,6 +357,27 @@
                   <path d="M12.5 9.5V12A1.5 1.5 0 0 1 11 13.5H4A1.5 1.5 0 0 1 2.5 12V5A1.5 1.5 0 0 1 4 3.5H6.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>
                 </svg>
               </button>
+              <!-- macOS "…" menu: full-window preview, open with default app, preview ratio, focus layout -->
+              <div class="preview-more-wrap">
+                <button id="btn-preview-more" class="mini-btn" type="button" data-i18n-title="更多" aria-haspopup="menu" aria-expanded="false">
+                  <svg class="icon-xs" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6.25" stroke="currentColor" stroke-width="1.3"/><circle cx="5.4" cy="8" r="0.95" fill="currentColor"/><circle cx="8" cy="8" r="0.95" fill="currentColor"/><circle cx="10.6" cy="8" r="0.95" fill="currentColor"/></svg>
+                </button>
+                <div id="preview-more-menu" class="dropdown-menu preview-more-menu hidden" role="menu">
+                  <button class="dropdown-item" data-more="lightbox" role="menuitem"><span class="dropdown-title" data-i18n="全窗口预览">全窗口预览</span><span class="dropdown-kbd">Space</span></button>
+                  <button class="dropdown-item" data-more="external" role="menuitem"><span class="dropdown-title" data-i18n="用默认应用打开">用默认应用打开</span></button>
+                  <button class="dropdown-item" data-more="extract" role="menuitem"><span class="dropdown-title" data-i18n="提取到…">提取到…</span></button>
+                  <div class="dropdown-sep"></div>
+                  <div class="dropdown-section" data-i18n="预览区占比">预览区占比</div>
+                  <div id="layout-presets" class="preset-list" role="group">
+                    <button class="dropdown-item seg-btn" data-preset="26" role="menuitemradio"><span class="dropdown-title" data-i18n="紧凑预览（26% 宽）">紧凑预览（26% 宽）</span></button>
+                    <button class="dropdown-item seg-btn active" data-preset="40" role="menuitemradio"><span class="dropdown-title" data-i18n="标准预览（40% 宽）">标准预览（40% 宽）</span></button>
+                    <button class="dropdown-item seg-btn" data-preset="55" role="menuitemradio"><span class="dropdown-title" data-i18n="半屏预览（55% 宽）">半屏预览（55% 宽）</span></button>
+                    <button class="dropdown-item seg-btn" data-preset="72" role="menuitemradio"><span class="dropdown-title" data-i18n="沉浸大图（72% 宽）">沉浸大图（72% 宽）</span></button>
+                  </div>
+                  <div class="dropdown-sep"></div>
+                  <button class="dropdown-item" data-more="focus" role="menuitem"><span id="more-focus-label" class="dropdown-title" data-i18n="隐藏侧边栏 · 专注看图">隐藏侧边栏 · 专注看图</span></button>
+                </div>
+              </div>
               <!-- Extract current -->
               <button id="btn-preview-extract" class="mini-btn hidden" type="button" data-i18n-title="提取到…">
                 <svg class="icon-xs" viewBox="0 0 16 16" fill="none">
@@ -407,53 +414,40 @@
 
     <!-- Status Bar -->
     <footer id="statusbar" class="statusbar">
+      <!-- macOS status bar: disguise capsule, file summary, comment link, selection (left only) -->
       <div class="status-left">
+        <button id="polyglot-badge-btn" class="polyglot-badge hidden" type="button" title="">
+          <svg class="icon-xs" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M6.4 1.6c.15-.47.82-.47.97 0l.83 2.6a2.5 2.5 0 0 0 1.62 1.62l2.6.83c.47.15.47.82 0 .97l-2.6.83A2.5 2.5 0 0 0 8.2 10.07l-.83 2.6c-.15.47-.82.47-.97 0l-.83-2.6a2.5 2.5 0 0 0-1.62-1.62l-2.6-.83c-.47-.15-.47-.82 0-.97l2.6-.83A2.5 2.5 0 0 0 5.57 4.2l.83-2.6Z"/><path d="M12.6 10.3c.07-.2.36-.2.43 0l.33 1.02c.1.32.35.57.67.67l1.02.33c.2.07.2.36 0 .43l-1.02.33a1.04 1.04 0 0 0-.67.67l-.33 1.02c-.07.2-.36.2-.43 0l-.33-1.02a1.04 1.04 0 0 0-.67-.67l-1.02-.33c-.2-.07-.2-.36 0-.43l1.02-.33c.32-.1.57-.35.67-.67l.33-1.02Z"/></svg>
+          <span id="polyglot-badge-text"></span>
+        </button>
         <span id="status-summary" class="status-text">ParcelZip</span>
-        <span id="status-selection" class="status-selection hidden"></span>
-      </div>
-      <div class="status-right">
         <button id="status-comment-btn" class="status-link-btn hidden" type="button"></button>
-        <span id="status-editable-pill" class="status-pill hidden"></span>
-        <div id="status-workspace-controls" class="status-workspace-controls hidden">
-          <span class="status-divider" aria-hidden="true"></span>
-          <select id="codepage-select" class="status-select" data-i18n-title="切换文件名编码以消除乱码">
-            <option value="auto" data-i18n="编码: 自动">编码: 自动</option>
-            <option value="65001">UTF-8</option>
-            <option value="936">GBK</option>
-            <option value="932">Shift-JIS</option>
-            <option value="950">Big5</option>
-            <option value="949">EUC-KR</option>
-          </select>
-          <span class="status-divider" aria-hidden="true"></span>
-          <div class="segmented-control status-segmented" id="layout-presets" data-i18n-title="预览区占比">
-            <button class="seg-btn active" data-preset="40" type="button">40%</button>
-            <button class="seg-btn" data-preset="55" type="button">55%</button>
-            <button class="seg-btn" data-preset="72" type="button">72%</button>
-            <button class="seg-btn" data-preset="focus" type="button" data-i18n="专注看图">专注看图</button>
-          </div>
-        </div>
+        <span id="status-selection" class="status-selection hidden"></span>
       </div>
     </footer>
 
-    <!-- Floating Progress Banner -->
-    <div id="progress-banner" class="progress-banner hidden" role="status" aria-live="polite">
-      <div class="progress-top">
-        <span id="progress-title" class="progress-title">正在处理…</span>
-        <div class="progress-stats">
-          <span id="progress-speed"></span>
-          <span id="progress-eta"></span>
+    <!-- Floating stack, bottom centre (macOS: toast above the task card, 40pt from the bottom) -->
+    <div id="floating-stack" class="floating-stack">
+      <div id="toast-container" class="toast-container" aria-live="polite"></div>
+      <div id="progress-banner" class="progress-banner hidden" role="status" aria-live="polite">
+        <div class="progress-top">
+          <span class="progress-glyph" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M11.3 2.2a1.6 1.6 0 0 1 1.4 0l7.6 3.7-8.3 4-8.3-4 7.6-3.7Z"/><path d="M3.1 7.6 11.2 11.5v10l-7-3.4A1.6 1.6 0 0 1 3.1 16.7V7.6Z"/><path d="M20.9 7.6v9.1a1.6 1.6 0 0 1-1.1 1.4l-7 3.4v-10l8.1-3.9Z"/></svg>
+          </span>
+          <span id="progress-title" class="progress-title">正在处理…</span>
           <span id="progress-pct" class="progress-pct"></span>
           <button id="btn-progress-cancel" class="btn btn-xs btn-secondary" type="button" data-i18n="取消">取消</button>
         </div>
+        <div class="progress-track">
+          <div id="progress-fill" class="progress-fill"></div>
+        </div>
+        <div class="progress-bottom">
+          <span id="progress-item" class="progress-item"></span>
+          <span id="progress-speed" class="progress-meta"></span>
+          <span id="progress-eta" class="progress-meta"></span>
+        </div>
       </div>
-      <div class="progress-track">
-        <div id="progress-fill" class="progress-fill"></div>
-      </div>
-      <div id="progress-item" class="progress-item"></div>
     </div>
-
-    <!-- Toast HUD -->
-    <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
     <!-- Drag-and-drop target card (workspace only; welcome card has its own state) -->
     <div id="drop-overlay" class="drop-overlay" aria-hidden="true">

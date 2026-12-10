@@ -804,6 +804,15 @@ TRANSLATIONS.update({
         "Compressé",
         "Comprimido",
     ),
+    "压缩后：%@": (
+        "Packed: %@",
+        "壓縮後：%@",
+        "圧縮後：%@",
+        "압축 크기: %@",
+        "Gepackt: %@",
+        "Compressé : %@",
+        "Comprimido: %@",
+    ),
     "压缩引擎返回错误（退出码 %d）。": (
         "Archive engine returned an error (exit code %d).",
         "壓縮引擎傳回錯誤（結束碼 %d）。",

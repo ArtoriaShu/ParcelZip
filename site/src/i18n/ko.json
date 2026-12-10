@@ -131,7 +131,8 @@
   "dl.wg.poke": "소포 찌르기",
   "hero.kick": "macOS와 Windows용 무료 오픈 소스 압축 관리자",
   "dl.note2": "고급: 이 빌드를 신뢰한다면 대신 터미널에서 격리 속성을 제거할 수 있습니다:",
-  "dl.more": "다른 Windows 빌드"
+  "dl.step.remove": "제거",
+  "dl.src": "소스 보기"
  },
  "lanes": {
   "engine": "엔진",

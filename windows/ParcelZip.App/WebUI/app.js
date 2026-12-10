@@ -145,6 +145,7 @@
     const el = document.createElement('div');
     el.className = 'toast-pill';
     el.textContent = message;
+    positionFloatingStack();
     dom.toastContainer.appendChild(el);
     const live = [...dom.toastContainer.children].filter((c) => !c.classList.contains('leaving'));
     live.slice(0, Math.max(0, live.length - MAX_VISIBLE_TOASTS)).forEach(dismissToast);
@@ -219,13 +220,13 @@
       revealInExplorerAfterExtract: true,
       showSidebarByDefault: true,
       showPreviewInspectorByDefault: true,
-      defaultPreviewWidthFraction: 0.40
+      defaultPreviewWidthFraction: 0.32
     },
     maximized: false,
     sidebarVisible: true,
     previewVisible: true,
     sidebarWidth: 224,
-    previewFraction: 0.40,
+    previewFraction: 0.32,
     activePreset: '40',
     expandedDirs: new Set(['']),
     selectedIds: new Set(),
@@ -237,6 +238,7 @@
     previewReqSeq: 0,
     thumbCache: new Map(), // entryId -> url
     thumbFailed: new Set(), // entryIds skipped/uncacheable in current directory
+    thumbLocked: new Set(), // encrypted entryIds waiting for a password (retried once one is known)
     thumbGen: 0,
     lightboxOpen: false,
     activeModal: null, // { type, onClose }
@@ -430,17 +432,96 @@
   // =========================================================================
   // 7. Layout, Splitters & Presets
   // =========================================================================
-  function updatePaneVisibility() {
-    dom.sidebarPane.classList.toggle('hidden', !appState.sidebarVisible);
-    dom.splitterLeft.classList.toggle('hidden', !appState.sidebarVisible);
-    dom.previewPane.classList.toggle('hidden', !appState.previewVisible);
-    dom.splitterRight.classList.toggle('hidden', !appState.previewVisible);
+  // Script-driven motion uses the macOS PZMotion curves so both apps move alike:
+  // smooth = .smooth(duration: 0.34), snappy = .snappy(duration: 0.26).
+  const MOTION = {
+    smooth: { duration: 340, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' },
+    snappy: { duration: 260, easing: 'cubic-bezier(0.2, 0.9, 0.25, 1)' },
+  };
+  function motionAllowed() {
+    try { return !window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return true; }
+  }
+  // Panes open and close by animating their width, like the macOS split view: the content keeps its
+  // full width and slides with the pane edge, and the divider line travels with that edge.
+  const PANE_EASE = MOTION.smooth.easing;
+  const PANE_MS = MOTION.smooth.duration;
+
+  function paneMotionAllowed() {
+    if (document.getElementById('workspace')?.classList.contains('hidden')) return false;
+    return motionAllowed();
+  }
+
+  function paneWidthNow(pane) {
+    return pane.classList.contains('hidden') ? 0 : pane.getBoundingClientRect().width;
+  }
+
+  function stopPaneAnimation(pane) {
+    pane._pzAnim?.cancel();
+    pane._pzSplitAnim?.cancel();
+    pane._pzAnim = null;
+    pane._pzSplitAnim = null;
+    pane.classList.remove('pane-animating');
+  }
+
+  function setPaneShown(pane, splitter, visible, animate, fromWidth) {
+    const wasShown = pane._pzShown ?? !pane.classList.contains('hidden');
+    pane._pzShown = visible;
+
+    if (!animate) {
+      if (pane._pzAnim && visible === wasShown) return; // let the running slide land on its own
+      stopPaneAnimation(pane);
+      pane.classList.toggle('hidden', !visible);
+      splitter.classList.toggle('hidden', !visible);
+      return;
+    }
+
+    // Reversing mid-flight continues from where the divider is, so the line never blinks.
+    const fromOpacity = pane._pzSplitAnim ? Number(getComputedStyle(splitter).opacity) : (wasShown ? 1 : 0);
+    stopPaneAnimation(pane);
+    pane.classList.remove('hidden');
+    splitter.classList.remove('hidden');
+    const toWidth = visible ? pane.getBoundingClientRect().width : 0;
+    if (Math.abs(toWidth - fromWidth) < 1) {
+      pane.classList.toggle('hidden', !visible);
+      splitter.classList.toggle('hidden', !visible);
+      return;
+    }
+
+    const sliding = visible !== wasShown;
+    if (sliding) {
+      pane.style.setProperty('--pane-w', `${Math.round(Math.max(fromWidth, toWidth))}px`);
+      pane.classList.add('pane-animating');
+      pane._pzSplitAnim = splitter.animate(
+        [{ opacity: fromOpacity }, { opacity: visible ? 1 : 0 }],
+        { duration: PANE_MS, easing: visible ? 'cubic-bezier(0, 0, 0.2, 1)' : 'cubic-bezier(0.6, 0, 1, 1)', fill: 'forwards' });
+    }
+    const anim = pane.animate(
+      [{ width: `${fromWidth}px`, minWidth: '0px' }, { width: `${toWidth}px`, minWidth: '0px' }],
+      { duration: PANE_MS, easing: PANE_EASE, fill: 'forwards' });
+    pane._pzAnim = anim;
+    anim.onfinish = () => {
+      if (pane._pzAnim !== anim) return;
+      stopPaneAnimation(pane);
+      if (!pane._pzShown) {
+        pane.classList.add('hidden');
+        splitter.classList.add('hidden');
+      }
+    };
+  }
+
+  function updatePaneVisibility(opts = {}) {
+    const animate = !!opts.animate && paneMotionAllowed();
+    const fromSidebar = animate ? paneWidthNow(dom.sidebarPane) : 0;
+    const fromPreview = animate ? paneWidthNow(dom.previewPane) : 0;
 
     dom.btnToggleSidebar.classList.toggle('active', appState.sidebarVisible);
     dom.btnTogglePreview.classList.toggle('active', appState.previewVisible);
 
     dom.sidebarPane.style.width = `${appState.sidebarWidth}px`;
     dom.previewPane.style.width = `${Math.round(appState.previewFraction * 1000) / 10}%`;
+
+    setPaneShown(dom.sidebarPane, dom.splitterLeft, appState.sidebarVisible, animate, fromSidebar);
+    setPaneShown(dom.previewPane, dom.splitterRight, appState.previewVisible, animate, fromPreview);
 
     dom.layoutPresets.querySelectorAll('.seg-btn').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.preset === appState.activePreset);
@@ -453,9 +534,34 @@
     }
   }
 
+  // Widths the user dragged to (or picked from a preset) survive restarts.
+  function saveLayout() {
+    try { localStorage.setItem('pz-layout', JSON.stringify({ sidebar: appState.sidebarWidth, preview: appState.previewFraction })); } catch { }
+  }
+  function readLayout() {
+    try { return JSON.parse(localStorage.getItem('pz-layout') || 'null'); } catch { return null; }
+  }
+  // 0.38 was the old built-in default, never a deliberate choice, so it now means the new, narrower 0.32.
+  function defaultPreviewFraction() {
+    const f = Number(appState.settings.defaultPreviewWidthFraction);
+    return Math.abs(f - 0.38) < 1e-6 ? 0.32 : f;
+  }
+  function restoreLayout() {
+    try {
+      const v = readLayout();
+      if (!v) return;
+      if (Number.isFinite(v.preview)) appState.previewFraction = Math.max(0.20, Math.min(0.80, v.preview));
+      if (Number.isFinite(v.sidebar)) { appState.sidebarWidth = Math.max(160, Math.min(420, v.sidebar)); dom.sidebarPane.style.width = `${appState.sidebarWidth}px`; }
+      updatePaneVisibility();
+    } catch { }
+  }
+
   function applyLayoutPreset(preset) {
     appState.activePreset = preset;
-    if (preset === '40') {
+    if (preset === '26') {
+      appState.previewVisible = true;
+      appState.previewFraction = 0.26;
+    } else if (preset === '40') {
       appState.previewVisible = true;
       appState.previewFraction = 0.40;
     } else if (preset === '55') {
@@ -469,7 +575,7 @@
       appState.previewVisible = true;
       appState.previewFraction = 0.76;
     }
-    updatePaneVisibility();
+    updatePaneVisibility({ animate: true });
   }
 
   function setupSplitters() {
@@ -496,6 +602,7 @@
 
     function onMouseUp() {
       if (!dragging) return;
+      saveLayout();
       dom.splitterLeft.classList.remove('dragging');
       dom.splitterRight.classList.remove('dragging');
       document.body.style.cursor = '';
@@ -526,9 +633,30 @@
           const w = ent.contentRect.width;
           dom.filelistPane.classList.toggle('compact', w < 360);
           dom.filelistPane.classList.toggle('medium', w >= 360 && w < 520);
+          dom.filelistPane.classList.toggle('snug', w >= 520 && w < 680);
+          requestAnimationFrame(fitBreadcrumbs);
         }
+        positionFloatingStack();
       });
       ro.observe(dom.filelistPane);
+    }
+    window.addEventListener('resize', positionFloatingStack);
+  }
+
+  // Toasts and the task card centre on the file list column while an archive is open
+  // (the whole window on the welcome screen). The observer above fires on every frame of a
+  // pane slide or splitter drag, so the stack follows the column as it moves.
+  function positionFloatingStack() {
+    const stack = document.getElementById('floating-stack');
+    if (!stack) return;
+    const workspaceShown = !document.getElementById('workspace')?.classList.contains('hidden');
+    const r = workspaceShown ? dom.filelistPane.getBoundingClientRect() : null;
+    if (r && r.width > 0) {
+      stack.style.left = `${Math.round(r.left + r.width / 2)}px`;
+      stack.style.setProperty('--float-max', `${Math.max(260, Math.round(r.width - 24))}px`);
+    } else {
+      stack.style.left = '';
+      stack.style.removeProperty('--float-max');
     }
   }
 
@@ -588,10 +716,13 @@
     if (!prevOpen && st.isOpen) {
       appState.sidebarVisible = appState.settings.showSidebarByDefault !== false;
       appState.previewVisible = appState.settings.showPreviewInspectorByDefault !== false;
-      const frac = Number(appState.settings.defaultPreviewWidthFraction);
+      const frac = defaultPreviewFraction();
       if (Number.isFinite(frac) && frac >= 0.2 && frac <= 0.78) {
         appState.previewFraction = frac;
       }
+      // A width the user dragged to wins over the default.
+      const saved = readLayout();
+      if (saved && Number.isFinite(saved.preview)) appState.previewFraction = Math.max(0.20, Math.min(0.80, saved.preview));
       updatePaneVisibility();
     }
 
@@ -607,6 +738,7 @@
       lastDirKey = dirKey;
       appState.thumbCache.clear();
       appState.thumbFailed.clear();
+      appState.thumbLocked.clear();
       cancelPendingThumbnails();
       // Expand ancestors of current directory in tree
       if (st.currentDirectoryPath) {
@@ -643,21 +775,40 @@
     const container = dom.breadcrumbs;
     container.innerHTML = '';
 
+    // Title bar: the archive you are in, plus the layer when nested.
+    const titleEl = document.getElementById('titlebar-title');
+    if (titleEl) {
+      const arcs = (st.breadcrumbs || []).filter(c => c.isArchiveFrame);
+      const current = arcs[arcs.length - 1];
+      titleEl.textContent = !st.isOpen
+        ? 'ParcelZip'
+        : (current ? current.label : (st.windowTitle || 'ParcelZip')) + (arcs.length > 1 ? ` (${t('第 %d 层', arcs.length)})` : '');
+    }
+
     if (!st.isOpen || !Array.isArray(st.breadcrumbs) || st.breadcrumbs.length === 0) {
       const span = document.createElement('span');
       span.className = 'crumb-title-only';
       span.textContent = st.windowTitle || 'ParcelZip';
       span.setAttribute('data-drag-region', 'true');
       container.appendChild(span);
+      lastCrumbKeys = new Set();
       return;
     }
 
+    // Segments that were not on screen before slide in from the leading edge (macOS breadcrumb transition).
+    const prevKeys = lastCrumbKeys;
+    lastCrumbKeys = new Set();
+    const entering = [];
     st.breadcrumbs.forEach((crumb, idx) => {
+      const key = `${crumb.frameIndex ?? 0}|${crumb.isArchiveFrame ? 'A' : 'D'}|${crumb.directoryPath ?? ''}|${crumb.label ?? ''}`;
+      lastCrumbKeys.add(key);
+      const isNew = prevKeys.size > 0 && !prevKeys.has(key);
       if (idx > 0) {
         const sep = document.createElement('span');
         sep.className = 'crumb-sep';
-        sep.textContent = '›';
+        sep.innerHTML = '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m6 3.5 4.5 4.5L6 12.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
         container.appendChild(sep);
+        if (isNew) entering.push(sep);
       }
 
       const btn = document.createElement('button');
@@ -669,7 +820,7 @@
       btn.title = crumb.label || '';
 
       if (crumb.isArchiveFrame) {
-        btn.innerHTML = `<svg class="icon-xs" viewBox="0 0 16 16" fill="none"><rect x="2" y="2.5" width="12" height="11" rx="2.2" stroke="currentColor" stroke-width="1.35"/><path d="M8 2.5V8.2" stroke="currentColor" stroke-width="1.3" stroke-dasharray="1.6 1.6"/></svg><span class="crumb-label">${escapeHtml(crumb.label)}</span>`;
+        btn.innerHTML = `<svg class="icon-xs" viewBox="0 0 16 16" fill="none"><rect x="1.75" y="2.5" width="12.5" height="3.5" rx="1" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.3"/><path d="M2.75 6v6a1.5 1.5 0 0 0 1.5 1.5h7.5a1.5 1.5 0 0 0 1.5-1.5V6" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M6.4 8.75h3.2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg><span class="crumb-label">${escapeHtml(crumb.label)}</span>`;
       } else {
         btn.innerHTML = `<span class="crumb-label">${escapeHtml(crumb.label)}</span>`;
       }
@@ -681,13 +832,68 @@
         }).catch(handleHostError);
       });
       container.appendChild(btn);
+      if (isNew) entering.push(btn);
+    });
+    fitBreadcrumbs();
+    if (motionAllowed()) {
+      entering.forEach(el => el.animate(
+        [{ opacity: 0, transform: 'translateX(-8px)' }, { opacity: 1, transform: 'translateX(0)' }], MOTION.snappy));
+    }
+  }
+  let lastCrumbKeys = new Set();
+
+  // Keep first and last crumbs whole; fold the middle ones into a "…" menu until the trail fits.
+  function closeCrumbMenu() { document.querySelectorAll('.crumb-menu').forEach(m => m.remove()); }
+  function fitBreadcrumbs() {
+    const c = dom.breadcrumbs;
+    if (!c) return;
+    closeCrumbMenu();
+    c.querySelectorAll('.crumb-more-wrap').forEach(e => e.remove());
+    c.querySelectorAll('.crumb-hidden').forEach(e => e.classList.remove('crumb-hidden'));
+    c.classList.remove('tight');
+    const crumbs = [...c.querySelectorAll(':scope > .crumb-btn')];
+    if (c.scrollWidth <= c.clientWidth + 1) return;
+    if (crumbs.length < 3) { c.classList.add('tight'); return; }
+    const wrap = document.createElement('span');
+    wrap.className = 'crumb-more-wrap';
+    wrap.innerHTML = '<button type="button" class="crumb-btn crumb-more" aria-haspopup="menu">…</button><span class="crumb-sep">›</span>';
+    crumbs[0].nextElementSibling.after(wrap);
+    const hidden = [];
+    for (let i = 1; i < crumbs.length - 1 && c.scrollWidth > c.clientWidth + 1; i++) {
+      crumbs[i].classList.add('crumb-hidden');
+      crumbs[i].nextElementSibling?.classList.add('crumb-hidden');
+      hidden.push(crumbs[i]);
+    }
+    if (c.scrollWidth > c.clientWidth + 1) c.classList.add('tight');
+    const more = wrap.querySelector('.crumb-more');
+    more.title = hidden.map(h => h.title).join(' › ');
+    more.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (document.querySelector('.crumb-menu')) { closeCrumbMenu(); return; }
+      const r = more.getBoundingClientRect();
+      const menu = document.createElement('div');
+      menu.className = 'dropdown-menu crumb-menu';
+      menu.setAttribute('role', 'menu');
+      menu.style.left = `${Math.round(r.left)}px`;
+      menu.style.top = `${Math.round(r.bottom + 5)}px`;
+      hidden.forEach(h => {
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.className = 'dropdown-item';
+        item.setAttribute('role', 'menuitem');
+        item.innerHTML = `<span class="dropdown-title">${escapeHtml(h.title)}</span>`;
+        item.addEventListener('click', () => { closeCrumbMenu(); h.click(); });
+        menu.appendChild(item);
+      });
+      document.body.appendChild(menu);
+      setTimeout(() => document.addEventListener('click', closeCrumbMenu, { once: true }), 0);
     });
   }
 
   function renderPolyglotBadge() {
     const badge = appState.archive.polyglotBadge;
     if (appState.archive.isOpen && badge) {
-      dom.polyglotBadgeText.textContent = badge;
+      dom.polyglotBadgeText.innerHTML = `${escapeHtml(badge)}<span class="pg-fix">${escapeHtml(t('剥离修复'))}</span>`;
       dom.polyglotBadgeBtn.title = t('修复压缩包');
       dom.polyglotBadgeBtn.classList.remove('hidden');
     } else {
@@ -820,7 +1026,10 @@
       const col = btn.dataset.sort;
       const ind = btn.querySelector('.sort-indicator');
       if (ind) {
-        ind.textContent = col === st.sortColumn ? (st.sortAscending ? '▲' : '▼') : '';
+        const active = col === st.sortColumn;
+        ind.classList.toggle('is-active', active);
+        ind.classList.toggle('is-desc', active && !st.sortAscending);
+        if (!ind.firstChild) ind.innerHTML = '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m4.5 10 3.5-3.5 3.5 3.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
       }
     });
   }
@@ -828,11 +1037,36 @@
   function renderSidebarTree() {
     const root = appState.archive.directoryTree;
     const container = dom.dirTree;
+    const prevActive = container.querySelector('.tree-row.active');
+    const prevActiveTop = prevActive ? prevActive.offsetTop : null;
+    const toggle = pendingTreeToggle;
+    pendingTreeToggle = null;
     container.innerHTML = '';
     if (!root) return;
 
     const currentDir = appState.archive.currentDirectoryPath || '';
     const frag = document.createDocumentFragment();
+
+    // Archives opened on the way here (disguised video > outer zip > ...) sit above the current one.
+    const ARCHIVE_ICON = `<svg viewBox="0 0 16 16" fill="none"><rect x="1.75" y="2.5" width="12.5" height="3.5" rx="1" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.3"/><path d="M2.75 6v6a1.5 1.5 0 0 0 1.5 1.5h7.5a1.5 1.5 0 0 0 1.5-1.5V6" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M6.4 8.75h3.2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>`;
+    const DISGUISED_ICON = `<svg viewBox="0 0 16 16" fill="none"><rect x="2" y="3" width="12" height="10" rx="2" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.3"/><path d="M5.2 3v10M10.8 3v10M2 6.4h3.2M2 9.6h3.2M10.8 6.4H14M10.8 9.6H14" stroke="currentColor" stroke-width="1.1"/></svg>`;
+    const archiveCrumbs = (appState.archive.breadcrumbs || []).filter(c => c.isArchiveFrame);
+    const ancestors = archiveCrumbs.slice(0, -1);
+    const currentFrame = archiveCrumbs[archiveCrumbs.length - 1];
+    ancestors.forEach((crumb, depth) => {
+      const row = document.createElement('div');
+      row.className = 'tree-row tree-ancestor';
+      row.style.paddingLeft = `${8 + depth * 14}px`;
+      row.setAttribute('role', 'treeitem');
+      row.setAttribute('aria-expanded', 'true');
+      row.innerHTML = `<span class="tree-caret expanded"><svg width="10" height="10" viewBox="0 0 10 10" fill="none"><path d="M3.2 2L6.8 5L3.2 8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span>`
+        + `<span class="tree-icon${crumb.isDisguised ? ' is-disguised' : ''}">${crumb.isDisguised ? DISGUISED_ICON : ARCHIVE_ICON}</span>`
+        + `<span class="tree-label" title="${escapeHtml(crumb.label || '')}">${escapeHtml(crumb.label || '')}</span><span class="tree-count"></span>`;
+      row.addEventListener('click', () => {
+        invokeHost('navigateBreadcrumb', { frameIndex: crumb.frameIndex ?? 0, directoryPath: '' }).catch(handleHostError);
+      });
+      frag.appendChild(row);
+    });
 
     function buildNode(node, depth) {
       const hasChildren = Array.isArray(node.children) && node.children.length > 0;
@@ -842,6 +1076,8 @@
       row.className = 'tree-row';
       if ((node.fullPath || '') === currentDir) row.classList.add('active');
       row.style.paddingLeft = `${8 + depth * 14}px`;
+      row.dataset.path = node.fullPath || '';
+      row.dataset.depth = String(depth);
       row.setAttribute('role', 'treeitem');
       row.setAttribute('aria-expanded', String(isExpanded));
 
@@ -852,18 +1088,21 @@
         caret.addEventListener('click', (e) => {
           e.stopPropagation();
           if (appState.expandedDirs.has(node.fullPath)) {
-            appState.expandedDirs.delete(node.fullPath);
+            collapseTreeNode(row, node.fullPath);
           } else {
             appState.expandedDirs.add(node.fullPath);
+            pendingTreeToggle = { path: node.fullPath, expanding: true };
+            renderSidebarTree();
           }
-          renderSidebarTree();
         });
       }
 
       const icon = document.createElement('span');
-      icon.className = 'tree-icon';
-      icon.innerHTML = depth === 0
-        ? `<svg viewBox="0 0 16 16" fill="none"><rect x="2" y="2.75" width="12" height="10.5" rx="2.2" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.3"/><path d="M8 2.75V8" stroke="currentColor" stroke-width="1.25" stroke-dasharray="1.5 1.5"/></svg>`
+      const isRoot = node === root;
+      const rootDisguised = isRoot && !!currentFrame?.isDisguised;
+      icon.className = 'tree-icon' + (rootDisguised ? ' is-disguised' : '');
+      icon.innerHTML = isRoot
+        ? (rootDisguised ? DISGUISED_ICON : ARCHIVE_ICON)
         : `<svg viewBox="0 0 16 16" fill="none"><path d="M2 4.5A1.4 1.4 0 0 1 3.4 3.1h2.9l1.3 1.4h5A1.4 1.4 0 0 1 14 5.9v5.7A1.4 1.4 0 0 1 12.6 13H3.4A1.4 1.4 0 0 1 2 11.6V4.5Z" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/></svg>`;
 
       const label = document.createElement('span');
@@ -879,6 +1118,7 @@
       row.addEventListener('click', () => {
         if (hasChildren && !appState.expandedDirs.has(node.fullPath)) {
           appState.expandedDirs.add(node.fullPath);
+          pendingTreeToggle = { path: node.fullPath, expanding: true };
         }
         invokeHost('navigateDirectory', { path: node.fullPath || '' }).catch(handleHostError);
       });
@@ -892,8 +1132,62 @@
       }
     }
 
-    buildNode(root, 0);
+    buildNode(root, ancestors.length);
     container.appendChild(frag);
+    animateTreeRender(container, prevActiveTop, toggle);
+  }
+
+  // ---- Sidebar tree motion (mirrors SidebarTreeView on macOS) -------------------------------
+  // The selection highlight slides to the new row (matchedGeometryEffect), rows of a folder being
+  // opened or closed fade and drift by 6px while the rows below follow, and the caret rotates.
+  let pendingTreeToggle = null;
+  let treeCollapseAnims = [];
+
+  function treeDescendantRows(row) {
+    const depth = Number(row.dataset.depth);
+    const rows = [];
+    for (let el = row.nextElementSibling; el && Number(el.dataset.depth) > depth; el = el.nextElementSibling) rows.push(el);
+    return rows;
+  }
+
+  function animateTreeRender(container, prevActiveTop, toggle) {
+    if (!motionAllowed()) return;
+    const active = container.querySelector('.tree-row.active');
+    if (active && prevActiveTop !== null && prevActiveTop !== active.offsetTop) {
+      active.animate(
+        [{ transform: `translateY(${prevActiveTop - active.offsetTop}px)` }, { transform: 'translateY(0)' }],
+        { ...MOTION.snappy, pseudoElement: '::before' });
+    }
+    if (!toggle) return;
+    const row = [...container.querySelectorAll('.tree-row[data-path]')].find(r => r.dataset.path === toggle.path);
+    if (!row) return;
+    row.querySelector('.tree-caret')?.animate(
+      [{ transform: 'rotate(0deg)' }, { transform: 'rotate(90deg)' }], MOTION.smooth);
+    const rows = treeDescendantRows(row);
+    if (rows.length === 0 || rows.length > 80) return;
+    rows.forEach(r => r.animate(
+      [{ height: '0px', opacity: 0, transform: 'translateY(-6px)', overflow: 'hidden' },
+       { height: `${r.offsetHeight}px`, opacity: 1, transform: 'translateY(0)', overflow: 'hidden' }],
+      MOTION.smooth));
+  }
+
+  function collapseTreeNode(row, path) {
+    const rows = treeDescendantRows(row);
+    const finish = () => {
+      treeCollapseAnims = [];
+      appState.expandedDirs.delete(path);
+      renderSidebarTree();
+    };
+    treeCollapseAnims.forEach(a => a.cancel());
+    if (!motionAllowed() || rows.length === 0 || rows.length > 80) { finish(); return; }
+    row.querySelector('.tree-caret')?.animate(
+      [{ transform: 'rotate(90deg)' }, { transform: 'rotate(0deg)' }], { ...MOTION.smooth, fill: 'forwards' });
+    const anims = rows.map(r => r.animate(
+      [{ height: `${r.offsetHeight}px`, opacity: 1, transform: 'translateY(0)', overflow: 'hidden' },
+       { height: '0px', opacity: 0, transform: 'translateY(-6px)', overflow: 'hidden' }],
+      { ...MOTION.smooth, fill: 'forwards' }));
+    treeCollapseAnims = anims;
+    anims[0].finished.then(() => { if (treeCollapseAnims === anims) finish(); }).catch(() => {});
   }
 
   function renderFileList() {
@@ -954,7 +1248,7 @@
           ${nestedBadge}
         </div>
         <div class="file-cell file-cell-num cell-size">${escapeHtml(entry.formattedSize || '—')}</div>
-        <div class="file-cell file-cell-num cell-ratio">${escapeHtml(entry.formattedRatio || '—')}</div>
+        <div class="file-cell file-cell-num cell-ratio"${entry.isDirectory ? '' : ` title="${escapeHtml(t('压缩后：%@', entry.formattedPackedSize || '—'))}"`}>${escapeHtml(entry.formattedRatio || '—')}</div>
         <div class="file-cell file-cell-meta cell-kind">${escapeHtml(entry.kindLabel || '')}</div>
         <div class="file-cell file-cell-meta cell-modified">${escapeHtml(entry.formattedModified || '—')}</div>
       `;
@@ -1058,10 +1352,30 @@
       return;
     }
     if (entry.isKnownArchive || entry.isPotentiallyNestedArchive) {
-      invokeHost('drillIntoEntry', { entryId: entry.id }).catch(handleHostError);
+      drillIntoEntry(entry.id, { fallbackToPreview: true });
       return;
     }
     openLightbox();
+  }
+
+  // macOS handleDoubleClick / drillIntoNestedArchive: the host extracts the entry and only opens it
+  // when it really is an archive. A double-clicked photo or video that is not one falls back to the
+  // full preview; an explicit "open inner archive" says it is not a nested archive.
+  async function drillIntoEntry(entryId, { fallbackToPreview = false } = {}) {
+    try {
+      const res = await invokeHost('drillIntoEntry', { entryId });
+      if (!res || !res.notArchive) return;
+      if (fallbackToPreview && appState.primarySelectedId === entryId) {
+        // The password may have just been entered for the drill: drop a stale lock card so the
+        // preview reloads with it.
+        if (appState.previewData?.kind === 'locked') appState.previewData = null;
+        openLightbox();
+      } else if (!fallbackToPreview) {
+        showToast(t('「%@」不是有效的嵌套压缩包', res.name || ''));
+      }
+    } catch (err) {
+      handleHostError(err);
+    }
   }
 
   function updateSelectionUI(options = {}) {
@@ -1081,11 +1395,21 @@
     renderStatusBar();
   }
 
+  // Counts roll in when they change, like .contentTransition(.numericText()) on macOS.
+  function setRollingText(el, text) {
+    if (el.textContent === text) return;
+    const had = el.textContent !== '' && !el.classList.contains('hidden');
+    el.textContent = text;
+    if (had && motionAllowed()) {
+      el.animate([{ opacity: 0, transform: 'translateY(5px)' }, { opacity: 1, transform: 'translateY(0)' }], MOTION.snappy);
+    }
+  }
+
   function renderStatusBar() {
     const st = appState.archive;
-    dom.statusSummary.textContent = st.isOpen
+    setRollingText(dom.statusSummary, st.isOpen
       ? (st.statusSummary || t('共 %d 个文件 · %@', (st.entries || []).length, ''))
-      : 'ParcelZip';
+      : 'ParcelZip');
 
     if (st.isOpen && appState.selectedIds.size > 0) {
       let totalSize = 0;
@@ -1095,24 +1419,38 @@
           totalSize += Number(e.size || 0);
         }
       }
-      dom.statusSelection.textContent = t('已选 %d 项（%@）', appState.selectedIds.size, formatBytes(totalSize));
+      setRollingText(dom.statusSelection, t('已选 %d 项（%@）', appState.selectedIds.size, formatBytes(totalSize)));
       dom.statusSelection.classList.remove('hidden');
     } else {
       dom.statusSelection.classList.add('hidden');
     }
 
-    if (st.isOpen) {
-      dom.statusEditablePill.classList.remove('hidden');
-      if (st.isEditable) {
-        dom.statusEditablePill.textContent = t('可编辑');
-        dom.statusEditablePill.classList.add('editable');
-      } else {
-        dom.statusEditablePill.textContent = t('嵌套只读');
-        dom.statusEditablePill.classList.remove('editable');
-      }
+    renderSidebarFooter();
+  }
+
+  // macOS SidebarTreeView.archiveSummaryFooter: format, ZIP64, nested read-only / editable, package size.
+  function renderSidebarFooter() {
+    const st = appState.archive;
+    const footer = document.getElementById('sidebar-footer');
+    if (!footer) return;
+    footer.classList.toggle('hidden', !st.isOpen || !st.archiveType);
+    if (!st.isOpen) return;
+    document.getElementById('sb-type').textContent = st.archiveType || '';
+    document.getElementById('sb-zip64').classList.toggle('hidden', !st.isZip64);
+    const pill = dom.statusEditablePill;
+    pill.classList.remove('pz-badge-orange', 'pz-badge-green');
+    if (st.isNested) {
+      pill.innerHTML = `<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4.5 7V5.5a3.5 3.5 0 0 1 7 0V7h.25A1.75 1.75 0 0 1 13.5 8.75v4.5A1.75 1.75 0 0 1 11.75 15h-7.5A1.75 1.75 0 0 1 2.5 13.25v-4.5A1.75 1.75 0 0 1 4.25 7h.25Zm1.5 0h4V5.5a2 2 0 0 0-4 0V7Z"/></svg>${escapeHtml(t('嵌套只读'))}`;
+      pill.classList.add('pz-badge-orange');
+      pill.classList.remove('hidden');
+    } else if (st.isEditable) {
+      pill.innerHTML = `<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M11.3 1.7a1.7 1.7 0 0 1 2.4 2.4l-8.1 8.1-3.1.7.7-3.1 8.1-8.1Z"/></svg>${escapeHtml(t('可编辑'))}`;
+      pill.classList.add('pz-badge-green');
+      pill.classList.remove('hidden');
     } else {
-      dom.statusEditablePill.classList.add('hidden');
+      pill.classList.add('hidden');
     }
+    document.getElementById('sb-size').textContent = st.physicalSizeText ? t('包体积：%@', st.physicalSizeText) : '';
   }
 
   // =========================================================================
@@ -1667,7 +2005,7 @@
     `;
   }
 
-  async function loadEntryPreview(entryId, force = false) {
+  async function loadEntryPreview(entryId, force = false, unlock = false) {
     const entry = findArchiveEntry(entryId);
     if (!entry) {
       clearPreview();
@@ -1764,7 +2102,7 @@
     }
 
     try {
-      const data = await invokeHost('loadPreview', { entryId, force });
+      const data = await invokeHost('loadPreview', { entryId, force, unlock });
       if (reqSeq !== appState.previewReqSeq) {
         clearLoadingTimer();
         return; // stale — do not disturb newer request's loading overlay
@@ -1777,6 +2115,13 @@
       if (inlineZoomCtrl) { inlineZoomCtrl.destroy(); inlineZoomCtrl = null; }
       releaseMediaElements(dom.previewStage);
       appState.previewData = data;
+      // A password just became known (encrypted entry previewed): thumbnails that were
+      // waiting for it load now, like the macOS filmstrip reloading on a new session password.
+      if (data.kind !== 'locked' && entry.isEncrypted && appState.thumbLocked.size > 0) {
+        appState.thumbLocked.clear();
+        lastThumbRequestSig = '';
+        scheduleVisibleThumbnailLoad(true);
+      }
       renderPreviewContent(data, dom.previewStage, false);
       if (appState.lightboxOpen) {
         if (lightboxZoomCtrl) { lightboxZoomCtrl.destroy(); lightboxZoomCtrl = null; }
@@ -2019,14 +2364,16 @@
       dom.previewZoomControls.classList.toggle('hidden', kind !== 'image');
       dom.btnPreviewModeToggle.classList.toggle('hidden', !hasToggle);
       if (hasToggle) {
-        dom.btnPreviewModeToggle.textContent = kind === 'binary'
-          ? (appState.previewRawMode ? t('卡片') : 'HEX')
-          : (appState.previewRawMode ? t('渲染') : t('源码'));
+        // Icon like the macOS inspector: </> shows the source, the page glyph returns to the rendered view.
+        dom.btnPreviewModeToggle.innerHTML = appState.previewRawMode
+          ? '<svg class="icon-xs" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4.5 2.5h4.6l2.9 2.9v7.1a1 1 0 0 1-1 1H4.5a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/><path d="M5.8 8.2h4.4M5.8 10.7h3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>'
+          : '<svg class="icon-xs" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m5.5 4.5-3.5 3.5 3.5 3.5M10.5 4.5 14 8l-3.5 3.5M9.2 3 6.8 13" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+        dom.btnPreviewModeToggle.setAttribute('aria-label', toggleLabel);
         dom.btnPreviewModeToggle.title = toggleLabel;
       }
       const isTextBased = kind === 'text' || kind === 'markdown' || kind === 'subtitle' || kind === 'tabular' || kind === 'html' || kind === 'office' || (kind === 'binary' && !!data.hexText);
       dom.btnPreviewCopy.classList.toggle('hidden', !isTextBased);
-      dom.btnPreviewLightbox.classList.toggle('hidden', kind === 'archive' || kind === 'tooLarge');
+      dom.btnPreviewLightbox.classList.toggle('hidden', kind === 'archive' || kind === 'tooLarge' || kind === 'locked');
       dom.btnPreviewExternal.classList.remove('hidden');
       dom.btnPreviewExtract.classList.remove('hidden');
 
@@ -2048,6 +2395,26 @@
       }
     }
 
+    if (kind === 'locked') {
+      // macOS "加密文件预览" card: the password dialog opens only when the user asks for it.
+      targetStage.innerHTML = `
+        <div class="preview-card preview-locked">
+          <div class="preview-lock-badge" aria-hidden="true">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M7 10V7.5a5 5 0 0 1 10 0V10h.5A2.5 2.5 0 0 1 20 12.5v7A2.5 2.5 0 0 1 17.5 22h-11A2.5 2.5 0 0 1 4 19.5v-7A2.5 2.5 0 0 1 6.5 10H7Zm2 0h6V7.5a3 3 0 0 0-6 0V10Z"/></svg>
+          </div>
+          <h3 class="preview-card-title">${escapeHtml(t('加密文件预览'))}</h3>
+          <p class="preview-card-desc">${escapeHtml(t('输入密码后即可在包内直接上下翻图、预览文本或视频。'))}</p>
+          <div class="preview-card-actions">
+            <button class="btn btn-primary" data-act="unlock" type="button">${escapeHtml(t('输入密码解锁预览'))}</button>
+          </div>
+        </div>
+      `;
+      targetStage.querySelector('[data-act="unlock"]')?.addEventListener('click', () => {
+        loadEntryPreview(data.entryId, false, true);
+      });
+      return;
+    }
+
     if (kind === 'tooLarge') {
       targetStage.innerHTML = `
         <div class="preview-card">
@@ -2066,7 +2433,7 @@
       `;
       targetStage.querySelector('[data-act="drill"]')?.addEventListener('click', () => {
         if (isLightbox) closeLightbox();
-        invokeHost('drillIntoEntry', { entryId: data.entryId }).catch(handleHostError);
+        drillIntoEntry(data.entryId);
       });
       targetStage.querySelector('[data-act="force"]')?.addEventListener('click', () => {
         loadEntryPreview(data.entryId, true);
@@ -2177,7 +2544,7 @@
         `;
         targetStage.querySelector('[data-act="drill"]')?.addEventListener('click', () => {
           if (isLightbox) closeLightbox();
-          invokeHost('drillIntoEntry', { entryId: data.entryId }).catch(handleHostError);
+          drillIntoEntry(data.entryId);
         });
         targetStage.querySelector('[data-act="external"]')?.addEventListener('click', () => {
           invokeHost('openExternal', { entryId: data.entryId }).catch(handleHostError);
@@ -2433,7 +2800,7 @@
       `;
       targetStage.querySelector('[data-act="drill"]')?.addEventListener('click', () => {
         if (isLightbox) closeLightbox();
-        invokeHost('drillIntoEntry', { entryId: data.entryId }).catch(handleHostError);
+        drillIntoEntry(data.entryId);
       });
       targetStage.querySelector('[data-act="extract"]')?.addEventListener('click', () => {
         invokeHost('extractEntries', { entryIds: [data.entryId] }).catch(handleHostError);
@@ -2472,7 +2839,7 @@
     `;
     targetStage.querySelector('[data-act="drill"]')?.addEventListener('click', () => {
       if (isLightbox) closeLightbox();
-      invokeHost('drillIntoEntry', { entryId: data.entryId }).catch(handleHostError);
+      drillIntoEntry(data.entryId);
     });
     targetStage.querySelector('[data-act="hex"]')?.addEventListener('click', () => {
       appState.previewRawMode = true;
@@ -2490,8 +2857,10 @@
   // =========================================================================
   // 12. Bottom Image Filmstrip (Virtualized + Visible-Range Thumbnail Loader)
   // =========================================================================
-  const FILMSTRIP_THUMB_SIZE = 54;
-  const FILMSTRIP_THUMB_GAP = 8;
+  // Tile metrics match the macOS filmstrip (50pt tiles, 6pt spacing, 10pt side padding).
+  const FILMSTRIP_THUMB_SIZE = 50;
+  const FILMSTRIP_THUMB_GAP = 6;
+  const FILMSTRIP_PAD = 10;
   const FILMSTRIP_THUMB_STRIDE = FILMSTRIP_THUMB_SIZE + FILMSTRIP_THUMB_GAP;
   const FILMSTRIP_DOM_OVERSCAN = 8;
   const FILMSTRIP_LOAD_OVERSCAN = 6;
@@ -2545,10 +2914,10 @@
       return { visibleFirst: 0, visibleEnd: 0, renderFirst: 0, renderEnd: 0 };
     }
     const viewWidth = Math.max(track?.clientWidth || 0, FILMSTRIP_THUMB_STRIDE * 4);
-    const totalWidth = Math.max(0, count * FILMSTRIP_THUMB_STRIDE - FILMSTRIP_THUMB_GAP);
+    const totalWidth = Math.max(0, count * FILMSTRIP_THUMB_STRIDE - FILMSTRIP_THUMB_GAP) + FILMSTRIP_PAD * 2;
     const maxScroll = Math.max(0, totalWidth - viewWidth);
     const scrollLeft = Math.max(0, Math.min(track?.scrollLeft || 0, maxScroll));
-    const visibleFirst = Math.max(0, Math.floor(scrollLeft / FILMSTRIP_THUMB_STRIDE));
+    const visibleFirst = Math.max(0, Math.floor((scrollLeft - FILMSTRIP_PAD) / FILMSTRIP_THUMB_STRIDE));
     const visibleCount = Math.max(1, Math.ceil(viewWidth / FILMSTRIP_THUMB_STRIDE) + 1);
     const visibleEnd = Math.min(count, visibleFirst + visibleCount);
     const renderFirst = Math.max(0, visibleFirst - FILMSTRIP_DOM_OVERSCAN);
@@ -2650,14 +3019,14 @@
 
     const viewWidth = track.clientWidth;
     if (viewWidth > 0) {
-      const left = imgIdx * FILMSTRIP_THUMB_STRIDE;
+      const left = FILMSTRIP_PAD + imgIdx * FILMSTRIP_THUMB_STRIDE;
       const right = left + FILMSTRIP_THUMB_SIZE;
-      const totalWidth = Math.max(0, images.length * FILMSTRIP_THUMB_STRIDE - FILMSTRIP_THUMB_GAP);
+      const totalWidth = Math.max(0, images.length * FILMSTRIP_THUMB_STRIDE - FILMSTRIP_THUMB_GAP) + FILMSTRIP_PAD * 2;
       const maxScroll = Math.max(0, totalWidth - viewWidth);
       if (center) {
         track.scrollLeft = Math.max(0, Math.min(maxScroll, left - (viewWidth - FILMSTRIP_THUMB_SIZE) / 2));
       } else {
-        const pad = 10;
+        const pad = 6;
         const viewLeft = track.scrollLeft;
         const viewRight = viewLeft + viewWidth;
         if (left < viewLeft + pad) {
@@ -2730,18 +3099,18 @@
     const orderedIds = [];
     for (let i = visibleFirst; i < visibleEnd; i++) {
       const id = images[i].id;
-      if (!appState.thumbCache.has(id) && !appState.thumbFailed.has(id)) orderedIds.push(id);
+      if (!appState.thumbCache.has(id) && !appState.thumbFailed.has(id) && !appState.thumbLocked.has(id)) orderedIds.push(id);
     }
     for (let d = 1; d <= FILMSTRIP_LOAD_OVERSCAN; d++) {
       const rightIdx = visibleEnd - 1 + d;
       if (rightIdx < images.length) {
         const id = images[rightIdx].id;
-        if (!appState.thumbCache.has(id) && !appState.thumbFailed.has(id)) orderedIds.push(id);
+        if (!appState.thumbCache.has(id) && !appState.thumbFailed.has(id) && !appState.thumbLocked.has(id)) orderedIds.push(id);
       }
       const leftIdx = visibleFirst - d;
       if (leftIdx >= 0) {
         const id = images[leftIdx].id;
-        if (!appState.thumbCache.has(id) && !appState.thumbFailed.has(id)) orderedIds.push(id);
+        if (!appState.thumbCache.has(id) && !appState.thumbFailed.has(id) && !appState.thumbLocked.has(id)) orderedIds.push(id);
       }
     }
     return orderedIds;
@@ -2826,6 +3195,10 @@
         const skippedIds = (res && Array.isArray(res.skippedIds)) ? res.skippedIds : [];
         for (const sid of skippedIds) {
           if (sid && !appState.thumbCache.has(sid)) appState.thumbFailed.add(sid);
+        }
+        const lockedIds = (res && Array.isArray(res.lockedIds)) ? res.lockedIds : [];
+        for (const lid of lockedIds) {
+          if (lid && !appState.thumbCache.has(lid)) appState.thumbLocked.add(lid);
         }
       }
     } catch {
@@ -2997,7 +3370,7 @@
       items.push({
         label: t('打开内层压缩包'),
         shortcut: 'Enter',
-        action: () => invokeHost('drillIntoEntry', { entryId: entry.id }).catch(handleHostError)
+        action: () => drillIntoEntry(entry.id)
       });
     } else if (single) {
       items.push({
@@ -3082,7 +3455,10 @@
       hideAnimated(dom.progressBanner);
       return;
     }
-    if (isHiddenOrLeaving(dom.progressBanner)) revealAnimated(dom.progressBanner);
+    if (isHiddenOrLeaving(dom.progressBanner)) {
+      positionFloatingStack();
+      revealAnimated(dom.progressBanner);
+    }
     dom.progressTitle.textContent = data.title || t('正在处理数据…');
     dom.progressItem.textContent = data.currentItem || '';
     dom.progressSpeed.textContent = data.speedText || '';
@@ -3112,6 +3488,8 @@
       try { prevClose(); } catch { }
     }
     appState.activeModal = { type, onClose };
+    // Like macOS, the task card does not show behind the password dialog.
+    document.body.classList.toggle('password-prompt-open', type === 'password');
     dom.modalContainer.className = 'modal-dialog' + (sizeClass ? ` ${sizeClass}` : '');
     dom.modalContainer.inert = false;
     dom.modalContainer.innerHTML = html;
@@ -3130,6 +3508,7 @@
   function closeModal(invokeCancelCallback = true) {
     const active = appState.activeModal;
     appState.activeModal = null;
+    document.body.classList.remove('password-prompt-open');
     // Keep the outgoing dialog on screen for its exit animation, but make it
     // inert immediately so no stray keypress or click can reach it.
     if (dom.modalContainer.contains(document.activeElement)) document.activeElement.blur();
@@ -3166,34 +3545,35 @@
       }).catch(handleHostError);
     };
 
-    showModal('password', 'modal-sm', `
-      <div class="modal-header">
-        <h2 class="modal-title">${escapeHtml(title)}</h2>
-        <button class="modal-close" type="button" data-close="1">✕</button>
-      </div>
-      <form id="pw-form">
-        <div class="modal-body">
-          <div class="form-hint" style="font-size:13px;color:var(--text-primary)">${escapeHtml(subtitle)}</div>
-          ${isRetry ? `<div class="alert alert-danger">${escapeHtml(t('密码错误，请重新输入。'))}</div>` : ''}
-          <div class="form-group">
-            <label class="form-label" for="pw-input">${escapeHtml(t('输入密码'))}</label>
-            <div class="input-with-btn">
-              <input id="pw-input" class="form-input" type="password" autocomplete="off" placeholder="${escapeHtml(t('请输入密码'))}" />
-              <button id="pw-eye" class="btn btn-secondary btn-sm" type="button">${escapeHtml(t('显示密码'))}</button>
-            </div>
+    // Mirrors macOS PasswordPromptSheet: lock tile + title, red banner on retry, field with an eye
+    // toggle, one hint line, then [Skip] … [Cancel] [OK] with OK disabled until something is typed.
+    const EYE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></svg>';
+    const EYE_OFF = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18"/><path d="M10.6 5.6A9.7 9.7 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-2.9 3.7M6.6 6.6A16.6 16.6 0 0 0 2.5 12s3.5 6.5 9.5 6.5a9.2 9.2 0 0 0 4.4-1.1"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>';
+    showModal('password', 'modal-sm pw-sheet', `
+      <form id="pw-form" class="pw-sheet-body${isRetry ? ' is-retry' : ''}" novalidate>
+        <div class="pw-head">
+          <span class="pw-lock" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 10V7.5a5 5 0 0 1 10 0V10h.5A2.5 2.5 0 0 1 20 12.5v7A2.5 2.5 0 0 1 17.5 22h-11A2.5 2.5 0 0 1 4 19.5v-7A2.5 2.5 0 0 1 6.5 10H7Zm2 0h6V7.5a3 3 0 0 0-6 0V10Z"/></svg></span>
+          <div class="pw-titles">
+            <h2 class="pw-title">${escapeHtml(title)}</h2>
+            <div class="pw-subtitle">${escapeHtml(subtitle)}</div>
           </div>
-          ${showReuse ? `
-            <label class="checkbox-row">
-              <input id="pw-reuse" type="checkbox" checked />
-              <span>${escapeHtml(t('本次批量任务会话内复用此密码（不持久化保存）'))}</span>
-            </label>
-          ` : ''}
-          <div class="form-hint">${escapeHtml(t('ParcelZip 不保存密码本，密码仅在当前打开会话的内存中临时使用。'))}</div>
         </div>
-        <div class="modal-footer">
-          ${showSkip ? `<button id="pw-skip" class="btn btn-ghost" type="button">${escapeHtml(t('跳过此包'))}</button>` : ''}
-          <button class="btn btn-secondary" type="button" data-close="1">${escapeHtml(t('取消'))}</button>
-          <button class="btn btn-primary" type="submit">${escapeHtml(t('确定'))}</button>
+        ${isRetry ? `<div class="pw-error"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M7.13 1.5a1 1 0 0 1 1.74 0l6.5 11.5A1 1 0 0 1 14.5 14.5h-13a1 1 0 0 1-.87-1.5l6.5-11.5ZM8 5.25a.75.75 0 0 0-.75.75v3.5a.75.75 0 0 0 1.5 0V6A.75.75 0 0 0 8 5.25Zm0 7.5a.9.9 0 1 0 0-1.8.9.9 0 0 0 0 1.8Z"/></svg><span>${escapeHtml(t('密码验证未通过，请检查大小写后重试。'))}</span></div>` : ''}
+        <div class="pw-field-row">
+          <input id="pw-input" class="form-input" type="password" autocomplete="off" spellcheck="false" placeholder="${escapeHtml(t('请输入密码'))}" />
+          <button id="pw-eye" class="pw-eye" type="button" title="${escapeHtml(t('显示密码'))}" aria-label="${escapeHtml(t('显示密码'))}">${EYE}</button>
+        </div>
+        ${showReuse ? `
+          <label class="checkbox-row pw-reuse">
+            <input id="pw-reuse" type="checkbox" checked />
+            <span>${escapeHtml(t('本次批量任务会话内复用此密码（不持久化保存）'))}</span>
+          </label>
+        ` : `<div class="pw-hint">${escapeHtml(t('ParcelZip 不保存密码本，密码仅在当前打开会话的内存中临时使用。'))}</div>`}
+        <div class="pw-actions">
+          ${showSkip ? `<button id="pw-skip" class="btn btn-secondary" type="button">${escapeHtml(t('跳过此包'))}</button>` : ''}
+          <span class="pw-spacer"></span>
+          <button class="btn btn-secondary" type="button" data-close="1">${escapeHtml(showSkip ? t('取消全部') : t('取消'))}</button>
+          <button id="pw-ok" class="btn btn-primary" type="submit" disabled>${escapeHtml(t('确定'))}</button>
         </div>
       </form>
     `, () => respond({ cancelled: true }));
@@ -3201,11 +3581,16 @@
     const pwInput = document.getElementById('pw-input');
     const pwEye = document.getElementById('pw-eye');
     const pwReuse = document.getElementById('pw-reuse');
+    const pwOk = document.getElementById('pw-ok');
 
+    pwInput.addEventListener('input', () => { pwOk.disabled = pwInput.value.length === 0; });
     pwEye.addEventListener('click', () => {
       const showing = pwInput.type === 'text';
       pwInput.type = showing ? 'password' : 'text';
-      pwEye.textContent = showing ? t('显示密码') : t('隐藏密码');
+      pwEye.innerHTML = showing ? EYE : EYE_OFF;
+      const label = showing ? t('显示密码') : t('隐藏密码');
+      pwEye.title = label;
+      pwEye.setAttribute('aria-label', label);
       pwInput.focus();
     });
 
@@ -3217,6 +3602,7 @@
     });
     document.getElementById('pw-form').addEventListener('submit', (e) => {
       e.preventDefault();
+      if (!pwInput.value) return;
       respond({
         password: pwInput.value,
         rememberForSession: pwReuse ? pwReuse.checked : false,
@@ -3225,7 +3611,13 @@
       });
     });
 
-    if (isRetry) shakeModal();
+    // macOS shakes the field (not the sheet) on a wrong password.
+    if (isRetry && !reducedMotionQuery.matches) {
+      pwInput.animate([
+        { transform: 'translateX(0)' }, { transform: 'translateX(-7px)' }, { transform: 'translateX(6px)' },
+        { transform: 'translateX(-4px)' }, { transform: 'translateX(2px)' }, { transform: 'translateX(0)' }
+      ], { duration: 420, delay: 180, easing: 'linear' });
+    }
     setTimeout(() => pwInput.focus(), 30);
   }
 
@@ -3876,7 +4268,7 @@
       if (!body) return;
       destroyAssocPanel();
 
-      const pctWidth = Math.round((settingsData.defaultPreviewWidthFraction || 0.40) * 100);
+      const pctWidth = Math.round((settingsData.defaultPreviewWidthFraction || 0.32) * 100);
       const curTheme = settingsData.theme || 'light';
 
       body.innerHTML = `
@@ -4118,6 +4510,7 @@
             const res = await invokeHost('clearCache');
             appState.thumbCache.clear();
             appState.thumbFailed.clear();
+      appState.thumbLocked.clear();
             cancelPendingThumbnails();
             renderVirtualFilmstripTrack(dom.filmstripBar, dom.filmstripTrack, mainFilmstripState, true);
             if (appState.lightboxOpen) {
@@ -4373,6 +4766,8 @@
   function closeDropdowns() {
     dom.extractDropdown.classList.add('hidden');
     dom.btnExtractMenu.setAttribute('aria-expanded', 'false');
+    document.getElementById('preview-more-menu')?.classList.add('hidden');
+    document.getElementById('btn-preview-more')?.setAttribute('aria-expanded', 'false');
   }
 
   const sendSearch = debounce((q) => {
@@ -4386,8 +4781,17 @@
     dom.lightboxFilmstripTrack?.addEventListener('scroll', () => scheduleFilmstripRender(true), { passive: true });
     if (typeof ResizeObserver !== 'undefined') {
       if (dom.filmstripTrack) new ResizeObserver(() => scheduleFilmstripRender(false)).observe(dom.filmstripTrack);
+      [dom.filmstripTrack, dom.lightboxFilmstripTrack].forEach((trk) => trk?.addEventListener('wheel', (e) => {
+        if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+        e.preventDefault();
+        trk.scrollLeft += e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+      }, { passive: false }));
       if (dom.lightboxFilmstripTrack) new ResizeObserver(() => scheduleFilmstripRender(true)).observe(dom.lightboxFilmstripTrack);
     }
+    document.querySelector('.pathbar .search-box')?.addEventListener('mousedown', (e) => {
+      if (e.target !== dom.searchInput && !e.target.closest('button')) { e.preventDefault(); dom.searchInput.focus(); }
+    });
+
     // Frameless Titlebar Drag & Double-Click Maximize
     dom.titlebar.addEventListener('mousedown', (e) => {
       if (e.button !== 0) return;
@@ -4424,11 +4828,11 @@
     dom.btnToggleSidebar.addEventListener('click', () => {
       appState.sidebarVisible = !appState.sidebarVisible;
       if (appState.sidebarVisible && appState.activePreset === 'focus') appState.activePreset = '';
-      updatePaneVisibility();
+      updatePaneVisibility({ animate: true });
     });
     dom.btnTogglePreview.addEventListener('click', () => {
       appState.previewVisible = !appState.previewVisible;
-      updatePaneVisibility();
+      updatePaneVisibility({ animate: true });
     });
     dom.btnNavUp.addEventListener('click', () => invokeHost('navigateUp').catch(handleHostError));
     dom.btnOpen.addEventListener('click', (e) => {
@@ -4447,7 +4851,7 @@
     dom.btnNestedExtractAll?.addEventListener('click', () => invokeHost('extractArchive', { mode: 'recursive' }).catch(handleHostError));
     dom.btnNestedOpen?.addEventListener('click', () => {
       const entryId = dom.nestedBanner?.dataset.entryId;
-      if (entryId) invokeHost('drillIntoEntry', { entryId }).catch(handleHostError);
+      if (entryId) drillIntoEntry(entryId);
     });
 
     // Extract split button
@@ -4455,6 +4859,46 @@
       closeDropdowns();
       invokeHost('extractArchive', { mode: 'smart' }).catch(handleHostError);
     });
+    // Preview "…" menu (macOS PreviewInspectorView header menu)
+    const moreBtn = document.getElementById('btn-preview-more');
+    const moreMenu = document.getElementById('preview-more-menu');
+    moreBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = moreMenu.classList.contains('hidden');
+      closeContextMenu();
+      dom.extractDropdown.classList.add('hidden');
+      if (willOpen) {
+        const hasEntry = !!appState.primarySelectedId && !findArchiveEntry(appState.primarySelectedId)?.isDirectory;
+        moreMenu.querySelector('[data-more="lightbox"]').disabled = !hasEntry || dom.btnPreviewLightbox.classList.contains('hidden');
+        moreMenu.querySelector('[data-more="external"]').disabled = !hasEntry || dom.btnPreviewExternal.classList.contains('hidden');
+        moreMenu.querySelector('[data-more="extract"]').disabled = !appState.primarySelectedId || dom.btnPreviewExtract.classList.contains('hidden');
+        const focused = !appState.sidebarVisible;
+        document.getElementById('more-focus-label').textContent = focused ? t('恢复三栏布局') : t('隐藏侧边栏 · 专注看图');
+      }
+      moreMenu.classList.toggle('hidden', !willOpen);
+      moreBtn.setAttribute('aria-expanded', String(willOpen));
+    });
+    moreMenu?.querySelectorAll('[data-more]').forEach((item) => item.addEventListener('click', () => {
+      closeDropdowns();
+      switch (item.dataset.more) {
+        case 'lightbox': openLightbox(); break;
+        case 'external': dom.btnPreviewExternal.click(); break;
+        case 'extract': dom.btnPreviewExtract.click(); break;
+        case 'focus':
+          // macOS onToggleExpandedLayout: hide the sidebar and widen the preview, or restore.
+          if (appState.sidebarVisible) {
+            applyLayoutPreset('focus');
+          } else {
+            appState.sidebarVisible = true;
+            appState.activePreset = '';
+            appState.previewFraction = defaultPreviewFraction();
+            updatePaneVisibility({ animate: true });
+          }
+          break;
+      }
+    }));
+    moreMenu?.querySelectorAll('.seg-btn').forEach((b) => b.addEventListener('click', () => closeDropdowns()));
+
     dom.btnExtractMenu.addEventListener('click', (e) => {
       e.stopPropagation();
       const willOpen = dom.extractDropdown.classList.contains('hidden');
@@ -4564,7 +5008,7 @@
 
     // Global clicks dismiss popovers
     document.addEventListener('click', (e) => {
-      if (!e.target.closest('#extract-split-wrap')) closeDropdowns();
+      if (!e.target.closest('#extract-split-wrap') && !e.target.closest('.preview-more-wrap')) closeDropdowns();
       if (!e.target.closest('#context-menu')) closeContextMenu();
     });
     dom.modalBackdrop.addEventListener('mousedown', (e) => {
@@ -4625,7 +5069,7 @@
           e.preventDefault();
           if (appState.archive.isOpen) {
             appState.sidebarVisible = !appState.sidebarVisible;
-            updatePaneVisibility();
+            updatePaneVisibility({ animate: true });
           }
           return;
         }
@@ -4633,7 +5077,7 @@
           e.preventDefault();
           if (appState.archive.isOpen) {
             appState.previewVisible = !appState.previewVisible;
-            updatePaneVisibility();
+            updatePaneVisibility({ animate: true });
           }
           return;
         }
@@ -4854,13 +5298,14 @@
         appState.sidebarVisible = appState.settings.showSidebarByDefault !== false;
         appState.previewVisible = appState.settings.showPreviewInspectorByDefault !== false;
         if (typeof appState.settings.defaultPreviewWidthFraction === 'number') {
-          appState.previewFraction = Math.max(0.20, Math.min(0.75, appState.settings.defaultPreviewWidthFraction));
+          appState.previewFraction = Math.max(0.20, Math.min(0.75, defaultPreviewFraction()));
         }
         updatePaneVisibility();
       }
       if (typeof initData.maximized === 'boolean') {
         updateMaximizedUI(initData.maximized);
       }
+      restoreLayout();
       if (initData.state) {
         handleStateUpdate(initData.state);
       }

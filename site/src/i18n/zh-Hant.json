@@ -131,7 +131,8 @@
   "dl.wg.poke": "戳一下包裹",
   "hero.kick": "免費開源的 macOS 與 Windows 壓縮管理器",
   "dl.note2": "進階：如果你信任這個版本，也可以改為在終端機移除隔離標記：",
-  "dl.more": "其他 Windows 版本"
+  "dl.step.remove": "解除安裝",
+  "dl.src": "檢視原始碼"
  },
  "lanes": {
   "engine": "解壓縮引擎",

@@ -131,7 +131,8 @@
   "dl.wg.poke": "Titiller le colis",
   "hero.kick": "Gestionnaire d’archives libre et gratuit pour macOS et Windows",
   "dl.note2": "Avancé : si vous faites confiance à cette version, vous pouvez plutôt retirer l’attribut de quarantaine dans le Terminal :",
-  "dl.more": "Autres versions Windows"
+  "dl.step.remove": "Désinstaller",
+  "dl.src": "Voir la source"
  },
  "lanes": {
   "engine": "Moteur",

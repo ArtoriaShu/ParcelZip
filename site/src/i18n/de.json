@@ -131,7 +131,8 @@
   "dl.wg.poke": "Paket anstupsen",
   "hero.kick": "Kostenloser Open-Source-Archivmanager für macOS und Windows",
   "dl.note2": "Für Fortgeschrittene: Wenn Sie diesem Build vertrauen, können Sie stattdessen das Quarantäne-Attribut im Terminal entfernen:",
-  "dl.more": "Weitere Windows-Builds"
+  "dl.step.remove": "Deinstallieren",
+  "dl.src": "Quelle ansehen"
  },
  "lanes": {
   "engine": "Engine",

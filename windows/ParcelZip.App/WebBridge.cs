@@ -334,10 +334,15 @@ public sealed partial class WebBridge : IDisposable
                 var entry = FindVisibleEntry(GetString(p, "entryId"));
                 if (entry is not null)
                 {
-                    bool entered = await _vm.DrillIntoNestedEntryAsync(entry);
-                    return new { entered };
+                    var outcome = await _vm.DrillIntoNestedEntryAsync(entry);
+                    return new
+                    {
+                        entered = outcome == ArchiveDocumentViewModel.DrillOutcome.Entered,
+                        notArchive = outcome == ArchiveDocumentViewModel.DrillOutcome.NotArchive,
+                        name = entry.Name
+                    };
                 }
-                return new { entered = false };
+                return new { entered = false, notArchive = false, name = string.Empty };
             }
 
             case "setSearch":
@@ -482,7 +487,7 @@ public sealed partial class WebBridge : IDisposable
             }
 
             case "loadPreview":
-                return await LoadPreviewDtoAsync(GetString(p, "entryId"), GetBool(p, "force"));
+                return await LoadPreviewDtoAsync(GetString(p, "entryId"), GetBool(p, "force"), GetBool(p, "unlock"));
 
             case "loadOfficeSheet":
                 return await LoadOfficeSheetDtoAsync(GetString(p, "entryId"), GetInt(p, "sheetIndex", -1));
@@ -617,16 +622,6 @@ public sealed partial class WebBridge : IDisposable
                 return new { isEnabled = st.IsEnabled, statusMessage = st.StatusMessage };
             }
 
-            case "registerFileAssociations":
-            {
-                var exe = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "ParcelZip.exe");
-                return new { message = ShellIntegrationService.RegisterFileAssociationsPerUser(exe) };
-            }
-
-            case "openDefaultApps":
-                ShellIntegrationService.OpenWindowsDefaultAppsSettings();
-                return null;
-
             case "clearCache":
                 PreviewCacheManager.Shared.ClearCache();
                 NestedWorkspaceManager.Shared.ClearInactiveScratchDirectories();
@@ -664,7 +659,7 @@ public sealed partial class WebBridge : IDisposable
         return 50UL * 1024 * 1024;
     }
 
-    private async Task<object?> LoadPreviewDtoAsync(string? entryId, bool force = false)
+    private async Task<object?> LoadPreviewDtoAsync(string? entryId, bool force = false, bool unlock = false)
     {
         using var fgScope = BeginForegroundPreviewScope();
         var fgToken = fgScope.Token;
@@ -697,6 +692,13 @@ public sealed partial class WebBridge : IDisposable
                 diskSufficient = space.IsSufficient,
                 canDrillIn = entry.IsPotentiallyNestedArchive
             };
+        }
+
+        // Encrypted entry and no password yet: show the lock card and wait for the user to ask
+        // for the password (macOS previewNeedsPassword), instead of popping the dialog on selection.
+        if (entry.IsEncrypted && string.IsNullOrEmpty(_vm.CurrentFrame.Password) && !unlock)
+        {
+            return new { kind = "locked", entryId = entry.Id, name = entry.Name, sizeText = entry.FormattedSize, kindLabel = entry.KindLabel };
         }
 
         var archivePath = _vm.CurrentFrame.ArchivePath;
@@ -962,6 +964,7 @@ public sealed partial class WebBridge : IDisposable
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var targets = new List<ArchiveEntry>();
         var skippedIds = new ConcurrentBag<string>();
+        var lockedIds = new List<string>();
         foreach (var id in entryIds)
         {
             if (targets.Count >= 48) break;
@@ -975,13 +978,14 @@ public sealed partial class WebBridge : IDisposable
             }
             if (entry.IsEncrypted && string.IsNullOrEmpty(pwd))
             {
-                skippedIds.Add(entry.Id);
+                // Not a failure: these load as soon as a password is known.
+                lockedIds.Add(entry.Id);
                 continue;
             }
             targets.Add(entry);
         }
 
-        if (targets.Count == 0) return new { items = Array.Empty<object>(), skippedIds = skippedIds.ToArray() };
+        if (targets.Count == 0) return new { items = Array.Empty<object>(), skippedIds = skippedIds.ToArray(), lockedIds };
 
         var results = new object?[targets.Count];
         int nextIndex = -1;
@@ -1038,7 +1042,7 @@ public sealed partial class WebBridge : IDisposable
         {
             if (item is not null) items.Add(item);
         }
-        return new { items, skippedIds = skippedIds.ToArray() };
+        return new { items, skippedIds = skippedIds.ToArray(), lockedIds };
     }
 
     private static CancellationTokenSource ReplaceManagedCts(ref CancellationTokenSource? slot)
@@ -1296,6 +1300,10 @@ public sealed partial class WebBridge : IDisposable
             ["archiveComment"] = _vm.ArchiveComment,
             ["canEditComment"] = _vm.CanEditArchiveComment,
             ["statusSummary"] = _vm.StatusSummary,
+            ["archiveType"] = _vm.ArchiveTypeLabel,
+            ["isZip64"] = _vm.IsZip64Archive,
+            ["physicalSizeText"] = _vm.PhysicalSizeText,
+            ["isNested"] = _vm.IsInsideNestedArchive,
             ["breadcrumbs"] = _vm.Breadcrumbs.Select(b => new
             {
                 label = b.Label,

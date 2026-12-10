@@ -156,6 +156,7 @@
 "压缩包注释" = "Archivkommentar";
 "压缩包注释（可选）" = "Archivkommentar (optional)";
 "压缩后" = "Gepackt";
+"压缩后：%@" = "Gepackt: %@";
 "压缩引擎返回错误（退出码 %d）。" = "Archiv-Engine meldete einen Fehler (Exit-Code %d).";
 "压缩格式" = "Archivformate";
 "压缩率" = "Rate";
