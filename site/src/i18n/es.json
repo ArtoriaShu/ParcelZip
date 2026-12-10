@@ -31,7 +31,7 @@
   "hl4.t": "Nombres corregidos",
   "hl4.d": "Cambia entre GBK, Shift-JIS, Big5 y EUC-KR. Detección automática en macOS.",
   "shot.alt": "Espacio de trabajo de ParcelZip en tres paneles",
-  "map.h": "35 funciones en seis áreas",
+  "map.h": "37 funciones en seis áreas",
   "map.p": "Arrastra la línea de tiempo para ver qué hacía cada versión. Elige un elemento para ver los detalles.",
   "map.asof": "En {v} · {n} funciones",
   "map.planned": "Previsto",
@@ -71,6 +71,7 @@
   "d.dec7": "7 dic.",
   "d.dec8": "8 dic.",
   "d.dec9": "9 dic.",
+  "d.dec10": "10 dic.",
   "d.prog": "En curso",
   "dl.h": "Descargar ParcelZip {rel}",
   "dl.p": "Publicada el {date}. Cada archivo incluye su suma SHA-256.",
@@ -230,7 +231,11 @@
   ],
   "film": [
    "Tira y visor",
-   "Tira de miniaturas abajo y visor a pantalla completa con ← → y datos del archivo."
+   "Tira inferior con todos los archivos (fotos, páginas PDF, primeras líneas de texto y código, cada uno con su formato) y visor a pantalla completa con ← → y datos del archivo."
+  ],
+  "hl": [
+   "Resaltado de sintaxis",
+   "Vistas previas de código y texto con los colores claro y oscuro de GitHub, 36 lenguajes, idénticas en macOS y Windows."
   ],
   "office": [
    "Office y fuentes",
@@ -708,10 +713,31 @@
    ]
   },
   {
+   "t": "Resaltado de código y miniaturas de contenido",
+   "s": "Las vistas previas de código y texto se colorean igual en macOS y Windows, y la tira ahora muestra todos los archivos: las primeras líneas de texto y código, páginas PDF y una etiqueta de formato en cada miniatura.",
+   "b": [
+    "El código parecía texto plano",
+    "La tira solo mostraba imágenes",
+    "Los demás archivos eran casillas vacías"
+   ],
+   "c": [
+    "Resaltado de sintaxis en 36 lenguajes, GitHub claro y oscuro",
+    "Números de línea también en macOS",
+    "Todos los archivos en la tira por defecto",
+    "Primeras líneas de texto y código, primera página de PDF",
+    "Etiqueta de formato en cada miniatura",
+    "Diseños más estables y arreglos del modo oscuro en Windows"
+   ],
+   "a": [
+    "Reconocer un archivo antes de abrirlo",
+    "El mismo aspecto en ambas plataformas"
+   ]
+  },
+  {
    "t": "Próxima versión",
    "s": "En curso: este sitio y los gestores de paquetes. Homebrew y Scoop ya están disponibles; winget está en revisión.",
    "b": [
-    "1.4.1"
+    "1.5.0"
    ],
    "c": [
     "Sitio web",

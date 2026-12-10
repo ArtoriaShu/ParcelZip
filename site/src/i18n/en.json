@@ -31,7 +31,7 @@
   "hl4.t": "Fix garbled names",
   "hl4.d": "Switch GBK, Shift-JIS, Big5, EUC-KR. Auto-detected on macOS.",
   "shot.alt": "ParcelZip three-pane workspace",
-  "map.h": "35 capabilities, six areas",
+  "map.h": "37 capabilities, six areas",
   "map.p": "Drag the timeline to see what each release could do. Pick any item for details.",
   "map.asof": "As of {v} · {n} features",
   "map.planned": "Planned",
@@ -71,6 +71,7 @@
   "d.dec7": "Dec 7",
   "d.dec8": "Dec 8",
   "d.dec9": "Dec 9",
+  "d.dec10": "Dec 10",
   "d.prog": "In progress",
   "dl.h": "Download ParcelZip {rel}",
   "dl.p": "Released {date}. Every file ships with a SHA-256 checksum.",
@@ -230,7 +231,11 @@
   ],
   "film": [
    "Filmstrip and lightbox",
-   "Bottom thumbnail filmstrip and a full-window lightbox with ← → paging and file details."
+   "Bottom filmstrip of every file (photos, PDF pages, the first lines of text and code, each with a format badge) and a full-window lightbox with ← → paging and file details."
+  ],
+  "hl": [
+   "Syntax highlighting",
+   "Code and text previews in GitHub's light and dark colours, 36 languages, identical on macOS and Windows."
   ],
   "office": [
    "Office and fonts",
@@ -708,10 +713,31 @@
    ]
   },
   {
+   "t": "Code highlighting and content thumbnails",
+   "s": "Code and text previews are coloured the same way on macOS and Windows, and the filmstrip now shows every file: the first lines of text and code, PDF pages and a format badge on every thumbnail.",
+   "b": [
+    "Code looked like plain text",
+    "Filmstrip showed images only",
+    "Other files were blank tiles"
+   ],
+   "c": [
+    "Syntax highlighting for 36 languages, GitHub light and dark",
+    "Line numbers on macOS too",
+    "All files in the filmstrip by default",
+    "First lines of text and code, first PDF page",
+    "Format badge on every thumbnail",
+    "Steadier layouts and dark-mode fixes on Windows"
+   ],
+   "a": [
+    "Know a file before you open it",
+    "Same look on both platforms"
+   ]
+  },
+  {
    "t": "Next",
    "s": "In the works: this website and package managers. Homebrew and Scoop are live; winget is under review.",
    "b": [
-    "1.4.1"
+    "1.5.0"
    ],
    "c": [
     "Website",

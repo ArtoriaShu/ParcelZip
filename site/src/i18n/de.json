@@ -31,7 +31,7 @@
   "hl4.t": "Zeichensalat beheben",
   "hl4.d": "GBK, Shift-JIS, Big5, EUC-KR umschalten. Auf macOS automatisch erkannt.",
   "shot.alt": "ParcelZip-Arbeitsbereich mit drei Spalten",
-  "map.h": "35 Funktionen in sechs Bereichen",
+  "map.h": "37 Funktionen in sechs Bereichen",
   "map.p": "Ziehen Sie die Zeitleiste, um zu sehen, was jede Version konnte. Wählen Sie einen Eintrag für Details.",
   "map.asof": "Stand {v} · {n} Funktionen",
   "map.planned": "Geplant",
@@ -71,6 +71,7 @@
   "d.dec7": "7. Dez.",
   "d.dec8": "8. Dez.",
   "d.dec9": "9. Dez.",
+  "d.dec10": "10. Dez.",
   "d.prog": "In Arbeit",
   "dl.h": "ParcelZip {rel} laden",
   "dl.p": "Veröffentlicht am {date}. Jede Datei hat eine SHA-256-Prüfsumme.",
@@ -230,7 +231,11 @@
   ],
   "film": [
    "Filmstreifen",
-   "Miniaturleiste unten und Vollbild-Lightbox mit ← → und Dateiinfos."
+   "Filmstreifen unten mit allen Dateien – Fotos, PDF-Seiten, die ersten Zeilen von Text und Code, jeweils mit Formatlabel – und Vollbild-Lightbox mit ← → und Dateiinfos."
+  ],
+  "hl": [
+   "Syntaxhervorhebung",
+   "Code- und Textvorschauen in GitHubs hellen und dunklen Farben, 36 Sprachen, identisch auf macOS und Windows."
   ],
   "office": [
    "Office und Schriften",
@@ -708,10 +713,31 @@
    ]
   },
   {
+   "t": "Syntaxhervorhebung und Inhaltsminiaturen",
+   "s": "Code- und Textvorschauen sind auf macOS und Windows gleich eingefärbt, und der Filmstreifen zeigt jetzt jede Datei: die ersten Zeilen von Text und Code, PDF-Seiten und ein Formatlabel auf jeder Miniatur.",
+   "b": [
+    "Code sah aus wie reiner Text",
+    "Filmstreifen zeigte nur Bilder",
+    "Andere Dateien waren leere Kacheln"
+   ],
+   "c": [
+    "Syntaxhervorhebung für 36 Sprachen, GitHub hell und dunkel",
+    "Zeilennummern jetzt auch auf macOS",
+    "Standardmäßig alle Dateien im Filmstreifen",
+    "Erste Zeilen von Text und Code, erste PDF-Seite",
+    "Formatlabel auf jeder Miniatur",
+    "Ruhigere Layouts und Dunkelmodus-Korrekturen unter Windows"
+   ],
+   "a": [
+    "Dateien erkennen, bevor man sie öffnet",
+    "Gleiches Aussehen auf beiden Plattformen"
+   ]
+  },
+  {
    "t": "Nächste Version",
    "s": "In Arbeit: diese Website und Paketmanager. Homebrew und Scoop sind live, winget ist in Prüfung.",
    "b": [
-    "1.4.1"
+    "1.5.0"
    ],
    "c": [
     "Website",

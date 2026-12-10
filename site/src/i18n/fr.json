@@ -31,7 +31,7 @@
   "hl4.t": "Noms illisibles corrigés",
   "hl4.d": "GBK, Shift-JIS, Big5, EUC-KR au choix. Détection automatique sur macOS.",
   "shot.alt": "Espace de travail ParcelZip en trois volets",
-  "map.h": "35 fonctions, six domaines",
+  "map.h": "37 fonctions, six domaines",
   "map.p": "Faites glisser la frise pour voir ce que chaque version savait faire. Choisissez un élément pour le détail.",
   "map.asof": "En {v} · {n} fonctions",
   "map.planned": "Prévu",
@@ -71,6 +71,7 @@
   "d.dec7": "7 déc.",
   "d.dec8": "8 déc.",
   "d.dec9": "9 déc.",
+  "d.dec10": "10 déc.",
   "d.prog": "En cours",
   "dl.h": "Télécharger ParcelZip {rel}",
   "dl.p": "Publiée le {date}. Chaque fichier est accompagné d’une somme SHA-256.",
@@ -230,7 +231,11 @@
   ],
   "film": [
    "Pellicule et visionneuse",
-   "Bande de vignettes en bas et visionneuse plein écran avec ← → et infos du fichier."
+   "Pellicule en bas avec tous les fichiers – photos, pages PDF, premières lignes du texte et du code, chacun avec son badge de format – et visionneuse plein écran avec ← → et infos du fichier."
+  ],
+  "hl": [
+   "Coloration syntaxique",
+   "Aperçus de code et de texte aux couleurs GitHub claires et sombres, 36 langages, identiques sur macOS et Windows."
   ],
   "office": [
    "Office et polices",
@@ -708,10 +713,31 @@
    ]
   },
   {
+   "t": "Coloration syntaxique et vignettes de contenu",
+   "s": "Les aperçus de code et de texte sont colorés de la même façon sur macOS et Windows, et la pellicule affiche désormais tous les fichiers : premières lignes du texte et du code, pages PDF et un badge de format sur chaque vignette.",
+   "b": [
+    "Le code ressemblait à du texte brut",
+    "La pellicule n’affichait que les images",
+    "Les autres fichiers étaient des cases vides"
+   ],
+   "c": [
+    "Coloration syntaxique pour 36 langages, thèmes GitHub clair et sombre",
+    "Numéros de ligne aussi sur macOS",
+    "Tous les fichiers dans la pellicule par défaut",
+    "Premières lignes du texte et du code, première page des PDF",
+    "Badge de format sur chaque vignette",
+    "Mises en page plus stables et corrections du mode sombre sous Windows"
+   ],
+   "a": [
+    "Reconnaître un fichier avant de l’ouvrir",
+    "Même rendu sur les deux plateformes"
+   ]
+  },
+  {
    "t": "Prochaine version",
    "s": "En cours : ce site et les gestionnaires de paquets. Homebrew et Scoop sont en ligne, winget est en examen.",
    "b": [
-    "1.4.1"
+    "1.5.0"
    ],
    "c": [
     "Site web",
