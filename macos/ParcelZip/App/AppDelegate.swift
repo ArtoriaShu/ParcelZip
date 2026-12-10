@@ -14,6 +14,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var launchCarriedRequest = false
     /// Until the onboarding decision is made, any incoming file/command marks this launch as carrying a request.
     private var onboardingDecided = false
+    /// On a launch that may show the first-run onboarding, the empty main window waits until the
+    /// onboarding is decided (and, if shown, closed) so the setup dialog appears on its own.
+    private var holdingWindowForOnboarding = false
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         DistributedNotificationCenter.default().addObserver(
@@ -42,9 +45,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
             self.finishedLaunching = true
             self.connectWindowRouting()
-            if !self.suppressEmptyLaunchWindow, let hidden = self.hiddenLaunchWindow, NSApp.windows.contains(hidden) {
-                self.hiddenLaunchWindow = nil
-                hidden.makeKeyAndOrderFront(nil)
+            if !self.suppressEmptyLaunchWindow, !self.holdingWindowForOnboarding {
+                self.revealHiddenLaunchWindow()
             }
         }
         if !FileManager.default.fileExists(atPath: SharedConstants.sharedPrefsFileURL.path) {
@@ -64,10 +66,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.onboardingDecided = true
                 let status = AppSettings.shared.onboardingStatus
                 let carriedRequest = self.launchCarriedRequest || self.suppressEmptyLaunchWindow
-                guard OnboardingPolicy.shouldAutoShow(status, launchedWithRequest: carriedRequest) else { return }
+                guard OnboardingPolicy.shouldAutoShow(status, launchedWithRequest: carriedRequest) else {
+                    self.releaseWindowHeldForOnboarding()
+                    return
+                }
+                // Keep holding while the onboarding is open, also for a window SwiftUI creates later.
+                self.holdingWindowForOnboarding = true
+                // SwiftUI orders its first window in after we registered it; take it off screen for real now.
+                self.hiddenLaunchWindow?.orderOut(nil)
+                // The app delegate lives for the whole process; the hook is cleared once used.
+                OnboardingWindowController.shared.onClosed = { self.releaseWindowHeldForOnboarding() }
                 OnboardingWindowController.shared.show(rerun: false)
             }
         }
+    }
+
+    /// Shows the empty main window that was held back for the onboarding (unless a file or command
+    /// already took over, or a headless extract wants no window at all).
+    private func releaseWindowHeldForOnboarding() {
+        guard holdingWindowForOnboarding else { return }
+        holdingWindowForOnboarding = false
+        OnboardingWindowController.shared.onClosed = nil
+        guard !suppressEmptyLaunchWindow else { return }
+        revealHiddenLaunchWindow()
+    }
+
+    /// Brings back the window held at launch (deferred cold launch or onboarding), fully opaque.
+    private func revealHiddenLaunchWindow() {
+        guard let hidden = hiddenLaunchWindow, NSApp.windows.contains(hidden) else { return }
+        hiddenLaunchWindow = nil
+        hidden.alphaValue = 1
+        hidden.makeKeyAndOrderFront(nil)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -93,8 +122,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mainWindows.add(window)
         let shouldDeferColdEmptyWindow = !finishedLaunching && !userRequestedMainWindow
             && AppSettings.shared.doubleClickArchiveAction != .openUI
-        if (suppressEmptyLaunchWindow || shouldDeferColdEmptyWindow) && !userRequestedMainWindow && hiddenLaunchWindow == nil {
+        // First-run onboarding may follow: keep the empty window back so the setup dialog shows alone.
+        // The window can register before or after that decision, depending on how fast SwiftUI builds it.
+        if !onboardingDecided && !userRequestedMainWindow && hiddenLaunchWindow == nil
+            && OnboardingPolicy.shouldAutoShow(AppSettings.shared.onboardingStatus, launchedWithRequest: false) {
+            holdingWindowForOnboarding = true
+        }
+        if (suppressEmptyLaunchWindow || shouldDeferColdEmptyWindow || holdingWindowForOnboarding)
+            && !userRequestedMainWindow && hiddenLaunchWindow == nil {
             hiddenLaunchWindow = window
+            // SwiftUI may still order this window in after registering it; transparent until revealed.
+            if holdingWindowForOnboarding { window.alphaValue = 0 }
             window.orderOut(nil)
         }
     }
@@ -123,10 +161,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func prepareMainWindowForWorkspace() {
         userRequestedMainWindow = true
         suppressEmptyLaunchWindow = false
-        if let hidden = hiddenLaunchWindow, NSApp.windows.contains(hidden) {
-            hiddenLaunchWindow = nil
-            hidden.makeKeyAndOrderFront(nil)
-        }
+        holdingWindowForOnboarding = false // a file is never kept behind the onboarding
+        revealHiddenLaunchWindow()
     }
 
     private func finishHeadlessDirectExtract() {
@@ -139,12 +175,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func presentMainWindow(userInitiated: Bool) {
         if userInitiated { userRequestedMainWindow = true }
         suppressEmptyLaunchWindow = false
-        if let window = NSApp.orderedWindows.first(where: { mainWindows.contains($0) && ($0.isVisible || $0.isMiniaturized) }) {
+        holdingWindowForOnboarding = false
+        if let window = NSApp.orderedWindows.first(where: {
+            mainWindows.contains($0) && ($0.isVisible || $0.isMiniaturized) && $0 !== hiddenLaunchWindow
+        }) {
             window.deminiaturize(nil)
             window.makeKeyAndOrderFront(nil)
-        } else if let hidden = hiddenLaunchWindow, NSApp.windows.contains(hidden) {
-            hiddenLaunchWindow = nil
-            hidden.makeKeyAndOrderFront(nil)
+        } else if hiddenLaunchWindow != nil, NSApp.windows.contains(hiddenLaunchWindow!) {
+            revealHiddenLaunchWindow()
         } else if finishedLaunching, let sceneOpener {
             sceneOpener(WindowLaunchPayload())
         } else {

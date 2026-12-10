@@ -18,6 +18,8 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
 
     private var window: NSWindow?
     private var flow: OnboardingFlow?
+    /// Called once the onboarding window is gone (finished, skipped or closed for later).
+    var onClosed: (() -> Void)?
 
     var isVisible: Bool { window?.isVisible == true }
 
@@ -56,6 +58,7 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         Task { @MainActor in
             if fade { try? await Task.sleep(for: .milliseconds(200)) }
             window.close()
+            self.onClosed?()
         }
     }
 
@@ -65,6 +68,7 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         window?.delegate = nil
         window = nil
         flow = nil
+        onClosed?()
     }
 }
 

@@ -24,9 +24,8 @@
   align-items: center;
   justify-content: center;
   padding: 20px;
-  background: var(--backdrop-modal);
-  backdrop-filter: blur(6px) saturate(120%);
-  -webkit-backdrop-filter: blur(6px) saturate(120%);
+  /* Opaque, like macOS where the main window stays hidden: only the setup dialog is shown. */
+  background: var(--bg-stage);
   opacity: 0;
   transition: opacity var(--dur-base, 220ms) var(--ease-standard, ease-out);
 }
