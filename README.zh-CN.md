@@ -181,7 +181,7 @@ CODE_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" DEVELOPMENT_TE
 ```powershell
 git clone https://github.com/ArtoriaShu/ParcelZip.git
 cd ParcelZip
-powershell -ExecutionPolicy Bypass -File windows\scriptsuild-release.ps1 -Version 1.5.0 -IncludeFrameworkDependent
+powershell -ExecutionPolicy Bypass -File windows\scripts\build-release.ps1 -Version 1.5.1 -IncludeFrameworkDependent
 ```
 
 ### 自动化测试与基准
