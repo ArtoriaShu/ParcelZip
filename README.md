@@ -5,12 +5,12 @@
 <h1 align="center">ParcelZip</h1>
 
 <p align="center">
-  <strong>A fast, free, native macOS &amp; Windows archive manager built with Swift, .NET 10, C++20, and 7-Zip.</strong><br/>
-  Zero-rename disguised archive detection · Multi-layer nested browsing &amp; one-click deep unpack · Instant in-archive preview for images, RAW, Office, lyrics/subtitles &amp; media.
+  <strong>Open archives. Even the hidden ones.</strong><br/>
+  A free, native archive manager for macOS and Windows. Opens archives disguised as videos and images without renaming, unwraps nested archives in one click, and previews photos, RAW, Office files and subtitles without extracting.
 </p>
 
 <p align="center">
-  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a> · <a href="https://github.com/ArtoriaShu/ParcelZip/releases/latest">Download Latest Release</a>
+  <a href="https://artoriashu.github.io/ParcelZip/"><strong>Website</strong></a> · <a href="https://github.com/ArtoriaShu/ParcelZip/releases/latest"><strong>Download</strong></a> · <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a>
 </p>
 
 <p align="center">
@@ -31,7 +31,7 @@
 
 ## Download
 
-Prebuilt binaries for both **macOS** and **Windows** are published on [GitHub Releases](https://github.com/ArtoriaShu/ParcelZip/releases/latest):
+Get the latest version from the [website](https://artoriashu.github.io/ParcelZip/) (it picks the right build for your system and lists sizes and SHA-256 checksums) or from [GitHub Releases](https://github.com/ArtoriaShu/ParcelZip/releases/latest):
 
 | Platform | Artifact | Notes |
 | --- | --- | --- |
@@ -46,19 +46,30 @@ Prebuilt binaries for both **macOS** and **Windows** are published on [GitHub Re
 > ```
 > Maintainers can also build signed and notarized DMGs with Hardened Runtime using a Developer ID identity and `notarytool` keychain profile—see [macOS Release DMG, Hardened Runtime & Notarization](#macos-release-dmg-hardened-runtime--notarization).
 
+### First Launch
+
+On first launch, ParcelZip walks you through a short setup: **file associations → Finder / Explorer context menu → appearance & double-click action → summary**. Every step can be skipped, and nothing changes on your system until you press Apply / Enable / Save. The summary re-reads the system and shows what actually took effect.
+
+- Rerun the setup anytime from **Settings → General & Extract**.
+- **Settings → File Associations** shows the default app the system really uses for each format, with Set as Default and Repair Registration.
+- **Settings → Finder Menu** (macOS) / **Explorer Menu** (Windows) shows the extension status, enables it in one click, and switches between the Compact Submenu and Flat layouts.
+- On macOS the Finder extension is opt-in; enable it in the setup or in Settings.
+
 ---
 
 ## What Makes ParcelZip Different
 
-ParcelZip is engineered natively for both **macOS (Apple Silicon)** and **Windows 10/11 (x64)** with full feature parity, handling both everyday compression and the trickiest real-world archives without friction:
+Native apps for **macOS (Apple Silicon)** and **Windows 10/11 (x64)** with the same features on both, built for everyday archives and the awkward ones:
 
-| Standout Capability | What It Does for You |
+| | |
 | --- | --- |
-| **One-Click Nested Unpack** | Drill seamlessly into multi-layer nested archives (e.g. `.7z` → disguised `.mp4` → encrypted `ZIP64`) and unwrap straight through all layers directly to the final payload—zero leftover temp files. |
-| **Zero-Rename Disguised Archives** | Automatically detects hidden `ZIP / ZIP64 / 7z / RAR` payloads appended to `.mp4`, `.jpg`, `.png`, `.gif`, `.bin`, or extensionless files via O(1) tail-byte EOCD scanning (typically sub-millisecond on local SSDs for ZIP/ZIP64; varies by format and storage—see [Benchmarks](docs/BENCHMARKS.md)) while never misclassifying `.docx`/`.xlsx`/`.pptx`/`.odt`—browse, extract, or strip back to a clean archive without renaming extensions. |
-| **Instant In-Archive Preview** | Preview high-res photos, Camera RAW, Office docs, PDFs, lyrics/subtitles, fonts, video/audio, code, and binary hex inside large encrypted archives without extracting the whole archive (low-latency single-file stream extraction on indexed ZIP/ZIP64 archives; depends on format, encryption, and storage—see [Benchmarks](docs/BENCHMARKS.md), plus bottom filmstrip, Quick Look / Lightbox, and drag-out extraction). |
-| **Smart Extract & Double-Click Actions** | Prevents nested duplicate folders and desktop clutter, strips `__MACOSX` / `.DS_Store`, switches garbled encodings (`UTF-8 / GBK / Shift-JIS / Big5 / EUC-KR`) in one click, and lets you choose whether double-clicking an archive opens the UI or extracts silently in place. |
-| **Native Shell Integration & 8 Languages** | Native macOS **Finder Sync** extension and pure C++20 **Windows 11 Explorer (`IExplorerCommand`)** context menu with millisecond polyglot pre-check, split-volume deduplication, and 8 live-switchable languages. |
+| **No renaming** | `ZIP`, `7z` and `RAR` hidden behind `.mp4`, `.jpg`, `.png` or extensionless files open directly. Strip the disguise back to a clean archive in one click. |
+| **One click to the core** | Archives inside archives (e.g. `.7z` → disguised `.mp4` → encrypted `ZIP64`) unwrap to the innermost files. No leftover temp files. |
+| **Preview first** | Reads only the selected entry: photos, Camera RAW, Office, PDF, subtitles, fonts, audio and video, even in large encrypted archives. |
+| **Fix garbled names** | Switch between `GBK`, `Shift-JIS`, `Big5` and `EUC-KR` from the toolbar; auto-detected on macOS. |
+| **Fits into your system** | Finder and Explorer context menus, file associations, a configurable double-click action, and 8 languages. |
+
+The [website](https://artoriashu.github.io/ParcelZip/) has an interactive feature map, scenario walkthroughs and the full release history.
 
 ---
 
@@ -137,7 +148,7 @@ git clone https://github.com/ArtoriaShu/ParcelZip.git
 cd ParcelZip
 ./macos/scripts/build-and-install.sh
 ```
-This verifies the bundled official `7zz` 26.02 arm64 binary against its SHA-256 checksum, generates `AppIcon.icns` and `ParcelZip.xcodeproj`, builds Release targets (`ParcelZip.app` + `ParcelZipFinderSync.appex`), installs `/Applications/ParcelZip.app`, and activates the Finder Sync extension via `pluginkit`.
+This verifies the bundled official `7zz` 26.02 arm64 binary against its SHA-256 checksum, generates `AppIcon.icns` and `ParcelZip.xcodeproj`, builds Release targets (`ParcelZip.app` + `ParcelZipFinderSync.appex`), installs `/Applications/ParcelZip.app`, and activates the Finder Sync extension via `pluginkit` (unlike the DMG, where the extension is opt-in).
 
 #### macOS Release DMG, Hardened Runtime & Notarization
 ```bash
@@ -174,11 +185,6 @@ pwsh -File windows/scripts/run-tests.ps1 -Configuration Release
 ```
 
 For reproducible **opt-in 10k / 100k large directory and archive benchmarks**, timing qualifications, and optional local real-sample smoke tests, see [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
-
-### First-Time Setup
-Open **Settings** (`⌘,` on macOS / `Ctrl+,` or toolbar gear on Windows):
-- **Finder / Explorer Context Menu**: Check live extension status, click **Enable** with one click, and switch between Compact Submenu and Flat modes.
-- **General & Extract**: Associate common archive formats (`.zip`, `.7z`, `.rar`, `.tar`, `.gz`, `.bz2`, `.xz`, etc.), pick your language and theme, choose your **Double-Click Archive Action**, and configure your preferred conflict policy.
 
 ---
 
@@ -220,6 +226,7 @@ ParcelZip/
 │   ├── ParcelZip.ShellExt/      # Pure C++20 Win11 IExplorerCommand COM DLL + Sparse Package
 │   ├── ParcelZip.Tests/         # xUnit automated test suite (including shared corpus tests)
 │   └── scripts/                 # Asset generator, 7z verifier, test runner, Inno Setup & release scripts
+├── site/                        # Product website (8 languages, deployed to GitHub Pages)
 ├── shared/                      # Cross-platform single sources of truth
 │   ├── assets/AppIcon.svg       # Master vector icon
 │   └── tools/                   # Icon/lproj generators, shared test corpus & opt-in perf harness

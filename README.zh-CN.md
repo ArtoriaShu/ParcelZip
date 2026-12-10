@@ -5,12 +5,12 @@
 <h1 align="center">ParcelZip</h1>
 
 <p align="center">
-  <strong>一款免费、极速的原生 macOS &amp; Windows 跨平台压缩与解压软件（Swift / .NET 10 / C++20 + 7-Zip）。</strong><br/>
-  免改后缀识别伪装包 · 多层套娃穿透浏览与一键解压到底 · 加密大包内极速看图、RAW、Office、歌词字幕与音视频预览。
+  <strong>打开压缩包，包括藏起来的那些。</strong><br/>
+  免费的原生 macOS / Windows 压缩工具。伪装成视频和图片的压缩包免改后缀直接打开，套娃压缩包一键解到最里层，大包里的图片、RAW、Office 和字幕不解压就能看。
 </p>
 
 <p align="center">
-  <a href="README.md">English</a> · <strong>简体中文</strong> · <a href="https://github.com/ArtoriaShu/ParcelZip/releases/latest">下载最新版本</a>
+  <a href="https://artoriashu.github.io/ParcelZip/"><strong>官网</strong></a> · <a href="https://github.com/ArtoriaShu/ParcelZip/releases/latest"><strong>下载</strong></a> · <a href="README.md">English</a> · <strong>简体中文</strong>
 </p>
 
 <p align="center">
@@ -31,7 +31,7 @@
 
 ## 下载安装
 
-**macOS** 与 **Windows** 双端预编译安装包均已在 [GitHub Releases](https://github.com/ArtoriaShu/ParcelZip/releases/latest) 同步发布：
+从 [官网](https://artoriashu.github.io/ParcelZip/)（自动匹配你的系统，并列出文件大小与 SHA-256 校验值）或 [GitHub Releases](https://github.com/ArtoriaShu/ParcelZip/releases/latest) 下载最新版本：
 
 | 平台 | 文件 | 说明 |
 | --- | --- | --- |
@@ -46,19 +46,30 @@
 > ```
 > 维护者也可选用 Developer ID 证书、Hardened Runtime 与 `notarytool` 钥匙串配置打签名并公证的 DMG——详见 [macOS 发布 DMG、Hardened Runtime 与公证](#macos-发布-dmghardened-runtime-与公证)。
 
+### 首次启动
+
+第一次打开 ParcelZip 会进入一段简短的引导：**文件关联 → 访达 / 资源管理器右键菜单 → 外观与双击行为 → 结果汇总**。每一步都可以跳过，在你点击「应用 / 启用 / 保存」之前不会改动任何系统设置；汇总页会重新读取系统状态，显示实际生效的结果。
+
+- 随时可在 **设置 → 常规与解压** 中重新运行引导。
+- **设置 → 文件关联** 显示每种格式在系统中实际使用的默认应用，支持设为默认与修复注册。
+- **设置 → 访达右键**（macOS）/ **资源管理器右键**（Windows）查看扩展状态、一键启用，并切换方案 B（子菜单）/ 方案 A（平铺）。
+- macOS 的访达扩展需要手动开启，可在引导或设置中启用。
+
 ---
 
 ## 为什么选择 ParcelZip
 
-ParcelZip 分别为 **macOS（Apple Silicon）** 与 **Windows 10/11（x64）** 打造了功能完整齐平的原生客户端，既追求日常解压打包的清爽顺手，也直击日常使用中长期令人头疼的几大痛点：
+**macOS（Apple Silicon）** 与 **Windows 10/11（x64）** 双端原生客户端，功能完全一致，日常解压打包顺手，难缠的压缩包也能搞定：
 
-| 核心特色 | 实际体验 |
+| | |
 | --- | --- |
-| **多层套娃穿透 & 一键解压到底** | 压缩包里套压缩包（如 `.7z → 伪装 .mp4 → 加密 ZIP64`）无需手动一层层解压：支持直接双击逐层深入浏览，更支持**一键穿透解压到底**，直出最里层文件并自动清理所有中间缓存。 |
-| **视频种 / 图种免改后缀秒开与修复** | 自动识别伪装成 `.mp4` / `.jpg` / `.png` / `.gif` / `.bin` 或无后缀文件的隐藏 `ZIP / ZIP64 / 7z / RAR`（不会误判 `.docx`/`.xlsx`/`.pptx`/`.odt` 等文档容器），采用 O(1) 尾字节 EOCD 探测（在本地 SSD 上的 ZIP/ZIP64 场景通常为亚毫秒级，实际耗时视格式与存储介质而定，见 [基准说明](docs/BENCHMARKS.md)），免改后缀直接浏览、解压或一键剥离还原。 |
-| **大包免解压全格式极速预览** | 无需解压整包即可在大体积加密包内按需流式预览高清图片、相机 RAW、Office 文档、PDF、歌词/字幕、字体、音视频、代码与十六进制（本地 SSD 索引型 ZIP/ZIP64 单文件按需提取延迟低，固实 `.7z`/`.rar` 及加密/慢速存储耗时会增加，见 [基准说明](docs/BENCHMARKS.md)），搭配底部缩略图胶片条、Quick Look / 全窗灯箱与单文件直接拖出。 |
-| **智能解压与双击直解模式** | 自动避免“套两层文件夹”或“满桌面散落文件”，默认过滤 `__MACOSX` 与 `.DS_Store`，一键切换 `UTF-8 / GBK / Shift-JIS / Big5 / EUC-KR` 消除乱码，并可在设置中自由配置双击压缩包是打开界面还是静默直接解压。 |
-| **原生系统右键 & 8 种主流语言** | macOS 原生 **FinderSync** 与 Windows 11 纯 C++20 **`IExplorerCommand`** 右键扩展，自带毫秒级伪装包预检与分卷去重，内置 8 国主流语言实时切换并同步到系统右键菜单。 |
+| **免改后缀** | 藏在 `.mp4`、`.jpg`、`.png` 或无后缀文件后面的 `ZIP`、`7z`、`RAR` 直接打开，也能一键剥离伪装还原成干净的压缩包。 |
+| **一键解到底** | 压缩包套压缩包（如 `.7z → 伪装 .mp4 → 加密 ZIP64`）直接解出最里层，中间文件自动清理。 |
+| **不解压预览** | 只读取选中的文件：图片、相机 RAW、Office、PDF、字幕、字体、音视频，加密大包也一样。 |
+| **乱码一键修** | 工具栏随时切换 `GBK`、`Shift-JIS`、`Big5`、`EUC-KR`，macOS 自动识别。 |
+| **融入系统** | 访达 / 资源管理器右键菜单、文件关联、可配置的双击行为，内置 8 种语言。 |
+
+[官网](https://artoriashu.github.io/ParcelZip/) 提供可交互的功能地图、使用场景演示和完整的版本历程。
 
 ---
 
@@ -137,7 +148,7 @@ git clone https://github.com/ArtoriaShu/ParcelZip.git
 cd ParcelZip
 ./macos/scripts/build-and-install.sh
 ```
-脚本会自动校验官方 `7zz` 26.02 arm64 哈希、按需生成 `AppIcon.icns` 与 `ParcelZip.xcodeproj`、编译 Release 主程序与 `ParcelZipFinderSync.appex`、安装至 `/Applications/ParcelZip.app` 并启用访达右键扩展。
+脚本会自动校验官方 `7zz` 26.02 arm64 哈希、按需生成 `AppIcon.icns` 与 `ParcelZip.xcodeproj`、编译 Release 主程序与 `ParcelZipFinderSync.appex`、安装至 `/Applications/ParcelZip.app` 并启用访达右键扩展（DMG 安装版需用户手动开启）。
 
 #### macOS 发布 DMG、Hardened Runtime 与公证
 ```bash
@@ -174,11 +185,6 @@ pwsh -File windows/scripts/run-tests.ps1 -Configuration Release
 ```
 
 如需在本机复现**可选 10k / 100k 大目录与大压缩包性能基准**、查看耗时限定说明或运行可选本地真实样本测试，详见 [docs/BENCHMARKS.md](docs/BENCHMARKS.md)。
-
-### 首次使用建议
-打开 **设置**（macOS 按 `⌘,`，Windows 按 `Ctrl+,` 或点击右上角齿轮）：
-- **访达 / 资源管理器右键**：查看扩展实时状态，一键启用并切换方案 B / 方案 A。
-- **常规与解压**：一键关联常见压缩格式，选择语言、外观主题、**双击压缩包行为**及重名文件冲突策略。
 
 ---
 
@@ -220,6 +226,7 @@ ParcelZip/
 │   ├── ParcelZip.ShellExt/      # 纯原生 C++20 Win11 右键扩展（IExplorerCommand）+ Sparse Package
 │   ├── ParcelZip.Tests/         # xUnit 自动化测试套件（含共享语料测试）
 │   └── scripts/                 # 资源生成、引擎校验、测试脚本、Inno Setup 安装包与发布脚本
+├── site/                        # 产品官网（8 种语言，部署到 GitHub Pages）
 ├── shared/                      # 双端共享单一真源
 │   ├── assets/AppIcon.svg       # 矢量主图标
 │   └── tools/                   # 图标/多语言生成器、共享合成测试语料与可选性能基准脚本
