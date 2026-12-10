@@ -9,6 +9,7 @@
   "nav.iter": "Versions",
   "nav.dl": "Télécharger",
   "hero.h1": "Ouvrez vos archives.<br>Même les cachées.",
+  "hero.tag": "Bien plus que décompresser.",
   "hero.lede": "Ouvre les archives déguisées en vidéos ou en images sans les renommer, extrait les archives imbriquées jusqu’au cœur en un clic et prévisualise photos, RAW, fichiers Office et sous-titres sans rien extraire.",
   "hero.dl.mac": "Télécharger pour macOS",
   "hero.dl.win": "Télécharger pour Windows",
@@ -22,14 +23,6 @@
   "sc.a1": "Tout extraire",
   "sc.a2": "Retirer le déguisement",
   "sc.a3": "Tester le CRC",
-  "hl1.t": "Sans renommer",
-  "hl1.d": "Les ZIP, 7z et RAR cachés derrière un .mp4 ou un .jpg s’ouvrent directement.",
-  "hl2.t": "Un clic jusqu’au cœur",
-  "hl2.d": "Les archives imbriquées s’extraient jusqu’au bout, sans fichiers résiduels.",
-  "hl3.t": "Voir d’abord",
-  "hl3.d": "Lit seulement l’entrée choisie : RAW, Office, sous-titres, polices, médias.",
-  "hl4.t": "Noms illisibles corrigés",
-  "hl4.d": "GBK, Shift-JIS, Big5, EUC-KR au choix. Détection automatique sur macOS.",
   "shot.alt": "Espace de travail ParcelZip en trois volets",
   "map.h": "37 fonctions, six domaines",
   "map.p": "Faites glisser la frise pour voir ce que chaque version savait faire. Choisissez un élément pour le détail.",
@@ -131,9 +124,44 @@
   "dl.wg.m3": "Besoin aujourd'hui ? Scoop fonctionne déjà.",
   "dl.wg.go": "Passer à Scoop",
   "dl.wg.poke": "Titiller le colis",
-  "hero.kick": "Gestionnaire d’archives libre et gratuit pour macOS et Windows",
   "dl.note2": "Avancé : si vous faites confiance à cette version, vous pouvez plutôt retirer l’attribut de quarantaine dans le Terminal :",
-  "dl.src": "Voir la source"
+  "dl.src": "Voir la source",
+  "nav.feat": "Points forts",
+  "feat.h": "Bien plus que décompresser",
+  "feat.p": "Trois choses que les outils d’archives ordinaires ne savent pas faire, et les détails du quotidien.",
+  "fx1.t": "Archives déguisées, ouvertes telles quelles",
+  "fx1.d": "Les archives cachées dans un .mp4, un .jpg ou un fichier sans extension sont détectées, ouvertes et réparées sans renommer.",
+  "fx1.b1": "Repérées depuis la fin du fichier, souvent en moins de 1 ms",
+  "fx1.b2": "Retirer le déguisement : une archive propre pour tout outil",
+  "fx1.b3": "Vérifier chaque CRC pour confirmer l’intégrité",
+  "fx2.t": "Archives imbriquées, jusqu’au cœur en un clic",
+  "fx2.d": "Parcourez les couches comme des dossiers, ou extrayez d’un coup jusqu’aux fichiers les plus profonds.",
+  "fx2.b1": "ZIP, 7z et RAR mélangés librement",
+  "fx2.b2": "Retient le mot de passe de chaque couche",
+  "fx2.b3": "Archives intermédiaires supprimées ensuite",
+  "fx3.t": "Voir le contenu sans extraire",
+  "fx3.d": "Photos, RAW, PDF, Office, sous-titres, polices et code s’affichent dès la sélection.",
+  "fx3.b1": "Lit seulement le fichier choisi, jamais toute l’archive",
+  "fx3.b2": "La pellicule montre le contenu et le format de chaque fichier",
+  "fx3.b3": "Aperçu plein fenêtre, navigation avec ← →",
+  "fxv.open": "Ouvrir",
+  "fxv.files": "fichiers",
+  "f8.1t": "Coloration du code",
+  "f8.1d": "36 langages, mêmes couleurs claires et sombres sur les deux plateformes.",
+  "f8.2t": "Extraction intelligente",
+  "f8.2d": "Un dossier unique au premier niveau sort tel quel, sans dossier en plus.",
+  "f8.3t": "Noms illisibles corrigés",
+  "f8.3d": "Passez de GBK à Shift-JIS, Big5 ou EUC-KR à tout moment.",
+  "f8.4t": "Mots de passe protégés",
+  "f8.4d": "Transmis à 7-Zip par l’entrée standard, pas sur la ligne de commande.",
+  "f8.5t": "Provenance conservée",
+  "f8.5d": "Les fichiers extraits gardent l’attribut de quarantaine ou Mark-of-the-Web.",
+  "f8.6t": "Au clic droit",
+  "f8.6d": "Extraire, compresser et tester depuis le menu du Finder ou de l’Explorateur.",
+  "f8.7t": "Natif sur les deux plateformes",
+  "f8.7d": "Swift et .NET, 8 langues, modes clair et sombre.",
+  "f8.8t": "Gratuit et open source",
+  "f8.8d": "GPL-3.0, avec le moteur officiel 7-Zip 26.02."
  },
  "lanes": {
   "engine": "Moteur",
@@ -733,10 +761,29 @@
    ]
   },
   {
+   "t": "Nouveau logo et nouvelle icône",
+   "s": "ParcelZip change d’identité : un cube-colis avec une fermeture éclair orange. Les deux applis l’affichent dans la barre de titre, l’écran d’accueil et la configuration initiale, et le site présente désormais les points forts.",
+   "b": [
+    "L’icône ne suivait pas la marque",
+    "Accueil avec un emblème générique",
+    "Le site n’expliquait pas les points forts"
+   ],
+   "c": [
+    "Nouvelle icône sur macOS et Windows",
+    "Nouvelle icône dans la barre de titre, l’accueil et la configuration",
+    "Badge flèche sur l’icône pendant le dépôt d’un fichier",
+    "Site : logo animé et section points forts"
+   ],
+   "a": [
+    "La même image partout",
+    "Plus facile à repérer dans le Dock et la barre des tâches"
+   ]
+  },
+  {
    "t": "Prochaine version",
    "s": "En cours : ce site et les gestionnaires de paquets. Homebrew et Scoop sont en ligne, winget est en examen.",
    "b": [
-    "1.5.0"
+    "1.5.1"
    ],
    "c": [
     "Site web",

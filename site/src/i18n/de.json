@@ -9,6 +9,7 @@
   "nav.iter": "Versionen",
   "nav.dl": "Download",
   "hero.h1": "Archive öffnen.<br>Auch die versteckten.",
+  "hero.tag": "Mehr als Entpacken.",
   "hero.lede": "Öffnet als Video oder Bild getarnte Archive ohne Umbenennen, entpackt verschachtelte Archive mit einem Klick bis ganz nach innen und zeigt Fotos, RAW, Office-Dateien und Untertitel ohne Entpacken an.",
   "hero.dl.mac": "Für macOS laden",
   "hero.dl.win": "Für Windows laden",
@@ -22,14 +23,6 @@
   "sc.a1": "Alles entpacken",
   "sc.a2": "Tarnung entfernen",
   "sc.a3": "CRC prüfen",
-  "hl1.t": "Kein Umbenennen",
-  "hl1.d": "ZIP, 7z und RAR hinter .mp4 oder .jpg öffnen sich direkt.",
-  "hl2.t": "Ein Klick bis zum Kern",
-  "hl2.d": "Verschachtelte Archive werden bis ganz innen entpackt, ohne Reste.",
-  "hl3.t": "Erst ansehen",
-  "hl3.d": "Liest nur den gewählten Eintrag: RAW, Office, Untertitel, Schriften, Medien.",
-  "hl4.t": "Zeichensalat beheben",
-  "hl4.d": "GBK, Shift-JIS, Big5, EUC-KR umschalten. Auf macOS automatisch erkannt.",
   "shot.alt": "ParcelZip-Arbeitsbereich mit drei Spalten",
   "map.h": "37 Funktionen in sechs Bereichen",
   "map.p": "Ziehen Sie die Zeitleiste, um zu sehen, was jede Version konnte. Wählen Sie einen Eintrag für Details.",
@@ -131,9 +124,44 @@
   "dl.wg.m3": "Heute schon gebraucht? Mit Scoop klappt es bereits.",
   "dl.wg.go": "Zu Scoop wechseln",
   "dl.wg.poke": "Paket anstupsen",
-  "hero.kick": "Kostenloser Open-Source-Archivmanager für macOS und Windows",
   "dl.note2": "Für Fortgeschrittene: Wenn Sie diesem Build vertrauen, können Sie stattdessen das Quarantäne-Attribut im Terminal entfernen:",
-  "dl.src": "Quelle ansehen"
+  "dl.src": "Quelle ansehen",
+  "nav.feat": "Highlights",
+  "feat.h": "Mehr als Entpacken",
+  "feat.p": "Drei Dinge, die gewöhnliche Packprogramme nicht können, und die Details für jeden Tag.",
+  "fx1.t": "Getarnte Archive, direkt geöffnet",
+  "fx1.d": "Archive in .mp4-, .jpg- oder endungslosen Dateien werden erkannt, geöffnet und repariert, ohne Umbenennen.",
+  "fx1.b1": "Vom Dateiende aus gefunden, meist unter 1 ms",
+  "fx1.b2": "Tarnung entfernen: ein sauberes Archiv für jedes Tool",
+  "fx1.b3": "Jede CRC prüfen, ob die Dateien intakt sind",
+  "fx2.t": "Verschachtelte Archive bis zum Kern",
+  "fx2.d": "Ebene für Ebene wie Ordner durchsuchen oder in einem Schritt bis zu den innersten Dateien entpacken.",
+  "fx2.b1": "ZIP, 7z und RAR beliebig gemischt",
+  "fx2.b2": "Merkt sich das Passwort jeder Ebene",
+  "fx2.b3": "Zwischenarchive werden danach entfernt",
+  "fx3.t": "Hineinsehen ohne Entpacken",
+  "fx3.d": "Fotos, RAW, PDF, Office, Untertitel, Schriften und Code erscheinen, sobald Sie sie auswählen.",
+  "fx3.b1": "Liest nur die gewählte Datei, nie das ganze Archiv",
+  "fx3.b2": "Der Filmstreifen zeigt Inhalt und Format jeder Datei",
+  "fx3.b3": "Vorschau im ganzen Fenster, Blättern mit ← →",
+  "fxv.open": "Öffnen",
+  "fxv.files": "Dateien",
+  "f8.1t": "Code-Hervorhebung",
+  "f8.1d": "36 Sprachen, helle und dunkle Farben auf beiden Plattformen gleich.",
+  "f8.2t": "Intelligent entpacken",
+  "f8.2d": "Ein einzelner Ordner oben kommt so heraus, wie er ist, ohne Extra-Hülle.",
+  "f8.3t": "Zeichensalat beheben",
+  "f8.3d": "Jederzeit zwischen GBK, Shift-JIS, Big5 und EUC-KR wechseln.",
+  "f8.4t": "Passwörter bleiben privat",
+  "f8.4d": "Über die Standardeingabe an 7-Zip, nicht über die Befehlszeile.",
+  "f8.5t": "Download-Herkunft bleibt",
+  "f8.5d": "Entpackte Dateien behalten Quarantäne- bzw. Mark-of-the-Web-Flag.",
+  "f8.6t": "Per Rechtsklick",
+  "f8.6d": "Entpacken, Packen und Testen im Finder- oder Explorer-Menü.",
+  "f8.7t": "Nativ auf beiden Plattformen",
+  "f8.7d": "Swift und .NET, 8 Sprachen, heller und dunkler Modus.",
+  "f8.8t": "Kostenlos und Open Source",
+  "f8.8d": "GPL-3.0, mit der offiziellen 7-Zip-26.02-Engine."
  },
  "lanes": {
   "engine": "Engine",
@@ -733,10 +761,29 @@
    ]
   },
   {
+   "t": "Neues Logo und App-Symbol",
+   "s": "ParcelZip hat ein neues Markenzeichen: einen Paketwürfel mit orangem Reißverschluss. Beide Apps zeigen das neue Symbol in Titelleiste, Willkommensbildschirm und Ersteinrichtung, und die Website stellt jetzt die Highlights vor.",
+   "b": [
+    "Symbol passte nicht zur Marke",
+    "Willkommenskarte mit generischem Emblem",
+    "Website erklärte die Highlights nicht"
+   ],
+   "c": [
+    "Neues App-Symbol auf macOS und Windows",
+    "Neues Symbol in Titelleiste, Willkommen und Einrichtung",
+    "Pfeil-Badge am Symbol beim Ablegen einer Datei",
+    "Website: animiertes Logo und Highlights"
+   ],
+   "a": [
+    "Überall derselbe Auftritt",
+    "Leichter im Dock und in der Taskleiste zu finden"
+   ]
+  },
+  {
    "t": "Nächste Version",
    "s": "In Arbeit: diese Website und Paketmanager. Homebrew und Scoop sind live, winget ist in Prüfung.",
    "b": [
-    "1.5.0"
+    "1.5.1"
    ],
    "c": [
     "Website",

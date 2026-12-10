@@ -9,6 +9,7 @@
   "nav.iter": "Versiones",
   "nav.dl": "Descargar",
   "hero.h1": "Abre archivos comprimidos.<br>Incluso los ocultos.",
+  "hero.tag": "Más que descomprimir.",
   "hero.lede": "Abre archivos comprimidos disfrazados de vídeo o imagen sin renombrarlos, desanida archivos anidados hasta el fondo con un clic y previsualiza fotos, RAW, Office y subtítulos sin extraer.",
   "hero.dl.mac": "Descargar para macOS",
   "hero.dl.win": "Descargar para Windows",
@@ -22,14 +23,6 @@
   "sc.a1": "Extraer todo",
   "sc.a2": "Quitar disfraz",
   "sc.a3": "Probar CRC",
-  "hl1.t": "Sin renombrar",
-  "hl1.d": "ZIP, 7z y RAR ocultos tras un .mp4 o .jpg se abren directamente.",
-  "hl2.t": "Un clic hasta el fondo",
-  "hl2.d": "Los archivos anidados se extraen hasta el último nivel, sin restos.",
-  "hl3.t": "Primero, mirar",
-  "hl3.d": "Lee solo la entrada elegida: RAW, Office, subtítulos, fuentes, multimedia.",
-  "hl4.t": "Nombres corregidos",
-  "hl4.d": "Cambia entre GBK, Shift-JIS, Big5 y EUC-KR. Detección automática en macOS.",
   "shot.alt": "Espacio de trabajo de ParcelZip en tres paneles",
   "map.h": "37 funciones en seis áreas",
   "map.p": "Arrastra la línea de tiempo para ver qué hacía cada versión. Elige un elemento para ver los detalles.",
@@ -131,9 +124,44 @@
   "dl.wg.m3": "¿Lo necesitas hoy? Scoop ya funciona.",
   "dl.wg.go": "Cambiar a Scoop",
   "dl.wg.poke": "Dar un toque al paquete",
-  "hero.kick": "Gestor de archivos comprimidos gratuito y de código abierto para macOS y Windows",
   "dl.note2": "Avanzado: si confías en esta versión, puedes quitar el atributo de cuarentena en Terminal:",
-  "dl.src": "Ver el código"
+  "dl.src": "Ver el código",
+  "nav.feat": "Destacados",
+  "feat.h": "Más que descomprimir",
+  "feat.p": "Tres cosas que los compresores normales no hacen, y los detalles que usarás cada día.",
+  "fx1.t": "Archivos disfrazados, abiertos tal cual",
+  "fx1.d": "Los archivos ocultos en un .mp4, un .jpg o un fichero sin extensión se detectan, abren y reparan sin renombrar.",
+  "fx1.b1": "Localizados desde el final, normalmente en menos de 1 ms",
+  "fx1.b2": "Quita el disfraz: un archivo limpio para cualquier herramienta",
+  "fx1.b3": "Comprueba cada CRC para confirmar que están intactos",
+  "fx2.t": "Archivos anidados, hasta el fondo en un clic",
+  "fx2.d": "Recorre las capas como carpetas o extrae de una vez hasta los archivos más internos.",
+  "fx2.b1": "ZIP, 7z y RAR anidados en cualquier orden",
+  "fx2.b2": "Recuerda la contraseña de cada capa",
+  "fx2.b3": "Los archivos intermedios se limpian al terminar",
+  "fx3.t": "Mira dentro sin extraer",
+  "fx3.d": "Fotos, RAW, PDF, Office, subtítulos, fuentes y código se previsualizan al seleccionarlos.",
+  "fx3.b1": "Solo lee el archivo elegido, nunca todo el paquete",
+  "fx3.b2": "La tira muestra el contenido y el formato de cada archivo",
+  "fx3.b3": "Vista previa a ventana completa, pasa con ← →",
+  "fxv.open": "Abrir",
+  "fxv.files": "archivos",
+  "f8.1t": "Resaltado de código",
+  "f8.1d": "36 lenguajes, los mismos colores claros y oscuros en ambas plataformas.",
+  "f8.2t": "Extracción inteligente",
+  "f8.2d": "Una única carpeta superior sale tal cual, sin otra carpeta encima.",
+  "f8.3t": "Nombres ilegibles, corregidos",
+  "f8.3d": "Cambia entre GBK, Shift-JIS, Big5 y EUC-KR cuando quieras.",
+  "f8.4t": "Contraseñas privadas",
+  "f8.4d": "Se pasan a 7-Zip por la entrada estándar, no en la línea de comandos.",
+  "f8.5t": "Se conserva el origen",
+  "f8.5d": "Lo extraído mantiene la marca de cuarentena o Mark-of-the-Web.",
+  "f8.6t": "Con clic derecho",
+  "f8.6d": "Extrae, comprime y prueba desde el menú del Finder o del Explorador.",
+  "f8.7t": "Nativo en ambas plataformas",
+  "f8.7d": "Swift y .NET, 8 idiomas, modo claro y oscuro.",
+  "f8.8t": "Gratis y de código abierto",
+  "f8.8d": "GPL-3.0, con el motor oficial 7-Zip 26.02."
  },
  "lanes": {
   "engine": "Motor",
@@ -733,10 +761,29 @@
    ]
   },
   {
+   "t": "Nuevo logo e icono",
+   "s": "ParcelZip estrena imagen: un cubo-paquete con una cremallera naranja. Las dos apps lo usan en la barra de título, la pantalla de bienvenida y la configuración inicial, y la web ahora presenta los destacados.",
+   "b": [
+    "El icono no seguía la marca",
+    "La bienvenida usaba un emblema genérico",
+    "La web no explicaba los destacados"
+   ],
+   "c": [
+    "Nuevo icono en macOS y Windows",
+    "Nuevo icono en la barra de título, la bienvenida y la configuración",
+    "Insignia de flecha en el icono al soltar un archivo",
+    "Web: logo animado y sección de destacados"
+   ],
+   "a": [
+    "La misma imagen en todas partes",
+    "Más fácil de encontrar en el Dock y la barra de tareas"
+   ]
+  },
+  {
    "t": "Próxima versión",
    "s": "En curso: este sitio y los gestores de paquetes. Homebrew y Scoop ya están disponibles; winget está en revisión.",
    "b": [
-    "1.5.0"
+    "1.5.1"
    ],
    "c": [
     "Sitio web",

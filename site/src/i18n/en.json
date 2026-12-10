@@ -9,6 +9,7 @@
   "nav.iter": "Releases",
   "nav.dl": "Download",
   "hero.h1": "Open archives.<br>Even the hidden ones.",
+  "hero.tag": "Beyond extraction.",
   "hero.lede": "Opens archives disguised as videos and images without renaming, unwraps nested archives in one click, and previews photos, RAW, Office files and subtitles without extracting.",
   "hero.dl.mac": "Download for macOS",
   "hero.dl.win": "Download for Windows",
@@ -22,14 +23,6 @@
   "sc.a1": "Unwrap all layers",
   "sc.a2": "Strip disguise",
   "sc.a3": "Test CRC",
-  "hl1.t": "No renaming",
-  "hl1.d": "ZIP, 7z and RAR hidden behind .mp4 or .jpg open directly.",
-  "hl2.t": "One click to the core",
-  "hl2.d": "Nested archives unwrap to the innermost files. No leftovers.",
-  "hl3.t": "Preview first",
-  "hl3.d": "Reads only the selected entry: RAW, Office, subtitles, fonts, media.",
-  "hl4.t": "Fix garbled names",
-  "hl4.d": "Switch GBK, Shift-JIS, Big5, EUC-KR. Auto-detected on macOS.",
   "shot.alt": "ParcelZip three-pane workspace",
   "map.h": "37 capabilities, six areas",
   "map.p": "Drag the timeline to see what each release could do. Pick any item for details.",
@@ -131,9 +124,44 @@
   "dl.wg.m3": "Need it today? Scoop already works.",
   "dl.wg.go": "Switch to Scoop",
   "dl.wg.poke": "Poke the parcel",
-  "hero.kick": "Free and open-source archive manager for macOS and Windows",
   "dl.note2": "Advanced: if you trust this build, you can clear the quarantine flag in Terminal instead:",
-  "dl.src": "Source"
+  "dl.src": "Source",
+  "nav.feat": "Features",
+  "feat.h": "Beyond extraction",
+  "feat.p": "Three things ordinary archive tools can't do, plus the details you'll use every day.",
+  "fx1.t": "Disguised archives, opened as they are",
+  "fx1.d": "Archives hidden in .mp4, .jpg or extension-less files are found, opened and repaired without renaming.",
+  "fx1.b1": "Found from the file's tail, usually in under 1 ms",
+  "fx1.b2": "Strip the disguise into a clean archive any tool opens",
+  "fx1.b3": "Check every CRC to confirm the files are intact",
+  "fx2.t": "Nested archives, one click to the core",
+  "fx2.d": "Browse the layers like folders, or extract straight to the innermost files in one go.",
+  "fx2.b1": "Any mix of ZIP, 7z and RAR",
+  "fx2.b2": "Remembers the password of each layer",
+  "fx2.b3": "Intermediate archives are cleaned up afterwards",
+  "fx3.t": "Look inside without extracting",
+  "fx3.d": "Photos, RAW, PDF, Office, subtitles, fonts and code preview the moment you select them.",
+  "fx3.b1": "Reads only the selected file, never the whole archive",
+  "fx3.b2": "The filmstrip shows each file's content and format",
+  "fx3.b3": "Full-window preview with ← → paging",
+  "fxv.open": "Open",
+  "fxv.files": "files",
+  "f8.1t": "Code highlighting",
+  "f8.1d": "36 languages, the same light and dark colours on both platforms.",
+  "f8.2t": "Smart extract",
+  "f8.2d": "A single top-level folder comes out as is, never wrapped in another.",
+  "f8.3t": "Fix garbled names",
+  "f8.3d": "Switch between GBK, Shift-JIS, Big5 and EUC-KR at any time.",
+  "f8.4t": "Passwords stay private",
+  "f8.4d": "Handed to 7-Zip over standard input, not on the command line.",
+  "f8.5t": "Download origin kept",
+  "f8.5d": "Extracted files keep the quarantine or Mark-of-the-Web flag.",
+  "f8.6t": "Right-click ready",
+  "f8.6d": "Extract, compress and test from the Finder or Explorer menu.",
+  "f8.7t": "Native on both platforms",
+  "f8.7d": "Swift and .NET, 8 languages, light and dark mode.",
+  "f8.8t": "Free and open source",
+  "f8.8d": "GPL-3.0, with the official 7-Zip 26.02 engine inside."
  },
  "lanes": {
   "engine": "Engine",
@@ -733,10 +761,29 @@
    ]
   },
   {
+   "t": "New logo and app icon",
+   "s": "ParcelZip has a new brand: a parcel cube with an orange zip. Both apps use the new icon in the title bar, welcome screen and first-run setup, and the website now has a features section.",
+   "b": [
+    "Icon didn't match the brand",
+    "Welcome card used a generic emblem",
+    "Website didn't explain the features"
+   ],
+   "c": [
+    "New app icon on macOS and Windows",
+    "New icon in the title bar, welcome screen and setup",
+    "Arrow badge on the welcome icon while you drop a file",
+    "Website: animated logo and a features section"
+   ],
+   "a": [
+    "One look everywhere",
+    "Easier to spot in the Dock and taskbar"
+   ]
+  },
+  {
    "t": "Next",
    "s": "In the works: this website and package managers. Homebrew and Scoop are live; winget is under review.",
    "b": [
-    "1.5.0"
+    "1.5.1"
    ],
    "c": [
     "Website",
