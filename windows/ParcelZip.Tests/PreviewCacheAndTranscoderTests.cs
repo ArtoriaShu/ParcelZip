@@ -496,6 +496,81 @@ public sealed class PreviewCacheAndTranscoderTests : IDisposable
         Assert.Equal(70, webpThumb.Height);
     }
 
+    [Fact]
+    public void PrepareThumbnailForWeb_WicDownscaleKeepsPixelsAndColors()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        // Large browser-native images are downscaled through WIC. This used to corrupt the native heap
+        // (CopyPixels marshaled its buffer as a SAFEARRAY) and, once fixed, came back with red/blue swapped.
+        var bmpPath = Path.Combine(_workDir, "large.bmp");
+        WriteSolidBmp(bmpPath, 640, 480, 220, 80, 30);
+
+        for (int i = 0; i < 20; i++)
+        {
+            var copy = Path.Combine(_workDir, $"large{i}.bmp");
+            File.Copy(bmpPath, copy);
+            var thumb = PreviewImageTranscoder.PrepareThumbnailForWeb(copy, "bmp", maxDimension: 120);
+            Assert.True(thumb.Supported);
+            Assert.True(thumb.IsTranscoded);
+            Assert.Equal(120, thumb.Width);
+            Assert.Equal(90, thumb.Height);
+            AssertPngDimensions(thumb.DisplayFilePath, 120, 90);
+            var (r, g, b) = ReadUnfilteredRgbaPngPixel(thumb.DisplayFilePath, 60, 45);
+            Assert.Equal((220, 80, 30), (r, g, b));
+        }
+    }
+
+    private static void WriteSolidBmp(string path, int width, int height, byte r, byte g, byte b)
+    {
+        int rowBytes = (width * 3 + 3) & ~3;
+        var buf = new byte[54 + rowBytes * height];
+        buf[0] = (byte)'B';
+        buf[1] = (byte)'M';
+        BinaryPrimitives.WriteInt32LittleEndian(buf.AsSpan(2, 4), buf.Length);
+        BinaryPrimitives.WriteInt32LittleEndian(buf.AsSpan(10, 4), 54);
+        BinaryPrimitives.WriteInt32LittleEndian(buf.AsSpan(14, 4), 40);
+        BinaryPrimitives.WriteInt32LittleEndian(buf.AsSpan(18, 4), width);
+        BinaryPrimitives.WriteInt32LittleEndian(buf.AsSpan(22, 4), height);
+        BinaryPrimitives.WriteInt16LittleEndian(buf.AsSpan(26, 2), 1);
+        BinaryPrimitives.WriteInt16LittleEndian(buf.AsSpan(28, 2), 24);
+        for (int y = 0; y < height; y++)
+        {
+            for (int x = 0; x < width; x++)
+            {
+                int off = 54 + y * rowBytes + x * 3;
+                buf[off] = b;
+                buf[off + 1] = g;
+                buf[off + 2] = r;
+            }
+        }
+        File.WriteAllBytes(path, buf);
+    }
+
+    // Reads one pixel from a PNG written by EncodeRgbaToPng (8-bit RGBA, filter "None" on every row).
+    private static (byte R, byte G, byte B) ReadUnfilteredRgbaPngPixel(string path, int x, int y)
+    {
+        var data = File.ReadAllBytes(path);
+        int width = BinaryPrimitives.ReadInt32BigEndian(data.AsSpan(16, 4));
+        Assert.Equal(6, data[25]); // RGBA
+        using var idat = new MemoryStream();
+        for (int p = 8; p < data.Length;)
+        {
+            int len = BinaryPrimitives.ReadInt32BigEndian(data.AsSpan(p, 4));
+            if (Encoding.ASCII.GetString(data, p + 4, 4) == "IDAT") idat.Write(data, p + 8, len);
+            p += 12 + len;
+        }
+        idat.Position = 0;
+        using var z = new ZLibStream(idat, CompressionMode.Decompress);
+        using var raw = new MemoryStream();
+        z.CopyTo(raw);
+        var px = raw.GetBuffer();
+        int rowBytes = width * 4 + 1;
+        Assert.Equal(0, px[y * rowBytes]);
+        int o = y * rowBytes + 1 + x * 4;
+        return (px[o], px[o + 1], px[o + 2]);
+    }
+
     private static void WriteSolidTga(string path, int width, int height, byte r, byte g, byte b)
     {
         var buf = new byte[18 + width * height * 3];

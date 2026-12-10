@@ -118,10 +118,10 @@ public static class ShellIntegrationService
                     };
                     for (int attempt = 0; attempt < 2 && !modernRegistered; attempt++)
                     {
-                        var (code, _) = RunPowerShell(
+                        var (code, _, _) = RunPowerShell(
                             "Add-AppxPackage -Register $env:PZ_PATH -ExternalLocation $env:PZ_EXT_LOC",
                             env);
-                        modernRegistered = code == 0;
+                        modernRegistered = code == 0 && CheckSparsePackageInstalled();
                     }
                 }
 
@@ -132,10 +132,10 @@ public static class ShellIntegrationService
                         ["PZ_PATH"] = msixPath,
                         ["PZ_EXT_LOC"] = externalLocation
                     };
-                    var (code, _) = RunPowerShell(
+                    var (code, _, _) = RunPowerShell(
                         "Add-AppxPackage -Path $env:PZ_PATH -ExternalLocation $env:PZ_EXT_LOC -ForceApplicationShutdown",
                         env);
-                    modernRegistered = code == 0;
+                    modernRegistered = code == 0 && CheckSparsePackageInstalled();
                 }
 
                 if (modernRegistered)
@@ -221,6 +221,7 @@ public static class ShellIntegrationService
         {
             capKey.SetValue("ApplicationName", "ParcelZip");
             capKey.SetValue("ApplicationDescription", "Fast native archive manager for Windows");
+            capKey.SetValue("ApplicationIcon", iconSpec);
             using var assocKey = capKey.CreateSubKey("FileAssociations");
             foreach (var ext in SharedConstants.DefaultAssociatedExtensions)
             {
@@ -232,15 +233,57 @@ public static class ShellIntegrationService
             regApps.SetValue("ParcelZip", capPath);
         }
 
-        // Associate OpenWithProgids for each extension
+        // Associate OpenWithProgids for each extension; formats the user never picked an app for
+        // (no UserChoice) are claimed outright. A format another app holds through UserChoice is
+        // hash-protected since Windows 8 and can only be switched in Settings > Default apps.
         foreach (var ext in SharedConstants.DefaultAssociatedExtensions)
         {
-            using var extKey = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{ext}\OpenWithProgids");
-            extKey.SetValue(ProgId, Array.Empty<byte>(), RegistryValueKind.None);
+            using (var extKey = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{ext}\OpenWithProgids"))
+            {
+                extKey.SetValue(ProgId, Array.Empty<byte>(), RegistryValueKind.None);
+            }
+            if (!HasUserChoice(ext))
+            {
+                using var extRoot = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{ext}");
+                extRoot.SetValue(null, ProgId);
+            }
         }
 
         SHChangeNotify(ShcneAssocChanged, ShcnfIdList, IntPtr.Zero, IntPtr.Zero);
-        return L10n.S("已将 ParcelZip 设为常用压缩格式的默认打开方式。");
+        var (associated, total) = GetAssociationStatus();
+        return associated >= total
+            ? L10n.F("已将 ParcelZip 设为全部 %d 种压缩格式的默认打开方式。", total)
+            : L10n.F("已关联 %d/%d 种格式。其余格式已被其他软件设为默认，Windows 只允许在系统设置中更改：已打开 ParcelZip 的「默认应用」页面，把列表中的格式改选为 ParcelZip 即可。", associated, total);
+    }
+
+    /// <summary>How many of the archive formats currently open with ParcelZip (as Explorer resolves them).</summary>
+    public static (int Associated, int Total) GetAssociationStatus()
+    {
+        int associated = 0;
+        foreach (var ext in SharedConstants.DefaultAssociatedExtensions)
+        {
+            if (string.Equals(QueryAssociatedProgId(ext), ProgId, StringComparison.OrdinalIgnoreCase)) associated++;
+        }
+        return (associated, SharedConstants.DefaultAssociatedExtensions.Length);
+    }
+
+    private static bool HasUserChoice(string ext)
+    {
+        const string root = @"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\";
+        using var uc = Registry.CurrentUser.OpenSubKey(root + ext + @"\UserChoice");
+        using var ucl = Registry.CurrentUser.OpenSubKey(root + ext + @"\UserChoiceLatest");
+        return uc?.GetValue("ProgId") is string || ucl?.GetValue("ProgId") is string;
+    }
+
+    [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)]
+    private static extern int AssocQueryStringW(uint flags, int str, string pszAssoc, string? pszExtra, StringBuilder? pszOut, ref uint pcchOut);
+
+    private static string? QueryAssociatedProgId(string ext)
+    {
+        const int AssocStrProgId = 20;
+        uint len = 512;
+        var sb = new StringBuilder((int)len);
+        return AssocQueryStringW(0, AssocStrProgId, ext, null, sb, ref len) == 0 ? sb.ToString() : null;
     }
 
     public static void UnregisterFileAssociationsPerUser()
@@ -270,11 +313,16 @@ public static class ShellIntegrationService
 
     public static void OpenWindowsDefaultAppsSettings()
     {
+        // Straight to ParcelZip's own page (Windows 11 shows a one-click "Set default" button there);
+        // older builds ignore the query and land on the Default apps list.
         try
         {
-            Process.Start(new ProcessStartInfo("ms-settings:defaultapps") { UseShellExecute = true });
+            Process.Start(new ProcessStartInfo("ms-settings:defaultapps?registeredAppUser=ParcelZip") { UseShellExecute = true });
         }
-        catch { }
+        catch
+        {
+            try { Process.Start(new ProcessStartInfo("ms-settings:defaultapps") { UseShellExecute = true }); } catch { }
+        }
     }
 
     public static void RevealInExplorer(string path)
@@ -411,11 +459,13 @@ public static class ShellIntegrationService
 
     private static bool CheckSparsePackageInstalled()
     {
-        var (code, output) = RunPowerShell($"(Get-AppxPackage -Name '{SharedConstants.SparsePackageFamilyPrefix}*').PackageFullName");
-        return code == 0 && !string.IsNullOrWhiteSpace(output);
+        // Only stdout carries the package name; stderr can hold unrelated noise (for example log lines
+        // from other shell extensions loaded into PowerShell), which used to read as "installed".
+        var (code, output, _) = RunPowerShell($"(Get-AppxPackage -Name '{SharedConstants.SparsePackageFamilyPrefix}*').PackageFullName");
+        return code == 0 && output.Contains(SharedConstants.SparsePackageFamilyPrefix, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static (int ExitCode, string Output) RunPowerShell(
+    private static (int ExitCode, string Output, string Error) RunPowerShell(
         string script,
         IReadOnlyDictionary<string, string>? environment = null)
     {
@@ -437,17 +487,17 @@ public static class ShellIntegrationService
             }
         }
         using var proc = Process.Start(psi);
-        if (proc is null) return (-1, string.Empty);
+        if (proc is null) return (-1, string.Empty, string.Empty);
         var stdoutTask = Task.Run(() => { try { return proc.StandardOutput.ReadToEnd(); } catch { return string.Empty; } });
         var stderrTask = Task.Run(() => { try { return proc.StandardError.ReadToEnd(); } catch { return string.Empty; } });
         if (!proc.WaitForExit(15000))
         {
             try { proc.Kill(entireProcessTree: true); } catch { }
             try { Task.WhenAll(stdoutTask, stderrTask).Wait(1000); } catch { }
-            return (-1, "PowerShell command timed out.");
+            return (-1, string.Empty, "PowerShell command timed out.");
         }
         var stdout = stdoutTask.GetAwaiter().GetResult();
         var stderr = stderrTask.GetAwaiter().GetResult();
-        return (proc.ExitCode, string.IsNullOrWhiteSpace(stdout) ? stderr : stdout);
+        return (proc.ExitCode, stdout, stderr);
     }
 }

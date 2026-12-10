@@ -125,6 +125,7 @@
 "压缩包注释" = "Commentaire de l’archive";
 "压缩包注释（可选）" = "Commentaire de l’archive (facultatif)";
 "压缩后" = "Compressé";
+"压缩后：%@" = "Compressé : %@";
 "压缩引擎返回错误（退出码 %d）。" = "Le moteur d’archivage a renvoyé une erreur (code %d).";
 "压缩率" = "Taux";
 "压缩级别" = "Niveau de compression";

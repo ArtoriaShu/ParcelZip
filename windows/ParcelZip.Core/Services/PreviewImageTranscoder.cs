@@ -1141,8 +1141,7 @@ public static class PreviewImageTranscoder
         IWICImagingFactory? factory = null;
         IWICBitmapDecoder? decoder = null;
         IWICBitmapFrameDecode? frame = null;
-        IWICFormatConverter? converter = null;
-        IWICBitmapScaler? scaler = null;
+        var comObjects = new List<object>();
         byte[]? rgba = null;
         uint targetW = 0, targetH = 0;
         try
@@ -1165,30 +1164,14 @@ public static class PreviewImageTranscoder
             origWidth = (int)w;
             origHeight = (int)h;
 
-            // Convert to 32bppRGBA first so exotic pixel formats (CMYK/indexed/float) scale reliably.
-            hr = factory.CreateFormatConverter(out converter);
-            if (hr != 0 || converter is null) return false;
-            var guidRgba32 = new Guid("F5C7AD2D-6A8D-43DD-A7A8-A29935261AE9"); // GUID_WICPixelFormat32bppRGBA
-            hr = converter.Initialize(frame, ref guidRgba32, 0, IntPtr.Zero, 0.0, 0);
-            if (hr != 0) return false;
-
-            IWICBitmapSource outputSource = converter;
             targetW = w;
             targetH = h;
-            if (w > (uint)maxDimension || h > (uint)maxDimension)
+            bool needsScale = w > (uint)maxDimension || h > (uint)maxDimension;
+            if (needsScale)
             {
                 var (scaledW, scaledH) = ComputeScaledDimensions((int)w, (int)h, maxDimension);
                 targetW = (uint)scaledW;
                 targetH = (uint)scaledH;
-                if (factory.CreateBitmapScaler(out scaler) == 0 && scaler is not null &&
-                    scaler.Initialize(converter, targetW, targetH, 3 /*WICBitmapInterpolationModeFant*/) == 0)
-                {
-                    outputSource = scaler;
-                }
-                else
-                {
-                    return false;
-                }
             }
 
             ulong stride64 = (ulong)targetW * 4UL;
@@ -1197,7 +1180,22 @@ public static class PreviewImageTranscoder
             uint stride = (uint)stride64;
             uint bufferSize = (uint)bufferSize64;
             rgba = new byte[bufferSize];
-            hr = outputSource.CopyPixels(IntPtr.Zero, stride, bufferSize, rgba);
+            var guidRgba32 = new Guid("F5C7AD2D-6A8D-43DD-A7A8-A29935261AE9"); // GUID_WICPixelFormat32bppRGBA
+
+            // Fast path: scale straight from the decoder so JPEG can decode at a reduced size
+            // (WIC uses the codec's IWICBitmapSourceTransform) instead of inflating every pixel of a
+            // 30+ megapixel photo first, then convert the small result to RGBA.
+            // Fallback: convert to RGBA first (exotic formats such as CMYK, indexed or float), scale,
+            // then convert again, since the Fant scaler hands back BGRA rather than keeping RGBA.
+            hr = -1;
+            if (needsScale)
+            {
+                hr = TryWicCopy(factory, frame, scaleFirst: true, targetW, targetH, ref guidRgba32, stride, bufferSize, rgba, comObjects);
+            }
+            if (hr != 0)
+            {
+                hr = TryWicCopy(factory, frame, scaleFirst: false, needsScale ? targetW : 0, needsScale ? targetH : 0, ref guidRgba32, stride, bufferSize, rgba, comObjects);
+            }
             if (hr != 0) return false;
         }
         catch
@@ -1206,8 +1204,7 @@ public static class PreviewImageTranscoder
         }
         finally
         {
-            if (converter is not null) Marshal.ReleaseComObject(converter);
-            if (scaler is not null) Marshal.ReleaseComObject(scaler);
+            for (int i = comObjects.Count - 1; i >= 0; i--) Marshal.ReleaseComObject(comObjects[i]);
             if (frame is not null) Marshal.ReleaseComObject(frame);
             if (decoder is not null) Marshal.ReleaseComObject(decoder);
             if (factory is not null) Marshal.ReleaseComObject(factory);
@@ -1225,6 +1222,76 @@ public static class PreviewImageTranscoder
         catch
         {
             return false;
+        }
+    }
+
+    /// <summary>
+    /// Builds one WIC pipeline ending in 32bppRGBA at targetW x targetH (0 = no scaling) and copies its
+    /// pixels into <paramref name="rgba"/>. Every COM object created is added to <paramref name="comObjects"/>
+    /// so the caller releases them. Returns the failing HRESULT, or 0.
+    /// </summary>
+    private static int TryWicCopy(
+        IWICImagingFactory factory,
+        IWICBitmapFrameDecode frame,
+        bool scaleFirst,
+        uint targetW,
+        uint targetH,
+        ref Guid guidRgba32,
+        uint stride,
+        uint bufferSize,
+        byte[] rgba,
+        List<object> comObjects)
+    {
+        try
+        {
+            IWICBitmapSource source = frame;
+            int hr;
+            if (scaleFirst || targetW == 0)
+            {
+                if (targetW != 0)
+                {
+                    hr = factory.CreateBitmapScaler(out var scaler);
+                    if (hr != 0 || scaler is null) return hr != 0 ? hr : -1;
+                    comObjects.Add(scaler);
+                    hr = scaler.Initialize(source, targetW, targetH, 3 /*WICBitmapInterpolationModeFant*/);
+                    if (hr != 0) return hr;
+                    source = scaler;
+                }
+            }
+            else
+            {
+                hr = factory.CreateFormatConverter(out var pre);
+                if (hr != 0 || pre is null) return hr != 0 ? hr : -1;
+                comObjects.Add(pre);
+                hr = pre.Initialize(source, ref guidRgba32, 0, IntPtr.Zero, 0.0, 0);
+                if (hr != 0) return hr;
+                hr = factory.CreateBitmapScaler(out var scaler);
+                if (hr != 0 || scaler is null) return hr != 0 ? hr : -1;
+                comObjects.Add(scaler);
+                hr = scaler.Initialize(pre, targetW, targetH, 3 /*WICBitmapInterpolationModeFant*/);
+                if (hr != 0) return hr;
+                source = scaler;
+            }
+
+            hr = factory.CreateFormatConverter(out var converter);
+            if (hr != 0 || converter is null) return hr != 0 ? hr : -1;
+            comObjects.Add(converter);
+            hr = converter.Initialize(source, ref guidRgba32, 0, IntPtr.Zero, 0.0, 0);
+            if (hr != 0) return hr;
+
+            // Pass a raw pinned pointer: a byte[] parameter on a [ComImport] interface is marshaled as a
+            // SAFEARRAY, so WIC would write the pixels over the SAFEARRAY header and corrupt the native heap.
+            unsafe
+            {
+                fixed (byte* pRgba = rgba)
+                {
+                    return converter.CopyPixels(IntPtr.Zero, stride, bufferSize, (IntPtr)pRgba);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            return ex.HResult != 0 ? ex.HResult : -1;
         }
     }
 
@@ -1272,7 +1339,7 @@ public static class PreviewImageTranscoder
         [PreserveSig] int GetPixelFormat(out Guid pPixelFormat);
         [PreserveSig] int GetResolution(out double pDpiX, out double pDpiY);
         [PreserveSig] int CopyPalette(IntPtr pIPalette);
-        [PreserveSig] int CopyPixels(IntPtr prc, uint cbStride, uint cbBufferSize, [Out] byte[] pbBuffer);
+        [PreserveSig] int CopyPixels(IntPtr prc, uint cbStride, uint cbBufferSize, IntPtr pbBuffer);
     }
 
     [ComImport, Guid("3B16811B-6A43-4EC9-A813-3D930C13B940"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -1282,7 +1349,7 @@ public static class PreviewImageTranscoder
         [PreserveSig] new int GetPixelFormat(out Guid pPixelFormat);
         [PreserveSig] new int GetResolution(out double pDpiX, out double pDpiY);
         [PreserveSig] new int CopyPalette(IntPtr pIPalette);
-        [PreserveSig] new int CopyPixels(IntPtr prc, uint cbStride, uint cbBufferSize, [Out] byte[] pbBuffer);
+        [PreserveSig] new int CopyPixels(IntPtr prc, uint cbStride, uint cbBufferSize, IntPtr pbBuffer);
     }
 
     [ComImport, Guid("00000301-A8F2-4877-BA0A-FD2B6645FB94"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -1292,7 +1359,7 @@ public static class PreviewImageTranscoder
         [PreserveSig] new int GetPixelFormat(out Guid pPixelFormat);
         [PreserveSig] new int GetResolution(out double pDpiX, out double pDpiY);
         [PreserveSig] new int CopyPalette(IntPtr pIPalette);
-        [PreserveSig] new int CopyPixels(IntPtr prc, uint cbStride, uint cbBufferSize, [Out] byte[] pbBuffer);
+        [PreserveSig] new int CopyPixels(IntPtr prc, uint cbStride, uint cbBufferSize, IntPtr pbBuffer);
         [PreserveSig]
         int Initialize(IWICBitmapSource pISource, ref Guid dstFormat, uint dither, IntPtr pIPalette, double alphaThresholdPercent, uint paletteTranslate);
     }
@@ -1304,7 +1371,7 @@ public static class PreviewImageTranscoder
         [PreserveSig] new int GetPixelFormat(out Guid pPixelFormat);
         [PreserveSig] new int GetResolution(out double pDpiX, out double pDpiY);
         [PreserveSig] new int CopyPalette(IntPtr pIPalette);
-        [PreserveSig] new int CopyPixels(IntPtr prc, uint cbStride, uint cbBufferSize, [Out] byte[] pbBuffer);
+        [PreserveSig] new int CopyPixels(IntPtr prc, uint cbStride, uint cbBufferSize, IntPtr pbBuffer);
         [PreserveSig]
         int Initialize(IWICBitmapSource pISource, uint uiWidth, uint uiHeight, uint mode);
     }

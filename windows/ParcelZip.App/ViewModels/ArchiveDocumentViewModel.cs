@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using ParcelZip.Core.Constants;
 using ParcelZip.Core.Localization;
 using ParcelZip.Core.Models;
 using ParcelZip.Core.Services;
@@ -141,11 +142,15 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
         get
         {
             if (!IsArchiveOpen || _metadata is null) return string.Empty;
-            int dirCount = _allEntries.Count - _fileCount;
-            var fmt = _metadata.ArchiveType.ToUpperInvariant() + (_metadata.IsZip64 ? " · ZIP64" : "");
-            return $"{_fileCount} {L10n.S("个文件")} · {dirCount} {L10n.S("个文件夹")} · {ByteCountFormatter.Format(_totalFileSize)} · {fmt}";
+            // macOS status bar: "共 N 个文件 · size"; format, ZIP64 and package size live in the sidebar footer.
+            return L10n.F("共 %d 个文件 · %@", _fileCount, ByteCountFormatter.Format(_totalFileSize));
         }
     }
+
+    public string ArchiveTypeLabel => _metadata?.ArchiveType.ToUpperInvariant() ?? string.Empty;
+    public bool IsZip64Archive => _metadata?.IsZip64 == true;
+    public string PhysicalSizeText => _metadata is null ? string.Empty : ByteCountFormatter.Format(_metadata.PhysicalSize);
+    public bool IsInsideNestedArchive => _archiveStack.Count > 1;
 
     public string? PolyglotBadgeText => _metadata?.PolyglotDetection?.StatusBadgeText;
 
@@ -272,7 +277,7 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
             formatLabel: meta.ArchiveType.ToUpperInvariant());
         _archiveStack.Add(frame);
 
-        ApplyLoadedFrame(meta, entries, string.Empty);
+        ApplyLoadedFrame(meta, entries, null);
         return true;
     }
 
@@ -292,11 +297,29 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
     /// Runs an archive operation with automatic password prompting and session caching on PasswordRequired / WrongPassword.
     /// Crucial for standard encrypted ZIP archives where filenames are unencrypted so listing succeeds with Password == null.
     /// </summary>
+    /// <summary>
+    /// Passwords already entered for the outer layers, innermost first. Nested sets usually share one
+    /// password, so these are tried quietly before asking (a wrong guess is never shown as "wrong password").
+    /// </summary>
+    private List<string> OuterLayerPasswords(NestedArchiveFrame? exclude)
+    {
+        var list = new List<string>();
+        for (int i = _archiveStack.Count - 1; i >= 0; i--)
+        {
+            var f = _archiveStack[i];
+            if (ReferenceEquals(f, exclude) || string.IsNullOrEmpty(f.Password) || list.Contains(f.Password)) continue;
+            list.Add(f.Password);
+        }
+        return list;
+    }
+
     public async Task<T> ExecuteWithPasswordRetryAsync<T>(string displayName, Func<string?, Task<T>> operation)
     {
         var frame = CurrentFrame;
         string? pwd = frame?.Password;
         bool prompted = false;
+        var candidates = string.IsNullOrEmpty(pwd) ? OuterLayerPasswords(frame) : new List<string>();
+        bool tryingCandidate = false;
         while (true)
         {
             try
@@ -310,6 +333,14 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
             }
             catch (ArchiveEngineException ex) when (ex.Kind is ArchiveEngineErrorKind.PasswordRequired or ArchiveEngineErrorKind.WrongPassword)
             {
+                if (!prompted && candidates.Count > 0 && (pwd is null || tryingCandidate))
+                {
+                    pwd = candidates[0];
+                    candidates.RemoveAt(0);
+                    tryingCandidate = true;
+                    continue;
+                }
+                if (tryingCandidate) { tryingCandidate = false; pwd = null; }
                 if (PasswordPromptHandler is null) throw;
                 bool isRetry = prompted || (ex.Kind == ArchiveEngineErrorKind.WrongPassword && !string.IsNullOrEmpty(pwd));
                 var entered = await PasswordPromptHandler(
@@ -323,13 +354,15 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
         }
     }
 
-    public async Task<bool> DrillIntoNestedEntryAsync(ArchiveEntry entry)
+    public enum DrillOutcome { Entered, NotArchive, Failed }
+
+    public async Task<DrillOutcome> DrillIntoNestedEntryAsync(ArchiveEntry entry)
     {
         var originalFrame = CurrentFrame;
-        if (originalFrame is null || entry.IsDirectory) return false;
+        if (originalFrame is null || entry.IsDirectory) return DrillOutcome.Failed;
         if (!TryBeginTask(L10n.F("正在进入嵌套压缩包：%@", entry.Name), 0, entry.Name, out var handle, out var taskId))
         {
-            return false;
+            return DrillOutcome.Failed;
         }
 
         long gen = Interlocked.Increment(ref _loadGeneration);
@@ -358,7 +391,7 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
             if (extractedFiles.Length != 1)
             {
                 NestedWorkspaceManager.Shared.ReleaseScratchDirectory(scratch);
-                return false;
+                return DrillOutcome.Failed;
             }
 
             var innerPath = extractedFiles[0];
@@ -367,21 +400,34 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
             {
                 NestedWorkspaceManager.Shared.ReleaseScratchDirectory(scratch);
                 ShowToast(L10n.F("压缩包包含不安全的路径或链接「%@」。", entry.Name));
-                return false;
+                return DrillOutcome.Failed;
+            }
+
+            // Only open it as an archive when it really is one (macOS drillIntoNestedArchive runs
+            // PolyglotDetector first). An ordinary photo or video goes to the preview instead of
+            // failing with "cannot be recognised as a valid archive".
+            var detection = await Task.Run(() => PolyglotDetector.Detect(innerPath));
+            if (detection is null && !SharedConstants.IsKnownArchivePath(innerPath))
+            {
+                NestedWorkspaceManager.Shared.ReleaseScratchDirectory(scratch);
+                return DrillOutcome.NotArchive;
             }
             EndTask(taskId);
 
             if (gen != Volatile.Read(ref _loadGeneration) || !ReferenceEquals(CurrentFrame, originalFrame))
             {
                 NestedWorkspaceManager.Shared.ReleaseScratchDirectory(scratch);
-                return false;
+                return DrillOutcome.Failed;
             }
 
-            var loaded = await LoadArchiveWithPasswordAsync(innerPath, entry.Name, originalFrame.Password);
+            // The child starts without a password of its own (macOS: startingPassword nil); the outer
+            // layers' passwords are only tried quietly, so a different inner password is asked for
+            // normally instead of being reported as wrong.
+            var loaded = await LoadArchiveWithPasswordAsync(innerPath, entry.Name, null, OuterLayerPasswords(null));
             if (loaded is null || gen != Volatile.Read(ref _loadGeneration) || !ReferenceEquals(CurrentFrame, originalFrame))
             {
                 NestedWorkspaceManager.Shared.ReleaseScratchDirectory(scratch);
-                return false;
+                return DrillOutcome.Failed;
             }
 
             originalFrame.SavedDirectoryPath = _currentDirectoryPath;
@@ -397,19 +443,19 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
                 isZip64: meta.IsZip64,
                 formatLabel: meta.ArchiveType.ToUpperInvariant()));
 
-            ApplyLoadedFrame(meta, entries, string.Empty);
-            return true;
+            ApplyLoadedFrame(meta, entries, null);
+            return DrillOutcome.Entered;
         }
         catch (ArchiveEngineException ex) when (ex.Kind is ArchiveEngineErrorKind.NotAnArchive or ArchiveEngineErrorKind.Cancelled)
         {
             if (scratch is not null) NestedWorkspaceManager.Shared.ReleaseScratchDirectory(scratch);
-            return false;
+            return DrillOutcome.Failed;
         }
         catch (Exception ex)
         {
             if (scratch is not null) NestedWorkspaceManager.Shared.ReleaseScratchDirectory(scratch);
             ShowToast(ex.Message);
-            return false;
+            return DrillOutcome.Failed;
         }
         finally
         {
@@ -895,10 +941,12 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
     }
 
     private async Task<(ArchiveMetadata Metadata, List<ArchiveEntry> Entries, string? UsedPassword)?> LoadArchiveWithPasswordAsync(
-        string archivePath, string displayName, string? initialPassword)
+        string archivePath, string displayName, string? initialPassword, List<string>? quietCandidates = null)
     {
         string? password = initialPassword;
         bool isRetry = false;
+        bool prompted = false;
+        var candidates = quietCandidates ?? new List<string>();
         while (true)
         {
             try
@@ -911,7 +959,15 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
             catch (ArchiveEngineException ex) when (ex.Kind is ArchiveEngineErrorKind.PasswordRequired or ArchiveEngineErrorKind.WrongPassword)
             {
                 ActiveTask = null;
-                isRetry = ex.Kind == ArchiveEngineErrorKind.WrongPassword;
+                if (!prompted && candidates.Count > 0)
+                {
+                    password = candidates[0];
+                    candidates.RemoveAt(0);
+                    continue;
+                }
+                // A miss on a quietly tried outer-layer password is not the user's mistake.
+                isRetry = ex.Kind == ArchiveEngineErrorKind.WrongPassword &&
+                          (prompted || (!string.IsNullOrEmpty(initialPassword) && password == initialPassword));
                 if (PasswordPromptHandler is null) return null;
                 var supplied = await PasswordPromptHandler(
                     isRetry ? L10n.S("密码错误，请重试") : L10n.S("输入加密压缩包密码"),
@@ -919,6 +975,7 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
                     isRetry);
                 if (supplied is null) return null;
                 password = supplied;
+                prompted = true;
             }
             catch (Exception ex)
             {
@@ -929,7 +986,8 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
         }
     }
 
-    private void ApplyLoadedFrame(ArchiveMetadata meta, List<ArchiveEntry> entries, string targetDirectory)
+    /// <param name="targetDirectory">Folder to show, or null for a freshly opened archive (see <see cref="InitialDirectoryPath"/>).</param>
+    private void ApplyLoadedFrame(ArchiveMetadata meta, List<ArchiveEntry> entries, string? targetDirectory)
     {
         _metadata = meta;
         _allEntries = entries;
@@ -947,7 +1005,7 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
         var includedFiles = included.Where(e => !e.IsDirectory).Take(2).ToArray();
         _recursiveCandidateWithoutJunk = includedFiles.Length == 1 && includedFiles[0].IsPotentiallyNestedArchive;
         _rootDirectory = ArchiveDirectoryNode.BuildTree(entries, CurrentFrame?.DisplayName ?? Path.GetFileName(meta.FilePath));
-        _currentDirectoryPath = targetDirectory;
+        _currentDirectoryPath = targetDirectory ?? InitialDirectoryPath();
 
         RefreshVisibleEntries();
         RebuildBreadcrumbs();
@@ -1085,6 +1143,30 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
             if (current is null) return null;
         }
         return current;
+    }
+
+    /// <summary>
+    /// Matches macOS: when the visible top level is exactly one folder and no files, a newly opened
+    /// archive starts inside that folder (one level only). Otherwise it starts at the root.
+    /// </summary>
+    private string InitialDirectoryPath()
+    {
+        if (_rootDirectory is null) return string.Empty;
+        bool skipMacJunk = AppSettingsStore.Shared.SkipMacJunkOnExtract;
+        string? onlyFolder = null;
+        foreach (var child in _rootDirectory.Children)
+        {
+            if (skipMacJunk && child.Name is "__MACOSX" or ".DS_Store") continue;
+            if (onlyFolder is not null) return string.Empty;
+            onlyFolder = child.FullPath;
+        }
+        if (onlyFolder is null) return string.Empty;
+        foreach (var entry in _entriesByParent[string.Empty])
+        {
+            if (entry.IsDirectory || (skipMacJunk && IsMacJunk(entry))) continue;
+            return string.Empty;
+        }
+        return onlyFolder;
     }
 
     private static bool IsMacJunk(ArchiveEntry entry)

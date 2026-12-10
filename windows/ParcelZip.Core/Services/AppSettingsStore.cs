@@ -42,7 +42,7 @@ public sealed class AppSettingsData
     public bool RevealInExplorerAfterExtract { get; set; } = true;
     public bool ShowSidebarByDefault { get; set; } = true;
     public bool ShowPreviewInspectorByDefault { get; set; } = true;
-    public double DefaultPreviewWidthFraction { get; set; } = 0.38;
+    public double DefaultPreviewWidthFraction { get; set; } = 0.32;
 }
 
 public sealed class AppSettingsStore
