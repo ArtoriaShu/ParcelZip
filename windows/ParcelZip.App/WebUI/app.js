@@ -4757,7 +4757,8 @@
     applyTheme,
     handleHostError,
     saveSettings,
-    getSettings: () => appState.settings
+    getSettings: () => appState.settings,
+    hasActiveModal: () => !!appState.activeModal
   };
 
   // =========================================================================
@@ -5263,6 +5264,8 @@
       dragDepth = 0;
       document.body.classList.remove('is-file-dragover');
       const files = e.dataTransfer && e.dataTransfer.files ? Array.from(e.dataTransfer.files) : [];
+      // A dropped file must never end up hidden behind the first-run onboarding.
+      if (files.length > 0) window.ParcelOnboarding?.suspend();
       if (files.length > 0 && window.chrome && window.chrome.webview && typeof window.chrome.webview.postMessageWithAdditionalObjects === 'function') {
         window.chrome.webview.postMessageWithAdditionalObjects({ type: 'dropFiles' }, files);
       }

@@ -47,6 +47,9 @@ public enum ArchiveFormatCatalog {
     /// Abstract parents: making ParcelZip their default would also capture unrelated formats.
     static let excludedTypes: Set<String> = ["public.archive", "public.data", "public.item", "public.content"]
 
+    /// Types macOS mounts on double-click; excluded from "select all".
+    public static let diskImageTypes: Set<String> = ["com.apple.disk-image", "com.apple.disk-image-udif", "public.iso-image"]
+
     /// Suggested for new users; intersected with what is actually declared and supported.
     public static let commonTypeIdentifiers: [String] = [
         "public.zip-archive", "org.7-zip.7-zip-archive", "com.rarlab.rar-archive",

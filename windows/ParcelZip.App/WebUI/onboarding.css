@@ -18,7 +18,7 @@
 /* ---- Overlay (below the custom title bar so window controls keep working) ---- */
 .pz-onb-backdrop {
   position: fixed;
-  inset: 40px 0 0 0;
+  inset: 52px 0 0 0; /* top is re-measured from #titlebar at runtime */
   z-index: 900; /* above workspace & lightbox, below modals (920) and toasts (950) */
   display: flex;
   align-items: center;

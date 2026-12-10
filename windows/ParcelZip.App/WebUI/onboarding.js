@@ -141,7 +141,7 @@
           (init || []).forEach((id) => { if (valid.has(id)) panel.selection.add(id); });
         }
         reconcileResults();
-        if (fromSystemReturn) ui().announce?.(t('已刷新默认应用状态'));
+        if (fromSystemReturn) announce(t('已刷新默认应用状态'));
       } catch (e) {
         panel.error = (e && e.message) || String(e);
       } finally {
@@ -159,7 +159,9 @@
       notify();
     }
 
-    function selectAll() { if (panel.data) setSelection(panel.data.formats.map((f) => f.id)); }
+    // Disc images are left out: Explorer mounts .iso on double-click. They can still be ticked one by one.
+    const DISK_IMAGES = new Set(['iso']);
+    function selectAll() { if (panel.data) setSelection(panel.data.formats.map((f) => f.id).filter((id) => !DISK_IMAGES.has(id))); }
     function selectCommon() { if (panel.data) setSelection(panel.data.commonIds || []); }
     function clearSelection() { setSelection([]); }
 
@@ -474,7 +476,8 @@
   function persist(status) {
     const payload = {
       status: status || (ob.rerun && ['completed', 'skipped'].includes(ob.info?.status) ? ob.info.status : 'in_progress'),
-      lastStep: STEPS[ob.stepIndex],
+      // Still on Welcome with an unfinished earlier run: keep pointing at where the user stopped.
+      lastStep: ob.stepIndex === 0 && ob.resumeStep ? ob.resumeStep : STEPS[ob.stepIndex],
       draft: ob.draft
     };
     return ui().invokeHost('onboardingSave', payload).then((info) => { ob.info = info; return info; }).catch(() => null);
@@ -528,6 +531,7 @@
       </div>`;
     document.body.appendChild(root);
     ob.root = root;
+    placeBelowTitlebar();
     requestAnimationFrame(() => root.classList.add('visible'));
 
     root.querySelector('[data-onb="skip-all"]').addEventListener('click', () => finish('skipped'));
@@ -535,6 +539,35 @@
     root.querySelector('[data-onb="back"]').addEventListener('click', () => go(ob.stepIndex - 1));
     root.querySelector('[data-onb="secondary"]').addEventListener('click', () => onSecondary());
     root.querySelector('[data-onb="primary"]').addEventListener('click', () => onPrimary());
+  }
+
+  // The overlay starts under the custom title bar so the window controls stay usable.
+  function placeBelowTitlebar() {
+    if (!ob.root) return;
+    const bar = document.getElementById('titlebar');
+    const bottom = bar ? Math.round(bar.getBoundingClientRect().bottom) : 0;
+    ob.root.style.top = `${bottom > 0 ? bottom : 52}px`;
+  }
+  window.addEventListener('resize', placeBelowTitlebar);
+
+  // Pausing keeps progress for the next launch; used whenever the user turns to a file or another task.
+  function suspend() {
+    if (!ob.open) return;
+    closeForLater({ silent: true });
+    ui().showToast(t('已暂停首次设置，下次启动时可继续。'));
+  }
+
+  function announce(text) {
+    let live = document.getElementById('pz-onb-live');
+    if (!live) {
+      live = document.createElement('div');
+      live.id = 'pz-onb-live';
+      live.className = 'sr-only';
+      live.setAttribute('aria-live', 'polite');
+      document.body.appendChild(live);
+    }
+    live.textContent = '';
+    setTimeout(() => { live.textContent = text; }, 30);
   }
 
   function teardown(onGone) {
@@ -712,7 +745,7 @@
     const applied = ob.outcomes.associations && !ob.outcomes.associations.skipped;
     let primary = t('应用并继续');
     if (!p || !p.data || pending.length === 0) primary = t('继续');
-    if (p && p.awaitingSystem && applied) primary = t('继续');
+    if (p && p.awaitingSystem && applied && pending.every((id) => p.results.has(id))) primary = t('继续');
     setFooter({ back: true, secondary: t('稍后设置'), primary, primaryDisabled: !p || p.busy || p.loading });
   }
 
@@ -722,7 +755,9 @@
     ob.draft.associationSelection = [...p.selection];
     const pending = p.pendingSelection();
     const alreadyApplied = ob.outcomes.associations && !ob.outcomes.associations.skipped;
-    if (pending.length === 0 || (p.awaitingSystem && alreadyApplied)) {
+    // Formats ticked after the last apply still need a request of their own.
+    const fresh = pending.filter((id) => !p.results.has(id));
+    if (pending.length === 0 || (p.awaitingSystem && alreadyApplied && fresh.length === 0)) {
       recordAssociationOutcome(p);
       if (!ob.outcomes.associations && p.selection.size === 0) ob.outcomes.associations = { skipped: true };
       go(ob.stepIndex + 1);
@@ -1042,6 +1077,8 @@
   // ---- keyboard: focus trap, Esc closes for later, Enter = primary -----------
   window.addEventListener('keydown', (e) => {
     if (!ob.open || !ob.root) return;
+    // A dialog above the onboarding (password prompt, settings…) owns the keyboard.
+    if (ui().hasActiveModal?.()) return;
     const win = ob.root.querySelector('.pz-onb-window');
     if (e.key === 'Escape') {
       e.preventDefault();
@@ -1070,12 +1107,16 @@
     e.stopPropagation();
   }, true);
 
+  // Title-bar actions (open, new, extract, settings, theme) would act behind the overlay: pause first.
+  document.addEventListener('click', (e) => {
+    if (!ob.open) return; // safe while busy: async steps check alive(session)
+    const btn = e.target && e.target.closest ? e.target.closest('#titlebar button') : null;
+    if (btn && !btn.classList.contains('win-ctrl-btn')) suspend();
+  }, true);
+
   hostListeners.add((msg) => {
-    if (msg.event === 'onboardingSuspend' && ob.open) {
-      // A file or Explorer command arrived: never block it behind onboarding. Progress is kept.
-      closeForLater({ silent: true });
-      ui().showToast(t('已暂停首次设置，下次启动时可继续。'));
-    }
+    // A file or Explorer command arrived: never block it behind onboarding. Progress is kept.
+    if (msg.event === 'onboardingSuspend') suspend();
   });
 
   window.ParcelOnboarding = {
@@ -1088,6 +1129,7 @@
         .catch(ui().handleHostError);
     },
     isOpen: () => ob.open,
+    suspend,
     createAssociationPanel
   };
 })();

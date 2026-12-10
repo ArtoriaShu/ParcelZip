@@ -69,7 +69,9 @@ public final class FileAssociationModel: ObservableObject {
         reconcilePending()
     }
 
-    public func selectAll() { selection = Set(formats.map(\.id)) }
+    /// Disk images are left out: making ParcelZip their default would stop .dmg / .iso from mounting
+    /// on double-click. They can still be ticked one by one.
+    public func selectAll() { selection = Set(formats.filter { !ArchiveFormatCatalog.diskImageTypes.contains($0.id) }.map(\.id)) }
     public func selectCommon() { selection = Set(commonIDs) }
     public func clearSelection() { selection = [] }
 

@@ -48,14 +48,14 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
     private func dismiss() {
         guard let window else { return }
         window.delegate = nil
+        // Forget it right away so a rerun during the fade opens a fresh window and flow.
+        self.window = nil
+        self.flow = nil
         let fade = !PZMotion.reduceMotion
         if fade { window.animator().alphaValue = 0 }
         Task { @MainActor in
             if fade { try? await Task.sleep(for: .milliseconds(200)) }
             window.close()
-            window.alphaValue = 1
-            self.window = nil
-            self.flow = nil
         }
     }
 
@@ -128,7 +128,10 @@ final class OnboardingFlow: ObservableObject {
             step = target
         }
         if target == .preferences { prepareThemePreview() }
-        if target == .done { associations.refresh() }
+        if target == .done {
+            associations.refresh()
+            AppSettings.shared.refreshFinderSyncStatus()
+        }
         persist(nil)
     }
 
@@ -153,7 +156,9 @@ final class OnboardingFlow: ObservableObject {
         if let status { resolved = status }
         else if rerun && (initialStatus == .completed || initialStatus == .skipped) { resolved = initialStatus }
         else { resolved = .inProgress }
-        AppSettings.shared.updateOnboarding(status: resolved, lastStep: step, draft: try? JSONEncoder().encode(draft))
+        // Still on Welcome with an unfinished earlier run: keep pointing at where the user stopped.
+        let lastStep = (step == .welcome && resumeStep != nil && resumeStep != .done) ? resumeStep! : step
+        AppSettings.shared.updateOnboarding(status: resolved, lastStep: lastStep, draft: try? JSONEncoder().encode(draft))
     }
 
     func closeForLater(fromWindow: Bool = false) {
@@ -177,8 +182,14 @@ final class OnboardingFlow: ObservableObject {
 
     // MARK: Step actions
 
+    /// Selected formats not covered by an earlier apply in this session (ticked afterwards).
+    private var freshSelection: [String] {
+        associations.pendingSelection.filter { associations.results[$0] == nil }
+    }
+
     var associationsPrimaryTitle: String {
-        if associations.pendingSelection.isEmpty || (associationOutcome != nil && !(associationOutcome?.pending.isEmpty ?? true)) {
+        if associations.pendingSelection.isEmpty
+            || (associationOutcome != nil && !(associationOutcome?.pending.isEmpty ?? true) && freshSelection.isEmpty) {
             return L10n.s("继续")
         }
         return L10n.s("应用并继续")
@@ -187,7 +198,8 @@ final class OnboardingFlow: ObservableObject {
     func applyAssociations() {
         draft.associationSelection = Array(associations.selection).sorted()
         let alreadyApplied = associationOutcome != nil
-        if associations.pendingSelection.isEmpty || (alreadyApplied && !(associationOutcome?.pending.isEmpty ?? true)) {
+        if associations.pendingSelection.isEmpty
+            || (alreadyApplied && !(associationOutcome?.pending.isEmpty ?? true) && freshSelection.isEmpty) {
             if associationOutcome == nil && associations.selection.isEmpty { associationsSkipped = true }
             next()
             return
@@ -214,6 +226,12 @@ final class OnboardingFlow: ObservableObject {
 
     func applyIntegration() {
         let settings = AppSettings.shared
+        // Already registered and waiting for the user in System Settings: "Continue" moves on.
+        if case .pending = integrationOutcome {
+            settings.refreshFinderSyncStatus()
+            next()
+            return
+        }
         if settings.finderSyncEnabled {
             integrationOutcome = .enabled(already: true)
             next()
@@ -727,6 +745,10 @@ private struct DoneStep: View {
         .frame(maxWidth: .infinity)
         .onAppear {
             withAnimation(PZMotion.reduceMotion ? .easeOut(duration: 0.12) : .spring(duration: 0.3, bounce: 0.2)) { drawn = true }
+        }
+        // Coming back from System Settings: show the Finder extension state as it is now.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            settings.refreshFinderSyncStatus()
         }
         let groups = summaryGroups
         VStack(alignment: .leading, spacing: 8) {
