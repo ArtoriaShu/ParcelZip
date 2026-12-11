@@ -216,7 +216,12 @@
   "gk.m.q": "„ParcelZip.app“ öffnen?",
   "hero.sys": "macOS 14+ Apple Silicon · Windows 10/11 x64",
   "hero.rel": "Veröffentlicht am {date}",
-  "hero.lic": "Kostenlos und quelloffen · GPL-3.0"
+  "hero.lic": "Kostenlos und quelloffen · GPL-3.0",
+  "film.c1": "Tarnung erkennen",
+  "film.c2": "Schicht für Schicht",
+  "film.c3": "Sofortvorschau",
+  "film.c4": "macOS und Windows",
+  "film.chap": "Kapitel"
  },
  "lanes": {
   "engine": "Engine",

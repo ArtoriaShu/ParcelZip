@@ -216,7 +216,12 @@
   "gk.m.q": "'ParcelZip.app'을(를) 여시겠습니까?",
   "hero.sys": "macOS 14+ Apple 실리콘 · Windows 10/11 x64",
   "hero.rel": "{date} 출시",
-  "hero.lic": "무료 오픈 소스 · GPL-3.0"
+  "hero.lic": "무료 오픈 소스 · GPL-3.0",
+  "film.c1": "위장 간파",
+  "film.c2": "한 겹씩 열기",
+  "film.c3": "즉시 미리 보기",
+  "film.c4": "macOS와 Windows",
+  "film.chap": "챕터"
  },
  "lanes": {
   "engine": "엔진",

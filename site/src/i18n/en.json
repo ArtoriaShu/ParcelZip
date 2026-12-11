@@ -216,7 +216,12 @@
   "gk.m.q": "Open “ParcelZip.app”?",
   "hero.sys": "macOS 14+ Apple silicon · Windows 10/11 x64",
   "hero.rel": "Released {date}",
-  "hero.lic": "Free and open source · GPL-3.0"
+  "hero.lic": "Free and open source · GPL-3.0",
+  "film.c1": "Spot the disguise",
+  "film.c2": "Layer by layer",
+  "film.c3": "Instant preview",
+  "film.c4": "macOS and Windows",
+  "film.chap": "Chapters"
  },
  "lanes": {
   "engine": "Engine",

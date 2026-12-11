@@ -111,29 +111,41 @@ h1{font-size:clamp(36px,4.2vw,58px);line-height:1.06;letter-spacing:-.035em;marg
 .story.pin #hero{position:absolute;inset:0;padding-block:20px 54px}
 .story.pin #hero>.w{height:100%}
 .story.pin .h-lock,.story.pin .h-copy{will-change:transform,opacity}
-.story.pin .film{position:absolute;left:50%;top:50%;width:min(1080px,calc(100% - 64px),calc((var(--stage) - 200px) * 16 / 9));max-width:none;padding:0;opacity:0;visibility:hidden;transform:translate(-50%,40%);will-change:transform,opacity}
+.story.pin .film{position:absolute;left:50%;top:50%;width:min(1080px,calc(100% - 64px),calc((var(--stage) - 270px) * 16 / 9));max-width:none;padding:0;opacity:0;visibility:hidden;transform:translate(-50%,40%);will-change:transform,opacity}
 .story.pin .hint{display:grid;place-items:center;position:absolute;left:50%;bottom:8px;transform:translateX(-50%);width:40px;height:40px;background:none;border:0;border-radius:50%;padding:0;color:var(--faint);cursor:pointer;transition:color .2s}
 .hint:hover{color:var(--ink)}.hint svg{width:20px;height:20px}
 .anim .story.pin .hint svg{animation:nudge 2.4s var(--ease-io) infinite}
 @keyframes nudge{0%,60%,100%{transform:none}30%{transform:translateY(3px)}}
-.film-h{margin-bottom:14px}
-.film-h .eb{margin-bottom:4px}.film-h .eb b{color:var(--acc);border-color:color-mix(in srgb,var(--acc) 40%,transparent);font-size:9px}
-.film-h h2{font-size:clamp(20px,2vw,28px);margin:0}
-.film-h p{margin:4px 0 0;color:var(--mut);font-size:15px;max-width:62em;text-wrap:pretty}
-.frame{position:relative;aspect-ratio:16/9;border-radius:var(--r-l);overflow:hidden;background:#F2F2F3;border:1px solid var(--line);box-shadow:0 30px 80px -50px rgb(0 0 0/.45)}
+/* film: centred heading, a quiet frame, controls floating inside the picture (hidden while it plays), chapters below */
+.film-h{text-align:center;margin-bottom:32px}
+.film-eb{display:inline-flex;align-items:center;gap:8px;margin:0 0 12px;font-size:12px;font-weight:600;letter-spacing:.08em;color:var(--faint)}
+.film-eb::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--acc);box-shadow:0 0 0 3px var(--accs)}
+.film-h h2{font-size:clamp(24px,2.3vw,32px);font-weight:600;letter-spacing:-.02em;margin:0}
+.frame{position:relative;aspect-ratio:16/9;border-radius:14px;overflow:hidden;background:#F2F2F3;border:1px solid var(--line);box-shadow:0 1px 2px rgb(0 0 0/.04),0 14px 34px -26px rgb(0 0 0/.22)}
 .frame video{display:block;width:100%;height:100%;object-fit:contain;background:#F2F2F3;cursor:pointer}
+.frame.idle,.frame.idle video{cursor:none}
 .frame:fullscreen{border:0;border-radius:0;background:#000}.frame:fullscreen video{background:#000}
+.chap{list-style:none;margin:26px 0 0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:20px}
+.chap button{all:unset;box-sizing:border-box;display:grid;gap:5px;width:100%;padding-top:12px;position:relative;cursor:pointer}
+.chap button::before{content:"";position:absolute;left:0;right:0;top:0;height:2px;border-radius:2px;background:linear-gradient(90deg,var(--acc) calc(var(--c,0) * 100%),var(--line) 0)}
+.chap small{font-size:12px;color:var(--faint);font-variant-numeric:tabular-nums}
+.chap b{font-size:15px;font-weight:500;color:var(--mut);transition:color .2s}
+.chap button:hover b,.chap button.on b{color:var(--ink)}.chap button.on b{font-weight:600}
+.chap button:focus-visible{outline:2px solid var(--acc);outline-offset:4px;border-radius:2px}
+@media(max-width:600px){.chap{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 16px}.film-h{margin-bottom:20px}}
 .fover{position:absolute;inset:0;display:grid;place-items:center;border:0;padding:0;background:rgb(0 0 0/.14);cursor:pointer;opacity:0;pointer-events:none;transition:opacity .25s}
 .fover.on{opacity:1;pointer-events:auto}
 .fover span{display:inline-flex;align-items:center;gap:8px;padding:11px 18px 11px 15px;border-radius:999px;background:rgb(24 24 27/.88);color:#fff;font-size:14.5px;box-shadow:0 12px 30px -12px rgb(0 0 0/.5)}
 .fover svg{width:16px;height:16px}.fover b{font-weight:600}
-.fctl{display:flex;align-items:center;gap:12px;padding-top:12px}
-.fbtn{display:grid;place-items:center;width:30px;height:30px;flex:none;border:0;border-radius:8px;background:none;color:var(--mut);cursor:pointer;padding:0;transition:color .2s,background .2s}
-.fbtn:hover{color:var(--ink);background:var(--bg2)}.fbtn svg{width:18px;height:18px}
-.ftime{font-size:12px;color:var(--faint);white-space:nowrap;font-variant-numeric:tabular-nums}
-.seek{flex:1;-webkit-appearance:none;appearance:none;height:4px;margin:0;border-radius:4px;cursor:pointer;background:linear-gradient(90deg,var(--acc) calc(var(--k,0) * 100%),var(--line) 0)}
-.seek::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:12px;height:12px;border-radius:50%;background:var(--acc);border:2px solid var(--bg);box-shadow:0 0 0 1px var(--acc)}
-.seek::-moz-range-thumb{width:10px;height:10px;border-radius:50%;background:var(--acc);border:2px solid var(--bg)}
+.fctl{position:absolute;z-index:2;left:50%;bottom:14px;transform:translateX(-50%);width:min(400px,calc(100% - 28px));height:38px;box-sizing:border-box;display:flex;align-items:center;gap:10px;padding:0 6px;border-radius:999px;background:rgb(24 24 27/.8);color:#fff;box-shadow:0 10px 26px -12px rgb(0 0 0/.5);transition:opacity .25s var(--ease),transform .25s var(--ease)}
+.frame.idle .fctl{opacity:0;transform:translate(-50%,6px);pointer-events:none}
+.fbtn{display:grid;place-items:center;width:28px;height:28px;flex:none;border:0;border-radius:50%;background:none;color:#fff;cursor:pointer;padding:0;transition:background .2s}
+.fbtn:hover{background:rgb(255 255 255/.14)}.fbtn svg{width:16px;height:16px}
+.ftime{font-size:11.5px;color:rgb(255 255 255/.72);white-space:nowrap;font-variant-numeric:tabular-nums}
+.seek{flex:1;-webkit-appearance:none;appearance:none;height:3px;margin:0;border-radius:3px;cursor:pointer;background:linear-gradient(90deg,#FF7A4A calc(var(--k,0) * 100%),rgb(255 255 255/.24) 0)}
+.seek::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:11px;height:11px;border-radius:50%;background:#fff;border:0;box-shadow:0 0 0 2px #FF7A4A}
+.seek::-moz-range-thumb{width:11px;height:11px;border-radius:50%;background:#fff;border:0}
+.fctl :focus-visible{outline:2px solid #FF7A4A;outline-offset:2px}
 .badge{display:inline-flex;align-items:center;gap:9px;font-size:13px;color:var(--mut);text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:5px 13px 5px 11px;margin-bottom:22px;background:var(--card);transition:border-color .2s,color .2s;max-width:100%}
 .badge:hover{color:var(--ink);border-color:var(--line2)}
 .badge i{flex:none;width:7px;height:7px;border-radius:50%;background:var(--acc);box-shadow:0 0 0 3px var(--accs)}
@@ -823,10 +835,11 @@ footer{border-top:1px solid var(--line);font-size:14px;color:var(--mut);backgrou
 </div></div>
 <button class="hint" id="hint" type="button" data-a="film.hint" aria-label="Scroll"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
 <section class="film" id="film" aria-labelledby="film-h">
-  <div class="film-h"><span class="eb"><b class="m">▶</b><span data-t="film.eb"></span></span><h2 id="film-h" data-t="film.h"></h2><p data-t="hero.lede"></p></div>
+  <div class="film-h"><p class="film-eb"><span data-t="film.eb"></span> · <span class="m" id="flen">0:48</span></p><h2 id="film-h" data-t="film.h"></h2></div>
   <div class="frame" id="frame"><video id="filmv" muted playsinline preload="none" poster="assets/film/promo-zh-poster.jpg" aria-labelledby="film-h"></video>
-    <button class="fover" id="fover" type="button" tabindex="-1"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 12 7-12 7z" fill="currentColor"/></svg><b id="fovert"></b></span></button></div>
-  <div class="fctl"><button class="fbtn" id="fplay" type="button"></button><span class="ftime m" id="ftime">0:00 / 0:49</span><input class="seek" id="seek" type="range" min="0" max="49" step=".05" value="0" data-a="film.seek" aria-label="Seek"><button class="fbtn" id="ffull" type="button" data-a="film.full" aria-label="Full screen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5m0 6v5h-5M9 20H4v-5"/></svg></button></div>
+    <button class="fover" id="fover" type="button" tabindex="-1"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 12 7-12 7z" fill="currentColor"/></svg><b id="fovert"></b></span></button>
+    <div class="fctl" id="fctl"><button class="fbtn" id="fplay" type="button"></button><span class="ftime m" id="ftime">0:00 / 0:48</span><input class="seek" id="seek" type="range" min="0" max="49" step=".05" value="0" data-a="film.seek" aria-label="Seek"><button class="fbtn" id="ffull" type="button" data-a="film.full" aria-label="Full screen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5m0 6v5h-5M9 20H4v-5"/></svg></button></div></div>
+  <ol class="chap" id="chap" data-a="film.chap" aria-label="Chapters"></ol>
 </section>
 </div></header>
 
@@ -1066,8 +1079,26 @@ const isFull=()=>document.fullscreenElement===fr||v.webkitDisplayingFullscreen;
 const eligible=()=>!document.hidden&&(isFull()||(ratio>=.75&&(!pin||p>=.97)));
 const m2=s=>{s=Math.floor(s||0);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
 function over(k){ovk=k||'';ov.classList.toggle('on',!!k);ov.tabIndex=k?0:-1;if(k)$('#fovert').textContent=t('film.'+k)}
-function sync(){const d=Number.isFinite(v.duration)?v.duration:49;seek.max=d;seek.value=v.currentTime||0;seek.style.setProperty('--k',((v.currentTime||0)/d).toFixed(4));
-  ftime.textContent=m2(v.currentTime)+' / '+m2(d);fplay.innerHTML=v.paused?IC.play:IC.pause;fplay.setAttribute('aria-label',t(v.paused?'film.play':'film.pause'))}
+/* Chapters follow the film's acts (shot starts in site/video/src/promo/PromoFilm.tsx at 30 fps).
+   Only the current chapter's line fills, so it reads as "where we are", not as a second progress bar. */
+const CH=[0,9.6,31.47,37.47],chap=$('#chap');
+const dur=()=>Number.isFinite(v.duration)?v.duration:48.73;
+function chapBuild(){chap.innerHTML=CH.map((s,i)=>`<li><button type="button" data-i="${i}"><small class="m">${String(i+1).padStart(2,'0')} / ${m2(Math.round(s)).padStart(5,'0')}</small><b>${esc(t('film.c'+(i+1)))}</b></button></li>`).join('');
+  $$('button',chap).forEach(b=>b.onclick=()=>{const i=+b.dataset.i;complete=false;userPaused=false;load();v.currentTime=CH[i];chapSync();v.play().then(()=>over()).catch(()=>over('play'))});chapSync()}
+function chapSync(){const now=v.currentTime||0,i=CH.reduce((k,s,j)=>now>=s?j:k,0),end=CH[i+1]??dur();
+  $$('button',chap).forEach((b,j)=>{b.classList.toggle('on',j===i);b.style.setProperty('--c',j===i?c01((now-CH[i])/(end-CH[i])).toFixed(4):0)})}
+let craf=0;const chapRun=()=>{chapSync();craf=v.paused?0:requestAnimationFrame(chapRun)};
+function sync(){const d=dur();seek.max=d;seek.value=v.currentTime||0;seek.style.setProperty('--k',((v.currentTime||0)/d).toFixed(4));$('#flen').textContent=m2(d);
+  ftime.textContent=m2(v.currentTime)+' / '+m2(d);fplay.innerHTML=v.paused?IC.play:IC.pause;fplay.setAttribute('aria-label',t(v.paused?'film.play':'film.pause'));chapSync()}
+/* Controls: visible while paused, ended or not yet started. While playing they hide, and come back when the pointer
+   moves over the picture (2 s after it stops, or 0.5 s after it leaves). On touch, a tap shows them for 3 s. */
+let hideT=0,inCtl=false,overFr=false;
+const showCtl=ms=>{fr.classList.remove('idle');clearTimeout(hideT);if(ms)hideT=setTimeout(()=>{if(!v.paused&&!inCtl)fr.classList.add('idle')},ms)};
+fr.addEventListener('pointermove',e=>{if(e.pointerType==='mouse'){overFr=true;showCtl(2000)}});
+fr.addEventListener('pointerleave',e=>{if(e.pointerType==='mouse'){overFr=false;showCtl(500)}});
+const fctl=$('#fctl');fctl.addEventListener('focusin',()=>{inCtl=true;showCtl()});fctl.addEventListener('focusout',e=>{if(!fctl.contains(e.relatedTarget)){inCtl=false;showCtl(2000)}});
+v.addEventListener('play',()=>{if(overFr)showCtl(2000);else if(!inCtl){clearTimeout(hideT);fr.classList.add('idle')}if(!craf)craf=requestAnimationFrame(chapRun)});
+v.addEventListener('pause',()=>showCtl());
 function reconcile(){if(!eligible()){if(!v.paused&&!isFull())v.pause();return}
   if(userPaused||complete||!v.paused||req)return;
   if(!ANIM){if(!ovk)over('play');return}
@@ -1094,14 +1125,16 @@ new IntersectionObserver(([e])=>{ratio=e.intersectionRatio;reconcile()},{thresho
 new IntersectionObserver(([e])=>{if(e.isIntersecting&&!pin)load()},{rootMargin:'400px 0px'}).observe(fr);
 ['loadedmetadata','timeupdate','play','pause','seeked'].forEach(e=>v.addEventListener(e,sync));
 v.addEventListener('play',()=>over());v.addEventListener('ended',()=>{complete=true;over('replay');sync()});
-v.onclick=ov.onclick=fplay.onclick=toggle;
+ov.onclick=fplay.onclick=toggle;
+{let touch=false;v.addEventListener('pointerdown',e=>{touch=e.pointerType!=='mouse'});
+  v.onclick=()=>{if(touch&&!v.paused&&fr.classList.contains('idle')){showCtl(3000);return}toggle()}}
 seek.oninput=()=>{complete=false;load();v.currentTime=+seek.value;sync()};
 ffull.onclick=async()=>{try{if(isFull()){await document.exitFullscreen?.()}else if(fr.requestFullscreen){await fr.requestFullscreen()}else if(v.webkitEnterFullscreen){load(true);v.webkitEnterFullscreen()}}catch(e){}};
 document.addEventListener('fullscreenchange',()=>{if(isFull())load(true);reconcile()});v.addEventListener('webkitendfullscreen',reconcile);
 document.addEventListener('visibilitychange',reconcile);
 hint.onclick=()=>scrollTo({top:story.getBoundingClientRect().top+scrollY-stick()+story.offsetHeight-hs.offsetHeight,behavior:ANIM?'smooth':'auto'});
-onLang.push(()=>{sync();if(ovk)over(ovk)});
-layout();sync()}
+onLang.push(()=>{chapBuild();sync();if(ovk)over(ovk)});
+chapBuild();layout();sync()}
 
 /* ---------- features: start each card's scene when it scrolls in, replay on hover ---------- */
 {const cards=$$('.fx');const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){const c=e.target;c.classList.add('in');setTimeout(()=>c.classList.add('go'),250+(+c.style.getPropertyValue('--i')||0)*160);io.unobserve(c)}}),{threshold:.35});cards.forEach(c=>{if(ANIM)io.observe(c);else c.classList.add('in','go');c.addEventListener('mouseenter',()=>{if(!c.classList.contains('go')||c._t)return;c.classList.add('re');void c.offsetWidth;c.classList.remove('re');c._t=setTimeout(()=>c._t=0,2600)})})}

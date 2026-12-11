@@ -216,7 +216,12 @@
   "gk.m.q": "Ouvrir « ParcelZip.app » ?",
   "hero.sys": "macOS 14+ Apple Silicon · Windows 10/11 x64",
   "hero.rel": "Publiée le {date}",
-  "hero.lic": "Gratuit et open source · GPL-3.0"
+  "hero.lic": "Gratuit et open source · GPL-3.0",
+  "film.c1": "Déjouer le déguisement",
+  "film.c2": "Couche par couche",
+  "film.c3": "Aperçu immédiat",
+  "film.c4": "macOS et Windows",
+  "film.chap": "Chapitres"
  },
  "lanes": {
   "engine": "Moteur",

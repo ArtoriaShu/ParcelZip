@@ -216,7 +216,12 @@
   "gk.m.q": "要打開「ParcelZip.app」嗎？",
   "hero.sys": "macOS 14+ Apple 晶片 · Windows 10/11 x64",
   "hero.rel": "{date}發布",
-  "hero.lic": "免費開源 · GPL-3.0"
+  "hero.lic": "免費開源 · GPL-3.0",
+  "film.c1": "識破偽裝",
+  "film.c2": "層層解開",
+  "film.c3": "即時預覽",
+  "film.c4": "雙平台支援",
+  "film.chap": "章節"
  },
  "lanes": {
   "engine": "解壓縮引擎",
