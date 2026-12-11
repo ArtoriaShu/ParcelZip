@@ -277,7 +277,7 @@ struct ParcelZipVerifier {
         let recReport = try await NestedWorkspaceManager.shared.recursiveExtract(
             from: outerMatryoshka,
             destinationParent: recDest,
-            passwordProvider: { _, _ in nil }
+            passwordProvider: { _, _, _ in nil }
         )
         try assert(recReport.layersTraversed.count == 2, "Should traverse 2 nested layers, got \(recReport.layersTraversed)")
         try assert(recReport.extractedFileCount == 2, "Should extract 2 inner payload files, got \(recReport.extractedFileCount)")
@@ -307,6 +307,35 @@ struct ParcelZipVerifier {
         let repTest = try await SevenZipEngine.shared.testIntegrity(at: repairedJpgZip)
         try assert(repTest.passed, "Repaired ZIP must pass integrity test")
         print("  Mode 1 strip & repair verified (clean ZIP at offset 0, integrity passed ✓)")
+
+        // A ZIP after a video prefix larger than 7-Zip's default scan window must still open.
+        let largeMp4 = workDir.appendingPathComponent("long-video-seed.mp4")
+        let mp4Header = Data([0, 0, 0, 16, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, 0, 0, 0, 0])
+        let largeZipOffset: UInt64 = 16 * 1024 * 1024
+        try mp4Header.write(to: largeMp4)
+        do {
+            let file = try FileHandle(forWritingTo: largeMp4)
+            defer { try? file.close() }
+            try file.seek(toOffset: largeZipOffset)
+            try file.write(contentsOf: looseData)
+        }
+        let largeDetection = PolyglotDetector.quickDetect(url: largeMp4)
+        try assert(largeDetection?.payloadOffset == largeZipOffset, "MP4 ZIP should be found past the default scan window")
+        let (largeMeta, largeEntries) = try await SevenZipEngine.shared.listArchive(at: largeMp4)
+        try assert(largeMeta.payloadOffset == largeZipOffset && largeEntries.filter { !$0.isDirectory }.count == 2,
+                   "MP4 ZIP with a large prefix should list its payload")
+        let largeTest = try await SevenZipEngine.shared.testIntegrity(at: largeMp4, explicitType: .zip)
+        try assert(largeTest.passed, "Explicit ZIP reads should also honor the verified MP4 prefix")
+        guard let largeEntry = largeEntries.first(where: { !$0.isDirectory }) else {
+            throw fail("MP4 ZIP has no preview entry")
+        }
+        let previewOut = workDir.appendingPathComponent("long-video-preview")
+        _ = try await SevenZipEngine.shared.extractSingleFileToTemp(
+            from: largeMp4, entryPath: largeEntry.path, destinationFile: previewOut, explicitType: .zip
+        )
+        let previewData = try Data(contentsOf: previewOut)
+        try assert(UInt64(previewData.count) == largeEntry.size, "MP4 ZIP preview payload should match its listing")
+        print("  Large MP4 prefix ZIP detected, listed, verified and previewed ✓")
 
         // PNG + 7z polyglot
         let fakePngHeader = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) + Data(repeating: 0x55, count: 2048)
@@ -473,13 +502,21 @@ struct ParcelZipVerifier {
             from: polyAesJpg,
             destinationParent: precheckParent,
             initialPassword: nil,
-            passwordProvider: { name, retry in
-                let callNum = promptCounter.record(name, retry)
-                return callNum == 1 ? "wrong_first_try" : "AesSecret#2026"
+            passwordProvider: { name, retry, verify in
+                _ = promptCounter.record(name, retry)
+                do {
+                    try await verify("wrong_first_try")
+                    return nil
+                } catch ArchiveEngineError.wrongPassword {
+                    do {
+                        try await verify("AesSecret#2026")
+                        return "AesSecret#2026"
+                    } catch { return nil }
+                } catch { return nil }
             }
         )
-        try assert(promptCounter.calls.count == 2, "Expected 2 prompts (initial + retry), got \(promptCounter.calls.count)")
-        try assert(promptCounter.calls[0].isRetry == false && promptCounter.calls[1].isRetry == true, "Retry flag sequence mismatch")
+        try assert(promptCounter.calls.count == 1, "Password retry should stay in the initial prompt")
+        try assert(!promptCounter.calls[0].isRetry, "Initial prompt should not start in the retry state")
         try assert(precheckReport.extractedFileCount == 32, "Expected 32 extracted files from disguised AES polyglot")
         print("  Disguised JPG+AES256 ZIP pre-check & retry password flow verified ✓")
 
@@ -1427,7 +1464,7 @@ struct ParcelZipVerifier {
             }
             let outDir = regDir.appendingPathComponent("out_\(fmt.rawValue)", isDirectory: true)
             let rep = try await NestedWorkspaceManager.shared.recursiveExtract(
-                from: tarArchive, destinationParent: outDir, passwordProvider: { _, _ in nil }
+                from: tarArchive, destinationParent: outDir, passwordProvider: { _, _, _ in nil }
             )
             try assert(rep.layersTraversed.count == 2, "\(fmt.fileExtension) must penetrate inner .tar")
             try assert(fm.fileExists(atPath: outDir.appendingPathComponent("proj/README.txt").path), "\(fmt.fileExtension) inner file missing")

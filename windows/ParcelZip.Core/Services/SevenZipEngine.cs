@@ -407,7 +407,7 @@ public sealed class SevenZipEngine
                     return (cached.Metadata, new List<ArchiveEntry>(cached.Entries));
             }
         }
-        var detection = explicitType is null ? PolyglotDetector.Detect(fullPath) : null;
+        var detection = DetectForRead(fullPath, explicitType);
         var switches = new List<string> { "l", "-slt" };
         AddCodePage(switches, codePage);
 
@@ -549,7 +549,7 @@ public sealed class SevenZipEngine
         var fullDest = Path.GetFullPath(destinationDirectory);
         Directory.CreateDirectory(WindowsPathSanitizer.ToLongPath(fullDest));
 
-        var detection = explicitType is null ? PolyglotDetector.Detect(fullArchive) : null;
+        var detection = DetectForRead(fullArchive, explicitType);
         var switches = new List<string> { command, "-y", "-mmt=on", "-bsp1", $"-o{fullDest}" };
         AddCodePage(switches, codePage);
         if (skipMacJunk)
@@ -619,7 +619,7 @@ public sealed class SevenZipEngine
             {
                 using (var output = new FileStream(WindowsPathSanitizer.ToLongPath(fullDest), FileMode.Create, FileAccess.Write, FileShare.None))
                 {
-                    var detection = explicitType is null ? PolyglotDetector.Detect(fullArchive) : null;
+                    var detection = DetectForRead(fullArchive, explicitType);
                     var switches = new List<string> { "x", "-so", "-y", "-bso2", "-bsp0", "-spd", "-ssc", "-scsUTF-8" };
                     AddCodePage(switches, codePage);
 
@@ -663,7 +663,7 @@ public sealed class SevenZipEngine
             var fullArchive = Path.GetFullPath(archivePath);
             var sw = Stopwatch.StartNew();
             var progress = new ArchiveProgressReporter(L10n.S("正在验证压缩包"), totalExpectedBytes, 0, 1, onProgress);
-            var detection = explicitType is null ? PolyglotDetector.Detect(fullArchive) : null;
+            var detection = DetectForRead(fullArchive, explicitType);
 
             var result = ReadArchive(password, explicitType, detection, handle, progress, null, flags =>
             {
@@ -712,7 +712,7 @@ public sealed class SevenZipEngine
             if (string.IsNullOrEmpty(password)) throw ArchiveEngineException.PasswordRequired();
 
             var fullArchive = Path.GetFullPath(archivePath);
-            var detection = explicitType is null ? PolyglotDetector.Detect(fullArchive) : null;
+            var detection = DetectForRead(fullArchive, explicitType);
             var switches = new List<string> { "t", "-y", "-mmt=on", "-spd", "-ssc" };
             AddCodePage(switches, codePage);
             var result = ReadArchive(password, explicitType, detection, handle, null, null, flags =>
@@ -1144,6 +1144,13 @@ public sealed class SevenZipEngine
         }
     }
 
+    private static PolyglotDetectionResult? DetectForRead(string path, DetectedArchiveType? explicitType)
+    {
+        if (explicitType is not (null or DetectedArchiveType.Zip)) return null;
+        var detection = PolyglotDetector.Detect(path);
+        return explicitType is null || detection?.ArchiveType == explicitType ? detection : null;
+    }
+
     private ArchiveProcessResult ReadArchive(
         string? password,
         DetectedArchiveType? explicitType,
@@ -1162,7 +1169,13 @@ public sealed class SevenZipEngine
         ArchiveProcessResult RunWith(DetectedArchiveType? t)
         {
             var flags = new List<string>();
-            if (t is { } dt) flags.Add($"-t{dt.SevenZipTypeFlag()}");
+            if (t == DetectedArchiveType.Zip &&
+                detection is { ArchiveType: DetectedArchiveType.Zip, PayloadOffset: >= 8UL * 1024 * 1024 })
+            {
+                // Extend 7-Zip's 8 MiB search only as far as the ZIP header we located.
+                flags.Add(FormattableString.Invariant($"-tzip:s{detection.PayloadOffset + 1}b"));
+            }
+            else if (t is { } dt) flags.Add($"-t{dt.SevenZipTypeFlag()}");
             var runFlags = new List<string>(flags);
             transport.AddFlag(runFlags);
             var res = RunSevenZip(buildArgs(runFlags), handle, binaryStdout: binaryStdout, progress: progress,

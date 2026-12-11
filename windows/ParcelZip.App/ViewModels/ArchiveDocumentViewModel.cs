@@ -57,7 +57,11 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
     public long VisibleEntriesRevision { get; private set; }
     public ObservableCollection<BreadcrumbSegment> Breadcrumbs { get; } = new();
 
-    public Func<string, string, bool, Task<string?>>? PasswordPromptHandler { get; set; }
+    public delegate Task<string?> PasswordPrompt(
+        string title, string subtitle, bool isRetry,
+        Func<string, CancellationToken, Task> verify, CancellationToken cancellationToken);
+
+    public PasswordPrompt? PasswordPromptHandler { get; set; }
 
     public bool IsArchiveOpen => _archiveStack.Count > 0 && _metadata is not null;
     public ArchiveMetadata? Metadata => _metadata;
@@ -315,47 +319,41 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
     }
 
     public async Task<T> ExecuteWithPasswordRetryAsync<T>(
-        string displayName, Func<string?, Task<T>> operation,
-        Func<string, string, bool, Task<string?>>? passwordPrompt = null)
+        string displayName, Func<string?, CancellationToken, Task<T>> operation,
+        PasswordPrompt? passwordPrompt = null, CancellationToken cancellationToken = default)
     {
         var frame = CurrentFrame;
-        string? pwd = frame?.Password;
-        bool prompted = false;
-        var candidates = string.IsNullOrEmpty(pwd) ? OuterLayerPasswords(frame) : new List<string>();
-        bool tryingCandidate = false;
+        string? password = frame?.Password;
+        var candidates = string.IsNullOrEmpty(password) ? OuterLayerPasswords(frame) : new List<string>();
+        bool triedOuterPassword = false;
+        T result;
         while (true)
         {
             try
             {
-                var result = await operation(pwd);
-                if (frame is not null && pwd is not null)
-                {
-                    frame.Password = pwd;
-                }
-                return result;
+                result = await operation(password, cancellationToken);
+                break;
             }
-            catch (ArchiveEngineException ex) when (ex.Kind is ArchiveEngineErrorKind.PasswordRequired or ArchiveEngineErrorKind.WrongPassword)
+            catch (ArchiveEngineException ex) when (ArchivePasswordAttempt.IsPasswordError(ex))
             {
-                if (!prompted && candidates.Count > 0 && (pwd is null || tryingCandidate))
+                if (candidates.Count > 0)
                 {
-                    pwd = candidates[0];
+                    password = candidates[0];
                     candidates.RemoveAt(0);
-                    tryingCandidate = true;
+                    triedOuterPassword = true;
                     continue;
                 }
-                if (tryingCandidate) { tryingCandidate = false; pwd = null; }
                 var prompt = passwordPrompt ?? PasswordPromptHandler;
                 if (prompt is null) throw;
-                bool isRetry = prompted || (ex.Kind == ArchiveEngineErrorKind.WrongPassword && !string.IsNullOrEmpty(pwd));
-                var entered = await prompt(
+                bool isRetry = ex.Kind == ArchiveEngineErrorKind.WrongPassword && !triedOuterPassword && !string.IsNullOrEmpty(password);
+                (result, password) = await ArchivePasswordAttempt.RunAsync(operation, verify => prompt(
                     isRetry ? L10n.S("密码错误，请重试") : L10n.S("输入加密压缩包密码"),
-                    L10n.F("正在处理「%@」", displayName),
-                    isRetry);
-                if (entered is null) throw ArchiveEngineException.Cancelled();
-                pwd = entered;
-                prompted = true;
+                    L10n.F("正在处理「%@」", displayName), isRetry, verify, cancellationToken));
+                break;
             }
         }
+        if (frame is not null && password is not null) frame.Password = password;
+        return result;
     }
 
     public enum DrillOutcome { Entered, NotArchive, Failed }
@@ -375,7 +373,7 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
         {
             scratch = NestedWorkspaceManager.Shared.AllocateScratchDirectory(entry.Size);
             var currentArchivePath = originalFrame.ArchivePath;
-            await ExecuteWithPasswordRetryAsync(entry.Name, async pwd =>
+            await ExecuteWithPasswordRetryAsync(entry.Name, async (pwd, token) =>
             {
                 await SevenZipEngine.Shared.ExtractEntriesAsync(
                     currentArchivePath,
@@ -387,7 +385,7 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
                     keepDirectoryStructure: false,
                     totalExpectedBytes: entry.Size,
                     taskHandle: handle,
-                    onProgress: p => ReportTaskProgress(taskId, p));
+                    onProgress: p => ReportTaskProgress(taskId, p), cancellationToken: token);
                 return true;
             });
 
@@ -534,13 +532,13 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
             var report = await NestedWorkspaceManager.Shared.RecursiveExtractAsync(
                 archivePath,
                 destinationParent,
-                passwordProvider: async (layerName, isRetry) =>
+                passwordProvider: async (layerName, isRetry, verify) =>
                 {
                     if (PasswordPromptHandler is null) return null;
                     var entered = await PasswordPromptHandler(
                         isRetry ? L10n.S("密码错误，请重试") : L10n.S("输入解压密码"),
                         L10n.F("「%@」需要密码。", layerName),
-                        isRetry);
+                        isRetry, verify, default);
                     if (!string.IsNullOrEmpty(entered) && CurrentFrame is not null &&
                         string.Equals(layerName, displayName, StringComparison.OrdinalIgnoreCase))
                     {
@@ -597,7 +595,7 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
 
         try
         {
-            var outPath = await ExecuteWithPasswordRetryAsync(displayName, pwd =>
+            var outPath = await ExecuteWithPasswordRetryAsync(displayName, (pwd, token) =>
                 SmartExtractService.Shared.ExtractSelectedEntriesAsync(
                     archivePath,
                     entriesToExtract,
@@ -607,7 +605,7 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
                     skipMacJunk: AppSettingsStore.Shared.SkipMacJunkOnExtract,
                     conflictPolicy: AppSettingsStore.Shared.ExtractConflictPolicy,
                     taskHandle: handle,
-                    onProgress: p => ReportTaskProgress(taskId, p)));
+                    onProgress: p => ReportTaskProgress(taskId, p), cancellationToken: token));
 
             ShowToast(L10n.F("已解压 %d 项到「%@」", selected.Count, Path.GetFileName(destinationDirectory)));
             if (AppSettingsStore.Shared.RevealInExplorerAfterExtract)
@@ -653,7 +651,7 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
             }
             scratch = NestedWorkspaceManager.Shared.AllocateScratchDirectory(requiredBytes: totalBytes);
 
-            await ExecuteWithPasswordRetryAsync(displayName, async pwd =>
+            await ExecuteWithPasswordRetryAsync(displayName, async (pwd, token) =>
             {
                 await SevenZipEngine.Shared.ExtractEntriesAsync(
                     archivePath,
@@ -662,7 +660,7 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
                     password: pwd,
                     codePage: _codePage,
                     skipMacJunk: AppSettingsStore.Shared.SkipMacJunkOnExtract,
-                    keepDirectoryStructure: selected.Any(e => e.IsDirectory));
+                    keepDirectoryStructure: selected.Any(e => e.IsDirectory), cancellationToken: token);
                 return true;
             });
             SmartExtractService.ValidateStagedDirectory(scratch);
@@ -689,13 +687,13 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
             var report = await NestedWorkspaceManager.Shared.RecursiveExtractAsync(
                 archivePath,
                 targetDir,
-                passwordProvider: async (name, isRetry) =>
+                passwordProvider: async (name, isRetry, verify) =>
                 {
                     if (PasswordPromptHandler is null) return null;
                     return await PasswordPromptHandler(
                         isRetry ? L10n.S("密码错误，请重试") : L10n.S("输入加密压缩包密码"),
                         L10n.F("正在逐层解压「%@」", name),
-                        isRetry);
+                        isRetry, verify, default);
                 },
                 initialPassword: initialPassword,
                 codePage: _codePage,
@@ -742,10 +740,10 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
             {
                 if (!e.IsDirectory) total = total > ulong.MaxValue - e.Size ? ulong.MaxValue : total + e.Size;
             }
-            var report = await ExecuteWithPasswordRetryAsync(displayName, pwd =>
+            var report = await ExecuteWithPasswordRetryAsync(displayName, (pwd, token) =>
                 SevenZipEngine.Shared.TestIntegrityAsync(
                     archivePath, pwd, totalExpectedBytes: total,
-                    taskHandle: handle, onProgress: p => ReportTaskProgress(taskId, p)));
+                    taskHandle: handle, onProgress: p => ReportTaskProgress(taskId, p), cancellationToken: token));
 
             // The result dialog shows the outcome; a toast on top of it would only repeat it (as on macOS).
             return report;
@@ -774,11 +772,11 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
         var displayName = CurrentFrame.DisplayName;
         try
         {
-            await ExecuteWithPasswordRetryAsync(displayName, async pwd =>
+            await ExecuteWithPasswordRetryAsync(displayName, async (pwd, token) =>
             {
                 await SevenZipEngine.Shared.AddFilesAsync(
                     archivePath, filePaths, _currentDirectoryPath, pwd,
-                    taskHandle: handle, onProgress: p => ReportTaskProgress(taskId, p));
+                    taskHandle: handle, onProgress: p => ReportTaskProgress(taskId, p), cancellationToken: token);
                 return true;
             });
             EndTask(taskId);
@@ -831,9 +829,9 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
         try
         {
             var paths = ExpandSelectedPaths(entries);
-            await ExecuteWithPasswordRetryAsync(displayName, async pwd =>
+            await ExecuteWithPasswordRetryAsync(displayName, async (pwd, token) =>
             {
-                await SevenZipEngine.Shared.DeleteEntriesAsync(archivePath, paths, pwd, taskHandle: handle);
+                await SevenZipEngine.Shared.DeleteEntriesAsync(archivePath, paths, pwd, taskHandle: handle, cancellationToken: token);
                 return true;
             });
             EndTask(taskId);
@@ -871,9 +869,9 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
         var displayName = CurrentFrame.DisplayName;
         try
         {
-            await ExecuteWithPasswordRetryAsync(displayName, async pwd =>
+            await ExecuteWithPasswordRetryAsync(displayName, async (pwd, token) =>
             {
-                await SevenZipEngine.Shared.RenameEntryAsync(archivePath, entry.Path, newPath, pwd, taskHandle: handle);
+                await SevenZipEngine.Shared.RenameEntryAsync(archivePath, entry.Path, newPath, pwd, taskHandle: handle, cancellationToken: token);
                 return true;
             });
             EndTask(taskId);
@@ -946,46 +944,47 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
         string archivePath, string displayName, string? initialPassword, List<string>? quietCandidates = null)
     {
         string? password = initialPassword;
-        bool isRetry = false;
-        bool prompted = false;
         var candidates = quietCandidates ?? new List<string>();
-        while (true)
+        Task<(ArchiveMetadata Metadata, List<ArchiveEntry> Entries)> ListAsync(string? pwd, CancellationToken token) =>
+            SevenZipEngine.Shared.ListArchiveAsync(archivePath, pwd, _codePage, cancellationToken: token);
+
+        try
         {
-            try
+            while (true)
             {
                 ActiveTask = new ArchiveTaskProgress(L10n.F("正在打开「%@」", displayName), -1);
-                var (meta, entries) = await SevenZipEngine.Shared.ListArchiveAsync(archivePath, password, _codePage);
-                ActiveTask = null;
-                return (meta, entries, password);
-            }
-            catch (ArchiveEngineException ex) when (ex.Kind is ArchiveEngineErrorKind.PasswordRequired or ArchiveEngineErrorKind.WrongPassword)
-            {
-                ActiveTask = null;
-                if (!prompted && candidates.Count > 0)
+                try
                 {
-                    password = candidates[0];
-                    candidates.RemoveAt(0);
-                    continue;
+                    var (metadata, entries) = await ListAsync(password, default);
+                    return (metadata, entries, password);
                 }
-                // A miss on a quietly tried outer-layer password is not the user's mistake.
-                isRetry = ex.Kind == ArchiveEngineErrorKind.WrongPassword &&
-                          (prompted || (!string.IsNullOrEmpty(initialPassword) && password == initialPassword));
-                if (PasswordPromptHandler is null) return null;
-                var supplied = await PasswordPromptHandler(
-                    isRetry ? L10n.S("密码错误，请重试") : L10n.S("输入加密压缩包密码"),
-                    L10n.F("正在打开「%@」", displayName),
-                    isRetry);
-                if (supplied is null) return null;
-                password = supplied;
-                prompted = true;
-            }
-            catch (Exception ex)
-            {
-                ActiveTask = null;
-                ShowToast(ex.Message);
-                return null;
+                catch (ArchiveEngineException ex) when (ArchivePasswordAttempt.IsPasswordError(ex))
+                {
+                    if (candidates.Count > 0)
+                    {
+                        password = candidates[0];
+                        candidates.RemoveAt(0);
+                        continue;
+                    }
+                    ActiveTask = null;
+                    var prompt = PasswordPromptHandler;
+                    if (prompt is null) return null;
+                    bool isRetry = ex.Kind == ArchiveEngineErrorKind.WrongPassword &&
+                        !string.IsNullOrEmpty(initialPassword) && password == initialPassword;
+                    var (listing, acceptedPassword) = await ArchivePasswordAttempt.RunAsync(ListAsync, verify => prompt(
+                        isRetry ? L10n.S("密码错误，请重试") : L10n.S("输入加密压缩包密码"),
+                        L10n.F("正在打开「%@」", displayName), isRetry, verify, default));
+                    return (listing.Metadata, listing.Entries, acceptedPassword);
+                }
             }
         }
+        catch (ArchiveEngineException ex) when (ex.Kind == ArchiveEngineErrorKind.Cancelled) { return null; }
+        catch (Exception ex)
+        {
+            ShowToast(ex.Message);
+            return null;
+        }
+        finally { ActiveTask = null; }
     }
 
     /// <param name="targetDirectory">Folder to show, or null for a freshly opened archive (see <see cref="InitialDirectoryPath"/>).</param>

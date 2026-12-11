@@ -33,6 +33,7 @@ public struct BatchPasswordPromptState: Identifiable {
     public let archiveURL: URL
     public let isRetry: Bool
     public let remainingCount: Int
+    let verifyPassword: ArchivePasswordVerifier
 }
 
 @MainActor
@@ -342,7 +343,11 @@ public final class AppCoordinator: ObservableObject {
         cancelBatchPassword()
     }
 
-    public func submitBatchPassword(_ password: String, rememberForSession: Bool) {
+    public func submitBatchPassword(_ password: String, rememberForSession: Bool, for id: UUID) async throws {
+        guard let state = batchPasswordPromptState, state.id == id else { return }
+        try await state.verifyPassword(password)
+        try Task.checkCancellation()
+        guard batchPasswordPromptState?.id == id else { return }
         resolvePassword(.password(password, rememberForSession: rememberForSession))
     }
 
@@ -387,7 +392,10 @@ public final class AppCoordinator: ObservableObject {
         }
     }
 
-    private func promptBatchPassword(for url: URL, archiveName: String? = nil, isRetry: Bool, remainingCount: Int) async -> BatchPasswordResponse {
+    private func promptBatchPassword(
+        for url: URL, archiveName: String? = nil, isRetry: Bool, remainingCount: Int,
+        verifyPassword: @escaping ArchivePasswordVerifier
+    ) async -> BatchPasswordResponse {
         let displayURL: URL
         if let archiveName, archiveName != url.lastPathComponent {
             displayURL = url.deletingLastPathComponent().appendingPathComponent(archiveName)
@@ -399,7 +407,8 @@ public final class AppCoordinator: ObservableObject {
             batchPasswordPromptState = BatchPasswordPromptState(
                 archiveURL: displayURL,
                 isRetry: isRetry,
-                remainingCount: remainingCount
+                remainingCount: remainingCount,
+                verifyPassword: verifyPassword
             )
             if isUsingCompactHUD {
                 CompactExtractHUDController.shared.show(needsFocus: true)
@@ -411,33 +420,36 @@ public final class AppCoordinator: ObservableObject {
 
     private func withPassword<Result: Sendable>(
         for url: URL, remainingCount: Int, sessionPassword: inout String?,
-        operation: @MainActor (String?) async throws -> Result
+        operation: @escaping @MainActor @Sendable (String?) async throws -> Result
     ) async throws -> Result {
-        var candidate = sessionPassword
+        let isRetry: Bool
+        do {
+            return try await operation(sessionPassword)
+        } catch ArchiveEngineError.passwordRequired {
+            isRetry = false
+        } catch ArchiveEngineError.wrongPassword {
+            isRetry = true
+        }
+        try Task.checkCancellation()
         var rememberCandidate = false
-        while true {
-            try Task.checkCancellation()
-            do {
-                let result = try await operation(candidate)
-                if rememberCandidate { sessionPassword = candidate }
-                return result
-            } catch let error as ArchiveEngineError {
-                let retry: Bool
-                switch error {
-                case .passwordRequired: retry = candidate != nil
-                case .wrongPassword: retry = true
-                default: throw error
-                }
-                try Task.checkCancellation()
-                let response = await promptBatchPassword(for: url, isRetry: retry, remainingCount: remainingCount)
-                switch response {
+        var skipped = false
+        do {
+            let (result, password) = try await runVerifiedPasswordAttempt(operation) { verify in
+                switch await promptBatchPassword(for: url, isRetry: isRetry, remainingCount: remainingCount, verifyPassword: verify) {
                 case .password(let password, let remember):
-                    candidate = password
                     rememberCandidate = remember
-                case .skipArchive: throw PasswordError.skipped
-                case .cancelAll: throw CancellationError()
+                    return password
+                case .skipArchive:
+                    skipped = true
+                    return nil
+                case .cancelAll:
+                    return nil
                 }
             }
+            if rememberCandidate { sessionPassword = password }
+            return result
+        } catch ArchiveEngineError.cancelled where skipped {
+            throw PasswordError.skipped
         }
     }
 
@@ -524,12 +536,13 @@ public final class AppCoordinator: ObservableObject {
                             skipMacJunk: settings.skipMacJunkOnExtract,
                             conflictPolicy: settings.extractConflictPolicy,
                             taskHandle: handle,
-                            passwordProvider: { archiveName, isRetry in
+                            passwordProvider: { archiveName, isRetry, verifyPassword in
                                 let response = await self.promptBatchPassword(
                                     for: url,
                                     archiveName: archiveName,
                                     isRetry: isRetry,
-                                    remainingCount: remaining
+                                    remainingCount: remaining,
+                                    verifyPassword: verifyPassword
                                 )
                                 switch response {
                                 case .password(let pw, let remember):

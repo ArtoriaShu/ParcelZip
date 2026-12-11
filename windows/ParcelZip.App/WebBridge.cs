@@ -30,8 +30,11 @@ public sealed partial class WebBridge : IDisposable
 
     private sealed record PendingPasswordPrompt(
         TaskCompletionSource<PasswordPromptResponse> Completion,
-        Func<string, CancellationToken, Task>? Verify,
-        CancellationTokenSource? VerificationCancellation);
+        Func<string, CancellationToken, Task> Verify,
+        CancellationTokenSource VerificationCancellation)
+    {
+        public Task? ActiveVerification { get; set; }
+    }
 
     private readonly ConcurrentDictionary<string, PendingPasswordPrompt> _pendingPasswords = new();
     private ArchiveTaskHandle? _modalTaskHandle;
@@ -72,9 +75,10 @@ public sealed partial class WebBridge : IDisposable
         _vm = vm;
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 
-        _vm.PasswordPromptHandler = async (title, subtitle, isRetry) =>
+        _vm.PasswordPromptHandler = async (title, subtitle, isRetry, verify, token) =>
         {
-            var resp = await RequestPasswordAsync(title, subtitle, isRetry, showSessionReuseOption: false, showSkipButton: false);
+            var resp = await RequestPasswordAsync(
+                title, subtitle, isRetry, showSessionReuseOption: false, showSkipButton: false, verify, token);
             return resp is { Cancelled: false, Skipped: false } ? resp.Password : null;
         };
 
@@ -91,7 +95,7 @@ public sealed partial class WebBridge : IDisposable
 
     public async Task<PasswordPromptResponse> RequestPasswordAsync(
         string title, string subtitle, bool isRetry, bool showSessionReuseOption, bool showSkipButton,
-        Func<string, CancellationToken, Task>? verifyPassword = null, CancellationToken cancellationToken = default)
+        Func<string, CancellationToken, Task> verifyPassword, CancellationToken cancellationToken = default)
     {
         if (_core is null || _window.IsDisposed)
         {
@@ -100,13 +104,13 @@ public sealed partial class WebBridge : IDisposable
 
         var reqId = Guid.NewGuid().ToString("N");
         var tcs = new TaskCompletionSource<PasswordPromptResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var verification = verifyPassword is null ? null : CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        using var verification = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         _pendingPasswords[reqId] = new PendingPasswordPrompt(tcs, verifyPassword, verification);
 
         PushEvent("openDialog", new
         {
             dialog = "password",
-            payload = new { requestId = reqId, title, subtitle, isRetry, showSessionReuseOption, showSkipButton, verifyInPlace = verifyPassword is not null }
+            payload = new { requestId = reqId, title, subtitle, isRetry, showSessionReuseOption, showSkipButton }
         });
         try { return await tcs.Task.WaitAsync(cancellationToken); }
         finally
@@ -125,12 +129,14 @@ public sealed partial class WebBridge : IDisposable
             GetString(p, "password") ?? string.Empty,
             GetBool(p, "rememberForSession"), GetBool(p, "skipped"), GetBool(p, "cancelled"));
 
-        if (request.Verify is not null && !response.Cancelled && !response.Skipped)
+        if (!response.Cancelled && !response.Skipped)
         {
+            if (request.ActiveVerification is { IsCompleted: false }) return new { status = "verifying" };
             try
             {
-                var token = request.VerificationCancellation!.Token;
-                await request.Verify(response.Password, token);
+                var token = request.VerificationCancellation.Token;
+                request.ActiveVerification = request.Verify(response.Password, token);
+                await request.ActiveVerification;
                 token.ThrowIfCancellationRequested();
             }
             catch (ArchiveEngineException ex) when (ex.Kind is ArchiveEngineErrorKind.PasswordRequired or ArchiveEngineErrorKind.WrongPassword)
@@ -145,7 +151,15 @@ public sealed partial class WebBridge : IDisposable
         }
 
         if (!_pendingPasswords.TryRemove(requestId, out _)) return new { status = "cancelled" };
-        if (response.Cancelled || response.Skipped) request.VerificationCancellation?.Cancel();
+        if (response.Cancelled || response.Skipped)
+        {
+            request.VerificationCancellation.Cancel();
+            if (request.ActiveVerification is { } pending)
+            {
+                try { await pending; }
+                catch (Exception) { } // This request was cancelled, so its failure is no longer shown.
+            }
+        }
         request.Completion.TrySetResult(response);
         return new { status = response.Cancelled || response.Skipped ? "cancelled" : "accepted" };
     }
@@ -550,8 +564,8 @@ public sealed partial class WebBridge : IDisposable
                 {
                     var archivePath = _vm.CurrentFrame.ArchivePath;
                     var cp = _vm.CodePage;
-                    var cached = await _vm.ExecuteWithPasswordRetryAsync(entry.Name, pwd =>
-                        PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null));
+                    var cached = await _vm.ExecuteWithPasswordRetryAsync(entry.Name, (pwd, token) =>
+                        PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null, cancellationToken: token));
                     ShellIntegrationService.OpenWithDefaultApp(cached);
                 }
                 return null;
@@ -741,24 +755,23 @@ public sealed partial class WebBridge : IDisposable
         var archivePath = _vm.CurrentFrame.ArchivePath;
         var cp = _vm.CodePage;
 
-        Task<string> CacheForPreview(string? password, CancellationToken token) =>
-            PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, password, cp, null, PreviewPriority.Foreground, token);
+        Task<T> LoadWithPasswordAsync<T>(Func<string?, CancellationToken, Task<T>> load) =>
+            _vm.ExecuteWithPasswordRetryAsync(entry.Name, load, async (_, _, isRetry, verify, token) =>
+            {
+                var response = await RequestPasswordAsync(
+                    L10n.S("输入密码以预览文件"),
+                    L10n.F("「%@」位于加密压缩包内，密码仅在当前窗口会话中生效。", entry.Name),
+                    isRetry, showSessionReuseOption: false, showSkipButton: false, verify, token);
+                return response.Cancelled ? null : response.Password;
+            }, fgToken);
 
         if (entry.IsEncrypted)
         {
-            // Verify the password by preparing the real preview, which the renderers below reuse from cache.
             try
             {
-                await _vm.ExecuteWithPasswordRetryAsync(entry.Name, pwd => CacheForPreview(pwd, fgToken),
-                    async (_, _, isRetry) =>
-                    {
-                        var response = await RequestPasswordAsync(
-                            L10n.S("输入密码以预览文件"),
-                            L10n.F("「%@」位于加密压缩包内，密码仅在当前窗口会话中生效。", entry.Name),
-                            isRetry, showSessionReuseOption: false, showSkipButton: false,
-                            verifyPassword: CacheForPreview, cancellationToken: fgToken);
-                        return response.Cancelled ? null : response.Password;
-                    });
+                // Preparing the preview verifies the password and populates the cache used below.
+                await LoadWithPasswordAsync((pwd, token) =>
+                    PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null, PreviewPriority.Foreground, token));
             }
             catch (ArchiveEngineException ex) when (ex.Kind == ArchiveEngineErrorKind.Cancelled)
             {
@@ -768,8 +781,8 @@ public sealed partial class WebBridge : IDisposable
 
         if (entry.IsImageFile || entry.IsSvgFile)
         {
-            var cached = await _vm.ExecuteWithPasswordRetryAsync(entry.Name, pwd =>
-                PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null, PreviewPriority.Foreground, fgToken));
+            var cached = await LoadWithPasswordAsync((pwd, token) =>
+                PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null, PreviewPriority.Foreground, token));
             fgToken.ThrowIfCancellationRequested();
             var usedPwd = _vm.CurrentFrame?.Password;
             var prepared = await Task.Run(() => PreviewImageTranscoder.PrepareForWebPreview(cached, entry.FileExtension), fgToken);
@@ -795,16 +808,16 @@ public sealed partial class WebBridge : IDisposable
 
         if (entry.IsFontFile)
         {
-            var cached = await _vm.ExecuteWithPasswordRetryAsync(entry.Name, pwd =>
-                PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null, PreviewPriority.Foreground, fgToken));
+            var cached = await LoadWithPasswordAsync((pwd, token) =>
+                PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null, PreviewPriority.Foreground, token));
             var url = $"https://parcelzip.preview/{Uri.EscapeDataString(Path.GetFileName(cached))}";
             return new { kind = "font", entryId = entry.Id, name = entry.Name, url, sizeText = entry.FormattedSize, kindLabel = entry.KindLabel };
         }
 
         if (entry.IsOfficeDocumentFile || entry.IsRtfFile)
         {
-            var cached = await _vm.ExecuteWithPasswordRetryAsync(entry.Name, pwd =>
-                PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null, PreviewPriority.Foreground, fgToken));
+            var cached = await LoadWithPasswordAsync((pwd, token) =>
+                PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null, PreviewPriority.Foreground, token));
             fgToken.ThrowIfCancellationRequested();
             var doc = await Task.Run(() => OfficeDocumentPreviewer.RenderDocument(cached, entry.FileExtension), fgToken);
             if (doc.Supported)
@@ -841,31 +854,31 @@ public sealed partial class WebBridge : IDisposable
         bool treatAsTextTs = false;
         if (entry.FileExtension is "ts" or "mts")
         {
-            var probe = await _vm.ExecuteWithPasswordRetryAsync(entry.Name, pwd =>
-                PreviewCacheManager.Shared.ReadCachedBytesAsync(archivePath, entry, pwd, cp, null, 4096, fgToken));
+            var probe = await LoadWithPasswordAsync((pwd, token) =>
+                PreviewCacheManager.Shared.ReadCachedBytesAsync(archivePath, entry, pwd, cp, null, 4096, token));
             treatAsTextTs = !IsLikelyBinaryData(probe);
         }
 
         if (entry.IsVideoFile && !treatAsTextTs)
         {
-            var cached = await _vm.ExecuteWithPasswordRetryAsync(entry.Name, pwd =>
-                PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null, PreviewPriority.Foreground, fgToken));
+            var cached = await LoadWithPasswordAsync((pwd, token) =>
+                PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null, PreviewPriority.Foreground, token));
             var url = $"https://parcelzip.preview/{Uri.EscapeDataString(Path.GetFileName(cached))}";
             return new { kind = "video", entryId = entry.Id, name = entry.Name, url, sizeText = entry.FormattedSize, kindLabel = entry.KindLabel, canDrillIn = entry.IsPotentiallyNestedArchive };
         }
 
         if (entry.IsAudioFile)
         {
-            var cached = await _vm.ExecuteWithPasswordRetryAsync(entry.Name, pwd =>
-                PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null, PreviewPriority.Foreground, fgToken));
+            var cached = await LoadWithPasswordAsync((pwd, token) =>
+                PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null, PreviewPriority.Foreground, token));
             var url = $"https://parcelzip.preview/{Uri.EscapeDataString(Path.GetFileName(cached))}";
             return new { kind = "audio", entryId = entry.Id, name = entry.Name, url, sizeText = entry.FormattedSize, kindLabel = entry.KindLabel };
         }
 
         if (entry.IsPdfFile)
         {
-            var cached = await _vm.ExecuteWithPasswordRetryAsync(entry.Name, pwd =>
-                PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null, PreviewPriority.Foreground, fgToken));
+            var cached = await LoadWithPasswordAsync((pwd, token) =>
+                PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null, PreviewPriority.Foreground, token));
             var url = $"https://parcelzip.preview/{Uri.EscapeDataString(Path.GetFileName(cached))}";
             return new { kind = "pdf", entryId = entry.Id, name = entry.Name, url, sizeText = entry.FormattedSize, kindLabel = entry.KindLabel };
         }
@@ -873,8 +886,8 @@ public sealed partial class WebBridge : IDisposable
         if (entry.IsTextLikeFile)
         {
             const int maxBytes = 512 * 1024;
-            var bytes = await _vm.ExecuteWithPasswordRetryAsync(entry.Name, pwd =>
-                PreviewCacheManager.Shared.ReadCachedBytesAsync(archivePath, entry, pwd, cp, null, maxBytes, fgToken));
+            var bytes = await LoadWithPasswordAsync((pwd, token) =>
+                PreviewCacheManager.Shared.ReadCachedBytesAsync(archivePath, entry, pwd, cp, null, maxBytes, token));
             bool truncated = entry.Size > (ulong)maxBytes;
             if (IsLikelyBinaryData(bytes))
             {
@@ -908,8 +921,8 @@ public sealed partial class WebBridge : IDisposable
         // Unknown binary file -> read first 8 KB for instant Hex Inspector + magic signature
         try
         {
-            var headBytes = await _vm.ExecuteWithPasswordRetryAsync(entry.Name, pwd =>
-                PreviewCacheManager.Shared.ReadCachedBytesAsync(archivePath, entry, pwd, cp, null, 8192, fgToken));
+            var headBytes = await LoadWithPasswordAsync((pwd, token) =>
+                PreviewCacheManager.Shared.ReadCachedBytesAsync(archivePath, entry, pwd, cp, null, 8192, token));
             var (hexText, sig) = PreviewImageTranscoder.BuildHexPreview(headBytes, entry.Size);
             return new
             {
@@ -947,8 +960,9 @@ public sealed partial class WebBridge : IDisposable
         {
             var archivePath = _vm.CurrentFrame.ArchivePath;
             var cp = _vm.CodePage;
-            var cached = await _vm.ExecuteWithPasswordRetryAsync(entry.Name, pwd =>
-                PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null, PreviewPriority.Foreground, ct));
+            var cached = await _vm.ExecuteWithPasswordRetryAsync(entry.Name, (pwd, token) =>
+                PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null, PreviewPriority.Foreground, token),
+                cancellationToken: ct);
             ct.ThrowIfCancellationRequested();
             var sheet = await Task.Run(() => OfficeDocumentPreviewer.RenderXlsxSheet(cached, sheetIndex), ct);
             if (!sheet.Supported) return null;
@@ -1813,7 +1827,7 @@ public sealed partial class WebBridge : IDisposable
         foreach (var requestId in _pendingPasswords.Keys)
         {
             if (!_pendingPasswords.TryRemove(requestId, out var request)) continue;
-            request.VerificationCancellation?.Cancel();
+            request.VerificationCancellation.Cancel();
             request.Completion.TrySetResult(new PasswordPromptResponse(string.Empty, false, false, true));
         }
     }

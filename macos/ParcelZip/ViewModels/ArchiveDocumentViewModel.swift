@@ -17,11 +17,11 @@ public struct PendingPasswordRequest: Identifiable, Sendable {
     public let subtitle: String
     public let isRetry: Bool
     public let showSessionReuseOption: Bool
-    let verifyPassword: (@MainActor @Sendable (String) async throws -> Void)?
+    let verifyPassword: ArchivePasswordVerifier
 
     public init(
         title: String, subtitle: String, isRetry: Bool = false, showSessionReuseOption: Bool = false,
-        verifyPassword: (@MainActor @Sendable (String) async throws -> Void)? = nil
+        verifyPassword: @escaping ArchivePasswordVerifier
     ) {
         self.title = title
         self.subtitle = subtitle
@@ -117,7 +117,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     // MARK: - Task / Progress / Sheets
     @Published public var activeTask: ArchiveTaskProgress?
     @Published public var activeTaskCancellable: Bool = true
-    @Published public var passwordRequest: PendingPasswordRequest?
+    @Published public private(set) var passwordRequest: PendingPasswordRequest?
     @Published public var integrityReport: IntegrityTestReport?
     @Published public var repairTargetRequest: RepairTargetRequest?
     @Published public var showCreateSheet: Bool = false
@@ -525,15 +525,47 @@ public final class ArchiveDocumentViewModel: ObservableObject {
 
     private func promptForTaskPassword(
         _ operation: DocumentOperation, title: String, subtitle: String, isRetry: Bool, resumeTitle: String,
-        rememberRootPassword: Bool = false
+        rememberRootPassword: Bool = false, verifyPassword: @escaping ArchivePasswordVerifier
     ) async -> String? {
         guard !operation.handle.isCancelled else { return nil }
         hideProgress(for: operation)
-        guard let password = await promptForPassword(title: title, subtitle: subtitle, isRetry: isRetry),
+        guard let password = await promptForPassword(
+            title: title, subtitle: subtitle, isRetry: isRetry, verifyPassword: verifyPassword
+        ),
               !operation.handle.isCancelled else { return nil }
         if rememberRootPassword { operation.rootPassword = password }
         showProgress(resumeTitle, for: operation)
         return password
+    }
+
+    private func runPasswordProtectedOperation<Value: Sendable>(
+        startingPassword: String?, title: String, subtitle: String,
+        operation: DocumentOperation? = nil, resumeTitle: String = "",
+        perform: @escaping @MainActor @Sendable (String?) async throws -> Value
+    ) async throws -> (Value, String?) {
+        let isRetry: Bool
+        do {
+            return (try await perform(startingPassword), startingPassword)
+        } catch ArchiveEngineError.passwordRequired {
+            isRetry = false
+        } catch ArchiveEngineError.wrongPassword {
+            isRetry = true
+        }
+        return try await runVerifiedPasswordAttempt(perform) { verify in
+            if let operation {
+                return await promptForTaskPassword(
+                    operation, title: title, subtitle: subtitle, isRetry: isRetry,
+                    resumeTitle: resumeTitle, verifyPassword: verify
+                )
+            }
+            return await promptForPassword(title: title, subtitle: subtitle, isRetry: isRetry, verifyPassword: verify)
+        }
+    }
+
+    private func cacheSessionPassword(_ password: String?, for url: URL) {
+        guard let password, archiveURL == url else { return }
+        sessionPassword = password
+        if !nestedStack.isEmpty { nestedStack[nestedStack.count - 1].password = password }
     }
 
     private func rebuildDirectoryTree() {
@@ -702,36 +734,14 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         codePage: CodePageOption,
         startingPassword: String?
     ) async throws -> (ArchiveMetadata, [ArchiveEntry], String?) {
-        var pw = startingPassword
-        while true {
-            do {
-                let result = try await SevenZipEngine.shared.listArchive(
-                    at: url,
-                    password: pw,
-                    codePage: codePage,
-                    explicitType: nil
-                )
-                return (result.metadata, result.entries, pw)
-            } catch ArchiveEngineError.passwordRequired {
-                guard let entered = await promptForPassword(
-                    title: L10n.s("打开加密压缩包"),
-                    subtitle: L10n.f("「%@」已加密文件名，请输入密码查看内容。", url.lastPathComponent),
-                    isRetry: false
-                ) else {
-                    throw ArchiveEngineError.cancelled
-                }
-                pw = entered
-            } catch ArchiveEngineError.wrongPassword {
-                guard let entered = await promptForPassword(
-                    title: L10n.s("密码不正确"),
-                    subtitle: L10n.f("请重新输入「%@」的解压密码。", url.lastPathComponent),
-                    isRetry: true
-                ) else {
-                    throw ArchiveEngineError.cancelled
-                }
-                pw = entered
-            }
+        let (listing, password) = try await runPasswordProtectedOperation(
+            startingPassword: startingPassword,
+            title: L10n.s("打开加密压缩包"),
+            subtitle: L10n.f("「%@」已加密文件名，请输入密码查看内容。", url.lastPathComponent)
+        ) {
+            try await SevenZipEngine.shared.listArchive(at: url, password: $0, codePage: codePage)
         }
+        return (listing.metadata, listing.entries, password)
     }
 
     // MARK: - Selection, Navigation & Nested Drill-Down
@@ -958,13 +968,13 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                     skipMacJunk: AppSettings.shared.skipMacJunkOnExtract,
                     conflictPolicy: AppSettings.shared.extractConflictPolicy,
                     taskHandle: operation.handle,
-                    passwordProvider: { [weak self] archiveName, isRetry in
+                    passwordProvider: { [weak self] archiveName, isRetry, verifyPassword in
                         await self?.promptForTaskPassword(
                             operation,
                             title: isRetry ? L10n.s("密码错误，请重试") : L10n.s("内层压缩包需要密码"),
                             subtitle: L10n.f("内层压缩包「%@」受密码保护。", archiveName),
                             isRetry: isRetry,
-                            resumeTitle: title
+                            resumeTitle: title, verifyPassword: verifyPassword
                         )
                     },
                     onProgress: reportProgress(for: operation)
@@ -1058,64 +1068,37 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         entry: ArchiveEntry, archiveURL: URL, scratchDir: URL, operation: DocumentOperation
     ) async throws -> URL {
         let title = L10n.f("正在提取 %@", entry.name)
-        var pw = sessionPassword
-        while true {
-            do {
-                try await SevenZipEngine.shared.extractEntries(
-                    from: archiveURL,
-                    entries: [entry.path],
-                    destination: scratchDir,
-                    password: pw,
-                    codePage: codePage,
-                    explicitType: explicitArchiveType,
-                    skipMacJunk: false,
-                    keepDirectoryStructure: false,
-                    totalExpectedBytes: entry.size,
-                    taskHandle: operation.handle,
-                    onProgress: reportProgress(for: operation)
-                )
-                let extractedFile = try await ArchiveProcess.perform(handle: operation.handle) { handle in
-                    try SmartExtractService.validateStagedDirectory(scratchDir, taskHandle: handle)
-                    let fileManager = FileManager.default
-                    let candidate = scratchDir.appendingPathComponent(entry.name)
-                    let extracted = fileManager.fileExists(atPath: candidate.path) ? candidate :
-                        try fileManager.contentsOfDirectory(at: scratchDir, includingPropertiesForKeys: nil).first
-                    var info = stat()
-                    guard let extracted, lstat(extracted.path, &info) == 0,
-                          (info.st_mode & S_IFMT) == S_IFREG else {
-                        throw ArchiveEngineError.notAnArchive(entry.name)
-                    }
-                    return extracted
-                }
-                if let pw {
-                    sessionPassword = pw
-                    if !nestedStack.isEmpty { nestedStack[nestedStack.count - 1].password = pw }
-                }
-                return extractedFile
-            } catch ArchiveEngineError.passwordRequired {
-                guard let entered = await promptForTaskPassword(
-                    operation,
-                    title: L10n.s("输入压缩包密码"),
-                    subtitle: L10n.f("提取「%@」需要密码（仅本次会话有效）。", entry.name),
-                    isRetry: false,
-                    resumeTitle: title
-                ) else {
-                    throw ArchiveEngineError.cancelled
-                }
-                pw = entered
-            } catch ArchiveEngineError.wrongPassword {
-                guard let entered = await promptForTaskPassword(
-                    operation,
-                    title: L10n.s("密码错误"),
-                    subtitle: L10n.f("请重新输入密码以提取「%@」。", entry.name),
-                    isRetry: true,
-                    resumeTitle: title
-                ) else {
-                    throw ArchiveEngineError.cancelled
-                }
-                pw = entered
-            }
+        let codePage = codePage
+        let explicitType = explicitArchiveType
+        let progress = reportProgress(for: operation)
+        let (_, password) = try await runPasswordProtectedOperation(
+            startingPassword: sessionPassword,
+            title: L10n.s("输入压缩包密码"),
+            subtitle: L10n.f("提取「%@」需要密码（仅本次会话有效）。", entry.name),
+            operation: operation, resumeTitle: title
+        ) { password in
+            try await SevenZipEngine.shared.extractEntries(
+                from: archiveURL, entries: [entry.path], destination: scratchDir,
+                password: password, codePage: codePage, explicitType: explicitType,
+                skipMacJunk: false, keepDirectoryStructure: false, totalExpectedBytes: entry.size,
+                taskHandle: operation.handle, onProgress: progress
+            )
         }
+        let extracted = try await ArchiveProcess.perform(handle: operation.handle) { handle in
+            try SmartExtractService.validateStagedDirectory(scratchDir, taskHandle: handle)
+            let fileManager = FileManager.default
+            let candidate = scratchDir.appendingPathComponent(entry.name)
+            let extractedFile = fileManager.fileExists(atPath: candidate.path) ? candidate :
+                try fileManager.contentsOfDirectory(at: scratchDir, includingPropertiesForKeys: nil).first
+            var info = stat()
+            guard let extractedFile, lstat(extractedFile.path, &info) == 0,
+                  (info.st_mode & S_IFMT) == S_IFREG else {
+                throw ArchiveEngineError.notAnArchive(entry.name)
+            }
+            return extractedFile
+        }
+        cacheSessionPassword(password, for: archiveURL)
+        return extracted
     }
 
     // MARK: - Preview, Image Sequence & Adjacent Prefetch
@@ -1488,41 +1471,19 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     }
 
     private func ensureSmallCachedFile(for entry: ArchiveEntry, archiveURL: URL) async throws -> URL {
-        var pw = sessionPassword
-        while true {
-            do {
-                let url = try await PreviewCacheManager.shared.cachedFileURL(
-                    for: archiveURL,
-                    entry: entry,
-                    password: pw,
-                    codePage: codePage,
-                    explicitType: explicitArchiveType
-                )
-                if let pw {
-                    sessionPassword = pw
-                    if !nestedStack.isEmpty { nestedStack[nestedStack.count - 1].password = pw }
-                }
-                return url
-            } catch ArchiveEngineError.passwordRequired {
-                guard let entered = await promptForPassword(
-                    title: L10n.s("输入压缩包密码"),
-                    subtitle: L10n.f("提取「%@」需要密码（仅本次会话有效）。", entry.name),
-                    isRetry: false
-                ) else {
-                    throw ArchiveEngineError.cancelled
-                }
-                pw = entered
-            } catch ArchiveEngineError.wrongPassword {
-                guard let entered = await promptForPassword(
-                    title: L10n.s("密码错误"),
-                    subtitle: L10n.f("请重新输入密码以提取「%@」。", entry.name),
-                    isRetry: true
-                ) else {
-                    throw ArchiveEngineError.cancelled
-                }
-                pw = entered
-            }
+        let codePage = codePage
+        let explicitType = explicitArchiveType
+        let (url, password) = try await runPasswordProtectedOperation(
+            startingPassword: sessionPassword,
+            title: L10n.s("输入压缩包密码"),
+            subtitle: L10n.f("提取「%@」需要密码（仅本次会话有效）。", entry.name)
+        ) {
+            try await PreviewCacheManager.shared.cachedFileURL(
+                for: archiveURL, entry: entry, password: $0, codePage: codePage, explicitType: explicitType
+            )
         }
+        cacheSessionPassword(password, for: archiveURL)
+        return url
     }
 
     // MARK: - Extraction Actions (Anchored to Outermost Archive Folder!)
@@ -1577,7 +1538,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                 skipMacJunk: AppSettings.shared.skipMacJunkOnExtract,
                 conflictPolicy: AppSettings.shared.extractConflictPolicy,
                 taskHandle: operation.handle,
-                passwordProvider: { [weak self] archiveName, isRetry in
+                passwordProvider: { [weak self] archiveName, isRetry, verifyPassword in
                     await self?.promptForTaskPassword(
                         operation,
                         title: isRetry ? L10n.s("密码错误") : L10n.s("输入解压密码"),
@@ -1586,7 +1547,8 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                             : L10n.f("「%@」受密码保护。", archiveName),
                         isRetry: isRetry,
                         resumeTitle: L10n.f("正在解压 %@", archiveName),
-                        rememberRootPassword: archiveName == archiveURL.lastPathComponent
+                        rememberRootPassword: archiveName == archiveURL.lastPathComponent,
+                        verifyPassword: verifyPassword
                     )
                 },
                 onProgress: reportProgress(for: operation)
@@ -1615,55 +1577,33 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         guard let operation = beginDocumentOperation(for: archiveURL, title: title) else { return }
         defer { finishDocumentOperation(operation) }
 
-        var pw = sessionPassword
-        while true {
-            do {
-                _ = try await SmartExtractService.shared.extractSelectedEntries(
-                    archiveURL: archiveURL,
-                    entries: entries,
-                    destinationDirectory: destination,
-                    password: pw,
-                    codePage: codePage,
-                    explicitType: explicitArchiveType,
+        let codePage = codePage
+        let explicitType = explicitArchiveType
+        let progress = reportProgress(for: operation)
+        do {
+            let (_, password) = try await runPasswordProtectedOperation(
+                startingPassword: sessionPassword,
+                title: L10n.s("输入解压密码"),
+                subtitle: L10n.s("提取选中文件需要密码。"),
+                operation: operation, resumeTitle: title
+            ) { password in
+                try await SmartExtractService.shared.extractSelectedEntries(
+                    archiveURL: archiveURL, entries: entries, destinationDirectory: destination,
+                    password: password, codePage: codePage, explicitType: explicitType,
                     skipMacJunk: AppSettings.shared.skipMacJunkOnExtract,
                     conflictPolicy: AppSettings.shared.extractConflictPolicy,
-                    taskHandle: operation.handle,
-                    onProgress: reportProgress(for: operation)
+                    taskHandle: operation.handle, onProgress: progress
                 )
-                if let pw, self.archiveURL == archiveURL {
-                    sessionPassword = pw
-                    if !nestedStack.isEmpty { nestedStack[nestedStack.count - 1].password = pw }
-                }
-                showToast(L10n.f("已提取选中项到 %@", destination.lastPathComponent))
-                if AppSettings.shared.revealInFinderAfterExtract {
-                    NSWorkspace.shared.activateFileViewerSelecting([destination])
-                }
-                return
-            } catch ArchiveEngineError.passwordRequired {
-                guard let entered = await promptForTaskPassword(
-                    operation,
-                    title: L10n.s("输入解压密码"),
-                    subtitle: L10n.s("提取选中文件需要密码。"),
-                    isRetry: false,
-                    resumeTitle: title
-                ) else { return }
-                pw = entered
-            } catch ArchiveEngineError.wrongPassword {
-                guard let entered = await promptForTaskPassword(
-                    operation,
-                    title: L10n.s("密码错误"),
-                    subtitle: L10n.s("密码不正确，请重试。"),
-                    isRetry: true,
-                    resumeTitle: title
-                ) else { return }
-                pw = entered
-            } catch ArchiveEngineError.cancelled {
-                showToast(L10n.s("已取消提取"))
-                return
-            } catch {
-                workspaceErrorMessage = L10n.f("提取失败：%@", error.localizedDescription)
-                return
             }
+            cacheSessionPassword(password, for: archiveURL)
+            showToast(L10n.f("已提取选中项到 %@", destination.lastPathComponent))
+            if AppSettings.shared.revealInFinderAfterExtract {
+                NSWorkspace.shared.activateFileViewerSelecting([destination])
+            }
+        } catch ArchiveEngineError.cancelled {
+            showToast(L10n.s("已取消解压"))
+        } catch {
+            workspaceErrorMessage = L10n.f("解压失败：%@", error.localizedDescription)
         }
     }
 
@@ -1696,8 +1636,11 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         dragPromiseHandles[id] = handle
         defer { dragPromiseHandles[id] = nil }
 
-        var pw = snapshot.password ?? (self.archiveURL == snapshot.archiveURL ? self.sessionPassword : nil)
-        while true {
+        let ((), password) = try await runPasswordProtectedOperation(
+            startingPassword: (archiveURL == snapshot.archiveURL ? sessionPassword : nil) ?? snapshot.password,
+            title: L10n.s("输入密码以拖出提取"),
+            subtitle: L10n.f("「%@」位于加密压缩包内。", snapshot.entry.name)
+        ) { password in
             let stagingDir = try await ArchiveProcess.perform(handle: handle) { _ in
                 guard !SmartExtractService.isSameFile(snapshot.archiveURL, destinationFileURL) else {
                     throw ArchiveEngineError.unsupportedOperation(L10n.s("请选择不同于原压缩包的临时文件位置。"))
@@ -1710,65 +1653,37 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                 }
             }
 
-            do {
-                if snapshot.entry.isDirectory {
-                    try await SevenZipEngine.shared.extractEntries(
-                        from: snapshot.archiveURL,
-                        entries: snapshot.descendantPaths,
-                        destination: stagingDir,
-                        password: pw,
-                        codePage: snapshot.codePage,
-                        explicitType: snapshot.explicitType,
-                        skipMacJunk: snapshot.skipMacJunk,
-                        keepDirectoryStructure: true,
-                        taskHandle: handle
-                    )
-                } else {
-                    _ = try await SevenZipEngine.shared.extractSingleFileToTemp(
-                        from: snapshot.archiveURL,
-                        entryPath: snapshot.entry.path,
-                        destinationFile: stagingDir.appendingPathComponent(safeName),
-                        password: pw,
-                        codePage: snapshot.codePage,
-                        explicitType: snapshot.explicitType,
-                        taskHandle: handle
-                    )
-                }
-                try await ArchiveProcess.perform(handle: handle) { handle in
-                    let stagedItem = snapshot.entry.isDirectory
-                        ? try SmartExtractService.stagedDirectory(at: snapshot.entry.path, in: stagingDir, taskHandle: handle)
-                        : stagingDir.appendingPathComponent(safeName)
-                    try SmartExtractService.copyAndReplace(stagedItem, at: destinationFileURL, taskHandle: handle)
-                }
-                if let pw, self.archiveURL == snapshot.archiveURL {
-                    self.sessionPassword = pw
-                    if !nestedStack.isEmpty { nestedStack[nestedStack.count - 1].password = pw }
-                }
-                return
-            } catch ArchiveEngineError.passwordRequired {
-                if let reused = self.archiveURL == snapshot.archiveURL ? self.sessionPassword : nil, reused != pw {
-                    pw = reused
-                    continue
-                }
-                guard let entered = await promptForPassword(
-                    title: L10n.s("输入密码以拖出提取"),
-                    subtitle: L10n.f("「%@」位于加密压缩包内。", snapshot.entry.name),
-                    isRetry: false
-                ) else {
-                    throw ArchiveEngineError.cancelled
-                }
-                pw = entered
-            } catch ArchiveEngineError.wrongPassword {
-                guard let entered = await promptForPassword(
-                    title: L10n.s("密码错误"),
-                    subtitle: L10n.f("请重新输入密码以拖出「%@」。", snapshot.entry.name),
-                    isRetry: true
-                ) else {
-                    throw ArchiveEngineError.cancelled
-                }
-                pw = entered
+            if snapshot.entry.isDirectory {
+                try await SevenZipEngine.shared.extractEntries(
+                    from: snapshot.archiveURL,
+                    entries: snapshot.descendantPaths,
+                    destination: stagingDir,
+                    password: password,
+                    codePage: snapshot.codePage,
+                    explicitType: snapshot.explicitType,
+                    skipMacJunk: snapshot.skipMacJunk,
+                    keepDirectoryStructure: true,
+                    taskHandle: handle
+                )
+            } else {
+                _ = try await SevenZipEngine.shared.extractSingleFileToTemp(
+                    from: snapshot.archiveURL,
+                    entryPath: snapshot.entry.path,
+                    destinationFile: stagingDir.appendingPathComponent(safeName),
+                    password: password,
+                    codePage: snapshot.codePage,
+                    explicitType: snapshot.explicitType,
+                    taskHandle: handle
+                )
+            }
+            try await ArchiveProcess.perform(handle: handle) { handle in
+                let stagedItem = snapshot.entry.isDirectory
+                    ? try SmartExtractService.stagedDirectory(at: snapshot.entry.path, in: stagingDir, taskHandle: handle)
+                    : stagingDir.appendingPathComponent(safeName)
+                try SmartExtractService.copyAndReplace(stagedItem, at: destinationFileURL, taskHandle: handle)
             }
         }
+        cacheSessionPassword(password, for: snapshot.archiveURL)
     }
 
     private func expandSelectedEntriesForExtraction(_ entries: [ArchiveEntry]) -> [ArchiveEntry] {
@@ -1816,48 +1731,26 @@ public final class ArchiveDocumentViewModel: ObservableObject {
             defer { finishDocumentOperation(operation) }
 
             let expected = currentArchiveTotals.totalSize
-            var pw = sessionPassword
-            while true {
-                do {
-                    let report = try await SevenZipEngine.shared.testIntegrity(
-                        at: archiveURL,
-                        password: pw,
-                        explicitType: explicitArchiveType,
-                        totalExpectedBytes: expected,
-                        taskHandle: operation.handle,
-                        onProgress: reportProgress(for: operation)
+            let explicitType = explicitArchiveType
+            let progress = reportProgress(for: operation)
+            do {
+                let (report, password) = try await runPasswordProtectedOperation(
+                    startingPassword: sessionPassword,
+                    title: L10n.s("输入密码以测试完整性"),
+                    subtitle: L10n.s("校验加密文件 CRC 需要密码。"),
+                    operation: operation, resumeTitle: title
+                ) { password in
+                    try await SevenZipEngine.shared.testIntegrity(
+                        at: archiveURL, password: password, explicitType: explicitType,
+                        totalExpectedBytes: expected, taskHandle: operation.handle, onProgress: progress
                     )
-                    if let pw {
-                        sessionPassword = pw
-                        if !nestedStack.isEmpty { nestedStack[nestedStack.count - 1].password = pw }
-                    }
-                    self.integrityReport = report
-                    return
-                } catch ArchiveEngineError.passwordRequired {
-                    guard let entered = await promptForTaskPassword(
-                        operation,
-                        title: L10n.s("输入密码以测试完整性"),
-                        subtitle: L10n.s("校验加密文件 CRC 需要密码。"),
-                        isRetry: false,
-                        resumeTitle: title
-                    ) else { return }
-                    pw = entered
-                } catch ArchiveEngineError.wrongPassword {
-                    guard let entered = await promptForTaskPassword(
-                        operation,
-                        title: L10n.s("密码错误"),
-                        subtitle: L10n.s("请重新输入正确的解压密码。"),
-                        isRetry: true,
-                        resumeTitle: title
-                    ) else { return }
-                    pw = entered
-                } catch ArchiveEngineError.cancelled {
-                    showToast(L10n.s("已取消完整性测试"))
-                    return
-                } catch {
-                    workspaceErrorMessage = L10n.f("测试失败：%@", error.localizedDescription)
-                    return
                 }
+                cacheSessionPassword(password, for: archiveURL)
+                integrityReport = report
+            } catch ArchiveEngineError.cancelled {
+                showToast(L10n.s("已取消完整性测试"))
+            } catch {
+                workspaceErrorMessage = L10n.f("测试失败：%@", error.localizedDescription)
             }
         }
     }
@@ -2085,7 +1978,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         subtitle: String,
         isRetry: Bool,
         showSessionReuseOption: Bool = false,
-        verifyPassword: (@MainActor @Sendable (String) async throws -> Void)? = nil
+        verifyPassword: @escaping ArchivePasswordVerifier
     ) async -> String? {
         let req = PendingPasswordRequest(
             title: title,
@@ -2113,7 +2006,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
 
     public func submitPassword(_ password: String, for requestID: UUID) async throws {
         guard let request = passwordRequest, request.id == requestID else { return }
-        try await request.verifyPassword?(password)
+        try await request.verifyPassword(password)
         try Task.checkCancellation()
         guard passwordRequest?.id == requestID else { return }
         let cont = passwordContinuation

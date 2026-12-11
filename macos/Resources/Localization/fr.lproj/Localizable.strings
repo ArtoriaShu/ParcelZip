@@ -490,6 +490,7 @@
 "正在重命名为 %@" = "Renommage en %@";
 "正在重建 ZIP 中央目录" = "Reconstruction du répertoire central ZIP";
 "正在验证压缩包" = "Vérification de l’archive";
+"正在验证密码…" = "Vérification du mot de passe…";
 "此压缩包内含另一个压缩包：%@（%@）" = "Cette archive contient une autre archive : %@ (%@)";
 "此压缩包已加密，请输入密码。" = "Cette archive est chiffrée. Veuillez saisir le mot de passe.";
 "此字体格式需使用默认应用或系统快速查看预览。" = "Ce format de police nécessite l'application par défaut ou Coup d'œil.";

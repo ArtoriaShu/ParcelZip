@@ -268,85 +268,23 @@ private struct CompactPasswordPromptBody: View {
     let state: BatchPasswordPromptState
     @ObservedObject var coordinator: AppCoordinator
 
-    @State private var password: String = ""
-    @State private var rememberForSession: Bool = false
-    @FocusState private var isFieldFocused: Bool
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(Color.orange.opacity(0.14))
-                        .frame(width: 34, height: 34)
-                    Image(systemName: "lock.fill")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.orange)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(state.isRetry ? L10n.s("密码错误，请重试") : L10n.s("输入加密压缩包密码"))
-                        .font(.system(size: 13.5, weight: .semibold))
-                    Text(
-                        state.remainingCount > 1
-                            ? L10n.f("正在处理「%@」（本批还剩 %d 个）", state.archiveURL.lastPathComponent, state.remainingCount)
-                            : L10n.f("正在处理「%@」", state.archiveURL.lastPathComponent)
-                    )
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                }
-            }
-
-            SecureField(L10n.s("请输入密码"), text: $password)
-                .textFieldStyle(.roundedBorder)
-                .focused($isFieldFocused)
-                .onSubmit {
-                    guard !password.isEmpty else { return }
-                    coordinator.submitBatchPassword(password, rememberForSession: rememberForSession)
-                }
-
-            if state.remainingCount > 1 {
-                Toggle(L10n.s("本次批量任务会话内复用此密码（不持久化保存）"), isOn: $rememberForSession)
-                    .font(.system(size: 11.5))
-            }
-
-            HStack(spacing: 8) {
-                if state.remainingCount > 1 {
-                    Button(L10n.s("跳过此包")) {
-                        coordinator.skipCurrentBatchArchive()
-                    }
-                    .controlSize(.regular)
-                }
-                Spacer()
-                Button(L10n.s("取消")) {
-                    coordinator.cancelBatchPassword()
-                }
-                .keyboardShortcut(.cancelAction)
-
-                Button(L10n.s("确定")) {
-                    coordinator.submitBatchPassword(password, rememberForSession: rememberForSession)
-                }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
-                .disabled(password.isEmpty)
-            }
-        }
-        .padding(.horizontal, 18)
-        .padding(.top, 26)
-        .padding(.bottom, 16)
-        .onAppear {
-            password = ""
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                isFieldFocused = true
-            }
-        }
-        .onChange(of: state.id) { _, _ in
-            password = ""
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                isFieldFocused = true
-            }
-        }
+        PasswordPromptSheet(
+            title: state.isRetry ? L10n.s("密码错误，请重试") : L10n.s("输入加密压缩包密码"),
+            subtitle: state.remainingCount > 1
+                ? L10n.f("正在处理「%@」（本批还剩 %d 个）", state.archiveURL.lastPathComponent, state.remainingCount)
+                : L10n.f("正在处理「%@」", state.archiveURL.lastPathComponent),
+            isRetry: state.isRetry,
+            showSessionReuseOption: state.remainingCount > 1,
+            rememberForSessionByDefault: false,
+            onSubmit: { password, remember in
+                try await coordinator.submitBatchPassword(password, rememberForSession: remember, for: state.id)
+            },
+            onSkip: state.remainingCount > 1 ? { coordinator.skipCurrentBatchArchive() } : nil,
+            onCancel: { coordinator.cancelBatchPassword() }
+        )
+        .padding(.top, 6)
+        .id(state.id)
     }
 }
 

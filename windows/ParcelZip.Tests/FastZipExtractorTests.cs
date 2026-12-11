@@ -410,16 +410,20 @@ public sealed class FastZipExtractorTests : IDisposable
         var progress = new List<ArchiveTaskProgress>();
         var retries = new List<bool>();
         var result = await NestedWorkspaceManager.Shared.RecursiveExtractAsync(
-            path, destination, (name, retry) =>
+            path, destination, async (name, retry, verify) =>
             {
                 Assert.Equal("nested.zip", name);
                 Assert.False(Directory.Exists(destination));
                 Assert.Empty(progress);
                 retries.Add(retry);
-                return Task.FromResult<string?>(retry ? Password : "incorrect");
+                var error = await Assert.ThrowsAsync<ArchiveEngineException>(() => verify("incorrect", default));
+                Assert.Equal(ArchiveEngineErrorKind.WrongPassword, error.Kind);
+                Assert.Empty(progress);
+                await verify(Password, default);
+                return Password;
             }, codePage: codePage, onProgress: progress.Add, mode: ExtractMode.Here);
 
-        Assert.Equal(new[] { false, true }, retries);
+        Assert.Equal(new[] { false }, retries);
         Assert.Equal(1, result.ExtractedFileCount);
         Assert.Equal("resolved password", File.ReadAllText(Path.Combine(destination, "secret.txt")));
         Assert.Equal(0, progress[0].FractionCompleted);

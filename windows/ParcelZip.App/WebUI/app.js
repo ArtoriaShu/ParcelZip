@@ -3669,7 +3669,6 @@
     const isRetry = !!payload.isRetry;
     const showReuse = !!payload.showSessionReuseOption;
     const showSkip = !!payload.showSkipButton;
-    const verifyInPlace = !!payload.verifyInPlace;
     const retryMessage = t('密码验证未通过，请检查大小写后重试。');
     let settled = false;
     let verifying = false;
@@ -3746,23 +3745,21 @@
     dom.modalContainer.querySelectorAll('[data-close="1"]').forEach((el) => {
       el.addEventListener('click', () => respond({ cancelled: true }));
     });
-    document.getElementById('pw-skip')?.addEventListener('click', () => {
+    const pwSkip = document.getElementById('pw-skip');
+    pwSkip?.addEventListener('click', () => {
       respond({ skipped: true, cancelled: false });
     });
     pwForm.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (!pwInput.value || verifying || settled) return;
       const opts = { password: pwInput.value, rememberForSession: pwReuse?.checked };
-      if (!verifyInPlace) {
-        respond(opts);
-        return;
-      }
-
       verifying = true;
       pwInput.value = '';
       setPasswordVisible(false);
       pwInput.disabled = pwEye.disabled = pwOk.disabled = true;
-      pwOk.textContent = t('正在处理数据…');
+      if (pwReuse) pwReuse.disabled = true;
+      if (pwSkip) pwSkip.disabled = true;
+      pwOk.textContent = t('正在验证密码…');
       pwError.classList.add('hidden');
       let result;
       try { result = await send(opts); }
@@ -3775,6 +3772,8 @@
       }
       verifying = false;
       pwInput.disabled = pwEye.disabled = false;
+      if (pwReuse) pwReuse.disabled = false;
+      if (pwSkip) pwSkip.disabled = false;
       pwOk.textContent = t('确定');
       pwError.querySelector('span').textContent = result.message || retryMessage;
       pwError.classList.remove('hidden');

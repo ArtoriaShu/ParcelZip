@@ -544,6 +544,7 @@
   "正在重命名为 %@": "Renaming to %@",
   "正在重建 ZIP 中央目录": "Rebuilding ZIP Central Directory",
   "正在验证压缩包": "Verifying Archive",
+  "正在验证密码…": "Verifying password…",
   "此压缩包内含另一个压缩包：%@（%@）": "This archive contains another archive: %@ (%@)",
   "此压缩包已加密，请输入密码。": "This archive is encrypted. Please enter the password.",
   "此字体格式需使用默认应用或系统快速查看预览。": "This font format requires opening with the default app or Quick Look.",

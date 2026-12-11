@@ -404,14 +404,15 @@ public sealed class ParcelZipAppContext : ApplicationContext
         }
 
         Task<PasswordPromptResponse> PromptCompactPasswordAsync(
-            string title, string subtitle, bool isRetry, bool showRemember, bool showSkip)
+            string title, string subtitle, bool isRetry, bool showRemember, bool showSkip,
+            Func<string, CancellationToken, Task> verify)
         {
             var tcs = new TaskCompletionSource<PasswordPromptResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
             MarshalToUi(() =>
             {
                 try
                 {
-                    using var dlg = new CompactPasswordDialog(title, subtitle, isRetry, showRemember, showSkip);
+                    using var dlg = new CompactPasswordDialog(title, subtitle, isRetry, showRemember, showSkip, verify);
                     tcs.TrySetResult(dlg.ShowAndGetResult());
                 }
                 catch (Exception ex)
@@ -471,14 +472,14 @@ public sealed class ParcelZipAppContext : ApplicationContext
                     var report = await NestedWorkspaceManager.Shared.RecursiveExtractAsync(
                         archivePath,
                         destinationParent,
-                        passwordProvider: async (layerName, isRetry) =>
+                        passwordProvider: async (layerName, isRetry, verify) =>
                         {
                             var subtitle = remaining > 1
                                 ? L10n.F("正在处理「%@」（本批还剩 %d 个）", layerName, remaining)
                                 : L10n.F("正在处理「%@」", layerName);
                             var res = await PromptCompactPasswordAsync(
                                 isRetry ? L10n.S("密码错误，请重试") : L10n.S("输入加密压缩包密码"),
-                                subtitle, isRetry, archives.Count > 1, remaining > 1);
+                                subtitle, isRetry, archives.Count > 1, remaining > 1, verify);
                             if (res.Cancelled)
                             {
                                 return null;
@@ -581,7 +582,7 @@ public sealed class ParcelZipAppContext : ApplicationContext
                     var report = await NestedWorkspaceManager.Shared.RecursiveExtractAsync(
                         archivePath,
                         destinationParent,
-                        passwordProvider: async (layerName, isRetry) =>
+                        passwordProvider: async (layerName, isRetry, verify) =>
                         {
                             if (bringToFrontOnPrompt && !host.IsDisposed) Win32InteropHelper.BringToForeground(host);
                             var subtitle = remaining > 1
@@ -589,7 +590,7 @@ public sealed class ParcelZipAppContext : ApplicationContext
                                 : L10n.F("正在处理「%@」", layerName);
                             var res = await host.Bridge.RequestPasswordAsync(
                                 isRetry ? L10n.S("密码错误，请重试") : L10n.S("输入加密压缩包密码"),
-                                subtitle, isRetry, archives.Count > 1, remaining > 1);
+                                subtitle, isRetry, archives.Count > 1, remaining > 1, verify);
                             if (res.Cancelled) return null;
                             if (res.Skipped)
                             {
@@ -669,50 +670,52 @@ public sealed class ParcelZipAppContext : ApplicationContext
         {
             var archive = archives[i];
             int remaining = archives.Count - i;
-            string? pwd = sessionPassword;
-            while (true)
+            var skipped = false;
+            Task<IntegrityTestReport> TestAsync(string? password, CancellationToken token) =>
+                SevenZipEngine.Shared.TestIntegrityAsync(archive, password, cancellationToken: token);
+            try
             {
+                IntegrityTestReport report;
                 try
                 {
-                    var rep = await SevenZipEngine.Shared.TestIntegrityAsync(archive, password: pwd);
-                    results.Add(new BatchItemResult(
-                        archive, rep.Passed,
-                        rep.Passed
-                            ? L10n.F("校验通过（%d 个文件，耗时 %.2f 秒）", rep.TestedFilesCount, rep.DurationSeconds)
-                            : string.Join("; ", rep.Errors)));
-                    break;
+                    report = await TestAsync(sessionPassword, default);
                 }
-                catch (ArchiveEngineException ex) when (ex.Kind is ArchiveEngineErrorKind.PasswordRequired or ArchiveEngineErrorKind.WrongPassword)
+                catch (ArchiveEngineException ex) when (ArchivePasswordAttempt.IsPasswordError(ex))
                 {
                     bool isRetry = ex.Kind == ArchiveEngineErrorKind.WrongPassword;
                     var subtitle = remaining > 1
                         ? L10n.F("正在处理「%@」（本批还剩 %d 个）", Path.GetFileName(archive), remaining)
                         : L10n.F("正在处理「%@」", Path.GetFileName(archive));
-                    var res = await host.Bridge.RequestPasswordAsync(
-                        isRetry ? L10n.S("密码错误，请重试") : L10n.S("输入加密压缩包密码"),
-                        subtitle, isRetry, archives.Count > 1, remaining > 1);
-                    if (res.Cancelled)
+                    bool remember = false;
+                    var (testedReport, password) = await ArchivePasswordAttempt.RunAsync(TestAsync, async verify =>
                     {
-                        results.Add(new BatchItemResult(archive, false, L10n.S("已取消"), Skipped: true));
-                        goto DoneTest;
-                    }
-                    if (res.Skipped)
-                    {
-                        results.Add(new BatchItemResult(archive, false, L10n.S("已跳过"), Skipped: true));
-                        break;
-                    }
-                    pwd = res.Password;
-                    if (res.RememberForSession) sessionPassword = res.Password;
+                        var response = await host.Bridge.RequestPasswordAsync(
+                            isRetry ? L10n.S("密码错误，请重试") : L10n.S("输入加密压缩包密码"),
+                            subtitle, isRetry, archives.Count > 1, remaining > 1, verify);
+                        skipped = response.Skipped;
+                        remember = response.RememberForSession;
+                        return response.Cancelled || response.Skipped ? null : response.Password;
+                    });
+                    if (remember) sessionPassword = password;
+                    report = testedReport;
                 }
-                catch (Exception ex)
-                {
-                    results.Add(new BatchItemResult(archive, false, L10n.S("校验失败"), ErrorMessage: ex.Message));
-                    break;
-                }
+                results.Add(new BatchItemResult(
+                    archive, report.Passed,
+                    report.Passed
+                        ? L10n.F("校验通过（%d 个文件，耗时 %.2f 秒）", report.TestedFilesCount, report.DurationSeconds)
+                        : string.Join("; ", report.Errors)));
+            }
+            catch (ArchiveEngineException ex) when (ex.Kind == ArchiveEngineErrorKind.Cancelled)
+            {
+                results.Add(new BatchItemResult(archive, false, skipped ? L10n.S("已跳过") : L10n.S("已取消"), Skipped: true));
+                if (!skipped) break;
+            }
+            catch (Exception ex)
+            {
+                results.Add(new BatchItemResult(archive, false, L10n.S("校验失败"), ErrorMessage: ex.Message));
             }
         }
 
-    DoneTest:
         if (!host.IsDisposed) host.Bridge.ShowBatchResults(L10n.S("完整性校验结果"), results);
     }
 

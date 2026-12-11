@@ -100,7 +100,7 @@ public final class SevenZipEngine: @unchecked Sendable {
            cached.url == url, cached.identity == identity {
             return (cached.metadata, cached.entries)
         }
-        let detection = explicitType == nil ? PolyglotDetector.detect(url: url) : nil
+        let detection = Self.detectForRead(url, explicitType: explicitType)
         let switches = ["l", "-slt"] + Self.codePageArguments(codePage)
         let result = try readArchive(password: password, explicitType: explicitType, detection: detection, handle: handle) {
             switches + $0 + ["--", url.standardizedFileURL.path]
@@ -192,7 +192,7 @@ public final class SevenZipEngine: @unchecked Sendable {
         list: URL? = nil, logEntries: Bool = false, handle: ArchiveTaskHandle, progress: ArchiveProgressReporter
     ) throws -> ArchiveProcessResult {
         try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
-        let detection = explicitType == nil ? PolyglotDetector.detect(url: url) : nil
+        let detection = Self.detectForRead(url, explicitType: explicitType)
         var switches = [command, "-y", "-mmt=on", "-bsp1", "-o\(destination.standardizedFileURL.path)"] + Self.codePageArguments(codePage)
         if skipMacJunk { switches += Self.macJunkExclusions }
         if logEntries { switches.append("-bb1") }
@@ -216,7 +216,7 @@ public final class SevenZipEngine: @unchecked Sendable {
             throw ArchiveEngineError.passwordRequired
         }
         try await ArchiveProcess.perform(handle: taskHandle) { handle in
-            let detection = explicitType == nil ? PolyglotDetector.detect(url: url) : nil
+            let detection = Self.detectForRead(url, explicitType: explicitType)
             let switches = ["t", "-y", "-mmt=on", "-bsp0", "-spd", "-ssc"] + Self.codePageArguments(codePage)
             let result = try self.readArchive(password: password, explicitType: explicitType,
                                               detection: detection, handle: handle) {
@@ -254,7 +254,7 @@ public final class SevenZipEngine: @unchecked Sendable {
 
             let output = try FileHandle(forWritingTo: destinationFile)
             defer { try? output.close() }
-            let detection = explicitType == nil ? PolyglotDetector.detect(url: url) : nil
+            let detection = Self.detectForRead(url, explicitType: explicitType)
             let switches = ["x", "-so", "-y", "-bso2", "-bsp0", "-spd", "-ssc"] + Self.codePageArguments(codePage)
             let result = try self.readArchive(password: password, explicitType: explicitType,
                                               detection: detection, handle: handle, output: output,
@@ -280,7 +280,7 @@ public final class SevenZipEngine: @unchecked Sendable {
         try await ArchiveProcess.perform(handle: taskHandle) { handle in
             let start = ProcessInfo.processInfo.systemUptime
             let progress = ArchiveProgressReporter(title: L10n.s("正在验证压缩包"), totalBytes: totalExpectedBytes, callback: onProgress)
-            let detection = explicitType == nil ? PolyglotDetector.detect(url: url) : nil
+            let detection = Self.detectForRead(url, explicitType: explicitType)
             let result = try self.readArchive(password: password, explicitType: explicitType, detection: detection,
                                               handle: handle, progress: progress) {
                 ["t", "-y", "-mmt=on", "-bsp1", "-bb1"] + $0 + ["--", url.standardizedFileURL.path]
@@ -576,6 +576,12 @@ public final class SevenZipEngine: @unchecked Sendable {
         try result.checkSuccess(password: password)
     }
 
+    private static func detectForRead(_ url: URL, explicitType: DetectedArchiveType?) -> PolyglotDetectionResult? {
+        guard explicitType == nil || explicitType == .zip else { return nil }
+        let detection = PolyglotDetector.detect(url: url)
+        return explicitType == nil || detection?.archiveType == explicitType ? detection : nil
+    }
+
     private func readArchive(
         password: String?, explicitType: DetectedArchiveType?, detection: PolyglotDetectionResult?,
         handle: ArchiveTaskHandle, progress: ArchiveProgressReporter? = nil, output: FileHandle? = nil,
@@ -588,7 +594,12 @@ public final class SevenZipEngine: @unchecked Sendable {
         let transport = PasswordTransport.forRead(password)
 
         func run(with type: DetectedArchiveType?) throws -> ArchiveProcessResult {
-            let flags = type.map { ["-t\($0.sevenZipTypeFlag)"] } ?? []
+            var flags = type.map { ["-t\($0.sevenZipTypeFlag)"] } ?? []
+            if type == .zip, let detection, detection.archiveType == .zip,
+               detection.payloadOffset >= 8 * 1024 * 1024 {
+                // Extend 7-Zip's 8 MiB search only as far as the ZIP header we located.
+                flags = ["-tzip:s\(detection.payloadOffset + 1)b"]
+            }
             var result = try self.run(arguments(flags + transport.flags), handle: handle, output: output,
                                       maxOutputBytes: maxOutputBytes, progress: progress, stdinPassword: transport.stdin)
             result.typeArguments = flags

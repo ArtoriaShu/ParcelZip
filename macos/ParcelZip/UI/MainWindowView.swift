@@ -78,7 +78,7 @@ public struct MainWindowView: View {
             mainToolbar
         }
         // Password prompt for this window
-        .sheet(item: $viewModel.passwordRequest) { req in
+        .sheet(item: passwordSheet) { req in
             PasswordPromptSheet(
                 title: req.title,
                 subtitle: req.subtitle,
@@ -105,7 +105,7 @@ public struct MainWindowView: View {
                 isRetry: state.isRetry,
                 showSessionReuseOption: true,
                 onSubmit: { pw, reuse in
-                    coordinator.submitBatchPassword(pw, rememberForSession: reuse)
+                    try await coordinator.submitBatchPassword(pw, rememberForSession: reuse, for: state.id)
                 },
                 onSkip: state.remainingCount > 1 ? {
                     coordinator.skipCurrentBatchArchive()
@@ -265,6 +265,19 @@ public struct MainWindowView: View {
         hostedWindow?.isKeyWindow == true
     }
 
+    private var passwordSheet: Binding<PendingPasswordRequest?> {
+        let requestID = viewModel.passwordRequest?.id
+        return Binding(
+            get: { viewModel.passwordRequest },
+            set: { request in
+                // AppKit can dismiss the sheet without invoking its Cancel button.
+                if request == nil, let requestID {
+                    viewModel.cancelPasswordPrompt(for: requestID)
+                }
+            }
+        )
+    }
+
     private var isActiveWindowForCoordinator: Bool {
         if coordinator.isUsingCompactHUD { return false }
         if let hostID = coordinator.coordinatorHostWindowID {
@@ -283,7 +296,7 @@ public struct MainWindowView: View {
     private func applyLaunchPayload(_ payload: WindowLaunchPayload) {
         if let openURL = payload.openURL {
             coordinator.markUserInteractiveSession()
-            Task { await viewModel.openArchive(url: openURL) }
+            Self.openRoutedArchive(openURL, viewModel: viewModel, windowBox: windowBox)
         } else if let repairURL = payload.repairURL {
             coordinator.markUserInteractiveSession()
             // Open repair sheet directly without concurrently triggering an interactive password sheet collision.
@@ -301,14 +314,14 @@ public struct MainWindowView: View {
             let box = windowBox
             let id = windowID
             coordinator.registerEmptyWindowClaim(id: id) { [weak viewModel, weak box] payload in
-                guard let viewModel,
-                      box?.window?.isVisible == true,
+                guard let viewModel, let box,
+                      box.window?.isVisible == true,
                       !viewModel.isArchiveOpen,
                       !viewModel.isLoadingArchive,
                       viewModel.repairTargetRequest == nil,
                       !viewModel.showCreateSheet else { return false }
                 if let openURL = payload.openURL {
-                    Task { await viewModel.openArchive(url: openURL) }
+                    Self.openRoutedArchive(openURL, viewModel: viewModel, windowBox: box)
                     return true
                 } else if let repairURL = payload.repairURL {
                     viewModel.openRepairSheetForExternalURL(repairURL)
@@ -321,6 +334,20 @@ public struct MainWindowView: View {
             }
         } else {
             coordinator.clearEmptyWindowClaim(id: windowID)
+        }
+    }
+
+    private static func openRoutedArchive(
+        _ url: URL, viewModel: ArchiveDocumentViewModel, windowBox: WeakWindowBox
+    ) {
+        Task { [weak viewModel, weak windowBox] in
+            guard let viewModel else { return }
+            windowBox?.window?.makeKeyAndOrderFront(nil)
+            await viewModel.openArchive(url: url)
+            // Finder can activate a welcome window while the requested archive is opening.
+            if viewModel.archiveURL == url, NSApp.isActive {
+                windowBox?.window?.makeKeyAndOrderFront(nil)
+            }
         }
     }
 

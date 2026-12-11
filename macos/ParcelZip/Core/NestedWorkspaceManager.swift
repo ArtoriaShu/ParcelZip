@@ -109,7 +109,7 @@ public final class NestedWorkspaceManager: @unchecked Sendable {
         from archiveURL: URL, destinationParent: URL, mode: ExtractMode = .smart, initialPassword: String? = nil,
         codePage: CodePageOption = .auto, skipMacJunk: Bool = true, conflictPolicy: ExtractConflictPolicy = .keepBoth,
         maxDepth: Int = 8, taskHandle: ArchiveTaskHandle? = nil,
-        passwordProvider: @escaping @Sendable (_ archiveName: String, _ isRetry: Bool) async -> String?,
+        passwordProvider: @escaping ArchivePasswordProvider,
         onProgress: (@Sendable (ArchiveTaskProgress) -> Void)? = nil
     ) async throws -> RecursiveExtractReport {
         let engine = SevenZipEngine.shared
@@ -120,26 +120,20 @@ public final class NestedWorkspaceManager: @unchecked Sendable {
         var cleanupDirs: [URL] = []
         defer { cleanupDirs.reversed().forEach(releaseScratchDirectory) }
 
-        func withPassword<Value>(
-            for name: String, perform: (String?) async throws -> Value
+        func withPassword<Value: Sendable>(
+            for name: String, perform: @escaping @MainActor @Sendable (String?) async throws -> Value
         ) async throws -> Value {
-            var promptedThisLayer = false
-            while true {
-                try SmartExtractService.checkCancellation(taskHandle)
-                let retry: Bool
-                do {
-                    return try await perform(sessionPassword)
-                } catch ArchiveEngineError.passwordRequired {
-                    retry = false
-                } catch ArchiveEngineError.wrongPassword {
-                    retry = promptedThisLayer
-                }
-                guard let supplied = await passwordProvider(name, retry) else {
-                    throw ArchiveEngineError.cancelled
-                }
-                sessionPassword = supplied
-                promptedThisLayer = true
+            try SmartExtractService.checkCancellation(taskHandle)
+            do {
+                return try await perform(sessionPassword)
+            } catch ArchiveEngineError.passwordRequired, ArchiveEngineError.wrongPassword {
+                // A password from another layer may have been tried automatically.
             }
+            let (result, password) = try await runVerifiedPasswordAttempt(perform) {
+                await passwordProvider(name, false, $0)
+            }
+            sessionPassword = password
+            return result
         }
 
         func ensureLayerPasswordVerified(for url: URL, layerName: String, layerEntries: [ArchiveEntry], layerMetadata: ArchiveMetadata) async throws {
@@ -147,20 +141,10 @@ public final class NestedWorkspaceManager: @unchecked Sendable {
             let encryptedFiles = included.filter { !$0.isDirectory && $0.isEncrypted }
             guard let smallest = encryptedFiles.min(by: { ($0.size, $0.packedSize ?? 0) < ($1.size, $1.packedSize ?? 0) }) else { return }
 
-            var promptedThisLayer = false
-            while true {
-                try SmartExtractService.checkCancellation(taskHandle)
-                if sessionPassword == nil || sessionPassword?.isEmpty == true {
-                    guard let supplied = await passwordProvider(layerName, promptedThisLayer) else {
-                        throw ArchiveEngineError.cancelled
-                    }
-                    sessionPassword = supplied
-                    promptedThisLayer = true
-                }
-
+            try await withPassword(for: layerName) { password in
                 let fastResult = try await FastZipExtractor.shared.tryVerifyPassword(
                     archiveURL: url,
-                    password: sessionPassword,
+                    password: password,
                     codePage: codePage,
                     skipMacJunk: skipMacJunk,
                     listedMetadata: layerMetadata,
@@ -169,38 +153,18 @@ public final class NestedWorkspaceManager: @unchecked Sendable {
                 switch fastResult {
                 case .verified, .notEncrypted:
                     return
-                case .passwordRequired, .wrongPassword:
-                    guard let supplied = await passwordProvider(layerName, promptedThisLayer) else {
-                        throw ArchiveEngineError.cancelled
-                    }
-                    sessionPassword = supplied
-                    promptedThisLayer = true
+                case .passwordRequired:
+                    throw ArchiveEngineError.passwordRequired
+                case .wrongPassword:
+                    throw ArchiveEngineError.wrongPassword
                 case .fallbackToSevenZip:
-                    // Extraction checks the password itself. A shared solid block can take more work to decode than this entry's size suggests.
+                    // Let extraction validate large or solid entries without decoding them twice.
                     guard let packedSize = smallest.packedSize,
                           max(smallest.size, packedSize) <= 32 * 1024 * 1024 else { return }
-                    do {
-                        try await engine.verifyEntryPassword(
-                            at: url,
-                            entryPath: smallest.path,
-                            password: sessionPassword,
-                            codePage: codePage,
-                            taskHandle: taskHandle
-                        )
-                        return
-                    } catch ArchiveEngineError.passwordRequired {
-                        guard let supplied = await passwordProvider(layerName, false) else {
-                            throw ArchiveEngineError.cancelled
-                        }
-                        sessionPassword = supplied
-                        promptedThisLayer = true
-                    } catch ArchiveEngineError.wrongPassword {
-                        guard let supplied = await passwordProvider(layerName, promptedThisLayer) else {
-                            throw ArchiveEngineError.cancelled
-                        }
-                        sessionPassword = supplied
-                        promptedThisLayer = true
-                    }
+                    try await engine.verifyEntryPassword(
+                        at: url, entryPath: smallest.path, password: password,
+                        codePage: codePage, taskHandle: taskHandle
+                    )
                 }
             }
         }
@@ -231,7 +195,7 @@ public final class NestedWorkspaceManager: @unchecked Sendable {
                 if let onProgress {
                     onProgress(ArchiveTaskProgress(title: title, fractionCompleted: 0, currentItem: primaryName))
                 }
-                try await withPassword(for: layers.last ?? currentURL.lastPathComponent) { password in
+                try await withPassword(for: layers.last ?? currentURL.lastPathComponent) { [currentURL] password in
                     try await engine.extractEntries(
                         from: currentURL, entries: splitGroup.entries.map(\.path), destination: scratch,
                         password: password, codePage: codePage, skipMacJunk: skipMacJunk,
@@ -284,7 +248,7 @@ public final class NestedWorkspaceManager: @unchecked Sendable {
                 onProgress(ArchiveTaskProgress(title: title, fractionCompleted: 0, currentItem: entry.name))
             }
             let extractedName = entry.name
-            try await withPassword(for: layers.last ?? currentURL.lastPathComponent) { password in
+            try await withPassword(for: layers.last ?? currentURL.lastPathComponent) { [currentURL] password in
                 try await engine.extractEntries(
                     from: currentURL, entries: [entry.path], destination: scratch, password: password, codePage: codePage,
                     skipMacJunk: skipMacJunk, keepDirectoryStructure: false, totalExpectedBytes: entry.size,
@@ -325,7 +289,7 @@ public final class NestedWorkspaceManager: @unchecked Sendable {
             try await ensureLayerPasswordVerified(for: currentURL, layerName: entry.name, layerEntries: entries, layerMetadata: currentMetadata)
         }
 
-        let output = try await withPassword(for: layers.last ?? currentURL.lastPathComponent) { password in
+        let output = try await withPassword(for: layers.last ?? currentURL.lastPathComponent) { [currentURL, entries, preparedFile, currentMetadata] password in
             try await smartExtract.extractPayload(
                 archiveURL: currentURL, entries: entries, mode: mode, destinationOverrideParent: destinationParent,
                 password: password, codePage: codePage, skipMacJunk: skipMacJunk, conflictPolicy: conflictPolicy,
@@ -341,4 +305,30 @@ public final class NestedWorkspaceManager: @unchecked Sendable {
     private static func isDirectory(_ url: URL) -> Bool {
         (try? FileManager.default.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType) == .typeDirectory
     }
+}
+
+
+public typealias ArchivePasswordVerifier = @MainActor @Sendable (String) async throws -> Void
+public typealias ArchivePasswordProvider = @Sendable (String, Bool, @escaping ArchivePasswordVerifier) async -> String?
+
+@MainActor
+func runVerifiedPasswordAttempt<Value: Sendable>(
+    _ operation: @escaping @MainActor @Sendable (String) async throws -> Value,
+    prompt: (@escaping ArchivePasswordVerifier) async -> String?
+) async throws -> (Value, String) {
+    var attempt: Result<Value, any Error>?
+    guard let password = await prompt({ password in
+        do {
+            attempt = .success(try await operation(password))
+        } catch ArchiveEngineError.passwordRequired {
+            throw ArchiveEngineError.passwordRequired
+        } catch ArchiveEngineError.wrongPassword {
+            throw ArchiveEngineError.wrongPassword
+        } catch {
+            attempt = .failure(error)
+        }
+    }), let attempt else {
+        throw ArchiveEngineError.cancelled
+    }
+    return (try attempt.get(), password)
 }

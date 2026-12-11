@@ -893,10 +893,26 @@
    ]
   },
   {
+   "t": "Archives déguisées volumineuses et saisie du mot de passe",
+   "s": "ParcelZip ouvre les ZIP intégrés derrière une longue vidéo. Le mot de passe se ressaisit dans la même boîte de dialogue, et le Finder affiche l’archive au premier plan.",
+   "b": [
+    "Une vidéo longue pouvait empêcher l’ouverture du ZIP intégré"
+   ],
+   "c": [
+    "Ouvrir les ZIP derrière les vidéos volumineuses",
+    "Ressaisir le mot de passe dans la même boîte de dialogue",
+    "Afficher l’archive ouverte par le Finder au premier plan"
+   ],
+   "a": [
+    "Ressaisir le mot de passe dans la même boîte de dialogue",
+    "Afficher l’archive ouverte par le Finder au premier plan"
+   ]
+  },
+  {
    "t": "Prochaine version",
    "s": "En cours : ce site et les gestionnaires de paquets. Homebrew et Scoop sont en ligne, winget est en examen.",
    "b": [
-    "1.5.4"
+    "1.5.5"
    ],
    "c": [
     "Site web",

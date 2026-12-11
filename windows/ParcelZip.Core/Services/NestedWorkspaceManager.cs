@@ -184,7 +184,7 @@ public sealed class NestedWorkspaceManager
     public async Task<RecursiveExtractReport> RecursiveExtractAsync(
         string archivePath,
         string destinationParent,
-        Func<string, bool, Task<string?>> passwordProvider,
+        Func<string, bool, Func<string, CancellationToken, Task>, Task<string?>> passwordProvider,
         string? initialPassword = null,
         CodePageOption codePage = CodePageOption.Auto,
         bool skipMacJunk = true,
@@ -205,24 +205,8 @@ public sealed class NestedWorkspaceManager
 
         async Task<(ArchiveMetadata Metadata, List<ArchiveEntry> Entries)> ListLayerAsync(string path, string name)
         {
-            (ArchiveMetadata Metadata, List<ArchiveEntry> Entries) listing;
-            string? layerPassword = sessionPassword;
-            var promptedThisLayer = false;
-            while (true)
-            {
-                SmartExtractService.CheckCancellation(taskHandle, cancellationToken);
-                try
-                {
-                    listing = await engine.ListArchiveAsync(
-                        path, layerPassword, codePage, taskHandle: taskHandle, cancellationToken: cancellationToken);
-                    break;
-                }
-                catch (ArchiveEngineException ex) when (ex.Kind is ArchiveEngineErrorKind.PasswordRequired or ArchiveEngineErrorKind.WrongPassword)
-                {
-                    layerPassword = await PromptAsync(name, retry: ex.Kind == ArchiveEngineErrorKind.WrongPassword && promptedThisLayer);
-                    promptedThisLayer = true;
-                }
-            }
+            var listing = await RunWithPasswordRetryAsync(name, (password, token) =>
+                engine.ListArchiveAsync(path, password, codePage, taskHandle: taskHandle, cancellationToken: token));
 
             SmartExtractService.ValidateEntryPaths(listing.Entries);
             var smallest = SmartExtractService.IncludedEntries(listing.Entries, skipMacJunk)
@@ -230,66 +214,43 @@ public sealed class NestedWorkspaceManager
                 .MinBy(e => (e.Size, e.PackedSize ?? 0));
             if (smallest is not null)
             {
-                if (string.IsNullOrEmpty(layerPassword))
+                await RunWithPasswordRetryAsync(name, async (password, token) =>
                 {
-                    layerPassword = await PromptAsync(name, retry: false);
-                    promptedThisLayer = true;
-                }
-
-                while (true)
-                {
-                    SmartExtractService.CheckCancellation(taskHandle, cancellationToken);
                     var verification = await FastZipExtractor.Shared.TryVerifyPasswordAsync(
-                        path, layerPassword, codePage, skipMacJunk, taskHandle, cancellationToken, listing.Metadata);
-                    if (verification == FastZipVerifyResult.Verified) break;
-                    if (verification == FastZipVerifyResult.FallbackToSevenZip)
+                        path, password, codePage, skipMacJunk, taskHandle, token, listing.Metadata);
+                    switch (verification)
                     {
-                        // Extraction checks the password itself. A shared solid block can exceed the work implied by this entry's size.
-                        if (smallest.PackedSize is not { } packedSize || Math.Max(smallest.Size, packedSize) > 32UL * 1024 * 1024) break;
-                        try
-                        {
-                            await engine.VerifyEntryPasswordAsync(
-                                path, smallest.Path, layerPassword, codePage, null, taskHandle, cancellationToken);
+                        case FastZipVerifyResult.PasswordRequired:
+                            throw ArchiveEngineException.PasswordRequired();
+                        case FastZipVerifyResult.WrongPassword:
+                            throw ArchiveEngineException.WrongPassword();
+                        case FastZipVerifyResult.FallbackToSevenZip:
+                            // Let extraction validate large or solid entries without decoding them twice.
+                            if (smallest.PackedSize is { } packedSize && Math.Max(smallest.Size, packedSize) <= 32UL * 1024 * 1024)
+                                await engine.VerifyEntryPasswordAsync(path, smallest.Path, password, codePage, null, taskHandle, token);
                             break;
-                        }
-                        catch (ArchiveEngineException ex) when (ex.Kind is ArchiveEngineErrorKind.PasswordRequired or ArchiveEngineErrorKind.WrongPassword)
-                        {
-                            verification = ex.Kind == ArchiveEngineErrorKind.WrongPassword
-                                ? FastZipVerifyResult.WrongPassword
-                                : FastZipVerifyResult.PasswordRequired;
-                        }
                     }
-                    layerPassword = await PromptAsync(name, retry: verification == FastZipVerifyResult.WrongPassword && promptedThisLayer);
-                    promptedThisLayer = true;
-                }
+                    return true;
+                });
             }
 
-            sessionPassword = layerPassword;
             return listing;
         }
 
-        async Task<string> PromptAsync(string name, bool retry)
+        async Task<T> RunWithPasswordRetryAsync<T>(string layerName, Func<string?, CancellationToken, Task<T>> operation)
         {
             SmartExtractService.CheckCancellation(taskHandle, cancellationToken);
-            return await passwordProvider(name, retry) ?? throw ArchiveEngineException.Cancelled();
-        }
-
-        async Task<T> RunWithPasswordRetryAsync<T>(string layerName, Func<string?, Task<T>> operation)
-        {
-            bool prompted = false;
-            while (true)
+            try
             {
-                SmartExtractService.CheckCancellation(taskHandle, cancellationToken);
-                try
-                {
-                    return await operation(sessionPassword);
-                }
-                catch (ArchiveEngineException ex) when (ex.Kind is ArchiveEngineErrorKind.PasswordRequired or ArchiveEngineErrorKind.WrongPassword)
-                {
-                    bool isRetry = ex.Kind == ArchiveEngineErrorKind.WrongPassword && (prompted || !string.IsNullOrEmpty(sessionPassword));
-                    sessionPassword = await PromptAsync(layerName, retry: isRetry);
-                    prompted = true;
-                }
+                return await operation(sessionPassword, cancellationToken);
+            }
+            catch (ArchiveEngineException ex) when (ArchivePasswordAttempt.IsPasswordError(ex))
+            {
+                // Previously cached credentials are tried quietly for each new layer.
+                var (result, acceptedPassword) = await ArchivePasswordAttempt.RunAsync(
+                    operation, verify => passwordProvider(layerName, false, verify));
+                sessionPassword = acceptedPassword;
+                return result;
             }
         }
 
@@ -315,7 +276,7 @@ public sealed class NestedWorkspaceManager
 
                     var primaryName = splitGroup.PrimaryEntry.Name;
                     var title = L10n.F("正在解压第 %d 层：%@", layers.Count, primaryName);
-                    await RunWithPasswordRetryAsync(layers[^1], async pwd =>
+                    await RunWithPasswordRetryAsync(layers[^1], async (pwd, token) =>
                     {
                         await engine.ExtractEntriesAsync(
                             currentPath,
@@ -326,7 +287,7 @@ public sealed class NestedWorkspaceManager
                             taskHandle: taskHandle,
                             onProgress: p => onProgress?.Invoke(new ArchiveTaskProgress(
                                 title, p.FractionCompleted, primaryName, p.BytesPerSecond, p.EstimatedRemainingSeconds)),
-                            cancellationToken: cancellationToken);
+                            cancellationToken: token);
                         return true;
                     });
 
@@ -363,7 +324,7 @@ public sealed class NestedWorkspaceManager
                 cleanupDirs.Add(scratchDir);
 
                 var layerTitle = L10n.F("正在解压第 %d 层：%@", layers.Count, entry.Name);
-                await RunWithPasswordRetryAsync(layers[^1], async pwd =>
+                await RunWithPasswordRetryAsync(layers[^1], async (pwd, token) =>
                 {
                     await engine.ExtractEntriesAsync(
                         currentPath, entries: [entry.Path], destinationDirectory: scratchDir,
@@ -372,7 +333,7 @@ public sealed class NestedWorkspaceManager
                         taskHandle: taskHandle,
                         onProgress: p => onProgress?.Invoke(new ArchiveTaskProgress(
                             layerTitle, p.FractionCompleted, entry.Name, p.BytesPerSecond, p.EstimatedRemainingSeconds)),
-                        cancellationToken: cancellationToken);
+                        cancellationToken: token);
                     return true;
                 });
 
@@ -415,10 +376,10 @@ public sealed class NestedWorkspaceManager
                 layers.Add(entry.Name);
             }
 
-            var (outputPath, count) = await RunWithPasswordRetryAsync(layers[^1], pwd =>
+            var (outputPath, count) = await RunWithPasswordRetryAsync(layers[^1], (pwd, token) =>
                 smartExtract.ExtractPayloadAsync(
                     currentPath, metadata, entries, effectiveMode, destinationParent,
-                    pwd, codePage, skipMacJunk, conflictPolicy, taskHandle, onProgress, preparedFile, cancellationToken,
+                    pwd, codePage, skipMacJunk, conflictPolicy, taskHandle, onProgress, preparedFile, token,
                     namingArchivePath: archivePath));
 
             return new RecursiveExtractReport(layers, outputPath, count);

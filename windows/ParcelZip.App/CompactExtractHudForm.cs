@@ -194,9 +194,12 @@ public sealed class CompactPasswordDialog : Form
 {
     private readonly TextBox _passwordBox;
     private readonly CheckBox? _rememberCheck;
+    private string? _acceptedPassword;
     private bool _skipped;
 
-    public CompactPasswordDialog(string title, string subtitle, bool isRetry, bool showRemember, bool showSkip)
+    public CompactPasswordDialog(
+        string title, string subtitle, bool isRetry, bool showRemember, bool showSkip,
+        Func<string, CancellationToken, Task> verify)
     {
         bool isDark = CompactExtractHudForm.ResolveIsDarkTheme(AppSettingsStore.Shared.AppTheme);
 
@@ -207,7 +210,7 @@ public sealed class CompactPasswordDialog : Form
         ShowInTaskbar = true;
         TopMost = true;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(430, showRemember ? 198 : 172);
+        ClientSize = new Size(430, showRemember ? 218 : 192);
         Font = new Font("Segoe UI", 9.5f);
         BackColor = isDark ? Color.FromArgb(30, 30, 34) : Color.White;
         ForeColor = isDark ? Color.FromArgb(242, 242, 245) : Color.FromArgb(24, 24, 28);
@@ -245,7 +248,15 @@ public sealed class CompactPasswordDialog : Form
             PlaceholderText = L10n.S("请输入密码")
         };
 
-        int nextY = 108;
+        string retryMessage = L10n.S("密码验证未通过，请检查大小写后重试。");
+        var statusLabel = new Label
+        {
+            Location = new Point(18, 102),
+            Size = new Size(394, 34),
+            Text = isRetry ? retryMessage : string.Empty,
+            ForeColor = Color.FromArgb(220, 68, 55)
+        };
+        int nextY = 136;
         if (showRemember)
         {
             _rememberCheck = new CheckBox
@@ -260,9 +271,10 @@ public sealed class CompactPasswordDialog : Form
         }
 
         int btnY = ClientSize.Height - 44;
+        Button? skipBtn = null;
         if (showSkip)
         {
-            var skipBtn = new Button
+            skipBtn = new Button
             {
                 Location = new Point(18, btnY),
                 Size = new Size(92, 28),
@@ -292,14 +304,72 @@ public sealed class CompactPasswordDialog : Form
             Location = new Point(332, btnY),
             Size = new Size(80, 28),
             Text = L10n.S("确定"),
-            DialogResult = DialogResult.OK,
+            Enabled = false,
             FlatStyle = FlatStyle.System
         };
 
         AcceptButton = okBtn;
         CancelButton = cancelBtn;
 
-        Controls.AddRange([titleLbl, subLbl, _passwordBox, cancelBtn, okBtn]);
+        CancellationTokenSource? activeVerification = null;
+        _passwordBox.TextChanged += (_, _) => okBtn.Enabled = activeVerification is null && _passwordBox.TextLength > 0;
+        FormClosing += (_, e) =>
+        {
+            if (activeVerification is null) return;
+            e.Cancel = true;
+            activeVerification.Cancel();
+            cancelBtn.Enabled = false;
+        };
+        okBtn.Click += async (_, _) =>
+        {
+            if (activeVerification is not null || _passwordBox.TextLength == 0) return;
+            using var verification = new CancellationTokenSource();
+            activeVerification = verification;
+            var candidate = _passwordBox.Text;
+            _passwordBox.Clear();
+            _passwordBox.Enabled = okBtn.Enabled = false;
+            if (_rememberCheck is not null) _rememberCheck.Enabled = false;
+            if (skipBtn is not null) skipBtn.Enabled = false;
+            statusLabel.ForeColor = ForeColor;
+            statusLabel.Text = L10n.S("正在验证密码…");
+            var outcome = DialogResult.None;
+            try
+            {
+                await verify(candidate, verification.Token);
+                verification.Token.ThrowIfCancellationRequested();
+                _acceptedPassword = candidate;
+                outcome = DialogResult.OK;
+            }
+            catch (ArchiveEngineException ex) when (ArchivePasswordAttempt.IsPasswordError(ex))
+            {
+                statusLabel.Text = retryMessage;
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or ArchiveEngineException { Kind: ArchiveEngineErrorKind.Cancelled })
+            {
+                outcome = DialogResult.Cancel;
+            }
+            catch (Exception ex)
+            {
+                statusLabel.Text = ex.Message;
+            }
+            finally
+            {
+                activeVerification = null;
+            }
+
+            if (outcome != DialogResult.None || verification.IsCancellationRequested)
+            {
+                DialogResult = verification.IsCancellationRequested ? DialogResult.Cancel : outcome;
+                return;
+            }
+            statusLabel.ForeColor = Color.FromArgb(220, 68, 55);
+            _passwordBox.Enabled = true;
+            if (_rememberCheck is not null) _rememberCheck.Enabled = true;
+            if (skipBtn is not null) skipBtn.Enabled = true;
+            _passwordBox.Focus();
+        };
+
+        Controls.AddRange([titleLbl, subLbl, _passwordBox, statusLabel, cancelBtn, okBtn]);
         Shown += (_, _) => _passwordBox.Focus();
     }
 
@@ -316,7 +386,7 @@ public sealed class CompactPasswordDialog : Form
             return new PasswordPromptResponse(string.Empty, false, Skipped: true, Cancelled: false);
         if (dr != DialogResult.OK)
             return new PasswordPromptResponse(string.Empty, false, Skipped: false, Cancelled: true);
-        return new PasswordPromptResponse(_passwordBox.Text, _rememberCheck?.Checked == true, Skipped: false, Cancelled: false);
+        return new PasswordPromptResponse(_acceptedPassword ?? string.Empty, _rememberCheck?.Checked == true, Skipped: false, Cancelled: false);
     }
 }
 

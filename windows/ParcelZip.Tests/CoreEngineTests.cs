@@ -231,6 +231,39 @@ public sealed class CoreEngineTests : IDisposable
     }
 
     [Fact]
+    public async Task PolyglotZip_OpensMp4WithPrefixBeyondDefaultScanWindow()
+    {
+        var source = Path.Combine(_workDir, "large-prefix.txt");
+        const string content = "ZIP payload after a large video prefix";
+        File.WriteAllText(source, content);
+        var zip = Path.Combine(_workDir, "large-prefix.zip");
+        var engine = SevenZipEngine.Shared;
+        await engine.CreateArchiveAsync([source], new CompressionOptions
+        {
+            OutputPath = zip,
+            Format = OutputArchiveFormat.Zip
+        });
+
+        var mp4 = Path.Combine(_workDir, "long-video-seed.mp4");
+        const int offset = 16 * 1024 * 1024;
+        using (var output = File.Create(mp4))
+        {
+            output.Write([0, 0, 0, 16, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, 0, 0, 0, 0]);
+            output.Position = offset;
+            output.Write(File.ReadAllBytes(zip));
+        }
+
+        Assert.Equal((ulong)offset, PolyglotDetector.QuickDetect(mp4)?.PayloadOffset);
+        var (metadata, entries) = await engine.ListArchiveAsync(mp4);
+        Assert.Equal((ulong)offset, metadata.PayloadOffset);
+        var entry = Assert.Single(entries);
+        Assert.True((await engine.TestIntegrityAsync(mp4, explicitType: DetectedArchiveType.Zip)).Passed);
+        var preview = Path.Combine(_workDir, "large-prefix-preview.txt");
+        await engine.ExtractSingleFileToTempAsync(mp4, entry.Path, preview, explicitType: DetectedArchiveType.Zip);
+        Assert.Equal(content, File.ReadAllText(preview));
+    }
+
+    [Fact]
     public async Task SmartExtract_AvoidsDoubleNesting_AndRespectsConflictPolicies()
     {
         var singleRootSrc = Path.Combine(_workDir, "SingleFolder");
@@ -311,7 +344,11 @@ public sealed class CoreEngineTests : IDisposable
         var report = await NestedWorkspaceManager.Shared.RecursiveExtractAsync(
             layer1,
             destDir,
-            passwordProvider: (name, isRetry) => Task.FromResult<string?>(isRetry ? null : "open-sesame"));
+            passwordProvider: async (_, _, verify) =>
+            {
+                await verify("open-sesame", default);
+                return "open-sesame";
+            });
 
         Assert.Equal(2, report.LayersTraversed.Count);
         Assert.Equal(1, report.ExtractedFileCount);
@@ -604,7 +641,7 @@ public sealed class CoreEngineTests : IDisposable
 
             var outDir = Path.Combine(regDir, $"out_{fmt}");
             var rep = await NestedWorkspaceManager.Shared.RecursiveExtractAsync(
-                archive, outDir, passwordProvider: (_, _) => Task.FromResult<string?>(null));
+                archive, outDir, passwordProvider: (_, _, _) => Task.FromResult<string?>(null));
             Assert.Equal(2, rep.LayersTraversed.Count);
             Assert.True(File.Exists(Path.Combine(outDir, "proj", "README.txt")));
         }

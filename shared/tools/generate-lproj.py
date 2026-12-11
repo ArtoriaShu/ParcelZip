@@ -2486,6 +2486,15 @@ TRANSLATIONS.update({
         "Traitement de « %@ » (%d restants dans le lot)",
         "Procesando «%@» (quedan %d en el lote)",
     ),
+    "正在验证密码…": (
+        "Verifying password…",
+        "正在驗證密碼…",
+        "パスワードを確認中…",
+        "암호 확인 중…",
+        "Passwort wird geprüft…",
+        "Vérification du mot de passe…",
+        "Verificando la contraseña…",
+    ),
     "正在处理数据…": (
         "Processing data…",
         "正在處理資料…",

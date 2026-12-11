@@ -893,10 +893,26 @@
    ]
   },
   {
+   "t": "Große getarnte Archive und Passwortdialoge",
+   "s": "ParcelZip öffnet ZIP-Archive tief in Videodateien. Passwörter lassen sich im selben Dialog erneut eingeben, und der Finder bringt das Archiv in den Vordergrund.",
+   "b": [
+    "Ein langer Videovorspann konnte das eingebettete ZIP blockieren"
+   ],
+   "c": [
+    "ZIP-Archive nach langem Videovorspann öffnen",
+    "Passwort im selben Dialog erneut eingeben",
+    "Im Finder geöffnetes Archiv in den Vordergrund bringen"
+   ],
+   "a": [
+    "Passwort im selben Dialog erneut eingeben",
+    "Im Finder geöffnetes Archiv in den Vordergrund bringen"
+   ]
+  },
+  {
    "t": "Nächste Version",
    "s": "In Arbeit: diese Website und Paketmanager. Homebrew und Scoop sind live, winget ist in Prüfung.",
    "b": [
-    "1.5.4"
+    "1.5.5"
    ],
    "c": [
     "Website",

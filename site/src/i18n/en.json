@@ -893,10 +893,26 @@
    ]
   },
   {
+   "t": "Large disguised archives and password dialogs",
+   "s": "ParcelZip opens ZIP archives placed deep inside videos. Password errors appear in the same dialog, and Finder brings the opened archive to the front.",
+   "b": [
+    "Large video prefixes could prevent an embedded ZIP from opening"
+   ],
+   "c": [
+    "Open ZIP archives after large video prefixes",
+    "Repeat a password attempt in the same dialog",
+    "Finder brings the requested archive forward"
+   ],
+   "a": [
+    "Repeat a password attempt in the same dialog",
+    "Finder brings the requested archive forward"
+   ]
+  },
+  {
    "t": "Next",
    "s": "In the works: this website and package managers. Homebrew and Scoop are live; winget is under review.",
    "b": [
-    "1.5.4"
+    "1.5.5"
    ],
    "c": [
     "Website",

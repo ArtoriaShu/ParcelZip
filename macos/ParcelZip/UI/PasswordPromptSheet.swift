@@ -11,10 +11,11 @@ public struct PasswordPromptSheet: View {
 
     @State private var password: String = ""
     @State private var revealPassword: Bool = false
-    @State private var rememberForSession: Bool = true
+    @State private var rememberForSession: Bool
     @State private var shakeTravel: CGFloat = 0
     @State private var lockBounce = 0
     @State private var submission: Task<Void, Never>?
+    @State private var isCancelling = false
     @State private var rejectedPassword = false
     @State private var verificationError: String?
     @FocusState private var isFocused: Bool
@@ -26,6 +27,7 @@ public struct PasswordPromptSheet: View {
         subtitle: String,
         isRetry: Bool = false,
         showSessionReuseOption: Bool = false,
+        rememberForSessionByDefault: Bool = true,
         onSubmit: @escaping @MainActor (String, Bool) async throws -> Void,
         onSkip: (() -> Void)? = nil,
         onCancel: @escaping () -> Void
@@ -34,6 +36,7 @@ public struct PasswordPromptSheet: View {
         self.subtitle = subtitle
         self.isRetry = isRetry
         self.showSessionReuseOption = showSessionReuseOption
+        self._rememberForSession = State(initialValue: rememberForSessionByDefault)
         self.onSubmit = onSubmit
         self.onSkip = onSkip
         self.onCancel = onCancel
@@ -123,27 +126,31 @@ public struct PasswordPromptSheet: View {
                 if submission != nil {
                     ProgressView()
                         .controlSize(.small)
-                        .accessibilityLabel(L10n.s("正在处理数据…"))
+                    Text(L10n.s("正在验证密码…"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .accessibilityAddTraits(.updatesFrequently)
                 }
                 if let onSkip {
                     Button(L10n.s("跳过此包")) {
                         onSkip()
                     }
                     .buttonStyle(.bordered)
+                    .disabled(submission != nil)
                 }
                 Spacer()
                 Button(onSkip != nil ? L10n.s("取消全部") : L10n.s("取消"), role: .cancel) {
-                    submission?.cancel()
-                    onCancel()
+                    cancel()
                 }
                 .keyboardShortcut(.cancelAction)
+                .disabled(isCancelling)
 
                 Button(L10n.s("确定")) {
                     submitIfValid()
                 }
                 .keyboardShortcut(.defaultAction)
                 .buttonStyle(.borderedProminent)
-                .disabled(password.isEmpty || submission != nil)
+                .disabled(password.isEmpty || submission != nil || isCancelling)
             }
         }
         .padding(20)
@@ -153,11 +160,27 @@ public struct PasswordPromptSheet: View {
             lockBounce += 1
             if isRetry { shakePasswordField() }
         }
+        .onExitCommand(perform: cancel)
+        .interactiveDismissDisabled(submission != nil)
         .onDisappear { submission?.cancel() }
     }
 
+    private func cancel() {
+        guard !isCancelling else { return }
+        isCancelling = true
+        if let submission {
+            submission.cancel()
+            Task { @MainActor in
+                await submission.value
+                onCancel()
+            }
+        } else {
+            onCancel()
+        }
+    }
+
     private func submitIfValid() {
-        guard !password.isEmpty, submission == nil else { return }
+        guard !password.isEmpty, submission == nil, !isCancelling else { return }
         let entered = password
         let reuse = rememberForSession
         password = ""

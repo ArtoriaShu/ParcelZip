@@ -893,10 +893,26 @@
    ]
   },
   {
+   "t": "Archivos camuflados grandes y cuadros de contraseña",
+   "s": "ParcelZip abre archivos ZIP incrustados tras un vídeo largo. La contraseña se puede volver a introducir en el mismo cuadro y Finder muestra el archivo abierto en primer plano.",
+   "b": [
+    "Un prefijo de vídeo largo podía impedir que se abriera el ZIP"
+   ],
+   "c": [
+    "Abrir ZIP incrustados tras vídeos grandes",
+    "Volver a introducir la contraseña en el mismo cuadro",
+    "Mostrar en primer plano el archivo abierto desde Finder"
+   ],
+   "a": [
+    "Volver a introducir la contraseña en el mismo cuadro",
+    "Mostrar en primer plano el archivo abierto desde Finder"
+   ]
+  },
+  {
    "t": "Próxima versión",
    "s": "En curso: este sitio y los gestores de paquetes. Homebrew y Scoop ya están disponibles; winget está en revisión.",
    "b": [
-    "1.5.4"
+    "1.5.5"
    ],
    "c": [
     "Sitio web",
