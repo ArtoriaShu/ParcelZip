@@ -236,7 +236,7 @@ h1{font-size:clamp(36px,4.2vw,58px);line-height:1.06;letter-spacing:-.035em;marg
 .spk{fill:var(--ink);transition:opacity .35s var(--ease)}.spk.end{opacity:0}
 .mhub{position:absolute;z-index:2;padding:6px;border-radius:28px;box-shadow:0 24px 48px -30px rgb(0 0 0/.35);border:1px solid var(--line);background:var(--bg);transition:opacity .5s var(--ease),transform .6s cubic-bezier(.34,1.4,.64,1),border-color .45s var(--ease)}
 .cin{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;text-align:center;border-radius:20px;border:1.5px solid var(--line2);background:light-dark(#FAFAFA,#141417);box-shadow:0 14px 28px -22px rgb(0 0 0/.4);transition:border-color .45s var(--ease)}
-.cin svg{width:54px;height:54px;flex:none;margin-bottom:8px;filter:drop-shadow(0 4px 8px rgb(0 0 0/.12))}
+.cin svg{width:60px;height:60px;flex:none;margin-bottom:10px;filter:drop-shadow(0 4px 8px rgb(0 0 0/.12))}
 .cin b{display:block;font-size:19px;font-weight:750;letter-spacing:-.02em;line-height:1.2}
 .cin output{display:block;margin-top:2px;font-size:11.5px;color:var(--mut);white-space:nowrap;font-variant-numeric:tabular-nums}
 .cin output.sw2{animation:dsw .35s var(--ease)}
@@ -976,6 +976,9 @@ const AE=[['m-prefs','m-fs'],['m-fs','m-app'],['m-app','m-ui'],['m-app','m-hud']
  ['w-shell','w-prefs'],['w-shell','w-prog'],['w-prog','w-ipc'],['w-prog','w-web'],['w-prog','w-hud'],['w-web','w-bridge'],['w-bridge','w-core'],['w-core','w-fast'],['w-core','w-7z']];
 const TRACE=[['m-fs','m-app','m-ui','m-vm','m-core','m-fast'],['w-shell','w-prog','w-web','w-bridge','w-core','w-fast']];
 const vLabel=i=>i>=LAST?t('map.next'):i===3?'1.3.0–2':VER[i];
+/* Releases grouped by minor version (1.3, 1.4 …) for the two timelines; the feature map shows a group as of its last release. */
+const GK=VER.map(v=>v?v.split('.').slice(0,2).join('.'):'next'),GN=[...new Set(GK)],GI=GK.map(k=>GN.indexOf(k)),gRel=g=>VER.map((_,i)=>i).filter(i=>GI[i]===g);
+const gLast=g=>{const r=gRel(g);return r[r.length-1]},gLabel=g=>GN[g]==='next'?t('map.next'):GN[g],NGM=GN.length-1;
 
 /* ---------- language ---------- */
 function detectLang(){
@@ -1282,7 +1285,7 @@ function drawMap(P=PITCH,dx=0){
   const tabs=G.phone?`<div class="ltabs" role="tablist">${LANES.map(([l])=>`<button type="button" role="tab" data-l="${l}" aria-selected="${l===rLane}" style="--c:var(--l-${l})"><i></i>${esc(pick('lanes',l))}<b class="m"></b></button>`).join('')}</div>`:'';
   const pins=G.pins.map(([x,y,dx,dy])=>{const g=G.lines.find(g=>g.pts[0][0]===x&&g.pts[0][1]===y);return`<path class="pin${g?' on':''}"${g?` data-l="${g.l}" style="--c:var(--l-${g.l})"`:''} d="M${x} ${y}l${dx*5} ${dy*5}"/>`}).join('');
   const svg=`<svg aria-hidden="true">${pins}${G.lines.map(g=>`<path class="ln trk" data-l="${g.l}" d="${D(g)}"/><path class="ln liv" data-l="${g.l}" style="--c:var(--l-${g.l})" d="${D(g)}"/>`).join('')}<g class="rel"></g></svg>`;
-  const hub=`<div class="mhub${G.phone?' row':''}" style="left:${G.hub.x}px;top:${G.hub.y}px;width:${G.hub.w}px;height:${G.hub.h}px"><div class="cin">${LOGO}<span><b>ParcelZip</b><output id="mout"></output></span></div></div>`;
+  const hub=`<div class="mhub${G.phone?' row':''}" style="left:${G.hub.x}px;top:${G.hub.y}px;width:${G.hub.w}px;height:${G.hub.h}px"><div class="cin" role="img" aria-label="ParcelZip">${LOGO}<span><output id="mout"></output></span></div></div>`;
   const heads=G.lines.map(g=>{const nm=`<span>${esc(pick('lanes',g.l))}</span><small class="m">/ ${g.ys.length}</small>`,b='<b class="bul"></b>';return`<div class="lh${g.lf?' lf':''}" data-l="${g.l}" style="left:${g.x}px;top:${g.head}px;--c:var(--l-${g.l})">${g.lf?nm+b:b+nm}</div>`}).join('');
   const sts=G.lines.flatMap(g=>LINE[g.l].map((f,k)=>{const nm=`<span class="nm">${esc(pick('f',f.id)[0])}</span>`;return`<button type="button" class="sn${CORE.has(f.id)?' core':''}${g.lf?' lf':''}" data-id="${f.id}" data-l="${g.l}" style="left:${g.x}px;top:${g.ys[k]}px;max-width:${g.max}px;--c:var(--l-${g.l})">${g.lf?nm+'<i class="sd"></i>':'<i class="sd"></i>'+nm}</button>`})).join('');
   mapEl.innerHTML=tabs+`<div class="mcv${mapShown?'':' pre'}" style="height:${G.H}px">${svg}${hub}${heads}${sts}</div>`;
@@ -1362,13 +1365,15 @@ function detail(){
   box.innerHTML=`<div class="sw m x">${esc(vLabel(f.v))}</div><div class="x"><h3>${esc(n)}</h3><p>${esc(d)}</p></div><div class="meta x"><span class="tag">${esc(since)}</span><span>${esc(pick('lanes',f.lane))} · ${{mw:'macOS · Windows',m:'macOS',w:'Windows'}[f.pl]}</span>${rel?`<span class="rls"><span aria-hidden="true">⇄</span>${rel}</span>`:''}</div>`;
   $$('.rl',box).forEach(b=>b.onclick=()=>{mSel=b.dataset.id;mFocus=true;if(G?.phone){rLane=FL(mSel).lane;drawMap()}else applyMap();detail()});
 }
-function tlBuild(){const s=$('#tlstops');s.innerHTML=VER.map((_,i)=>`<button type="button" tabindex="-1" aria-hidden="true" data-i="${i}" style="left:${i/LAST*100}%"><i></i><b class="m">${esc(vLabel(i))}</b></button>`).join('');$$('button',s).forEach(b=>b.onclick=()=>{mVer=+b.dataset.i;applyMap()});tlSet()}
-function tlSet(){const mv=$('#mver');mv.value=mVer;mv.setAttribute('aria-valuetext',vLabel(mVer));$('#tl').style.setProperty('--k',mVer/LAST);$$('#tlstops button').forEach((b,i)=>{b.classList.toggle('on',i<=mVer);b.classList.toggle('cur',i===mVer)})}
-const LOGO=$('nav .brand svg').outerHTML;
+/* one stop per minor version; picking a stop shows the map as of that version's last release */
+function tlBuild(){const s=$('#tlstops');s.innerHTML=GN.map((_,g)=>`<button type="button" tabindex="-1" aria-hidden="true" data-g="${g}" style="left:${g/NGM*100}%"><i></i><b class="m">${esc(gLabel(g))}</b></button>`).join('');$$('button',s).forEach(b=>b.onclick=()=>{mVer=gLast(+b.dataset.g);applyMap()});tlSet()}
+function tlSet(){const mv=$('#mver'),g=GI[mVer];mv.value=g;mv.setAttribute('aria-valuetext',vLabel(mVer));$('#tl').style.setProperty('--k',g/NGM);$$('#tlstops button').forEach((b,j)=>{b.classList.toggle('on',j<=g);b.classList.toggle('cur',j===g)})}
+/* the map's hub shows the cube alone (the nav logo also carries the wordmark) */
+const LOGO=`<svg class="bmark" viewBox="70 28 196 220" aria-hidden="true">${$('nav .brand svg .cube').outerHTML}</svg>`;
 const mio=new IntersectionObserver(es=>{if(es[0].isIntersecting){mapShown=true;mio.disconnect();enter()}},{threshold:.25});mio.observe(mapEl);
-{const mv=$('#mver');mv.max=LAST;mv.value=CUR;mv.oninput=e=>{mVer=+e.target.value;applyMap()}}
+{const mv=$('#mver');mv.max=NGM;mv.value=GI[CUR];mv.oninput=e=>{mVer=gLast(+e.target.value);applyMap()}}
 let mPlaying=false;
-$('#mplay').onclick=async()=>{if(mPlaying){mPlaying=false;return}mPlaying=true;$('#mplay').textContent='❚❚';for(let i=0;i<=CUR&&mPlaying;i++){mVer=i;applyMap();await sleep(i===0?1000:1150)}mPlaying=false;$('#mplay').textContent='▶'};
+$('#mplay').onclick=async()=>{if(mPlaying){mPlaying=false;return}mPlaying=true;$('#mplay').textContent='❚❚';for(let g=0;g<=GI[CUR]&&mPlaying;g++){mVer=gLast(g);applyMap();await sleep(g===0?1000:1300)}mPlaying=false;$('#mplay').textContent='▶'};
 {let mw0=0,rq=0;new ResizeObserver(()=>{const w=mapEl.clientWidth;if(w===mw0)return;mw0=w;cancelAnimationFrame(rq);rq=requestAnimationFrame(()=>drawMap())}).observe(mapEl)}
 {const tl=$('#tl');new ResizeObserver(()=>tl.classList.toggle('sparse',tl.clientWidth/LAST<60)).observe(tl)}
 
@@ -1493,7 +1498,6 @@ onLang.push(drawArch);
 /* ---------- iterations ---------- */
 let cur=CUR,itRun=0,playing=false;
 /* The rail shows one stop per minor version (1.3, 1.4 …); the chips under it list that version's releases. */
-const GK=VER.map(v=>v?v.split('.').slice(0,2).join('.'):'next'),GN=[...new Set(GK)],GI=GK.map(k=>GN.indexOf(k)),gRel=g=>VER.map((_,i)=>i).filter(i=>GI[i]===g);
 function rail(){
   const r=$('#rail');r.style.setProperty('--n',GN.length);$$('.rv-b',r).forEach(e=>e.remove());
   r.insertAdjacentHTML('beforeend',GN.map((k,g)=>{const rs=gRel(g);return`<button type="button" class="rv-b" data-g="${g}"><span class="dot"></span><b class="m">${esc(k==='next'?t('map.next'):k)}</b><span class="pd">${rs.length>1?rs.map(i=>`<i data-i="${i}"></i>`).join(''):''}</span></button>`}).join(''));
