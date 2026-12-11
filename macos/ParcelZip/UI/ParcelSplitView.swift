@@ -56,21 +56,26 @@ public struct ParcelThreePaneSplitView<Left: View, Center: View, Right: View>: V
 
             HStack(spacing: 0) {
                 if showLeft {
-                    left
-                        .frame(width: layout.left, height: geo.size.height)
-                        .clipped()
-                        .transition(.move(edge: .leading).combined(with: .opacity))
+                    // Pane and divider share one transition so the line rides the sliding edge;
+                    // as separate views the divider faded in place and flashed over the center pane.
+                    HStack(spacing: 0) {
+                        left
+                            .frame(width: layout.left, height: geo.size.height)
+                            .clipped()
 
-                    SplitDividerHandle { translationX in
-                        if dragStartLeftWidth == nil {
-                            dragStartLeftWidth = layout.left
+                        SplitDividerHandle { translationX in
+                            if dragStartLeftWidth == nil {
+                                dragStartLeftWidth = layout.left
+                            }
+                            let base = dragStartLeftWidth ?? layout.left
+                            let maxAllowedLeft = min(maxLeftWidth, totalWidth - minCenterWidth - (showRight ? minRightWidth + 1 : 0) - 1)
+                            leftWidth = min(max(minLeftWidth, base + translationX), max(minLeftWidth, maxAllowedLeft))
+                        } onEnd: {
+                            dragStartLeftWidth = nil
                         }
-                        let base = dragStartLeftWidth ?? layout.left
-                        let maxAllowedLeft = min(maxLeftWidth, totalWidth - minCenterWidth - (showRight ? minRightWidth + 1 : 0) - 1)
-                        leftWidth = min(max(minLeftWidth, base + translationX), max(minLeftWidth, maxAllowedLeft))
-                    } onEnd: {
-                        dragStartLeftWidth = nil
                     }
+                    .transition(.move(edge: .leading))
+                    .zIndex(1)
                 }
 
                 center
@@ -78,22 +83,25 @@ public struct ParcelThreePaneSplitView<Left: View, Center: View, Right: View>: V
                     .clipped()
 
                 if showRight {
-                    SplitDividerHandle { translationX in
-                        if dragStartRightWidth == nil {
-                            dragStartRightWidth = layout.right
+                    HStack(spacing: 0) {
+                        SplitDividerHandle { translationX in
+                            if dragStartRightWidth == nil {
+                                dragStartRightWidth = layout.right
+                            }
+                            let base = dragStartRightWidth ?? layout.right
+                            let maxAllowedRight = max(minRightWidth, totalWidth - (showLeft ? layout.left + 1 : 0) - minCenterWidth - 1)
+                            let newRight = min(max(minRightWidth, base - translationX), maxAllowedRight)
+                            rightFraction = newRight / totalWidth
+                        } onEnd: {
+                            dragStartRightWidth = nil
                         }
-                        let base = dragStartRightWidth ?? layout.right
-                        let maxAllowedRight = max(minRightWidth, totalWidth - (showLeft ? layout.left + 1 : 0) - minCenterWidth - 1)
-                        let newRight = min(max(minRightWidth, base - translationX), maxAllowedRight)
-                        rightFraction = newRight / totalWidth
-                    } onEnd: {
-                        dragStartRightWidth = nil
-                    }
 
-                    right
-                        .frame(width: layout.right, height: geo.size.height)
-                        .clipped()
-                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                        right
+                            .frame(width: layout.right, height: geo.size.height)
+                            .clipped()
+                    }
+                    .transition(.move(edge: .trailing))
+                    .zIndex(1)
                 }
             }
             .frame(width: totalWidth, height: geo.size.height, alignment: .leading)

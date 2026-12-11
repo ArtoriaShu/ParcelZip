@@ -58,34 +58,13 @@ public struct MainWindowView: View {
                     .zIndex(50)
             }
 
-            VStack(spacing: 8) {
-                if let toast = viewModel.toastBanner ?? (isActiveWindowForCoordinator ? coordinator.toastMessage : nil) {
-                    Text(toast)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 9)
-                        .frame(maxWidth: 520)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .pzFloatingSurface(Capsule())
-                        .id(toast)
-                        .transition(PZMotion.floatingTransition)
-                }
-
-                if let progress = viewModel.activeTask ?? (isActiveWindowForCoordinator ? coordinator.activeBackgroundTask : nil) {
-                    let canCancel = viewModel.activeTask != nil ? viewModel.activeTaskCancellable : true
-                    TaskProgressOverlay(progress: progress, showCancel: canCancel) {
-                        if viewModel.activeTask != nil {
-                            viewModel.cancelActiveTask()
-                        } else {
-                            coordinator.cancelActiveBackgroundTask()
-                        }
-                    }
-                    .transition(PZMotion.floatingTransition)
-                }
+            // With an archive open the stack sits on the file list column (see archiveWorkspace);
+            // the welcome screen and the lightbox keep it centred on the window.
+            if !viewModel.isArchiveOpen || viewModel.isLightboxPresented {
+                floatingStack
+                    .padding(.bottom, 40)
+                    .zIndex(65)
             }
-            .padding(.bottom, 40)
-            .zIndex(65)
         }
         .background(WindowHostObserver(windowBox: windowBox))
         .animation(PZMotion.bouncy, value: viewModel.activeTask != nil)
@@ -345,6 +324,38 @@ public struct MainWindowView: View {
         }
     }
 
+    // MARK: - Floating stack (toast above the task card)
+
+    @ViewBuilder
+    private var floatingStack: some View {
+        VStack(spacing: 8) {
+            if let toast = viewModel.toastBanner ?? (isActiveWindowForCoordinator ? coordinator.toastMessage : nil) {
+                Text(toast)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 9)
+                    .frame(maxWidth: 520)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .pzFloatingSurface(Capsule())
+                    .id(toast)
+                    .transition(PZMotion.floatingTransition)
+            }
+
+            if let progress = viewModel.activeTask ?? (isActiveWindowForCoordinator ? coordinator.activeBackgroundTask : nil) {
+                let canCancel = viewModel.activeTask != nil ? viewModel.activeTaskCancellable : true
+                TaskProgressOverlay(progress: progress, showCancel: canCancel) {
+                    if viewModel.activeTask != nil {
+                        viewModel.cancelActiveTask()
+                    } else {
+                        coordinator.cancelActiveBackgroundTask()
+                    }
+                }
+                .transition(PZMotion.floatingTransition)
+            }
+        }
+    }
+
     // MARK: - 3-Pane Workspace
 
     private var archiveWorkspace: some View {
@@ -381,6 +392,15 @@ public struct MainWindowView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .animation(PZMotion.smooth, value: viewModel.singleNestedCandidate?.id)
+                // Toast + task card centred on this column, 40pt above the window bottom
+                // (the status bar below the split view takes the other 28pt).
+                .overlay(alignment: .bottom) {
+                    if !viewModel.isLightboxPresented {
+                        floatingStack
+                            .padding(.horizontal, 12)
+                            .padding(.bottom, 12)
+                    }
+                }
             } right: {
                 PreviewInspectorView(
                     viewModel: viewModel,
@@ -397,7 +417,9 @@ public struct MainWindowView: View {
                     },
                     onSelectProportion: { fraction in
                         if fraction >= 0.65 {
-                            isSidebarVisible = false
+                            withAnimation(PZMotion.smooth) {
+                                isSidebarVisible = false
+                            }
                         }
                         splitProportionRequest = SplitProportionRequest(rightFraction: fraction)
                     }
@@ -450,7 +472,7 @@ public struct MainWindowView: View {
             .buttonStyle(.pzPressable)
             .disabled(viewModel.selectedDirectoryPath.isEmpty && !viewModel.isInsideNestedArchive)
             .opacity(viewModel.selectedDirectoryPath.isEmpty && !viewModel.isInsideNestedArchive ? 0.35 : 1)
-            .help(L10n.s("返回上一级目录或上一层压缩包 (⌘↑)"))
+            .pzHelp(L10n.s("返回上一级目录或上一层压缩包 (⌘↑)"))
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 4) {
@@ -536,7 +558,7 @@ public struct MainWindowView: View {
                             }
                             .buttonStyle(.pzPressable)
                             .transition(.opacity.combined(with: .move(edge: .leading)))
-                            .help(L10n.f("点击返回第 %d 层：%@", idx + 1, frame.displayName))
+                            .pzHelp(L10n.f("点击返回第 %d 层：%@", idx + 1, frame.displayName))
                         }
                     }
 
@@ -726,7 +748,7 @@ public struct MainWindowView: View {
                         .font(.system(size: 11, weight: viewModel.archiveComment != nil ? .semibold : .regular))
                 }
                 .buttonStyle(.link)
-                .help(viewModel.archiveComment != nil ? L10n.s("查看压缩包注释") : L10n.s("为当前 ZIP 添加注释"))
+                .pzHelp(viewModel.archiveComment != nil ? L10n.s("查看压缩包注释") : L10n.s("为当前 ZIP 添加注释"))
             }
 
             if !viewModel.selectedEntries.isEmpty {
@@ -811,6 +833,7 @@ public struct MainWindowView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
+                    .pzWelcomeButtonHover(prominent: true)
 
                     Button {
                         viewModel.openCreateArchiveSheet()
@@ -820,6 +843,7 @@ public struct MainWindowView: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.large)
+                    .pzWelcomeButtonHover()
 
                     Button {
                         viewModel.openRepairSheetViaPanel()
@@ -828,6 +852,7 @@ public struct MainWindowView: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.large)
+                    .pzWelcomeButtonHover()
                 }
                 .padding(.top, 4)
                 .pzEntrance(delay: 0.14)
@@ -846,7 +871,6 @@ public struct MainWindowView: View {
             .scaleEffect(isDropTargeted && !PZMotion.reduceMotion ? 1.015 : 1)
             .pzEntrance(delay: 0, offset: 14)
 
-                    .pzWelcomeButtonHover(prominent: true)
             HStack(spacing: 12) {
                 featureChip(icon: "film.stack", tint: .orange, title: L10n.s("识别伪装压缩包"), detail: L10n.s("拖入 .mp4、.jpg 等文件即可识别"))
                     .pzEntrance(delay: 0.2)
@@ -856,7 +880,6 @@ public struct MainWindowView: View {
                     .pzEntrance(delay: 0.3)
             }
             .fixedSize(horizontal: false, vertical: true)
-                    .pzWelcomeButtonHover()
             .frame(maxWidth: 760)
 
             Text(L10n.s("松开鼠标即可打开压缩包或添加到归档"))
@@ -865,7 +888,6 @@ public struct MainWindowView: View {
                 .opacity(isDropTargeted ? 1 : 0)
                 .animation(PZMotion.snappy, value: isDropTargeted)
 
-                    .pzWelcomeButtonHover()
             Spacer(minLength: 0)
         }
         .padding(32)
@@ -1167,6 +1189,41 @@ private struct WindowHostObserver: NSViewRepresentable {
             super.viewDidMoveToWindow()
             windowBox?.window = window
         }
+    }
+}
+
+// MARK: - Content Tooltips
+
+extension View {
+    /// Tooltip for controls inside a main window's content (not toolbar items, which keep `.help`).
+    ///
+    /// SwiftUI's `.help` in window content breaks the window's toolbar and title on macOS 27:
+    /// in every main window after the first one in the process, once content with `.help` is
+    /// on screen the window stops applying `.toolbar` / `.navigationTitle` updates, so a second
+    /// archive window keeps the welcome toolbar (Open / New) and the "ParcelZip" title.
+    /// An AppKit tooltip does not go through that bridge.
+    func pzHelp(_ text: String) -> some View {
+        overlay(AppKitToolTip(text: text).allowsHitTesting(false))
+            .accessibilityHint(text)
+    }
+}
+
+private struct AppKitToolTip: NSViewRepresentable {
+    let text: String
+
+    func makeNSView(context: Context) -> ToolTipView {
+        let view = ToolTipView()
+        view.toolTip = text
+        return view
+    }
+
+    func updateNSView(_ nsView: ToolTipView, context: Context) {
+        if nsView.toolTip != text { nsView.toolTip = text }
+    }
+
+    /// Shows the tooltip for its frame and leaves clicks, hover and scrolling to the SwiftUI control below.
+    final class ToolTipView: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 }
 

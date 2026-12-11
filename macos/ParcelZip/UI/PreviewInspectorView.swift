@@ -259,7 +259,7 @@ public struct PreviewInspectorView: View {
                 }
                 .buttonStyle(.borderless)
                 .disabled(!isPreviewMatchingSelection || loadedText == nil)
-                .help(markdownShowSource ? L10n.s("切换为渲染视图") : L10n.s("切换为源码视图"))
+                .pzHelp(markdownShowSource ? L10n.s("切换为渲染视图") : L10n.s("切换为源码视图"))
             }
 
             if let entry = viewModel.primarySelectedEntry,
@@ -277,7 +277,7 @@ public struct PreviewInspectorView: View {
                 }
                 .buttonStyle(.borderless)
                 .disabled(!isPreviewMatchingSelection || textToCopy?.isEmpty != false)
-                .help(L10n.s("复制文本"))
+                .pzHelp(L10n.s("复制文本"))
             }
 
             if let entry = viewModel.primarySelectedEntry, entry.isImageFile {
@@ -289,7 +289,7 @@ public struct PreviewInspectorView: View {
                 }
                 .buttonStyle(.borderless)
                 .disabled(!isPreviewMatchingSelection || loadedImage == nil || animatedImageURL != nil)
-                .help(zoomActualSize ? L10n.s("适应窗口（双击图片也可切换）") : L10n.s("查看原图尺寸 1:1（双击图片也可切换）"))
+                .pzHelp(zoomActualSize ? L10n.s("适应窗口（双击图片也可切换）") : L10n.s("查看原图尺寸 1:1（双击图片也可切换）"))
             }
 
             // Prev / Next sit right next to "…"; controls that come and go with the file type stay to
@@ -302,7 +302,7 @@ public struct PreviewInspectorView: View {
                         .frame(width: 22, height: 22)
                 }
                 .buttonStyle(.borderless)
-                .help(L10n.s("上一项 / 上一张图 (↑)"))
+                .pzHelp(L10n.s("上一项 / 上一张图 (↑)"))
 
                 Button {
                     viewModel.selectNextPreviewItem()
@@ -311,7 +311,7 @@ public struct PreviewInspectorView: View {
                         .frame(width: 22, height: 22)
                 }
                 .buttonStyle(.borderless)
-                .help(L10n.s("下一项 / 下一张图 (↓)"))
+                .pzHelp(L10n.s("下一项 / 下一张图 (↓)"))
             }
 
             Menu {
@@ -366,7 +366,7 @@ public struct PreviewInspectorView: View {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
-            .help(L10n.s("更多"))
+            .pzHelp(L10n.s("更多"))
         }
         .padding(.horizontal, 12)
         .frame(height: 38)

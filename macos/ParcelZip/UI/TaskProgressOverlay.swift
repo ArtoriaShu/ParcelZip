@@ -73,7 +73,7 @@ public struct TaskProgressOverlay: View {
             }
         }
         .padding(14)
-        .frame(width: 420)
+        .frame(maxWidth: 420)
         .pzFloatingSurface(RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 

@@ -1129,7 +1129,7 @@ public struct PreviewLightboxOverlay: View {
                             .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
                     .buttonStyle(.plain)
-                    .help(L10n.s("适应窗口（双击图片也可切换）"))
+                    .pzHelp(L10n.s("适应窗口（双击图片也可切换）"))
 
                     lightboxBarButton(label: "+", help: L10n.s("放大")) {
                         isActualSizeMode = false
@@ -1159,7 +1159,7 @@ public struct PreviewLightboxOverlay: View {
                     .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
                 .buttonStyle(.plain)
-                .help(showRawSource ? L10n.s("切换为渲染视图") : L10n.s("切换为源码视图"))
+                .pzHelp(showRawSource ? L10n.s("切换为渲染视图") : L10n.s("切换为源码视图"))
             } else if isPreviewMatchingSelection, hexPreview != nil {
                 Button {
                     showHexInspector.toggle()
@@ -1172,7 +1172,7 @@ public struct PreviewLightboxOverlay: View {
                         .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
                 .buttonStyle(.plain)
-                .help(showHexInspector ? L10n.s("返回快速预览") : L10n.s("十六进制查看"))
+                .pzHelp(showHexInspector ? L10n.s("返回快速预览") : L10n.s("十六进制查看"))
             }
 
             if isPreviewMatchingSelection, let url = viewModel.previewFileURL, let entry = currentEntry {
@@ -1185,7 +1185,7 @@ public struct PreviewLightboxOverlay: View {
                         .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
                 .buttonStyle(.plain)
-                .help(L10n.s("用默认应用打开"))
+                .pzHelp(L10n.s("用默认应用打开"))
 
                 Button {
                     QuickLookCoordinator.shared.showPreview(url: url, title: entry.name)
@@ -1196,7 +1196,7 @@ public struct PreviewLightboxOverlay: View {
                         .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
                 .buttonStyle(.plain)
-                .help(L10n.s("系统快速查看"))
+                .pzHelp(L10n.s("系统快速查看"))
             }
 
             Button {
@@ -1209,7 +1209,7 @@ public struct PreviewLightboxOverlay: View {
                     .background(Color.white.opacity(0.16), in: Circle())
             }
             .buttonStyle(.plain)
-            .help("Esc / Space")
+            .pzHelp("Esc / Space")
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
@@ -1224,7 +1224,7 @@ public struct PreviewLightboxOverlay: View {
                 .frame(width: 26, height: 26)
         }
         .buttonStyle(.plain)
-        .help(help)
+        .pzHelp(help)
     }
 
     private func navArrowButton(systemName: String, action: @escaping () -> Void) -> some View {
