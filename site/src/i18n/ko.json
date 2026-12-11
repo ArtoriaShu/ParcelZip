@@ -177,7 +177,7 @@
   "pvx.img.t": "이미지와 RAW",
   "pvx.img.d": "일반 이미지 형식, PSD, 움직이는 이미지, 카메라 RAW",
   "pvx.doc.t": "PDF와 Office",
-  "pvx.doc.d": "PDF, Word, Excel, PowerPoint 내용 미리 보기",
+  "pvx.doc.d": "PDF는 그대로, Word·Excel·PowerPoint는 텍스트로 표시",
   "pvx.font.t": "글꼴",
   "pvx.font.d": "글꼴 견본 표시",
   "pvx.render": "렌더링",
@@ -185,7 +185,9 @@
   "pvx.ti": "곡명",
   "pvx.ar": "아티스트",
   "pvx.al": "앨범",
-  "pvx.foot": "오디오와 동영상은 미리 보기에서 바로 재생됩니다. 그 외 파일은 정보 카드나 HEX 바이트 보기로 확인할 수 있습니다."
+  "pvx.foot": "오디오와 동영상은 미리 보기에서 바로 재생됩니다. 그 외 파일은 정보 카드나 HEX 바이트 보기로 확인할 수 있습니다.",
+  "pvx.csvinfo": "3열 · 6행",
+  "pvx.res": "해상도"
  },
  "lanes": {
   "engine": "엔진",

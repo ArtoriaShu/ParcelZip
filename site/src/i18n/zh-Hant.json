@@ -177,7 +177,7 @@
   "pvx.img.t": "圖片與 RAW",
   "pvx.img.d": "常見圖片格式、PSD、動態圖片與相機 RAW",
   "pvx.doc.t": "PDF 與 Office",
-  "pvx.doc.d": "預覽 PDF、Word、Excel 和 PowerPoint 內容",
+  "pvx.doc.d": "PDF 原樣顯示，Word、Excel、PowerPoint 顯示文字內容",
   "pvx.font.t": "字型",
   "pvx.font.d": "顯示字型樣張",
   "pvx.render": "排版",
@@ -185,7 +185,9 @@
   "pvx.ti": "歌名",
   "pvx.ar": "演出者",
   "pvx.al": "專輯",
-  "pvx.foot": "音訊和影片可直接在預覽中播放。其他檔案可查看資訊卡，或用 HEX 檢視原始位元組。"
+  "pvx.foot": "音訊和影片可直接在預覽中播放。其他檔案可查看資訊卡，或用 HEX 檢視原始位元組。",
+  "pvx.csvinfo": "3 欄 · 6 列",
+  "pvx.res": "解析度"
  },
  "lanes": {
   "engine": "解壓縮引擎",

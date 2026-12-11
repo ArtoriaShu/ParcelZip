@@ -177,7 +177,7 @@
   "pvx.img.t": "Bilder und RAW",
   "pvx.img.d": "Gängige Bildformate, PSD, Animationen und Kamera-RAW",
   "pvx.doc.t": "PDF und Office",
-  "pvx.doc.d": "Inhalte aus PDF, Word, Excel und PowerPoint",
+  "pvx.doc.d": "PDF im Original, Word, Excel und PowerPoint als Text",
   "pvx.font.t": "Schriften",
   "pvx.font.d": "Schriftmuster zur Vorschau",
   "pvx.render": "Formatiert",
@@ -185,7 +185,9 @@
   "pvx.ti": "Titel",
   "pvx.ar": "Interpret",
   "pvx.al": "Album",
-  "pvx.foot": "Audio und Video lassen sich direkt in der Vorschau abspielen. Für andere Dateien zeigt sie eine Infokarte oder die Bytes in HEX."
+  "pvx.foot": "Audio und Video lassen sich direkt in der Vorschau abspielen. Für andere Dateien zeigt sie eine Infokarte oder die Bytes in HEX.",
+  "pvx.csvinfo": "3 Spalten · 6 Zeilen",
+  "pvx.res": "Auflösung"
  },
  "lanes": {
   "engine": "Engine",

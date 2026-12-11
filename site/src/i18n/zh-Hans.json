@@ -177,7 +177,7 @@
   "pvx.img.t": "图片与 RAW",
   "pvx.img.d": "常见图片、PSD、动图和相机 RAW",
   "pvx.doc.t": "PDF 与 Office",
-  "pvx.doc.d": "PDF、Word、Excel、PowerPoint 内容预览",
+  "pvx.doc.d": "PDF 原样显示，Word、Excel、PowerPoint 显示文字内容",
   "pvx.font.t": "字体",
   "pvx.font.d": "直接显示字体样张",
   "pvx.render": "渲染",
@@ -185,7 +185,9 @@
   "pvx.ti": "标题",
   "pvx.ar": "艺术家",
   "pvx.al": "专辑",
-  "pvx.foot": "音频和视频可以直接播放；其他文件显示信息卡片，也可以切换到 HEX 查看。"
+  "pvx.foot": "音频和视频可以直接播放；其他文件显示信息卡片，也可以切换到 HEX 查看。",
+  "pvx.csvinfo": "3 列 · 6 行",
+  "pvx.res": "分辨率"
  },
  "lanes": {
   "engine": "解压引擎",

@@ -177,7 +177,7 @@
   "pvx.img.t": "画像と RAW",
   "pvx.img.d": "一般的な画像形式、PSD、アニメ画像、カメラ RAW",
   "pvx.doc.t": "PDF と Office",
-  "pvx.doc.d": "PDF、Word、Excel、PowerPoint の内容を表示",
+  "pvx.doc.d": "PDF はそのまま、Word・Excel・PowerPoint はテキストで表示",
   "pvx.font.t": "フォント",
   "pvx.font.d": "フォントの見本を表示",
   "pvx.render": "整形",
@@ -185,7 +185,9 @@
   "pvx.ti": "曲名",
   "pvx.ar": "アーティスト",
   "pvx.al": "アルバム",
-  "pvx.foot": "音声と動画はプレビュー内で再生できます。その他のファイルは情報カードや HEX のバイト列で確認できます。"
+  "pvx.foot": "音声と動画はプレビュー内で再生できます。その他のファイルは情報カードや HEX のバイト列で確認できます。",
+  "pvx.csvinfo": "3 列 · 6 行",
+  "pvx.res": "解像度"
  },
  "lanes": {
   "engine": "エンジン",

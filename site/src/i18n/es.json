@@ -177,7 +177,7 @@
   "pvx.img.t": "Imágenes y RAW",
   "pvx.img.d": "Formatos comunes, PSD, imágenes animadas y RAW de cámara",
   "pvx.doc.t": "PDF y Office",
-  "pvx.doc.d": "Contenido de PDF, Word, Excel y PowerPoint",
+  "pvx.doc.d": "PDF tal cual; Word, Excel y PowerPoint como texto",
   "pvx.font.t": "Fuentes",
   "pvx.font.d": "Muestra tipográfica",
   "pvx.render": "Formato",
@@ -185,7 +185,9 @@
   "pvx.ti": "Título",
   "pvx.ar": "Artista",
   "pvx.al": "Álbum",
-  "pvx.foot": "El audio y el vídeo se reproducen en la vista previa. Para los demás archivos, puedes ver su ficha de información o sus bytes en HEX."
+  "pvx.foot": "El audio y el vídeo se reproducen en la vista previa. Para los demás archivos, puedes ver su ficha de información o sus bytes en HEX.",
+  "pvx.csvinfo": "3 columnas · 6 filas",
+  "pvx.res": "Resolución"
  },
  "lanes": {
   "engine": "Motor",
