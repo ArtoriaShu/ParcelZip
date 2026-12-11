@@ -5,7 +5,7 @@ public struct PasswordPromptSheet: View {
     public let subtitle: String
     public let isRetry: Bool
     public let showSessionReuseOption: Bool
-    public let onSubmit: (String, Bool) -> Void
+    public let onSubmit: @MainActor (String, Bool) async throws -> Void
     public let onSkip: (() -> Void)?
     public let onCancel: () -> Void
 
@@ -14,14 +14,19 @@ public struct PasswordPromptSheet: View {
     @State private var rememberForSession: Bool = true
     @State private var shakeTravel: CGFloat = 0
     @State private var lockBounce = 0
+    @State private var submission: Task<Void, Never>?
+    @State private var rejectedPassword = false
+    @State private var verificationError: String?
     @FocusState private var isFocused: Bool
+
+    private var showsRetry: Bool { isRetry || rejectedPassword }
 
     public init(
         title: String,
         subtitle: String,
         isRetry: Bool = false,
         showSessionReuseOption: Bool = false,
-        onSubmit: @escaping (String, Bool) -> Void,
+        onSubmit: @escaping @MainActor (String, Bool) async throws -> Void,
         onSkip: (() -> Void)? = nil,
         onCancel: @escaping () -> Void
     ) {
@@ -39,11 +44,11 @@ public struct PasswordPromptSheet: View {
             HStack(spacing: 12) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .fill((isRetry ? Color.red : Color.accentColor).gradient.opacity(0.16))
+                        .fill((showsRetry ? Color.red : Color.accentColor).gradient.opacity(0.16))
                         .frame(width: 42, height: 42)
                     Image(systemName: "lock.fill")
                         .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle((isRetry ? Color.red : Color.accentColor).gradient)
+                        .foregroundStyle((showsRetry ? Color.red : Color.accentColor).gradient)
                         .symbolEffect(.bounce, value: lockBounce)
                 }
                 VStack(alignment: .leading, spacing: 3) {
@@ -56,11 +61,12 @@ public struct PasswordPromptSheet: View {
                 }
             }
 
-            if isRetry {
+            if let message = verificationError ?? (showsRetry && submission == nil
+                ? L10n.s("密码验证未通过，请检查大小写后重试。") : nil) {
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(.red)
-                    Text(L10n.s("密码验证未通过，请检查大小写后重试。"))
+                    Text(message)
                         .font(.system(size: 12))
                         .foregroundStyle(.red)
                 }
@@ -101,6 +107,7 @@ public struct PasswordPromptSheet: View {
                 .buttonStyle(.pzPressable)
                 .help(revealPassword ? L10n.s("隐藏密码") : L10n.s("显示密码"))
             }
+            .disabled(submission != nil)
 
             if showSessionReuseOption {
                 Toggle(L10n.s("本次批量任务会话内复用此密码（不持久化保存）"), isOn: $rememberForSession)
@@ -113,6 +120,11 @@ public struct PasswordPromptSheet: View {
             }
 
             HStack {
+                if submission != nil {
+                    ProgressView()
+                        .controlSize(.small)
+                        .accessibilityLabel(L10n.s("正在处理数据…"))
+                }
                 if let onSkip {
                     Button(L10n.s("跳过此包")) {
                         onSkip()
@@ -121,6 +133,7 @@ public struct PasswordPromptSheet: View {
                 }
                 Spacer()
                 Button(onSkip != nil ? L10n.s("取消全部") : L10n.s("取消"), role: .cancel) {
+                    submission?.cancel()
                     onCancel()
                 }
                 .keyboardShortcut(.cancelAction)
@@ -130,7 +143,7 @@ public struct PasswordPromptSheet: View {
                 }
                 .keyboardShortcut(.defaultAction)
                 .buttonStyle(.borderedProminent)
-                .disabled(password.isEmpty)
+                .disabled(password.isEmpty || submission != nil)
             }
         }
         .padding(20)
@@ -138,16 +151,43 @@ public struct PasswordPromptSheet: View {
         .onAppear {
             isFocused = true
             lockBounce += 1
-            if isRetry && !PZMotion.reduceMotion {
-                withAnimation(.linear(duration: 0.42).delay(0.18)) {
-                    shakeTravel = 1
-                }
+            if isRetry { shakePasswordField() }
+        }
+        .onDisappear { submission?.cancel() }
+    }
+
+    private func submitIfValid() {
+        guard !password.isEmpty, submission == nil else { return }
+        let entered = password
+        let reuse = rememberForSession
+        password = ""
+        revealPassword = false
+        rejectedPassword = false
+        verificationError = nil
+        submission = Task { @MainActor in
+            defer { submission = nil }
+            do {
+                try await onSubmit(entered, reuse)
+            } catch ArchiveEngineError.passwordRequired, ArchiveEngineError.wrongPassword {
+                guard !Task.isCancelled else { return }
+                rejectedPassword = true
+                isFocused = true
+                shakePasswordField()
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                verificationError = error.localizedDescription
+                isFocused = true
             }
         }
     }
 
-    private func submitIfValid() {
-        guard !password.isEmpty else { return }
-        onSubmit(password, rememberForSession)
+    private func shakePasswordField() {
+        guard !PZMotion.reduceMotion else { return }
+        shakeTravel = 0
+        withAnimation(.linear(duration: 0.42).delay(0.18)) {
+            shakeTravel = 1
+        }
     }
 }

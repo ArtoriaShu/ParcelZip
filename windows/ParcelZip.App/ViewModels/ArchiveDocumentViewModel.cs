@@ -314,7 +314,9 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
         return list;
     }
 
-    public async Task<T> ExecuteWithPasswordRetryAsync<T>(string displayName, Func<string?, Task<T>> operation)
+    public async Task<T> ExecuteWithPasswordRetryAsync<T>(
+        string displayName, Func<string?, Task<T>> operation,
+        Func<string, string, bool, Task<string?>>? passwordPrompt = null)
     {
         var frame = CurrentFrame;
         string? pwd = frame?.Password;
@@ -342,9 +344,10 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
                     continue;
                 }
                 if (tryingCandidate) { tryingCandidate = false; pwd = null; }
-                if (PasswordPromptHandler is null) throw;
+                var prompt = passwordPrompt ?? PasswordPromptHandler;
+                if (prompt is null) throw;
                 bool isRetry = prompted || (ex.Kind == ArchiveEngineErrorKind.WrongPassword && !string.IsNullOrEmpty(pwd));
-                var entered = await PasswordPromptHandler(
+                var entered = await prompt(
                     isRetry ? L10n.S("密码错误，请重试") : L10n.S("输入加密压缩包密码"),
                     L10n.F("正在处理「%@」", displayName),
                     isRetry);

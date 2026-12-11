@@ -28,7 +28,12 @@ public sealed partial class WebBridge : IDisposable
     private readonly ArchiveDocumentViewModel _vm;
     private CoreWebView2? _core;
 
-    private readonly ConcurrentDictionary<string, TaskCompletionSource<PasswordPromptResponse>> _pendingPasswords = new();
+    private sealed record PendingPasswordPrompt(
+        TaskCompletionSource<PasswordPromptResponse> Completion,
+        Func<string, CancellationToken, Task>? Verify,
+        CancellationTokenSource? VerificationCancellation);
+
+    private readonly ConcurrentDictionary<string, PendingPasswordPrompt> _pendingPasswords = new();
     private ArchiveTaskHandle? _modalTaskHandle;
     private readonly object _externalTasksLock = new();
     private readonly HashSet<ArchiveTaskHandle> _externalTaskHandles = new();
@@ -84,24 +89,65 @@ public sealed partial class WebBridge : IDisposable
         _core.WebMessageReceived += OnWebMessageReceived;
     }
 
-    public Task<PasswordPromptResponse> RequestPasswordAsync(
-        string title, string subtitle, bool isRetry, bool showSessionReuseOption, bool showSkipButton)
+    public async Task<PasswordPromptResponse> RequestPasswordAsync(
+        string title, string subtitle, bool isRetry, bool showSessionReuseOption, bool showSkipButton,
+        Func<string, CancellationToken, Task>? verifyPassword = null, CancellationToken cancellationToken = default)
     {
         if (_core is null || _window.IsDisposed)
         {
-            return Task.FromResult(new PasswordPromptResponse(string.Empty, false, false, true));
+            return new PasswordPromptResponse(string.Empty, false, false, true);
         }
 
         var reqId = Guid.NewGuid().ToString("N");
         var tcs = new TaskCompletionSource<PasswordPromptResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _pendingPasswords[reqId] = tcs;
+        using var verification = verifyPassword is null ? null : CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        _pendingPasswords[reqId] = new PendingPasswordPrompt(tcs, verifyPassword, verification);
 
         PushEvent("openDialog", new
         {
             dialog = "password",
-            payload = new { requestId = reqId, title, subtitle, isRetry, showSessionReuseOption, showSkipButton }
+            payload = new { requestId = reqId, title, subtitle, isRetry, showSessionReuseOption, showSkipButton, verifyInPlace = verifyPassword is not null }
         });
-        return tcs.Task;
+        try { return await tcs.Task.WaitAsync(cancellationToken); }
+        finally
+        {
+            if (_pendingPasswords.TryRemove(reqId, out _))
+                PushEvent("closePasswordDialog", new { requestId = reqId });
+        }
+    }
+
+    private async Task<object> SubmitPasswordAsync(JsonElement p)
+    {
+        var requestId = GetString(p, "requestId") ?? string.Empty;
+        if (!_pendingPasswords.TryGetValue(requestId, out var request)) return new { status = "cancelled" };
+
+        var response = new PasswordPromptResponse(
+            GetString(p, "password") ?? string.Empty,
+            GetBool(p, "rememberForSession"), GetBool(p, "skipped"), GetBool(p, "cancelled"));
+
+        if (request.Verify is not null && !response.Cancelled && !response.Skipped)
+        {
+            try
+            {
+                var token = request.VerificationCancellation!.Token;
+                await request.Verify(response.Password, token);
+                token.ThrowIfCancellationRequested();
+            }
+            catch (ArchiveEngineException ex) when (ex.Kind is ArchiveEngineErrorKind.PasswordRequired or ArchiveEngineErrorKind.WrongPassword)
+            {
+                return new { status = "retry" };
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or ArchiveEngineException { Kind: ArchiveEngineErrorKind.Cancelled })
+            {
+                response = new PasswordPromptResponse(string.Empty, false, false, true);
+            }
+            catch (Exception ex) { return new { status = "error", message = ex.Message }; }
+        }
+
+        if (!_pendingPasswords.TryRemove(requestId, out _)) return new { status = "cancelled" };
+        if (response.Cancelled || response.Skipped) request.VerificationCancellation?.Cancel();
+        request.Completion.TrySetResult(response);
+        return new { status = response.Cancelled || response.Skipped ? "cancelled" : "accepted" };
     }
 
     public void OpenCreateDialog(IReadOnlyList<string> initialSources)
@@ -525,18 +571,7 @@ public sealed partial class WebBridge : IDisposable
                 return null;
 
             case "submitPassword":
-            {
-                var reqId = GetString(p, "requestId") ?? string.Empty;
-                if (_pendingPasswords.TryRemove(reqId, out var tcs))
-                {
-                    tcs.TrySetResult(new PasswordPromptResponse(
-                        GetString(p, "password") ?? string.Empty,
-                        GetBool(p, "rememberForSession"),
-                        GetBool(p, "skipped"),
-                        GetBool(p, "cancelled")));
-                }
-                return null;
-            }
+                return await SubmitPasswordAsync(p);
 
             case "pickFilesForCreate":
             {
@@ -705,6 +740,31 @@ public sealed partial class WebBridge : IDisposable
 
         var archivePath = _vm.CurrentFrame.ArchivePath;
         var cp = _vm.CodePage;
+
+        Task<string> CacheForPreview(string? password, CancellationToken token) =>
+            PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, password, cp, null, PreviewPriority.Foreground, token);
+
+        if (entry.IsEncrypted)
+        {
+            // Verify the password by preparing the real preview, which the renderers below reuse from cache.
+            try
+            {
+                await _vm.ExecuteWithPasswordRetryAsync(entry.Name, pwd => CacheForPreview(pwd, fgToken),
+                    async (_, _, isRetry) =>
+                    {
+                        var response = await RequestPasswordAsync(
+                            L10n.S("输入密码以预览文件"),
+                            L10n.F("「%@」位于加密压缩包内，密码仅在当前窗口会话中生效。", entry.Name),
+                            isRetry, showSessionReuseOption: false, showSkipButton: false,
+                            verifyPassword: CacheForPreview, cancellationToken: fgToken);
+                        return response.Cancelled ? null : response.Password;
+                    });
+            }
+            catch (ArchiveEngineException ex) when (ex.Kind == ArchiveEngineErrorKind.Cancelled)
+            {
+                return new { kind = "locked", entryId = entry.Id, name = entry.Name, sizeText = entry.FormattedSize, kindLabel = entry.KindLabel };
+            }
+        }
 
         if (entry.IsImageFile || entry.IsSvgFile)
         {
@@ -1750,7 +1810,11 @@ public sealed partial class WebBridge : IDisposable
         _vm.ArchiveStateChanged -= OnArchiveStateChanged;
         L10n.LanguageChanged -= OnLanguageChanged;
         if (_core is not null) _core.WebMessageReceived -= OnWebMessageReceived;
-        foreach (var kv in _pendingPasswords) kv.Value.TrySetResult(new PasswordPromptResponse(string.Empty, false, false, true));
-        _pendingPasswords.Clear();
+        foreach (var requestId in _pendingPasswords.Keys)
+        {
+            if (!_pendingPasswords.TryRemove(requestId, out var request)) continue;
+            request.VerificationCancellation?.Cancel();
+            request.Completion.TrySetResult(new PasswordPromptResponse(string.Empty, false, false, true));
+        }
     }
 }

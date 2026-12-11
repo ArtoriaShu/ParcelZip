@@ -85,10 +85,10 @@ public struct MainWindowView: View {
                 isRetry: req.isRetry,
                 showSessionReuseOption: req.showSessionReuseOption,
                 onSubmit: { pw, _ in
-                    viewModel.submitPassword(pw)
+                    try await viewModel.submitPassword(pw, for: req.id)
                 },
                 onCancel: {
-                    viewModel.cancelPasswordPrompt()
+                    viewModel.cancelPasswordPrompt(for: req.id)
                 }
             )
         }

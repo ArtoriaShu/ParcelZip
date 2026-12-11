@@ -3669,19 +3669,23 @@
     const isRetry = !!payload.isRetry;
     const showReuse = !!payload.showSessionReuseOption;
     const showSkip = !!payload.showSkipButton;
+    const verifyInPlace = !!payload.verifyInPlace;
+    const retryMessage = t('密码验证未通过，请检查大小写后重试。');
     let settled = false;
+    let verifying = false;
 
+    const send = (opts) => invokeHost('submitPassword', {
+      requestId,
+      password: opts.password || '',
+      rememberForSession: !!opts.rememberForSession,
+      skipped: !!opts.skipped,
+      cancelled: !!opts.cancelled
+    });
     const respond = (opts) => {
       if (settled) return;
       settled = true;
-      closeModal(false);
-      invokeHost('submitPassword', {
-        requestId,
-        password: opts.password || '',
-        rememberForSession: !!opts.rememberForSession,
-        skipped: !!opts.skipped,
-        cancelled: !!opts.cancelled
-      }).catch(handleHostError);
+      if (appState.activeModal === modal) closeModal(false);
+      send(opts).catch(handleHostError);
     };
 
     // Mirrors macOS PasswordPromptSheet: lock tile + title, red banner on retry, field with an eye
@@ -3697,7 +3701,7 @@
             <div class="pw-subtitle">${escapeHtml(subtitle)}</div>
           </div>
         </div>
-        ${isRetry ? `<div class="pw-error"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M7.13 1.5a1 1 0 0 1 1.74 0l6.5 11.5A1 1 0 0 1 14.5 14.5h-13a1 1 0 0 1-.87-1.5l6.5-11.5ZM8 5.25a.75.75 0 0 0-.75.75v3.5a.75.75 0 0 0 1.5 0V6A.75.75 0 0 0 8 5.25Zm0 7.5a.9.9 0 1 0 0-1.8.9.9 0 0 0 0 1.8Z"/></svg><span>${escapeHtml(t('密码验证未通过，请检查大小写后重试。'))}</span></div>` : ''}
+        <div class="pw-error${isRetry ? '' : ' hidden'}" role="alert"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M7.13 1.5a1 1 0 0 1 1.74 0l6.5 11.5A1 1 0 0 1 14.5 14.5h-13a1 1 0 0 1-.87-1.5l6.5-11.5ZM8 5.25a.75.75 0 0 0-.75.75v3.5a.75.75 0 0 0 1.5 0V6A.75.75 0 0 0 8 5.25Zm0 7.5a.9.9 0 1 0 0-1.8.9.9 0 0 0 0 1.8Z"/></svg><span>${escapeHtml(retryMessage)}</span></div>
         <div class="pw-field-row">
           <input id="pw-input" class="form-input" type="password" autocomplete="off" spellcheck="false" placeholder="${escapeHtml(t('请输入密码'))}" />
           <button id="pw-eye" class="pw-eye" type="button" title="${escapeHtml(t('显示密码'))}" aria-label="${escapeHtml(t('显示密码'))}">${EYE}</button>
@@ -3717,19 +3721,25 @@
       </form>
     `, () => respond({ cancelled: true }));
 
+    const modal = appState.activeModal;
+    modal.passwordRequestId = requestId;
+    const pwForm = document.getElementById('pw-form');
     const pwInput = document.getElementById('pw-input');
     const pwEye = document.getElementById('pw-eye');
     const pwReuse = document.getElementById('pw-reuse');
     const pwOk = document.getElementById('pw-ok');
+    const pwError = pwForm.querySelector('.pw-error');
 
     pwInput.addEventListener('input', () => { pwOk.disabled = pwInput.value.length === 0; });
-    pwEye.addEventListener('click', () => {
-      const showing = pwInput.type === 'text';
-      pwInput.type = showing ? 'password' : 'text';
-      pwEye.innerHTML = showing ? EYE : EYE_OFF;
-      const label = showing ? t('显示密码') : t('隐藏密码');
+    const setPasswordVisible = (visible) => {
+      pwInput.type = visible ? 'text' : 'password';
+      pwEye.innerHTML = visible ? EYE_OFF : EYE;
+      const label = visible ? t('隐藏密码') : t('显示密码');
       pwEye.title = label;
       pwEye.setAttribute('aria-label', label);
+    };
+    pwEye.addEventListener('click', () => {
+      setPasswordVisible(pwInput.type !== 'text');
       pwInput.focus();
     });
 
@@ -3739,24 +3749,48 @@
     document.getElementById('pw-skip')?.addEventListener('click', () => {
       respond({ skipped: true, cancelled: false });
     });
-    document.getElementById('pw-form').addEventListener('submit', (e) => {
+    pwForm.addEventListener('submit', async (e) => {
       e.preventDefault();
-      if (!pwInput.value) return;
-      respond({
-        password: pwInput.value,
-        rememberForSession: pwReuse ? pwReuse.checked : false,
-        skipped: false,
-        cancelled: false
-      });
+      if (!pwInput.value || verifying || settled) return;
+      const opts = { password: pwInput.value, rememberForSession: pwReuse?.checked };
+      if (!verifyInPlace) {
+        respond(opts);
+        return;
+      }
+
+      verifying = true;
+      pwInput.value = '';
+      setPasswordVisible(false);
+      pwInput.disabled = pwEye.disabled = pwOk.disabled = true;
+      pwOk.textContent = t('正在处理数据…');
+      pwError.classList.add('hidden');
+      let result;
+      try { result = await send(opts); }
+      catch (err) { result = { status: 'error', message: err.message }; }
+      if (appState.activeModal !== modal || settled) return;
+      if (result.status === 'accepted' || result.status === 'cancelled') {
+        settled = true;
+        closeModal(false);
+        return;
+      }
+      verifying = false;
+      pwInput.disabled = pwEye.disabled = false;
+      pwOk.textContent = t('确定');
+      pwError.querySelector('span').textContent = result.message || retryMessage;
+      pwError.classList.remove('hidden');
+      pwForm.classList.add('is-retry');
+      pwInput.focus();
+      if (result.status === 'retry') shakePasswordField();
     });
 
-    // macOS shakes the field (not the sheet) on a wrong password.
-    if (isRetry && !reducedMotionQuery.matches) {
+    function shakePasswordField() {
+      if (reducedMotionQuery.matches) return;
       pwInput.animate([
         { transform: 'translateX(0)' }, { transform: 'translateX(-7px)' }, { transform: 'translateX(6px)' },
         { transform: 'translateX(-4px)' }, { transform: 'translateX(2px)' }, { transform: 'translateX(0)' }
       ], { duration: 420, delay: 180, easing: 'linear' });
     }
+    if (isRetry) shakePasswordField();
     setTimeout(() => pwInput.focus(), 30);
   }
 
@@ -5374,6 +5408,10 @@
             break;
           case 'openDialog':
             handleOpenDialog(msg.data);
+            break;
+          case 'closePasswordDialog':
+            if (appState.activeModal?.type === 'password' &&
+                appState.activeModal.passwordRequestId === msg.data?.requestId) closeModal(false);
             break;
           case 'windowMaximized':
             updateMaximizedUI(msg.data && msg.data.maximized);

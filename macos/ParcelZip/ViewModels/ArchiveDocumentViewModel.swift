@@ -17,12 +17,17 @@ public struct PendingPasswordRequest: Identifiable, Sendable {
     public let subtitle: String
     public let isRetry: Bool
     public let showSessionReuseOption: Bool
+    let verifyPassword: (@MainActor @Sendable (String) async throws -> Void)?
 
-    public init(title: String, subtitle: String, isRetry: Bool = false, showSessionReuseOption: Bool = false) {
+    public init(
+        title: String, subtitle: String, isRetry: Bool = false, showSessionReuseOption: Bool = false,
+        verifyPassword: (@MainActor @Sendable (String) async throws -> Void)? = nil
+    ) {
         self.title = title
         self.subtitle = subtitle
         self.isRetry = isRetry
         self.showSessionReuseOption = showSessionReuseOption
+        self.verifyPassword = verifyPassword
     }
 }
 
@@ -1357,12 +1362,21 @@ public final class ArchiveDocumentViewModel: ObservableObject {
 
     public func unlockAndPreviewSelected() {
         Task {
-            guard archiveURL != nil, let entry = primarySelectedEntry else { return }
+            guard let archiveURL, let entry = primarySelectedEntry else { return }
+            let listingID = archiveListingID
+            let codePage = codePage
+            let explicitType = explicitArchiveType
             guard let pw = await promptForPassword(
                 title: L10n.s("输入密码以预览文件"),
                 subtitle: L10n.f("「%@」位于加密压缩包内，密码仅在当前窗口会话中生效。", entry.name),
-                isRetry: previewErrorMessage != nil
-            ) else { return }
+                isRetry: previewErrorMessage != nil,
+                verifyPassword: { password in
+                    _ = try await PreviewCacheManager.shared.cachedFileURL(
+                        for: archiveURL, entry: entry, password: password,
+                        codePage: codePage, explicitType: explicitType
+                    )
+                }
+            ), archiveListingID == listingID, primarySelectedEntry?.id == entry.id else { return }
             sessionPassword = pw
             if !nestedStack.isEmpty {
                 nestedStack[nestedStack.count - 1].password = pw
@@ -2070,13 +2084,15 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         title: String,
         subtitle: String,
         isRetry: Bool,
-        showSessionReuseOption: Bool = false
+        showSessionReuseOption: Bool = false,
+        verifyPassword: (@MainActor @Sendable (String) async throws -> Void)? = nil
     ) async -> String? {
         let req = PendingPasswordRequest(
             title: title,
             subtitle: subtitle,
             isRetry: isRetry,
-            showSessionReuseOption: showSessionReuseOption
+            showSessionReuseOption: showSessionReuseOption,
+            verifyPassword: verifyPassword
         )
         return await withCheckedContinuation { continuation in
             if self.passwordContinuation == nil {
@@ -2095,7 +2111,11 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         passwordRequest = next.request
     }
 
-    public func submitPassword(_ password: String) {
+    public func submitPassword(_ password: String, for requestID: UUID) async throws {
+        guard let request = passwordRequest, request.id == requestID else { return }
+        try await request.verifyPassword?(password)
+        try Task.checkCancellation()
+        guard passwordRequest?.id == requestID else { return }
         let cont = passwordContinuation
         passwordContinuation = nil
         passwordRequest = nil
@@ -2103,7 +2123,8 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         advanceNextPasswordPrompt()
     }
 
-    public func cancelPasswordPrompt() {
+    public func cancelPasswordPrompt(for requestID: UUID) {
+        guard passwordRequest?.id == requestID else { return }
         let cont = passwordContinuation
         passwordContinuation = nil
         passwordRequest = nil
