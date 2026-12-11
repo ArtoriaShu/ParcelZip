@@ -428,6 +428,9 @@ public struct MainWindowView: View {
             Divider()
             statusBar
         }
+        .task(id: viewModel.singleNestedProbeID) { [listingID = viewModel.singleNestedProbeID] in
+            if let listingID { await viewModel.confirmSingleNestedCandidate(for: listingID) }
+        }
         .animation(PZMotion.smooth, value: viewModel.workspaceErrorMessage)
     }
 

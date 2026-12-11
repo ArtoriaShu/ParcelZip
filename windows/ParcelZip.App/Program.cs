@@ -46,10 +46,6 @@ internal static class Program
         }
 
         _ = AppSettingsStore.Shared;
-        if (!string.IsNullOrEmpty(Environment.ProcessPath))
-        {
-            AppSettingsStore.Shared.EnsureExecutablePathSynced(Environment.ProcessPath);
-        }
 
         Task.Run(() => NestedWorkspaceManager.Shared.SweepAbandonedWorkspacesOnLaunch());
 

@@ -587,19 +587,19 @@ public sealed class CoreEngineTests : IDisposable
         var regDir = Path.Combine(_workDir, "rw-regressions");
         Directory.CreateDirectory(regDir);
 
-        // 1. Single-stream .tar.bz2 and .tar.xz synthesize inner .tar entry and unpack recursively
+        // 1. Single-stream tar formats synthesize an inner .tar entry and unpack recursively
         var projDir = Path.Combine(regDir, "proj");
         Directory.CreateDirectory(projDir);
         var readmePath = Path.Combine(projDir, "README.txt");
         File.WriteAllText(readmePath, "hello-tar-stream");
-        foreach (var fmt in new[] { OutputArchiveFormat.TarBz2, OutputArchiveFormat.TarXz })
+        foreach (var fmt in new[] { OutputArchiveFormat.TarGz, OutputArchiveFormat.TarBz2, OutputArchiveFormat.TarXz })
         {
             var archive = Path.Combine(regDir, $"pkg.{fmt.FileExtension()}");
             await engine.CreateArchiveAsync([projDir], new CompressionOptions { OutputPath = archive, Format = fmt });
             var (metadata, entries) = await engine.ListArchiveAsync(archive);
             Assert.Single(entries);
             Assert.EndsWith(".tar", entries[0].NormalizedPath, StringComparison.OrdinalIgnoreCase);
-            if (fmt == OutputArchiveFormat.TarBz2)
+            if (fmt is OutputArchiveFormat.TarGz or OutputArchiveFormat.TarBz2)
                 Assert.Equal((ulong)new FileInfo(archive).Length, metadata.PhysicalSize);
 
             var outDir = Path.Combine(regDir, $"out_{fmt}");

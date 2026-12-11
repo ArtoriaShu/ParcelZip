@@ -309,24 +309,18 @@ public sealed class AppSettingsStore
 
     private void SyncExplorerPrefs(string? executablePathOverride = null)
     {
-        var existing = SharedExplorerPreferences.Load();
-        var exePath = executablePathOverride;
-        if (string.IsNullOrWhiteSpace(exePath))
+        lock (_saveFileLock)
         {
-            exePath = Environment.ProcessPath;
-            if (string.IsNullOrWhiteSpace(exePath) || !exePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            var existing = SharedExplorerPreferences.Load();
+            var prefs = new SharedExplorerPreferences
             {
-                exePath = existing.AppExecutablePath;
-            }
+                MenuStyle = ExplorerMenuStyle,
+                DetectDisguisedArchivesInMenu = DetectDisguisedInExplorerMenu,
+                AppLanguage = AppLanguage,
+                // Only explicit Explorer registration may change the command target.
+                AppExecutablePath = executablePathOverride ?? existing.AppExecutablePath
+            };
+            prefs.Save();
         }
-
-        var prefs = new SharedExplorerPreferences
-        {
-            MenuStyle = ExplorerMenuStyle,
-            DetectDisguisedArchivesInMenu = DetectDisguisedInExplorerMenu,
-            AppLanguage = AppLanguage,
-            AppExecutablePath = exePath ?? string.Empty
-        };
-        prefs.Save();
     }
 }

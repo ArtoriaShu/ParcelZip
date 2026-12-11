@@ -125,7 +125,7 @@ public final class SevenZipEngine: @unchecked Sendable {
         let payloadOffset = UInt64(listing.properties["Offset"] ?? "") ?? detection?.payloadOffset ?? 0
         var physicalSize = UInt64(listing.properties["Physical Size"] ?? "")
         if physicalSize == nil, payloadOffset == 0, !listing.isSplitVolume,
-           type.caseInsensitiveCompare("bzip2") == .orderedSame,
+           ["bzip2", "gzip"].contains(type.lowercased()),
            let fileSize = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize {
             physicalSize = UInt64(exactly: fileSize)
         }

@@ -206,15 +206,14 @@ inline ShellPreferences LoadShellPreferences(HMODULE hModule) {
         }
     }
 
-    // Fallback: locate ParcelZip.exe relative to ShellExt DLL directory
-    if (prefs.appExecutablePath.empty() || GetFileAttributesW(prefs.appExecutablePath.c_str()) == INVALID_FILE_ATTRIBUTES) {
-        auto dllDir = GetDllDirectory(hModule);
-        if (!dllDir.empty()) {
-            std::wstring cand1 = dllDir + L"\\ParcelZip.exe";
-            std::wstring cand2 = dllDir + L"\\..\\ParcelZip.exe";
-            if (GetFileAttributesW(cand1.c_str()) != INVALID_FILE_ATTRIBUTES) prefs.appExecutablePath = cand1;
-            else if (GetFileAttributesW(cand2.c_str()) != INVALID_FILE_ATTRIBUTES) prefs.appExecutablePath = cand2;
-        }
+    // The registered DLL belongs to a specific copy of ParcelZip. Prefer that copy
+    // even when older versions left another executable path in shared preferences.
+    auto dllDir = GetDllDirectory(hModule);
+    if (!dllDir.empty()) {
+        std::wstring sameDirectory = dllDir + L"\\ParcelZip.exe";
+        std::wstring parentDirectory = dllDir + L"\\..\\ParcelZip.exe";
+        if (GetFileAttributesW(sameDirectory.c_str()) != INVALID_FILE_ATTRIBUTES) prefs.appExecutablePath = sameDirectory;
+        else if (GetFileAttributesW(parentDirectory.c_str()) != INVALID_FILE_ATTRIBUTES) prefs.appExecutablePath = parentDirectory;
     }
 
     return prefs;

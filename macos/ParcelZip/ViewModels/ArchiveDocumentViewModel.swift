@@ -61,6 +61,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         didSet {
             displayedSnapshot = nil
             archiveTotals = nil
+            archiveListingID = UUID()
         }
     }
     @Published public var rootDirectoryNode: ArchiveDirectoryNode?
@@ -124,6 +125,8 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     public private(set) var sessionPassword: String?
 
     private var openGeneration: UInt64 = 0
+    private var archiveListingID = UUID()
+    @Published private var confirmedSingleNestedListingID: UUID?
     private var isResettingSearch = false
     private var skipMacJunkForDisplay = AppSettings.shared.skipMacJunkOnExtract
     private var junkSettingsObservation: AnyCancellable?
@@ -269,10 +272,40 @@ public final class ArchiveDocumentViewModel: ObservableObject {
 
     /// Detects classic single-file nested/disguised archives (e.g. mitsu008.7z containing only 圣诞树.mp4).
     public var singleNestedCandidate: ArchiveEntry? {
+        guard let entry = singlePotentialNestedEntry,
+              entry.isKnownArchiveFile || confirmedSingleNestedListingID == archiveListingID else { return nil }
+        return entry
+    }
+
+    private var singlePotentialNestedEntry: ArchiveEntry? {
         let totals = currentArchiveTotals
         let only = skipMacJunkForDisplay ? totals.firstFileWithoutJunk : totals.firstFile
         guard totalFileCount == 1, only?.isPotentiallyNestedArchive == true else { return nil }
         return only
+    }
+
+    var singleNestedProbeID: UUID? {
+        guard let entry = singlePotentialNestedEntry, !entry.isKnownArchiveFile,
+              let size = entry.uncompressedSize, size > 0, size <= Self.autoPreviewLimitBytes(for: entry) else { return nil }
+        return archiveListingID
+    }
+
+    func confirmSingleNestedCandidate(for listingID: UUID) async {
+        guard listingID == singleNestedProbeID, confirmedSingleNestedListingID != listingID,
+              let archiveURL, let entry = singlePotentialNestedEntry else { return }
+        do {
+            let cachedFile = try await PreviewCacheManager.shared.cachedFileURL(
+                for: archiveURL, entry: entry, password: sessionPassword,
+                codePage: codePage, explicitType: explicitArchiveType
+            )
+            let isArchive = try await ArchiveProcess.perform { _ in
+                PolyglotDetector.detect(url: cachedFile) != nil
+            }
+            guard isArchive, !Task.isCancelled, listingID == singleNestedProbeID else { return }
+            confirmedSingleNestedListingID = listingID
+        } catch {
+            // The banner is optional. Unreadable or password-protected candidates can still be opened explicitly.
+        }
     }
 
     public var smartExtractMenuTitle: String {

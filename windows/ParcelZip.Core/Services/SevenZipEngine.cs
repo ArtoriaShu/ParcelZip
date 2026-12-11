@@ -452,7 +452,8 @@ public sealed class SevenZipEngine
             ? parsedOffset
             : (detection?.PayloadOffset ?? 0);
         if (!ulong.TryParse(props.GetValueOrDefault("Physical Size"), out var physicalSize) &&
-            payloadOffset == 0 && !isSplitVolume && type.Equals("bzip2", StringComparison.OrdinalIgnoreCase))
+            payloadOffset == 0 && !isSplitVolume &&
+            (type.Equals("bzip2", StringComparison.OrdinalIgnoreCase) || type.Equals("gzip", StringComparison.OrdinalIgnoreCase)))
         {
             try { physicalSize = (ulong)new FileInfo(WindowsPathSanitizer.ToLongPath(fullPath)).Length; }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

@@ -1411,19 +1411,19 @@ struct ParcelZipVerifier {
         let (_, sjisEntries) = try await engine.listArchive(at: sjisZip, codePage: .auto)
         try assert(sjisEntries.map(\.normalizedPath).contains("資料/テスト結果.txt"), "Shift-JIS ZIP must auto-decode in listing")
 
-        // 2. Single-stream .tar.bz2 and .tar.xz listing + recursive extraction
+        // 2. Single-stream tar listing + recursive extraction
         let srcFolder = regDir.appendingPathComponent("proj", isDirectory: true)
         try fm.createDirectory(at: srcFolder, withIntermediateDirectories: true)
         try Data("hello-tar".utf8).write(to: srcFolder.appendingPathComponent("README.txt"))
-        for fmt in [OutputArchiveFormat.tarBz2, OutputArchiveFormat.tarXz] {
+        for fmt in [OutputArchiveFormat.tarGz, OutputArchiveFormat.tarBz2, OutputArchiveFormat.tarXz] {
             let tarArchive = regDir.appendingPathComponent("pkg.\(fmt.fileExtension)")
             _ = try await engine.createArchive(sources: [srcFolder], options: CompressionOptions(outputURL: tarArchive, format: fmt))
             let (metadata, listed) = try await engine.listArchive(at: tarArchive)
             try assert(listed.count == 1 && listed[0].normalizedPath.hasSuffix(".tar"), "\(fmt.fileExtension) must synthesize inner .tar entry")
-            if fmt == .tarBz2 {
+            if fmt == .tarGz || fmt == .tarBz2 {
                 let fileSize = try tarArchive.resourceValues(forKeys: [.fileSizeKey]).fileSize
                 try assert(fileSize.flatMap { UInt64(exactly: $0) } == metadata.physicalSize,
-                           "bzip2 archive size must match the compressed file length")
+                           "\(fmt.fileExtension) archive size must match the compressed file length")
             }
             let outDir = regDir.appendingPathComponent("out_\(fmt.rawValue)", isDirectory: true)
             let rep = try await NestedWorkspaceManager.shared.recursiveExtract(
@@ -1492,7 +1492,7 @@ struct ParcelZipVerifier {
             // expected
         }
 
-        print("  Legacy CJK ZIP, .tar.bz2/.tar.xz, split .001, NotAnArchive, salvage pruning & ZIP password guard verified ✓")
+        print("  Legacy CJK ZIP, .tar.gz/.tar.bz2/.tar.xz, split .001, NotAnArchive, salvage pruning & ZIP password guard verified ✓")
     }
 
     // MARK: - Optional User-Supplied Real Sample Test (no hardcoded private paths or sizes)

@@ -96,7 +96,6 @@ public static class ShellIntegrationService
         {
             try
             {
-                AppSettingsStore.Shared.EnsureExecutablePathSynced(appExePath);
                 UnregisterUrlProtocol();
 
                 var dllPath = FindShellExtensionDllPath();
@@ -146,6 +145,7 @@ public static class ShellIntegrationService
                     }
                     // Remove classic fallback to avoid duplicate entries once Win11 modern menu is active
                     UnregisterClassicContextMenuPerUser();
+                    AppSettingsStore.Shared.EnsureExecutablePathSynced(appExePath);
                     SHChangeNotify(ShcneAssocChanged, ShcnfIdList, IntPtr.Zero, IntPtr.Zero);
                     return (true, L10n.S("已成功注册 Windows 11 现代右键菜单。"));
                 }
@@ -154,6 +154,7 @@ public static class ShellIntegrationService
                 UnregisterComServerPerUser();
                 // Fallback: register clean per-user classic context menu (always works with zero admin/cert prompts)
                 RegisterClassicContextMenuPerUser(appExePath);
+                AppSettingsStore.Shared.EnsureExecutablePathSynced(appExePath);
                 SHChangeNotify(ShcneAssocChanged, ShcnfIdList, IntPtr.Zero, IntPtr.Zero);
                 return (true, L10n.S("已启用经典右键菜单（Win11 中可通过「显示更多选项」或 Shift+右键使用）。"));
             }
