@@ -4833,6 +4833,7 @@ body.is-file-dragover .welcome-emblem .welcome-drop-badge svg { animation: none;
 }
 
 .subtitle-viewer .sub-cue-row .sub-time {
+  color: var(--accent);
   flex-shrink: 0;
   max-width: 50%;
   overflow-wrap: anywhere;

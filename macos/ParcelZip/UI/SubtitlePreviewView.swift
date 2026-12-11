@@ -381,13 +381,13 @@ public struct SubtitlePreviewView: View {
         .background(Color(nsColor: .textBackgroundColor))
     }
 
-    /// A lyric line: quiet timestamp, then the words; the row highlights under the pointer.
+    /// A lyric line: timestamp in the accent colour, then the words; the row highlights under the pointer.
     private func lyricLine(_ cue: SubtitleCueItem) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 14) {
             if let ts = cue.timestamp {
                 Text(ts)
-                    .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundStyle(.tertiary)
+                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(Color.accentColor)
                     .lineLimit(1)
                     .fixedSize()
             }
