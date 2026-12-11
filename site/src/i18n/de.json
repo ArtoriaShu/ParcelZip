@@ -846,10 +846,24 @@
    ]
   },
   {
+   "t": "Passwort erneut eingeben bei verschlüsselten Vorschauen",
+   "s": "Unter macOS und Windows bleibt der Dialog während der Passwortprüfung geöffnet.",
+   "b": [
+    "Der Dialog schloss sich vor der Passwortprüfung"
+   ],
+   "c": [
+    "Ein falsches Passwort wird im selben Dialog gemeldet"
+   ],
+   "a": [
+    "Das Eingabefeld ist sofort für einen weiteren Versuch bereit",
+    "Das richtige Passwort öffnet die Vorschau"
+   ]
+  },
+  {
    "t": "Nächste Version",
    "s": "In Arbeit: diese Website und Paketmanager. Homebrew und Scoop sind live, winget ist in Prüfung.",
    "b": [
-    "1.5.3"
+    "1.5.4"
    ],
    "c": [
     "Website",

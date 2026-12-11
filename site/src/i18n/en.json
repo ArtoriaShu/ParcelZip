@@ -846,10 +846,24 @@
    ]
   },
   {
+   "t": "Password retries in encrypted previews",
+   "s": "On macOS and Windows, the password dialog stays open while ParcelZip verifies the password.",
+   "b": [
+    "The dialog closed before the password was verified"
+   ],
+   "c": [
+    "Wrong passwords are flagged in the same dialog"
+   ],
+   "a": [
+    "The input is ready for another attempt",
+    "A correct password opens the preview"
+   ]
+  },
+  {
    "t": "Next",
    "s": "In the works: this website and package managers. Homebrew and Scoop are live; winget is under review.",
    "b": [
-    "1.5.3"
+    "1.5.4"
    ],
    "c": [
     "Website",

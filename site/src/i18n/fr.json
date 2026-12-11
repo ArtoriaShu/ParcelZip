@@ -846,10 +846,24 @@
    ]
   },
   {
+   "t": "Nouvelle tentative de mot de passe dans les aperçus chiffrés",
+   "s": "Sur macOS et Windows, la boîte de dialogue reste ouverte pendant la vérification du mot de passe.",
+   "b": [
+    "La boîte de dialogue se fermait avant la vérification"
+   ],
+   "c": [
+    "Un mot de passe incorrect est signalé dans la même boîte de dialogue"
+   ],
+   "a": [
+    "Le champ de saisie est prêt pour une nouvelle tentative",
+    "Le bon mot de passe ouvre l’aperçu"
+   ]
+  },
+  {
    "t": "Prochaine version",
    "s": "En cours : ce site et les gestionnaires de paquets. Homebrew et Scoop sont en ligne, winget est en examen.",
    "b": [
-    "1.5.3"
+    "1.5.4"
    ],
    "c": [
     "Site web",

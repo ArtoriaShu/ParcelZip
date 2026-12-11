@@ -846,10 +846,24 @@
    ]
   },
   {
+   "t": "Reintentos de contraseña en vistas previas cifradas",
+   "s": "En macOS y Windows, el cuadro de diálogo permanece abierto mientras se verifica la contraseña.",
+   "b": [
+    "El cuadro de diálogo se cerraba antes de verificar la contraseña"
+   ],
+   "c": [
+    "El error se muestra en el mismo cuadro de diálogo"
+   ],
+   "a": [
+    "El campo queda listo para volver a escribir la contraseña",
+    "La contraseña correcta abre la vista previa"
+   ]
+  },
+  {
    "t": "Próxima versión",
    "s": "En curso: este sitio y los gestores de paquetes. Homebrew y Scoop ya están disponibles; winget está en revisión.",
    "b": [
-    "1.5.3"
+    "1.5.4"
    ],
    "c": [
     "Sitio web",
