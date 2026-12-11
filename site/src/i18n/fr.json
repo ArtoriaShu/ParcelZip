@@ -213,7 +213,10 @@
   "gk.m.sec": "Sécurité",
   "gk.m.blocked": "« ParcelZip.app » a été bloqué afin de protéger votre Mac.",
   "gk.m.open": "Ouvrir quand même",
-  "gk.m.q": "Ouvrir « ParcelZip.app » ?"
+  "gk.m.q": "Ouvrir « ParcelZip.app » ?",
+  "hero.sys": "macOS 14+ Apple Silicon · Windows 10/11 x64",
+  "hero.rel": "Publiée le {date}",
+  "hero.lic": "Gratuit et open source · GPL-3.0"
  },
  "lanes": {
   "engine": "Moteur",

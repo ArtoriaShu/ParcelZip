@@ -84,24 +84,38 @@ nav .w{display:flex;align-items:center;gap:26px;height:var(--navh)}
 h1{font-size:clamp(36px,4.2vw,58px);line-height:1.06;letter-spacing:-.035em;margin:0;font-weight:750;text-wrap:balance}
 /* hero → promo film. Default (phones, short windows, reduced motion): hero, then the film below it.
    .pin (set by script on large screens): the stage sticks under the nav for one extra screen of scrolling;
-   the hero lifts and fades while the film rises into place, then plays. */
+   the hero lifts and fades while the film rises into place, then plays.
+   Pinned layout ("brand poster"): the badge and lockup sit in the middle of the space above a bottom bar
+   (headline | download | release info), with a small chevron on the centre line below it. */
 #hero{padding-top:clamp(40px,4.6vw,68px);padding-bottom:clamp(28px,3vw,44px)}
-.h-copy .badge{margin-bottom:18px}
-.h-copy .cta{margin-top:clamp(24px,2.6vw,34px)}
-#hero.tight .cta{margin-top:18px}
+.h-lock .badge{margin-bottom:22px}
+.anim .h-lock .badge{animation:up .8s var(--ease) 1.1s both}
+.h-copy .cta{margin-top:clamp(22px,2.4vw,30px)}
+.h-copy .h-info{display:flex;flex-wrap:wrap;justify-content:center;gap:2px 10px;margin:10px 0 0;font-size:13px;color:var(--faint)}
+.h-info b{color:var(--mut);font-weight:600}
 .hint{display:none}
+.story.pin .hero{height:100%;display:flex;flex-direction:column}
+.story.pin .hero>.h-lock{flex:1;justify-content:center;max-width:none}
+.story.pin .h-lock .lock{margin:0;width:min(clamp(420px,46vw,620px),calc((var(--stage) - 340px) * 3.1))}
+.story.pin .hero>.h-copy{max-width:none;width:100%;margin-inline:0;display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:start;gap:24px;text-align:left;border-top:1px solid var(--line);padding-top:22px}
+.story.pin .h-copy h1{font-size:clamp(20px,1.75vw,26px);line-height:1.3;letter-spacing:-.02em;text-wrap:initial}
+.story.pin .h-copy .req{margin:8px 0 0;font-size:12.5px}
+.story.pin .h-copy .cta{margin:0;flex-direction:column;gap:9px}
+.story.pin .h-copy .btn{padding:14px 26px;font-size:16px}.story.pin .h-copy .btn small{display:none}
+.story.pin #other{border:0;padding:0;border-radius:0;font-size:13.5px;color:var(--mut);background:none}.story.pin #other:hover{color:var(--ink)}
+.story.pin .h-copy .h-info{justify-self:end;flex-direction:column;align-items:flex-end;gap:5px;margin:0;font-size:12.5px;text-align:right}
+.story.pin .h-info b{font-size:14px;color:var(--ink)}
 .film{max-width:calc(1080px + 2 * max(5vw,16px));margin-inline:auto;padding:0 max(5vw,16px) clamp(40px,5vw,64px)}
 .story.pin{--stage:calc(100svh - var(--navh));--travel:clamp(320px,70svh,700px);height:calc(var(--stage) + var(--travel))}
 .story.pin .hs{position:sticky;top:var(--navh);height:var(--stage);overflow:hidden}
-.story.pin #hero{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:center;padding-block:16px 72px}
-.story.pin #hero>.w{width:100%}
+.story.pin #hero{position:absolute;inset:0;padding-block:20px 54px}
+.story.pin #hero>.w{height:100%}
 .story.pin .h-lock,.story.pin .h-copy{will-change:transform,opacity}
 .story.pin .film{position:absolute;left:50%;top:50%;width:min(1080px,calc(100% - 64px),calc((var(--stage) - 200px) * 16 / 9));max-width:none;padding:0;opacity:0;visibility:hidden;transform:translate(-50%,40%);will-change:transform,opacity}
-.story.pin .hint{display:grid;justify-items:center;gap:6px;position:absolute;left:50%;bottom:18px;transform:translateX(-50%);background:none;border:0;padding:10px;color:var(--faint);font-size:12px;letter-spacing:.06em;cursor:pointer;transition:color .2s}
-.hint:hover{color:var(--ink)}.hint svg{width:18px;height:18px}
-.anim .story.pin .hint svg{animation:nudge 2.2s var(--ease-io) infinite}
-@keyframes nudge{0%,60%,100%{transform:none}30%{transform:translateY(4px)}}
-#hero.tight .badge{margin-bottom:12px}#hero.tight .req{margin-top:10px}
+.story.pin .hint{display:grid;place-items:center;position:absolute;left:50%;bottom:8px;transform:translateX(-50%);width:40px;height:40px;background:none;border:0;border-radius:50%;padding:0;color:var(--faint);cursor:pointer;transition:color .2s}
+.hint:hover{color:var(--ink)}.hint svg{width:20px;height:20px}
+.anim .story.pin .hint svg{animation:nudge 2.4s var(--ease-io) infinite}
+@keyframes nudge{0%,60%,100%{transform:none}30%{transform:translateY(3px)}}
 .film-h{margin-bottom:14px}
 .film-h .eb{margin-bottom:4px}.film-h .eb b{color:var(--acc);border-color:color-mix(in srgb,var(--acc) 40%,transparent);font-size:9px}
 .film-h h2{font-size:clamp(20px,2vw,28px);margin:0}
@@ -691,7 +705,6 @@ footer{border-top:1px solid var(--line);font-size:14px;color:var(--mut);backgrou
 .fx8 p{margin:0 0 12px;color:var(--mut);font-size:13.5px;line-height:1.5}
 @media(max-width:960px){.fx3{grid-template-columns:minmax(0,1fr)}.fx{flex-direction:row}.fxv{width:44%;flex:none;height:auto;min-height:200px;border-bottom:0;border-right:1px solid var(--line)}.fx8{grid-template-columns:repeat(2,minmax(0,1fr))}.fx8>div:nth-child(odd){padding-left:0;border-left:0}.fx8>div:nth-child(even){padding-left:16px;border-left:1px solid var(--line)}.fx8>div:nth-child(n+3){border-top:1px solid var(--line)}}
 @media(max-width:600px){.fx{flex-direction:column}.fxv{width:auto;height:196px;min-height:0;border-right:0;border-bottom:1px solid var(--line)}.fxt{padding:16px 16px 18px}.fx8>div{padding:14px 10px 4px 0}.fx8>div:nth-child(even){padding-left:12px}.fx8 h4{font-size:14.5px}.fx8 p{font-size:12.5px}}
-#hero.tight .lock{margin-bottom:14px;width:clamp(260px,30vw,400px)}
 
 /* preview showcase: one tab per format family, a mock preview window on the right */
 .pvx{margin-top:clamp(26px,3vw,40px)}
@@ -704,7 +717,7 @@ footer{border-top:1px solid var(--line);font-size:14px;color:var(--mut);backgrou
 .pvx-tabs button:hover{background:var(--bg2)}
 .pvx-tabs button[aria-selected=true]{background:var(--card);border-color:var(--line);box-shadow:var(--sh-1)}
 .pvx-tabs button{position:relative}
-.pvx-tabs.auto button[aria-selected=true]::after{content:"";position:absolute;left:14px;right:14px;bottom:3px;height:2px;border-radius:2px;background:linear-gradient(90deg,var(--acc) calc(var(--pg,0) * 100%),var(--line) 0)}
+.pvx-tabs.auto:not(.hold) button[aria-selected=true]::after{content:"";position:absolute;left:14px;right:14px;bottom:3px;height:2px;border-radius:2px;background:linear-gradient(90deg,var(--acc) calc(var(--pg,0) * 100%),var(--line) 0)}
 .pvx-i{flex:none;display:grid;place-items:center;width:32px;height:32px;border-radius:9px;color:var(--mut);background:var(--bg2);transition:color .2s,background .2s}
 .pvx-i svg{width:18px;height:18px}
 .pvx-tabs button[aria-selected=true] .pvx-i{color:var(--acc);background:var(--accs)}
@@ -798,17 +811,17 @@ footer{border-top:1px solid var(--line);font-size:14px;color:var(--mut);backgrou
 <div class="band" id="hero"><div class="w">
   <div class="hero">
     <div class="h-lock" id="hlock">
+      <a class="badge" href="#iter-sec"><i></i><span id="badget"></span><span aria-hidden="true">→</span></a>
       <div class="lock" id="lock" role="img" aria-label="ParcelZip"><svg viewBox="125 167 842 271" aria-hidden="true"><defs><linearGradient id="lk-og" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FF824C"/><stop offset="1" stop-color="#EC622C"/></linearGradient></defs><g class="lk-cube"><g class="lk-top"><path class="f-top" d="M 245.00 171.00 L 352.20 232.89 L 245.00 294.78 L 137.80 232.89 Z"/></g><g class="lk-left"><path class="f-main" fill-rule="evenodd" d="M 128.95 248.22 L 128.95 372.00 L 236.15 433.89 L 236.15 310.11 Z M 144.12 274.49 L 144.12 363.24 L 220.98 407.62 L 220.98 318.87 Z"/></g><g class="lk-right"><path class="f-right" d="M 361.05 248.22 L 361.05 372.00 L 253.85 433.89 L 253.85 393.04 L 316.02 357.15 L 316.02 301.44 L 292.44 287.83 Z"/></g><g class="lk-or"><path fill="url(#lk-og)" d="M 292.44 287.83 L 316.02 301.44 L 316.02 357.15 L 253.85 393.04 L 253.85 321.06 L 244.37 315.58 Z"/></g></g><g class="lk-word"><path class="lk-g f-main" d="M426.17578125 326.0H443.90625V292.9296875H462.6328125C485.14453125 292.9296875 497.296875 279.3828125 497.296875 260.65625C497.296875 241.9296875 485.27734375 228.25 462.8984375 228.25H426.17578125ZM443.90625 278.38671875V243.05859375H460.17578125C473.390625 242.9921875 479.30078125 250.23046875 479.234375 260.65625C479.30078125 271.015625 473.390625 278.38671875 460.2421875 278.38671875Z"/><path class="lk-g f-main" d="M523.323875 327.0625C534.54653125 327.0625 540.92153125 322.48046875 544.30825 316.10546875H544.573875V326.0H561.24184375V277.921875C561.24184375 264.375 549.886375 254.8125 531.6910625 254.8125C512.9645 254.8125 501.87465625 264.97265625 501.1441875 277.921875H517.94496875C518.542625 272.078125 523.78871875 268.02734375 531.55825 268.02734375C539.32778125 268.02734375 543.97621875 271.9453125 543.97621875 277.85546875V278.1875C543.97621875 282.96875 539.527 283.234375 526.57778125 284.62890625C512.10121875 286.15625 499.08559375 290.20703125 499.08559375 306.14453125C499.08559375 320.08984375 509.31215625 327.0625 523.323875 327.0625ZM527.7066875 314.37890625C520.5348125 314.37890625 516.0191875 311.2578125 515.95278125 305.87890625C515.886375 299.703125 521.92934375 297.046875 528.96840625 296.05078125C535.74184375 295.12109375 541.98403125 293.9921875 544.10903125 292.6640625V300.1015625C544.10903125 308.13671875 538.26528125 314.37890625 527.7066875 314.37890625Z"/><path class="lk-g f-main" d="M569.38059375 326.0H586.64621875V286.0234375C586.64621875 275.53125 592.9548125 270.21875 600.72434375 270.21875C603.77903125 270.21875 607.23215625 270.68359375 608.7595 271.21484375V255.41015625C607.431375 255.078125 605.4391875 254.8125 603.24778125 254.8125C594.88059375 254.8125 589.10325 259.52734375 586.51340625 268.02734375H585.98215625V255.875H569.38059375Z"/><path class="lk-g f-main" d="M642.57834375 327.0625C661.70334375 327.0625 672.660375 314.91015625 673.3244375 300.234375H656.65646875C656.12521875 307.87109375 650.14865625 312.984375 642.64475 312.984375C632.9494375 312.984375 626.441625 304.484375 626.441625 291.00390625C626.441625 277.390625 632.75021875 268.7578125 642.57834375 268.7578125C650.94553125 268.7578125 655.7931875 274.46875 656.9885 281.5078125H673.3244375C672.85959375 267.89453125 661.70334375 254.8125 642.44553125 254.8125C622.12521875 254.8125 608.910375 269.6875 608.910375 291.00390625C608.910375 312.25390625 622.25803125 327.0625 642.57834375 327.0625Z"/><path class="lk-g f-main" d="M709.8850625 327.0625C726.68584375 327.0625 738.8381875 318.03125 741.361625 304.15234375H725.424125C723.56475 310.12890625 717.3225625 313.84765625 710.08428125 313.9140625C699.32646875 313.84765625 692.95146875 305.61328125 693.017875 295.38671875V295.12109375H742.09209375V290.9375C742.09209375 269.2890625 729.674125 254.8125 709.55303125 254.8125C689.1663125 254.8125 676.017875 269.62109375 676.017875 291.00390625C676.017875 312.78515625 689.1663125 327.0625 709.8850625 327.0625ZM693.08428125 283.8984375C693.61553125 275.3984375 699.924125 267.9609375 709.55303125 267.9609375C718.6506875 267.9609375 725.62334375 274.46875 725.955375 283.8984375Z"/><path class="lk-g f-main" d="M765.24503125 228.25H747.913V326.0H765.24503125Z"/><path class="lk-g f-main" d="M778.251625 326.0H855.5485V306.80859375H808.1344375L855.6813125 241.796875V228.25H778.31803125V247.44140625H825.73209375L778.251625 312.453125Z"/><path class="lk-g f-main" d="M861.51178125 326.0H885.01959375V255.875H861.51178125Z"/><path class="lk-g f-main" d="M891.04290625 353.625H914.41790625V314.77734375H914.7499375C918.00384375 322.015625 924.9765 326.9296875 934.539 326.9296875C950.210875 326.9296875 962.69525 314.84375 962.69525 290.8046875C962.69525 266.03515625 949.48040625 254.8125 934.73821875 254.8125C924.9765 254.8125 918.00384375 260.125 914.7499375 267.5625H914.15228125V255.875H891.04290625ZM913.6874375 290.8046875C913.6874375 279.71484375 918.66790625 272.94140625 926.37103125 272.94140625C934.07415625 272.94140625 938.789 279.515625 938.789 290.8046875C938.789 302.2265625 934.07415625 308.80078125 926.37103125 308.80078125C918.66790625 308.80078125 913.6874375 301.89453125 913.6874375 290.8046875Z"/><path class="lk-dot" d="M873.19928125 248.23828125C880.23834375 248.23828125 885.94928125 242.79296875 885.94928125 236.0859375C885.94928125 229.4453125 880.23834375 224.0 873.19928125 224.0C866.16021875 224.0 860.44928125 229.4453125 860.44928125 236.0859375C860.44928125 242.79296875 866.16021875 248.23828125 873.19928125 248.23828125Z"/></g><rect class="lk-bar" x="424" y="352" width="54" height="4" rx="2"/><text class="lk-tag" x="425" y="402" data-t="hero.tag"></text></svg></div>
     </div>
     <div class="h-copy" id="hcopy">
-      <a class="badge" href="#iter-sec"><i></i><span id="badget"></span><span aria-hidden="true">→</span></a>
-      <h1 data-h="hero.h1"></h1>
+      <div class="h-l"><h1 data-h="hero.h1"></h1><p class="req" data-t="hero.sys"></p></div>
       <div class="cta"><a class="btn" id="primary" href="#"><span id="ptext"></span><small id="psize"></small></a><a class="btn2" href="#download" id="other"></a></div>
-      <p class="req" data-t="hero.req"></p>
+      <p class="h-info"><b class="m">v{{V}}</b><span data-t="hero.rel"></span><span data-t="hero.lic"></span></p>
     </div>
   </div>
 </div></div>
-<button class="hint" id="hint" type="button"><span data-t="film.hint"></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v15m-6-6 6 6 6-6"/></svg></button>
+<button class="hint" id="hint" type="button" data-a="film.hint" aria-label="Scroll"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
 <section class="film" id="film" aria-labelledby="film-h">
   <div class="film-h"><span class="eb"><b class="m">▶</b><span data-t="film.eb"></span></span><h2 id="film-h" data-t="film.h"></h2><p data-t="hero.lede"></p></div>
   <div class="frame" id="frame"><video id="filmv" muted playsinline preload="none" poster="assets/film/promo-zh-poster.jpg" aria-labelledby="film-h"></video>
@@ -1064,9 +1077,10 @@ function toggle(){if(complete){complete=false;v.currentTime=0}
 function render(){raf=0;
   /* the stage sticks at the nav's height, so progress runs from "story top at the nav" to "sticky range ends" */
   if(pin){const H=hs.offsetHeight,travel=Math.max(1,story.offsetHeight-H);p=c01((stick()-story.getBoundingClientRect().top)/travel);
-    const b=ss(p/.8),c=1-ss(p/.3),f=1-ss((p-.35)/.4),u=ss((p-.1)/.82);
+    /* hand-over in sequence: the bar drops away first, the lockup lifts and is gone by ~45%, then the film rises */
+    const b=ss(p/.6),c=1-ss(p/.3),f=1-ss((p-.08)/.36),u=ss((p-.2)/.74);
     hl.style.transform=`translateY(${(-b*H*.16).toFixed(1)}px) scale(${(1-b*.3).toFixed(4)})`;hl.style.opacity=f.toFixed(3);
-    hc.style.transform=`translateY(${(-b*H*.1).toFixed(1)}px)`;hc.style.opacity=c.toFixed(3);hc.inert=p>.25;
+    hc.style.transform=`translateY(${(b*H*.06).toFixed(1)}px)`;hc.style.opacity=c.toFixed(3);hc.inert=p>.25;
     hint.style.opacity=c.toFixed(3);hint.inert=p>.25;
     fl.style.visibility=p>.08?'visible':'hidden';fl.style.opacity=u.toFixed(3);fl.style.transform=`translate(-50%,calc(-50% + ${((1-u)*H*.62).toFixed(1)}px))`;fl.inert=p<.9;
     if(p>.005)load()}
@@ -1074,7 +1088,7 @@ function render(){raf=0;
 const queue=()=>{if(!raf)raf=requestAnimationFrame(render)};
 function layout(){pin=ANIM&&PQ.matches;story.classList.toggle('pin',pin);
   if(!pin){p=1;[hl,hc,hint,fl].forEach(e=>{e.style.removeProperty('transform');e.style.removeProperty('opacity');e.style.removeProperty('visibility');e.inert=false})}
-  fitHero();render()}
+  render()}
 PQ.addEventListener('change',layout);addEventListener('scroll',queue,{passive:true});addEventListener('resize',queue);
 new IntersectionObserver(([e])=>{ratio=e.intersectionRatio;reconcile()},{threshold:[0,.25,.5,.75,.9,1]}).observe(fr);
 new IntersectionObserver(([e])=>{if(e.isIntersecting&&!pin)load()},{rootMargin:'400px 0px'}).observe(fr);
@@ -1093,20 +1107,25 @@ layout();sync()}
 {const cards=$$('.fx');const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){const c=e.target;c.classList.add('in');setTimeout(()=>c.classList.add('go'),250+(+c.style.getPropertyValue('--i')||0)*160);io.unobserve(c)}}),{threshold:.35});cards.forEach(c=>{if(ANIM)io.observe(c);else c.classList.add('in','go');c.addEventListener('mouseenter',()=>{if(!c.classList.contains('go')||c._t)return;c.classList.add('re');void c.offsetWidth;c.classList.remove('re');c._t=setTimeout(()=>c._t=0,2600)})})}
 
 /* ---------- preview showcase: tabs, auto-advance while visible ---------- */
-{/* Auto-advances while on screen; a progress line runs on the active tab and pauses on hover.
-   Any manual pick stops the carousel for good. */
-const box=$('#pvx');if(box){const list=$('.pvx-tabs',box),tabs=$$('button',list);let cur=0,auto=ANIM,vis=false,hov=false,el=0,last=0,raf=0;const DUR=4800;
+{/* Auto-advances while on screen, with a progress line on the active tab.
+   Pointing at a tab shows it at once; while the pointer (or keyboard focus) is anywhere in the showcase the carousel holds,
+   and it resumes from the current tab when the pointer leaves. A tap on a touch screen holds that tab a little longer. */
+const box=$('#pvx');if(box){const list=$('.pvx-tabs',box),tabs=$$('button',list);let cur=0,auto=ANIM,vis=false,hov=false,foc=false,el=0,last=0,raf=0;const DUR=4800,HOLD=6000;
+const fine=matchMedia('(hover:hover) and (pointer:fine)');
 const show=i=>{cur=i;el=0;const b=tabs[i],k=b.dataset.k;tabs.forEach(x=>{x.setAttribute('aria-selected',x===b);x.style.removeProperty('--pg')});
   $$('.pvp',box).forEach(p=>p.classList.toggle('on',p.dataset.k===k));$('#pvx-name').textContent=b.dataset.name;$('#pvx-fmt').textContent=b.dataset.fmt;
   $('#pvx-tog').hidden=b.dataset.tog!=='1';$('#pvx-win').setAttribute('aria-labelledby',b.id);
   /* on narrow screens the tabs are a sideways strip: keep the active pill in view without scrolling the page */
   if(list.scrollWidth>list.clientWidth){const l=b.offsetLeft-list.offsetLeft,r=l+b.offsetWidth;if(l<list.scrollLeft||r>list.scrollLeft+list.clientWidth)list.scrollTo({left:l-12,behavior:ANIM?'smooth':'auto'})}};
-const stop=()=>{auto=false;list.classList.remove('auto');cancelAnimationFrame(raf);tabs.forEach(x=>x.style.removeProperty('--pg'))};
-const tick=now=>{raf=0;if(!auto)return;const run=vis&&!hov&&!document.hidden;if(run&&last)el+=Math.min(now-last,100);last=run?now:0;
-  if(el>=DUR)show((cur+1)%tabs.length);tabs[cur].style.setProperty('--pg',(el/DUR).toFixed(4));if(run)raf=requestAnimationFrame(tick)};
-const wake=()=>{if(auto&&!raf){last=0;raf=requestAnimationFrame(tick)}};
-tabs.forEach((b,i)=>{b.onclick=()=>{stop();show(i)};b.onkeydown=e=>{const d={ArrowDown:1,ArrowRight:1,ArrowUp:-1,ArrowLeft:-1}[e.key];if(d){e.preventDefault();stop();const n=(i+d+tabs.length)%tabs.length;tabs[n].focus();show(n)}}});
-box.addEventListener('mouseenter',()=>hov=true);box.addEventListener('mouseleave',()=>{hov=false;wake()});
+const held=()=>hov||foc;
+const tick=now=>{raf=0;if(!auto)return;const run=vis&&!held()&&!document.hidden;if(run&&last)el+=Math.min(now-last,100);last=run?now:0;
+  if(el>=DUR)show((cur+1)%tabs.length);tabs[cur].style.setProperty('--pg',Math.max(0,el/DUR).toFixed(4));if(run)raf=requestAnimationFrame(tick)};
+const wake=()=>{list.classList.toggle('hold',held());if(auto&&!raf){last=0;raf=requestAnimationFrame(tick)}};
+const pick=(i,extra)=>{if(i!==cur)show(i);else el=0;if(extra)el=-HOLD;tabs[i].style.setProperty('--pg',0)};
+tabs.forEach((b,i)=>{b.addEventListener('mouseenter',()=>{if(fine.matches)pick(i)});b.onclick=()=>pick(i,!fine.matches);
+  b.onkeydown=e=>{const d={ArrowDown:1,ArrowRight:1,ArrowUp:-1,ArrowLeft:-1}[e.key];if(d){e.preventDefault();const n=(i+d+tabs.length)%tabs.length;tabs[n].focus();pick(n)}}});
+box.addEventListener('mouseenter',()=>{if(!fine.matches)return;hov=true;wake()});box.addEventListener('mouseleave',()=>{if(!hov)return;hov=false;el=0;wake()});
+list.addEventListener('focusin',e=>{let kb=false;try{kb=e.target.matches(':focus-visible')}catch(x){}if(kb){foc=true;wake()}});list.addEventListener('focusout',e=>{if(!list.contains(e.relatedTarget)){foc=false;el=0;wake()}});
 new IntersectionObserver(es=>{vis=es[0].isIntersecting;wake()},{threshold:.35}).observe(box);
 document.addEventListener('visibilitychange',wake);
 if(auto)list.classList.add('auto');show(0)}}
@@ -1186,8 +1205,6 @@ if(ANIM){
   }
 }
 onLang.push(buildShot);
-function fitHero(){const top=$('#hero'),h1=$('#hero h1'),w=$('#hero>.w');h1.style.fontSize='';top.classList.remove('tight');if(!$('#top').classList.contains('pin'))return;const cs=getComputedStyle(top),avail=top.clientHeight-parseFloat(cs.paddingTop)-parseFloat(cs.paddingBottom);let fs=parseFloat(getComputedStyle(h1).fontSize);while(w.offsetHeight>avail&&fs>44){fs-=1;h1.style.fontSize=fs+'px'}if(w.offsetHeight>avail){top.classList.add('tight');while(w.offsetHeight>avail&&fs>30){fs-=1;h1.style.fontSize=fs+'px'}}}
-onLang.push(fitHero);{let ft;addEventListener('resize',()=>{clearTimeout(ft);ft=setTimeout(fitHero,120)})}document.fonts?.ready.then(fitHero);
 
 
 /* ---------- feature map: one core chip, six traces; stations sit in release order, so traces grow with the timeline ---------- */

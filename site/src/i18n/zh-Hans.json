@@ -213,7 +213,10 @@
   "gk.m.sec": "安全性",
   "gk.m.blocked": "已阻止使用“ParcelZip.app”，以保护你的 Mac。",
   "gk.m.open": "仍要打开",
-  "gk.m.q": "要打开“ParcelZip.app”吗？"
+  "gk.m.q": "要打开“ParcelZip.app”吗？",
+  "hero.sys": "macOS 14+ Apple 芯片 · Windows 10/11 x64",
+  "hero.rel": "{date}发布",
+  "hero.lic": "免费开源 · GPL-3.0"
  },
  "lanes": {
   "engine": "解压引擎",

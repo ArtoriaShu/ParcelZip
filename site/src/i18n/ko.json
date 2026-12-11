@@ -213,7 +213,10 @@
   "gk.m.sec": "보안",
   "gk.m.blocked": "Mac을 보호하기 위해 'ParcelZip.app'이(가) 차단되었습니다.",
   "gk.m.open": "그래도 열기",
-  "gk.m.q": "'ParcelZip.app'을(를) 여시겠습니까?"
+  "gk.m.q": "'ParcelZip.app'을(를) 여시겠습니까?",
+  "hero.sys": "macOS 14+ Apple 실리콘 · Windows 10/11 x64",
+  "hero.rel": "{date} 출시",
+  "hero.lic": "무료 오픈 소스 · GPL-3.0"
  },
  "lanes": {
   "engine": "엔진",
