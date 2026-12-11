@@ -212,6 +212,11 @@ public sealed class ArchiveCommentAndSfxTests : IDisposable
     [Fact]
     public async Task MarkOfTheWeb_PropagatesToEverythingExtracted()
     {
+        var modifiedUtc = new DateTime(2003, 2, 4, 5, 6, 8, DateTimeKind.Utc);
+        foreach (var source in _sources)
+        {
+            File.SetLastWriteTimeUtc(source, modifiedUtc);
+        }
         var zip = await CreateZipAsync("downloaded.zip");
         const string zone = "[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=https://example.invalid/downloaded.zip\r\n";
         File.WriteAllText(zip + ":Zone.Identifier", zone);
@@ -224,12 +229,17 @@ public sealed class ArchiveCommentAndSfxTests : IDisposable
         foreach (var file in extracted)
         {
             Assert.Equal(zone, File.ReadAllText(file + ":Zone.Identifier"));
+            Assert.Equal(modifiedUtc, File.GetLastWriteTimeUtc(file));
         }
 
         // Raw extraction into an empty staging folder (drag-out / nested layers) is marked too…
         var staging = Path.Combine(_workDir, "motw-staging");
         await SevenZipEngine.Shared.ExtractEntriesAsync(zip, null, staging);
-        Assert.All(Directory.GetFiles(staging), f => Assert.True(File.Exists(f + ":Zone.Identifier")));
+        Assert.All(Directory.GetFiles(staging), file =>
+        {
+            Assert.Equal(zone, File.ReadAllText(file + ":Zone.Identifier"));
+            Assert.Equal(modifiedUtc, File.GetLastWriteTimeUtc(file));
+        });
 
         // …but pre-existing unrelated files in a non-empty destination are never touched.
         var shared = Path.Combine(_workDir, "motw-shared");

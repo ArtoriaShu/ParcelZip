@@ -90,9 +90,22 @@ public static class DownloadProvenance
     {
         try
         {
-            using var writer = new FileStream(WindowsPathSanitizer.ToLongPath(file) + ZoneStream, FileMode.Create,
+            var path = WindowsPathSanitizer.ToLongPath(file);
+            var modifiedUtc = File.GetLastWriteTimeUtc(path);
+            var writer = new FileStream(path + ZoneStream, FileMode.Create,
                 FileAccess.Write, FileShare.None);
-            writer.Write(zone);
+            try
+            {
+                using (writer)
+                {
+                    writer.Write(zone);
+                }
+            }
+            finally
+            {
+                // NTFS updates the file's modification time when the alternate stream is written.
+                File.SetLastWriteTimeUtc(path, modifiedUtc);
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
         {

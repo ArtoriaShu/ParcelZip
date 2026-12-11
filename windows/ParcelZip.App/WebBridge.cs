@@ -320,7 +320,9 @@ public sealed partial class WebBridge : IDisposable
             {
                 int frameIdx = GetInt(p, "frameIndex");
                 var dirPath = GetString(p, "directoryPath") ?? string.Empty;
+                bool staysInCurrentFrame = frameIdx == _vm.NestedDepth;
                 await _vm.NavigateToBreadcrumbAsync(new BreadcrumbSegment(string.Empty, frameIdx, dirPath, false, false));
+                if (staysInCurrentFrame) PushEvent("state", BuildArchiveState());
                 return null;
             }
 
