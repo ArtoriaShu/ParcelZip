@@ -29,7 +29,9 @@ KINDS = {
     "portable": "-windows-x64-portable.zip",
     "lightweight": "-windows-x64-lightweight.zip",
 }
-ASSETS = ["workspace-zh.svg", "workspace-en.svg"]  # drawn by site/tools/make_workspace.py
+# Folders under src/assets/ that the page uses: real app captures, the web encodes of the promo film,
+# and the app icon (from macos/Resources/AppIcon.icns) for the first-launch guide.
+ASSETS = ["shot", "film", "brand"]
 IN_ACTIONS = os.environ.get("GITHUB_ACTIONS") == "true"
 
 
@@ -121,7 +123,7 @@ def build(release):
     (DIST / "assets").mkdir(parents=True)
     (DIST / "index.html").write_text(html, encoding="utf-8")
     for name in ASSETS:
-        shutil.copy2(SRC / "assets" / name, DIST / "assets" / name)
+        shutil.copytree(SRC / "assets" / name, DIST / "assets" / name)
     print(f"built {DIST.relative_to(REPO_ROOT)}/index.html for ParcelZip {release['version']} ({release['date']}), {len(html) // 1024} KB")
 
 
