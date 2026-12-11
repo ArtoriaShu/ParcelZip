@@ -143,7 +143,7 @@
   "fx3.d": "Fotos, RAW, PDF, Office, subtítulos, fuentes y código se previsualizan al seleccionarlos.",
   "fx3.b1": "Solo lee el archivo elegido, nunca todo el paquete",
   "fx3.b2": "La tira muestra el contenido y el formato de cada archivo",
-  "fx3.b3": "Vista previa a ventana completa, pasa con ← →",
+  "fx3.b3": "Vista previa a pantalla completa, con flechas para cambiar de archivo",
   "fxv.open": "Abrir",
   "fxv.files": "archivos",
   "f8.1t": "Resaltado de código",
@@ -161,7 +161,31 @@
   "f8.7t": "Nativo en ambas plataformas",
   "f8.7d": "Swift y .NET, 8 idiomas, modo claro y oscuro.",
   "f8.8t": "Gratis y de código abierto",
-  "f8.8d": "GPL-3.0, con el motor oficial 7-Zip 26.02."
+  "f8.8d": "GPL-3.0, con el motor oficial 7-Zip 26.02.",
+  "pvx.h": "Qué muestra la vista previa",
+  "pvx.p": "Selecciona un archivo para verlo tal como se debe mostrar. En Markdown, letras, subtítulos y tablas puedes alternar entre la vista con formato y el contenido original.",
+  "pvx.code.t": "Código",
+  "pvx.code.d": "Sintaxis resaltada en 36 lenguajes y líneas numeradas",
+  "pvx.md.t": "Markdown",
+  "pvx.md.d": "Títulos, listas, tablas y bloques de código con formato",
+  "pvx.lrc.t": "Letras",
+  "pvx.lrc.d": "Líneas sincronizadas, con título, artista y álbum",
+  "pvx.sub.t": "Subtítulos",
+  "pvx.sub.d": "Cada subtítulo con su tiempo y texto",
+  "pvx.csv.t": "Tablas",
+  "pvx.csv.d": "CSV y TSV en forma de tabla",
+  "pvx.img.t": "Imágenes y RAW",
+  "pvx.img.d": "Formatos comunes, PSD, imágenes animadas y RAW de cámara",
+  "pvx.doc.t": "PDF y Office",
+  "pvx.doc.d": "Contenido de PDF, Word, Excel y PowerPoint",
+  "pvx.font.t": "Fuentes",
+  "pvx.font.d": "Muestra tipográfica",
+  "pvx.render": "Formato",
+  "pvx.source": "Original",
+  "pvx.ti": "Título",
+  "pvx.ar": "Artista",
+  "pvx.al": "Álbum",
+  "pvx.foot": "El audio y el vídeo se reproducen en la vista previa. Para los demás archivos, puedes ver su ficha de información o sus bytes en HEX."
  },
  "lanes": {
   "engine": "Motor",
@@ -258,7 +282,7 @@
   ],
   "film": [
    "Tira y visor",
-   "Tira inferior con todos los archivos (fotos, páginas PDF, primeras líneas de texto y código, cada uno con su formato) y visor a pantalla completa con ← → y datos del archivo."
+   "Tira inferior con todos los archivos (fotos, páginas PDF, primeras líneas de texto y código, cada uno con su formato) y visor a pantalla completa con navegación mediante las teclas de flecha y datos del archivo."
   ],
   "hl": [
    "Resaltado de sintaxis",
@@ -377,7 +401,7 @@
   "space": [
    "Espacio",
    "Vista rápida (defecto) / visor",
-   "Visor a pantalla completa · ← →"
+   "Visor a pantalla completa · teclas de flecha"
   ],
   "nest": [
    "Entrar / extraer todo",

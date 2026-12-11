@@ -143,7 +143,7 @@
   "fx3.d": "Photos, RAW, PDF, Office, subtitles, fonts and code preview the moment you select them.",
   "fx3.b1": "Reads only the selected file, never the whole archive",
   "fx3.b2": "The filmstrip shows each file's content and format",
-  "fx3.b3": "Full-window preview with ← → paging",
+  "fx3.b3": "Full-window preview; arrow keys step through files",
   "fxv.open": "Open",
   "fxv.files": "files",
   "f8.1t": "Code highlighting",
@@ -161,7 +161,31 @@
   "f8.7t": "Native on both platforms",
   "f8.7d": "Swift and .NET, 8 languages, light and dark mode.",
   "f8.8t": "Free and open source",
-  "f8.8d": "GPL-3.0, with the official 7-Zip 26.02 engine inside."
+  "f8.8d": "GPL-3.0, with the official 7-Zip 26.02 engine inside.",
+  "pvx.h": "What preview can show",
+  "pvx.p": "Select a file and see it as it is meant to look. Markdown, lyrics, subtitles and tables switch between rendered and source views.",
+  "pvx.code.t": "Code",
+  "pvx.code.d": "Syntax highlighting for 36 languages, with line numbers",
+  "pvx.md.t": "Markdown",
+  "pvx.md.d": "Headings, lists, tables and code blocks, laid out",
+  "pvx.lrc.t": "Lyrics",
+  "pvx.lrc.d": "Line by line on the timeline, with title, artist and album",
+  "pvx.sub.t": "Subtitles",
+  "pvx.sub.d": "Every cue with its timing and text",
+  "pvx.csv.t": "Tables",
+  "pvx.csv.d": "CSV and TSV shown as a table",
+  "pvx.img.t": "Images and RAW",
+  "pvx.img.d": "Common formats, PSD, animated images and camera RAW",
+  "pvx.doc.t": "PDF and Office",
+  "pvx.doc.d": "PDF, Word, Excel and PowerPoint content",
+  "pvx.font.t": "Fonts",
+  "pvx.font.d": "A type specimen of the font",
+  "pvx.render": "Rendered",
+  "pvx.source": "Source",
+  "pvx.ti": "Title",
+  "pvx.ar": "Artist",
+  "pvx.al": "Album",
+  "pvx.foot": "Audio and video play right in the preview. Any other file shows an info card, or its bytes in HEX."
  },
  "lanes": {
   "engine": "Engine",
@@ -258,7 +282,7 @@
   ],
   "film": [
    "Filmstrip and lightbox",
-   "Bottom filmstrip of every file (photos, PDF pages, the first lines of text and code, each with a format badge) and a full-window lightbox with ← → paging and file details."
+   "Bottom filmstrip of every file (photos, PDF pages, the first lines of text and code, each with a format badge) and a full-window lightbox with arrow-key paging and file details."
   ],
   "hl": [
    "Syntax highlighting",
@@ -377,7 +401,7 @@
   "space": [
    "Space",
    "Quick Look (default) / lightbox",
-   "Full-window lightbox · ← →"
+   "Full-window lightbox · arrow keys"
   ],
   "nest": [
    "Step in / unwrap all",

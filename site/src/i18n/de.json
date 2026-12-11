@@ -143,7 +143,7 @@
   "fx3.d": "Fotos, RAW, PDF, Office, Untertitel, Schriften und Code erscheinen, sobald Sie sie auswählen.",
   "fx3.b1": "Liest nur die gewählte Datei, nie das ganze Archiv",
   "fx3.b2": "Der Filmstreifen zeigt Inhalt und Format jeder Datei",
-  "fx3.b3": "Vorschau im ganzen Fenster, Blättern mit ← →",
+  "fx3.b3": "Vollbildvorschau mit Pfeiltasten zum Dateiwechsel",
   "fxv.open": "Öffnen",
   "fxv.files": "Dateien",
   "f8.1t": "Code-Hervorhebung",
@@ -161,7 +161,31 @@
   "f8.7t": "Nativ auf beiden Plattformen",
   "f8.7d": "Swift und .NET, 8 Sprachen, heller und dunkler Modus.",
   "f8.8t": "Kostenlos und Open Source",
-  "f8.8d": "GPL-3.0, mit der offiziellen 7-Zip-26.02-Engine."
+  "f8.8d": "GPL-3.0, mit der offiziellen 7-Zip-26.02-Engine.",
+  "pvx.h": "Was die Vorschau zeigt",
+  "pvx.p": "Wählen Sie eine Datei aus und sehen Sie sie so, wie sie gedacht ist. Markdown, Liedtexte, Untertitel und Tabellen wechseln zwischen formatierter Ansicht und Quelltext.",
+  "pvx.code.t": "Code",
+  "pvx.code.d": "Syntaxfarben für 36 Sprachen plus Zeilennummern",
+  "pvx.md.t": "Markdown",
+  "pvx.md.d": "Überschriften, Listen, Tabellen und Codeblöcke formatiert",
+  "pvx.lrc.t": "Liedtexte",
+  "pvx.lrc.d": "Zeilengenau zum Song, mit Titel, Interpret und Album",
+  "pvx.sub.t": "Untertitel",
+  "pvx.sub.d": "Jeder Untertitel mit Zeitangabe und Text",
+  "pvx.csv.t": "Tabellen",
+  "pvx.csv.d": "CSV und TSV als Tabelle",
+  "pvx.img.t": "Bilder und RAW",
+  "pvx.img.d": "Gängige Bildformate, PSD, Animationen und Kamera-RAW",
+  "pvx.doc.t": "PDF und Office",
+  "pvx.doc.d": "Inhalte aus PDF, Word, Excel und PowerPoint",
+  "pvx.font.t": "Schriften",
+  "pvx.font.d": "Schriftmuster zur Vorschau",
+  "pvx.render": "Formatiert",
+  "pvx.source": "Quelltext",
+  "pvx.ti": "Titel",
+  "pvx.ar": "Interpret",
+  "pvx.al": "Album",
+  "pvx.foot": "Audio und Video lassen sich direkt in der Vorschau abspielen. Für andere Dateien zeigt sie eine Infokarte oder die Bytes in HEX."
  },
  "lanes": {
   "engine": "Engine",
@@ -258,7 +282,7 @@
   ],
   "film": [
    "Filmstreifen",
-   "Filmstreifen unten mit allen Dateien – Fotos, PDF-Seiten, die ersten Zeilen von Text und Code, jeweils mit Formatlabel – und Vollbild-Lightbox mit ← → und Dateiinfos."
+   "Filmstreifen unten mit allen Dateien – Fotos, PDF-Seiten, die ersten Zeilen von Text und Code, jeweils mit Formatlabel – und Vollbild-Lightbox mit Pfeiltasten zum Blättern und Dateiinfos."
   ],
   "hl": [
    "Syntaxhervorhebung",
@@ -377,7 +401,7 @@
   "space": [
    "Leertaste",
    "Quick Look (Standard) / Lightbox",
-   "Vollbild-Lightbox · ← →"
+   "Vollbild-Lightbox · Pfeiltasten"
   ],
   "nest": [
    "Hinein / alles",

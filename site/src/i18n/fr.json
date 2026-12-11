@@ -143,7 +143,7 @@
   "fx3.d": "Photos, RAW, PDF, Office, sous-titres, polices et code s’affichent dès la sélection.",
   "fx3.b1": "Lit seulement le fichier choisi, jamais toute l’archive",
   "fx3.b2": "La pellicule montre le contenu et le format de chaque fichier",
-  "fx3.b3": "Aperçu plein fenêtre, navigation avec ← →",
+  "fx3.b3": "Aperçu plein écran, flèches pour changer de fichier",
   "fxv.open": "Ouvrir",
   "fxv.files": "fichiers",
   "f8.1t": "Coloration du code",
@@ -161,7 +161,31 @@
   "f8.7t": "Natif sur les deux plateformes",
   "f8.7d": "Swift et .NET, 8 langues, modes clair et sombre.",
   "f8.8t": "Gratuit et open source",
-  "f8.8d": "GPL-3.0, avec le moteur officiel 7-Zip 26.02."
+  "f8.8d": "GPL-3.0, avec le moteur officiel 7-Zip 26.02.",
+  "pvx.h": "Formats pris en charge dans l’aperçu",
+  "pvx.p": "Sélectionnez un fichier pour le voir tel qu’il doit s’afficher. Pour Markdown, les paroles, les sous-titres et les tableaux, passez du rendu à la source.",
+  "pvx.code.t": "Code",
+  "pvx.code.d": "Coloration pour 36 langages, lignes numérotées",
+  "pvx.md.t": "Markdown",
+  "pvx.md.d": "Titres, listes, tableaux et blocs de code mis en forme",
+  "pvx.lrc.t": "Paroles",
+  "pvx.lrc.d": "Lignes synchronisées, avec titre, artiste et album",
+  "pvx.sub.t": "Sous-titres",
+  "pvx.sub.d": "Chaque réplique avec son minutage",
+  "pvx.csv.t": "Tableaux",
+  "pvx.csv.d": "CSV et TSV affichés en tableau",
+  "pvx.img.t": "Images et RAW",
+  "pvx.img.d": "Formats courants, PSD, images animées et RAW photo",
+  "pvx.doc.t": "PDF et Office",
+  "pvx.doc.d": "Contenu PDF, Word, Excel et PowerPoint",
+  "pvx.font.t": "Polices",
+  "pvx.font.d": "Un échantillon de la police",
+  "pvx.render": "Rendu",
+  "pvx.source": "Source",
+  "pvx.ti": "Titre",
+  "pvx.ar": "Artiste",
+  "pvx.al": "Album",
+  "pvx.foot": "L’audio et la vidéo se lisent directement dans l’aperçu. Les autres fichiers affichent une fiche d’infos, ou leurs octets en HEX."
  },
  "lanes": {
   "engine": "Moteur",
@@ -258,7 +282,7 @@
   ],
   "film": [
    "Pellicule et visionneuse",
-   "Pellicule en bas avec tous les fichiers – photos, pages PDF, premières lignes du texte et du code, chacun avec son badge de format – et visionneuse plein écran avec ← → et infos du fichier."
+   "Pellicule en bas avec tous les fichiers – photos, pages PDF, premières lignes du texte et du code, chacun avec son badge de format – et visionneuse plein écran avec navigation par les touches fléchées et infos du fichier."
   ],
   "hl": [
    "Coloration syntaxique",
@@ -377,7 +401,7 @@
   "space": [
    "Espace",
    "Coup d’œil (défaut) / visionneuse",
-   "Visionneuse plein écran · ← →"
+   "Visionneuse plein écran · touches fléchées"
   ],
   "nest": [
    "Entrer / tout extraire",
