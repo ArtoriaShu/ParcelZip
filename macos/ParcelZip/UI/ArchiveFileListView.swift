@@ -39,7 +39,7 @@ public struct ArchiveFileListView: NSViewRepresentable {
         let columns: [(id: String, title: String, width: CGFloat, minWidth: CGFloat, maxWidth: CGFloat, sortKey: ArchiveSortColumn)] = [
             ("name", L10n.s("名称"), 240, 140, 1200, .name),
             ("size", L10n.s("原始大小"), 80, 66, 130, .size),
-            ("packed", L10n.s("压缩后"), 80, 66, 130, .packedSize),
+            ("ratio", L10n.s("压缩率"), 64, 56, 110, .ratio),
             ("modified", L10n.s("修改时间"), 128, 112, 170, .modifiedDate),
             ("method", L10n.s("方式"), 96, 76, 180, .method)
         ]
@@ -52,7 +52,7 @@ public struct ArchiveFileListView: NSViewRepresentable {
             column.maxWidth = col.maxWidth
             column.resizingMask = col.id == "name" ? [.autoresizingMask, .userResizingMask] : .userResizingMask
             column.sortDescriptorPrototype = NSSortDescriptor(key: col.sortKey.rawValue, ascending: true)
-            if col.id == "size" || col.id == "packed" {
+            if col.id == "size" || col.id == "ratio" {
                 column.headerCell.alignment = .right
             }
             tableView.addTableColumn(column)
@@ -93,7 +93,7 @@ public struct ArchiveFileListView: NSViewRepresentable {
             let localizedTitles: [String: String] = [
                 "name": L10n.s("名称"),
                 "size": L10n.s("原始大小"),
-                "packed": L10n.s("压缩后"),
+                "ratio": L10n.s("压缩率"),
                 "modified": L10n.s("修改时间"),
                 "method": L10n.s("方式")
             ]
@@ -245,12 +245,15 @@ public struct ArchiveFileListView: NSViewRepresentable {
                 return cell
 
             case "size":
-                let text = entry.isDirectory ? "—" : formatByteCount(entry.size)
-                return makeTextCell(tableView: tableView, id: "SizeCell", text: text, alignment: .right, secondary: entry.isDirectory, monospacedDigits: true)
+                return makeTextCell(tableView: tableView, id: "SizeCell", text: entry.formattedSize, alignment: .right,
+                                    secondary: entry.isDirectory || entry.uncompressedSize == nil, monospacedDigits: true)
 
-            case "packed":
-                let text = entry.isDirectory ? "—" : formatByteCount(entry.packedSize)
-                return makeTextCell(tableView: tableView, id: "PackedCell", text: text, alignment: .right, secondary: true, monospacedDigits: true)
+            case "ratio":
+                // Same rounding as the Windows list; the packed size stays one hover away.
+                let text = entry.compressionRatio.map { "\(Int(($0 * 100).rounded()))%" } ?? "—"
+                let cell = makeTextCell(tableView: tableView, id: "RatioCell", text: text, alignment: .right, secondary: true, monospacedDigits: true)
+                cell.toolTip = entry.isDirectory ? nil : L10n.f("压缩后：%@", entry.packedSize.map { formatByteCount($0) } ?? "—")
+                return cell
 
             case "modified":
                 let text = entry.modifiedDate.map { Self.dateFormatter.string(from: $0) } ?? "—"

@@ -243,6 +243,7 @@ struct ParcelZipVerifier {
         // MARK: - Test 2.5: Archive comments & self-extracting 7z
         print("\n===[2.5/7] ZIP Archive Comments, Listing Parser Hardening & Self-Extracting 7z ===")
         try await runCommentAndSelfExtractTests(workDir: workDir, sources: [f1, f2])
+        try await runPackedSizeTests(workDir: workDir, sevenZipURL: bin)
 
         // MARK: - Test 3: Smart Extract (single root with keepBoth/skip/overwrite + multi-item)
         print("\n===[3/7] Smart Extract (conflict policies & single root vs multi-item) ===")
@@ -989,6 +990,74 @@ struct ParcelZipVerifier {
         print("  com.apple.quarantine propagated to \(checked) extracted items + previews (Gatekeeper stays effective) ✓")
     }
 
+    /// 7-Zip lists a solid block's whole packed size on its first file; that must not become a per-file ratio.
+    static func runPackedSizeTests(workDir: URL, sevenZipURL: URL) async throws {
+        let fm = FileManager.default
+        let root = workDir.appendingPathComponent("packed-sizes", isDirectory: true)
+        let source = root.appendingPathComponent("src", isDirectory: true)
+        try fm.createDirectory(at: source, withIntermediateDirectories: true)
+        try Data(String(repeating: "alpha ", count: 40).utf8).write(to: source.appendingPathComponent("a.txt"))
+        try Data(String(repeating: "bravo ", count: 400).utf8).write(to: source.appendingPathComponent("b.txt"))
+        try Data(String(repeating: "solo ", count: 100).utf8).write(to: source.appendingPathComponent("solo.log"))
+        try Data("x".utf8).write(to: source.appendingPathComponent("tiny.bin"))
+        try Data().write(to: source.appendingPathComponent("empty.dat"))
+
+        func list(_ name: String, _ arguments: [String], files: [String] = ["a.txt", "b.txt", "solo.log", "tiny.bin", "empty.dat"],
+                  password: String? = nil) async throws -> [String: ArchiveEntry] {
+            let archive = root.appendingPathComponent(name)
+            let process = Process()
+            process.executableURL = sevenZipURL
+            process.currentDirectoryURL = source
+            process.arguments = ["a"] + arguments + [archive.path] + files
+            process.standardOutput = FileHandle.nullDevice
+            try process.run()
+            process.waitUntilExit()
+            try assert(process.terminationStatus == 0, "7zz could not create \(name)")
+            let entries = try await SevenZipEngine.shared.listArchive(at: archive, password: password).entries
+            return Dictionary(uniqueKeysWithValues: entries.map { ($0.name, $0) })
+        }
+
+        let solid = try await list("solid.7z", ["-ms=on"])
+        for name in ["a.txt", "b.txt", "solo.log", "tiny.bin"] {
+            try assert(solid[name]?.packedSize == nil && solid[name]?.compressionRatio == nil,
+                       "\(name) shares a solid block and must have no packed size, got \(String(describing: solid[name]?.packedSize))")
+        }
+        try assert(solid["empty.dat"]?.packedSize == 0, "An empty file outside any block keeps its real 0")
+
+        // One block per extension: a.txt + b.txt share one, solo.log and tiny.bin are alone in theirs.
+        let mixed = try await list("by-extension.7z", ["-ms=e"])
+        try assert(mixed["a.txt"]?.packedSize == nil && mixed["b.txt"]?.packedSize == nil, "Shared .txt block must be unknown")
+        for name in ["solo.log", "tiny.bin"] {
+            try assert((mixed[name]?.packedSize ?? 0) > 0 && mixed[name]?.compressionRatio != nil,
+                       "\(name) is alone in its block and keeps its packed size")
+        }
+
+        let separate = try await list("non-solid.7z", ["-ms=off"])
+        try assert(["a.txt", "b.txt", "solo.log", "tiny.bin"].allSatisfy { separate[$0]?.compressionRatio != nil },
+                   "Non-solid 7z keeps every ratio")
+
+        let zip = try await list("plain.zip", ["-tzip"])
+        try assert(zip["empty.dat"]?.packedSize == 0 && zip["empty.dat"]?.compressionRatio == nil, "Empty ZIP entry is a real 0")
+        try assert(zip["empty.dat"]?.uncompressedSize == 0 && zip["empty.dat"]?.formattedSize == formatByteCount(0),
+                   "A known empty ZIP entry keeps its zero size")
+        try assert(zip["b.txt"]?.compressionRatio.map { $0 < 1 } == true, "Compressed ZIP entry keeps its ratio")
+        let encrypted = try await list("encrypted.zip", ["-tzip", "-ppw", "-mem=AES256"], password: "pw")
+        try assert(encrypted["tiny.bin"]?.compressionRatio.map { $0 > 1 } == true, "Ratios above 100% are preserved")
+        print("  Per-file packed size: unknown in shared solid blocks, preserved for solitary blocks, non-solid 7z and ZIP ✓")
+
+        let bzip = try await list("a.txt.bz2", ["-tbzip2"], files: ["a.txt"])
+        guard bzip.count == 1, let entry = bzip["a.txt"] else { throw fail("bzip2 should list one file") }
+        try assert(entry.uncompressedSize == nil && entry.formattedSize == "—" && entry.compressionRatio == nil,
+                   "bzip2 does not report an original size or ratio")
+        let extracted = try await SevenZipEngine.shared.extractSingleFileToTemp(
+            from: root.appendingPathComponent("a.txt.bz2"), entryPath: entry.path,
+            destinationFile: root.appendingPathComponent("extracted.txt")
+        )
+        try assert(try Data(contentsOf: extracted) == Data(contentsOf: source.appendingPathComponent("a.txt")),
+                   "bzip2 with an unknown size must extract its full contents")
+        print("  bzip2 unknown original size, known empty ZIP size and bzip2 extraction verified ✓")
+    }
+
     static func runSharedCorpusTests(workDir: URL, sevenZipURL: URL) async throws {
         let fm = FileManager.default
         let previewCache = PreviewCacheManager(directory: workDir.appendingPathComponent("shared-preview-cache"))
@@ -1349,8 +1418,13 @@ struct ParcelZipVerifier {
         for fmt in [OutputArchiveFormat.tarBz2, OutputArchiveFormat.tarXz] {
             let tarArchive = regDir.appendingPathComponent("pkg.\(fmt.fileExtension)")
             _ = try await engine.createArchive(sources: [srcFolder], options: CompressionOptions(outputURL: tarArchive, format: fmt))
-            let (_, listed) = try await engine.listArchive(at: tarArchive)
+            let (metadata, listed) = try await engine.listArchive(at: tarArchive)
             try assert(listed.count == 1 && listed[0].normalizedPath.hasSuffix(".tar"), "\(fmt.fileExtension) must synthesize inner .tar entry")
+            if fmt == .tarBz2 {
+                let fileSize = try tarArchive.resourceValues(forKeys: [.fileSizeKey]).fileSize
+                try assert(fileSize.flatMap { UInt64(exactly: $0) } == metadata.physicalSize,
+                           "bzip2 archive size must match the compressed file length")
+            }
             let outDir = regDir.appendingPathComponent("out_\(fmt.rawValue)", isDirectory: true)
             let rep = try await NestedWorkspaceManager.shared.recursiveExtract(
                 from: tarArchive, destinationParent: outDir, passwordProvider: { _, _ in nil }

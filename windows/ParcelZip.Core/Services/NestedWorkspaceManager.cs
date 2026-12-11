@@ -227,7 +227,7 @@ public sealed class NestedWorkspaceManager
             SmartExtractService.ValidateEntryPaths(listing.Entries);
             var smallest = SmartExtractService.IncludedEntries(listing.Entries, skipMacJunk)
                 .Where(e => !e.IsDirectory && e.IsEncrypted)
-                .MinBy(e => (e.Size, e.PackedSize));
+                .MinBy(e => (e.Size, e.PackedSize ?? 0));
             if (smallest is not null)
             {
                 if (string.IsNullOrEmpty(layerPassword))
@@ -244,7 +244,8 @@ public sealed class NestedWorkspaceManager
                     if (verification == FastZipVerifyResult.Verified) break;
                     if (verification == FastZipVerifyResult.FallbackToSevenZip)
                     {
-                        if (Math.Max(smallest.Size, smallest.PackedSize) > 32UL * 1024 * 1024) break;
+                        // Extraction checks the password itself. A shared solid block can exceed the work implied by this entry's size.
+                        if (smallest.PackedSize is not { } packedSize || Math.Max(smallest.Size, packedSize) > 32UL * 1024 * 1024) break;
                         try
                         {
                             await engine.VerifyEntryPasswordAsync(

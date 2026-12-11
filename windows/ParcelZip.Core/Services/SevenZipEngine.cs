@@ -448,10 +448,18 @@ public sealed class SevenZipEngine
             headerEncrypted = probe.PasswordFailure;
         }
 
-        ulong.TryParse(props.GetValueOrDefault("Physical Size"), out var physicalSize);
         ulong payloadOffset = ulong.TryParse(props.GetValueOrDefault("Offset"), out var parsedOffset)
             ? parsedOffset
             : (detection?.PayloadOffset ?? 0);
+        if (!ulong.TryParse(props.GetValueOrDefault("Physical Size"), out var physicalSize) &&
+            payloadOffset == 0 && !isSplitVolume && type.Equals("bzip2", StringComparison.OrdinalIgnoreCase))
+        {
+            try { physicalSize = (ulong)new FileInfo(WindowsPathSanitizer.ToLongPath(fullPath)).Length; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // The file can become unavailable after listing. Leave the fallback size at zero.
+            }
+        }
         bool isZip64 = props.GetValueOrDefault("64-bit") == "+" ||
                        (props.GetValueOrDefault("Characteristics")?.Contains("Zip64", StringComparison.OrdinalIgnoreCase) ?? false) ||
                        (detection?.IsZip64 ?? false) ||
@@ -1427,6 +1435,10 @@ public sealed class SevenZipEngine
         var fields = new Dictionary<string, string>(StringComparer.Ordinal);
         var entries = new List<ArchiveEntry>();
         var seenCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+        // 7-Zip reports a shared (solid) block's whole packed size on its first file and leaves the others blank,
+        // so no file in such a block has a size of its own. A block holding a single file reports a real one.
+        var blockMembers = new List<(int Index, string Block)>();
+        var sharedBlocks = new HashSet<string>(StringComparer.Ordinal);
         string? previousDateText = null;
         DateTime? previousDate = null;
         // Multi-line values (archive / entry comments) are printed as a `{ … }` block and may contain
@@ -1519,14 +1531,20 @@ public sealed class SevenZipEngine
             }
             seenCounts[normalized] = count;
 
-            ulong.TryParse(fields.GetValueOrDefault("Size"), out var size);
-            ulong.TryParse(fields.GetValueOrDefault("Packed Size"), out var packedSize);
+            ulong? size = ulong.TryParse(fields.GetValueOrDefault("Size"), out var listedSize) ? listedSize : null;
+            ulong? packedSize = ulong.TryParse(fields.GetValueOrDefault("Packed Size"), out var listedPacked) ? listedPacked : null;
             if (size > uint.MaxValue || packedSize > uint.MaxValue)
             {
                 hasZip64Entry = true;
             }
             var crc = fields.GetValueOrDefault("CRC");
             var method = fields.GetValueOrDefault("Method");
+
+            if (fields.GetValueOrDefault("Block") is { Length: > 0 } block)
+            {
+                blockMembers.Add((entries.Count, block));
+                if (packedSize is null && size > 0) sharedBlocks.Add(block);
+            }
 
             entries.Add(new ArchiveEntry(
                 path: path,
@@ -1583,6 +1601,10 @@ public sealed class SevenZipEngine
         }
         RecordSplitState();
         FinishEntry();
+        foreach (var (index, block) in blockMembers)
+        {
+            if (sharedBlocks.Contains(block)) entries[index] = entries[index].WithoutPackedSize();
+        }
         return (properties, entries, isSplitVolume, hasZip64Entry);
     }
 

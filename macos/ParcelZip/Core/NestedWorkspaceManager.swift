@@ -145,7 +145,7 @@ public final class NestedWorkspaceManager: @unchecked Sendable {
         func ensureLayerPasswordVerified(for url: URL, layerName: String, layerEntries: [ArchiveEntry], layerMetadata: ArchiveMetadata) async throws {
             let included = SmartExtractService.includedEntries(layerEntries, skipMacJunk: skipMacJunk)
             let encryptedFiles = included.filter { !$0.isDirectory && $0.isEncrypted }
-            guard let smallest = encryptedFiles.min(by: { ($0.size, $0.packedSize) < ($1.size, $1.packedSize) }) else { return }
+            guard let smallest = encryptedFiles.min(by: { ($0.size, $0.packedSize ?? 0) < ($1.size, $1.packedSize ?? 0) }) else { return }
 
             var promptedThisLayer = false
             while true {
@@ -176,8 +176,9 @@ public final class NestedWorkspaceManager: @unchecked Sendable {
                     sessionPassword = supplied
                     promptedThisLayer = true
                 case .fallbackToSevenZip:
-                    // Extraction checks the password itself. Avoid decoding a large entry twice.
-                    guard max(smallest.size, smallest.packedSize) <= 32 * 1024 * 1024 else { return }
+                    // Extraction checks the password itself. A shared solid block can take more work to decode than this entry's size suggests.
+                    guard let packedSize = smallest.packedSize,
+                          max(smallest.size, packedSize) <= 32 * 1024 * 1024 else { return }
                     do {
                         try await engine.verifyEntryPassword(
                             at: url,

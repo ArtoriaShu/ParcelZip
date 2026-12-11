@@ -1537,9 +1537,9 @@ public struct PreviewLightboxOverlay: View {
             parts.append(L10n.f("%d × %d 像素", Int(px.width), Int(px.height)))
         }
         if !entry.isDirectory {
-            parts.append(formatByteCount(entry.size))
-            if let ratio = entry.compressionRatio {
-                parts.append("\(formatByteCount(entry.packedSize)) (\(Int((ratio * 100).rounded()))%)")
+            parts.append(entry.formattedSize)
+            if let ratio = entry.compressionRatio, let packedSize = entry.packedSize {
+                parts.append("\(formatByteCount(packedSize)) (\(Int((ratio * 100).rounded()))%)")
             }
         }
         if let method = entry.method, !method.isEmpty {
@@ -1694,7 +1694,7 @@ public struct PreviewLightboxOverlay: View {
             let isTabular = entry.isTabularFile
             let isTSV = entry.fileExtension == "tsv"
             let fileExt = entry.fileExtension
-            let entrySize = entry.size
+            let entrySize = entry.uncompressedSize
             let isMediaExt = entry.isVideoFile || entry.isAudioFile
             let preferredCP = viewModel.codePage
             decodeTask = Task.detached(priority: .userInitiated) {
@@ -1758,7 +1758,7 @@ public struct PreviewLightboxOverlay: View {
                 }
             }
         } else if !entry.isPDFFile && !entry.isFontFile && !entry.isKnownArchiveFile {
-            let entrySize = entry.size
+            let entrySize = entry.uncompressedSize
             decodeTask = Task.detached(priority: .utility) {
                 let hex = HexPreviewModel.inspect(at: url, totalBytes: entrySize)
                 guard !Task.isCancelled else { return }

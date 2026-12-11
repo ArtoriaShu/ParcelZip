@@ -613,7 +613,7 @@ public struct MainWindowView: View {
     }
 
     private func singleNestedBanner(for candidate: ArchiveEntry) -> some View {
-        let titleText = L10n.f("此压缩包内含另一个压缩包：%@（%@）", candidate.name, formatByteCount(candidate.size))
+        let titleText = L10n.f("此压缩包内含另一个压缩包：%@（%@）", candidate.name, candidate.formattedSize)
         let subtitleText = L10n.s("可以打开内层压缩包浏览，或将所有层级逐层解压到原目录。")
 
         let actionButtons = HStack(spacing: 8) {
@@ -710,7 +710,7 @@ public struct MainWindowView: View {
                         .foregroundStyle(.secondary)
                 }
             } else {
-                Text(L10n.f("共 %d 个文件 · %@", viewModel.totalFileCount, formatByteCount(viewModel.totalUncompressedSize)))
+                Text(L10n.f("共 %d 个文件 · %@", viewModel.totalFileCount, viewModel.totalUncompressedSize.map(formatByteCount) ?? "—"))
                     .font(.system(size: 11.5).monospacedDigit())
                     .foregroundStyle(.secondary)
                     .contentTransition(.numericText())
@@ -732,7 +732,7 @@ public struct MainWindowView: View {
             if !viewModel.selectedEntries.isEmpty {
                 HStack(spacing: 12) {
                     Divider().frame(height: 12)
-                    Text(L10n.f("已选 %d 项（%@）", viewModel.selectedEntries.count, formatByteCount(viewModel.selectedTotalSize)))
+                    Text(L10n.f("已选 %d 项（%@）", viewModel.selectedEntries.count, viewModel.selectedTotalSize.map(formatByteCount) ?? "—"))
                         .font(.system(size: 11.5).monospacedDigit())
                         .foregroundStyle(.primary)
                         .contentTransition(.numericText())

@@ -9,8 +9,9 @@ public struct ArchiveEntry: Identifiable, Hashable, Sendable {
     public let name: String             // File or folder basename
     public let parentPath: String       // Parent directory path inside archive ("" for root)
     public let isDirectory: Bool
-    public let size: UInt64
-    public let packedSize: UInt64
+    public let uncompressedSize: UInt64? // nil when the archive listing omits the size (e.g. bzip2)
+    public var size: UInt64 { uncompressedSize ?? 0 } // Known bytes for extraction estimates
+    public let packedSize: UInt64?      // nil when the format has no per-entry value (e.g. a shared solid 7z block)
     public let modifiedDate: Date?
     public let isEncrypted: Bool
     public let crc: String?
@@ -22,8 +23,8 @@ public struct ArchiveEntry: Identifiable, Hashable, Sendable {
         path: String,
         displayPath: String? = nil,
         isDirectory: Bool,
-        size: UInt64,
-        packedSize: UInt64,
+        size: UInt64?,
+        packedSize: UInt64?,
         modifiedDate: Date?,
         isEncrypted: Bool,
         crc: String? = nil,
@@ -36,7 +37,7 @@ public struct ArchiveEntry: Identifiable, Hashable, Sendable {
         self.id = id ?? trimmed
         self.path = path
         self.isDirectory = isDirectory
-        self.size = size
+        self.uncompressedSize = size
         self.packedSize = packedSize
         self.modifiedDate = modifiedDate
         self.isEncrypted = isEncrypted
@@ -203,8 +204,13 @@ public struct ArchiveEntry: Identifiable, Hashable, Sendable {
     }
 
     public var compressionRatio: Double? {
-        guard !isDirectory, size > 0 else { return nil }
+        guard !isDirectory, let size = uncompressedSize, size > 0, let packedSize else { return nil }
         return Double(packedSize) / Double(size)
+    }
+
+    public var formattedSize: String {
+        guard !isDirectory, let uncompressedSize else { return "—" }
+        return formatByteCount(uncompressedSize)
     }
 }
 

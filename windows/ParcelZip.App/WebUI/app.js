@@ -1446,10 +1446,14 @@
       for (const id of appState.selectedIds) {
         const e = findArchiveEntry(id);
         if (e && !e.isDirectory) {
-          totalSize += Number(e.size || 0);
+          if (typeof e.size !== 'number') {
+            totalSize = null;
+            break;
+          }
+          totalSize += e.size;
         }
       }
-      setRollingText(dom.statusSelection, t('已选 %d 项（%@）', appState.selectedIds.size, formatBytes(totalSize)));
+      setRollingText(dom.statusSelection, t('已选 %d 项（%@）', appState.selectedIds.size, totalSize === null ? '—' : formatBytes(totalSize)));
       dom.statusSelection.classList.remove('hidden');
     } else {
       dom.statusSelection.classList.add('hidden');
@@ -2000,9 +2004,10 @@
     }
 
     if (!entry.isDirectory) {
+      const sizeText = entry.formattedSize || (typeof entry.size === 'number' ? formatBytes(entry.size) : '—');
       rows.push({
         label: t('原始大小'),
-        valueHtml: escapeHtml(entry.formattedSize || formatBytes(entry.size))
+        valueHtml: sizeText === '—' ? '<span class="meta-footer-muted">—</span>' : escapeHtml(sizeText)
       });
       const packedText = entry.formattedPackedSize || (typeof entry.packedSize === 'number' ? formatBytes(entry.packedSize) : '—');
       const ratioHtml = (entry.compressionRatio !== null && entry.compressionRatio !== undefined)
@@ -2010,7 +2015,7 @@
         : '';
       rows.push({
         label: t('压缩后'),
-        valueHtml: `${escapeHtml(packedText)}${ratioHtml}`
+        valueHtml: packedText === '—' ? '<span class="meta-footer-muted">—</span>' : `${escapeHtml(packedText)}${ratioHtml}`
       });
     } else {
       rows.push({ label: t('原始大小'), valueHtml: '<span class="meta-footer-muted">—</span>' });

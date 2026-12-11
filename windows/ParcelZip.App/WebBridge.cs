@@ -1404,7 +1404,7 @@ public sealed partial class WebBridge : IDisposable
             normalizedPath = e.NormalizedPath,
             name = e.Name,
             isDirectory = e.IsDirectory,
-            size = e.Size,
+            size = e.UncompressedSize,
             packedSize = e.PackedSize,
             formattedSize = e.FormattedSize,
             formattedPackedSize = e.FormattedPackedSize,

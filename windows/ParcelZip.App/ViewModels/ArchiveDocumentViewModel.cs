@@ -31,7 +31,7 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
     private ILookup<string, ArchiveEntry> _entriesByParent = Array.Empty<ArchiveEntry>().ToLookup(e => e.ParentPath);
     private Dictionary<string, int> _visiblePositions = new(StringComparer.Ordinal);
     private int _fileCount;
-    private ulong _totalFileSize;
+    private ulong? _totalFileSize;
     private bool _recursiveCandidateWithJunk;
     private bool _recursiveCandidateWithoutJunk;
     private ArchiveMetadata? _metadata;
@@ -143,7 +143,8 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
         {
             if (!IsArchiveOpen || _metadata is null) return string.Empty;
             // macOS status bar: "共 N 个文件 · size"; format, ZIP64 and package size live in the sidebar footer.
-            return L10n.F("共 %d 个文件 · %@", _fileCount, ByteCountFormatter.Format(_totalFileSize));
+            return L10n.F("共 %d 个文件 · %@", _fileCount,
+                _totalFileSize is { } size ? ByteCountFormatter.Format(size) : "—");
         }
     }
 
@@ -996,7 +997,10 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
         {
             if (entry.IsDirectory) continue;
             _fileCount++;
-            _totalFileSize = ulong.MaxValue - _totalFileSize < entry.Size ? ulong.MaxValue : _totalFileSize + entry.Size;
+            if (_totalFileSize is { } total && entry.UncompressedSize is { } size)
+                _totalFileSize = ulong.MaxValue - total < size ? ulong.MaxValue : total + size;
+            else
+                _totalFileSize = null;
         }
         _recursiveCandidateWithJunk = _fileCount == 1 && entries.First(e => !e.IsDirectory).IsPotentiallyNestedArchive;
         var included = SmartExtractService.IncludedEntries(entries, skipMacJunk: true);
@@ -1071,12 +1075,14 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
             if (a.IsDirectory != b.IsDirectory) return a.IsDirectory ? -1 : 1;
             int cmp = _sortColumn switch
             {
-                ArchiveSortColumn.Size => a.Size.CompareTo(b.Size),
-                ArchiveSortColumn.Ratio => (a.CompressionRatio ?? 0).CompareTo(b.CompressionRatio ?? 0),
+                ArchiveSortColumn.Size => Nullable.Compare(a.UncompressedSize, b.UncompressedSize),
+                // Unknown ratios group together instead of mixing with real 0% values.
+                ArchiveSortColumn.Ratio => (a.CompressionRatio ?? -1).CompareTo(b.CompressionRatio ?? -1),
                 ArchiveSortColumn.Kind => string.Compare(a.KindLabel, b.KindLabel, StringComparison.CurrentCultureIgnoreCase),
                 ArchiveSortColumn.Modified => Nullable.Compare(a.ModifiedDate, b.ModifiedDate),
                 _ => NaturalStringComparer.Instance.Compare(a.Name, b.Name)
             };
+            if (cmp == 0 && _sortColumn == ArchiveSortColumn.Ratio) cmp = NaturalStringComparer.Instance.Compare(a.Name, b.Name);
             return _sortAscending ? cmp : -cmp;
         });
 

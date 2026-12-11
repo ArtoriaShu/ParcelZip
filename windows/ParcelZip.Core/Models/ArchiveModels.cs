@@ -212,8 +212,12 @@ public sealed class ArchiveEntry : IEquatable<ArchiveEntry>
     public string Name { get; }
     public string ParentPath { get; }
     public bool IsDirectory { get; }
-    public ulong Size { get; }
-    public ulong PackedSize { get; }
+    /// <summary>Null when the archive listing omits the size (e.g. bzip2).</summary>
+    public ulong? UncompressedSize { get; }
+    /// <summary>Known bytes for extraction estimates.</summary>
+    public ulong Size => UncompressedSize ?? 0;
+    /// <summary>Null when the format has no per-entry value (e.g. a shared solid 7z block).</summary>
+    public ulong? PackedSize { get; }
     public DateTime? ModifiedDate { get; }
     public bool IsEncrypted { get; }
     public string? Crc { get; }
@@ -223,8 +227,8 @@ public sealed class ArchiveEntry : IEquatable<ArchiveEntry>
     public ArchiveEntry(
         string path,
         bool isDirectory,
-        ulong size,
-        ulong packedSize,
+        ulong? size,
+        ulong? packedSize,
         DateTime? modifiedDate,
         bool isEncrypted,
         string? id = null,
@@ -237,7 +241,7 @@ public sealed class ArchiveEntry : IEquatable<ArchiveEntry>
         NormalizedPath = unified;
         Id = id ?? unified;
         IsDirectory = isDirectory;
-        Size = size;
+        UncompressedSize = size;
         PackedSize = packedSize;
         ModifiedDate = modifiedDate;
         IsEncrypted = isEncrypted;
@@ -303,11 +307,15 @@ public sealed class ArchiveEntry : IEquatable<ArchiveEntry>
         }
     }
 
-    public double? CompressionRatio => !IsDirectory && Size > 0 ? (double)PackedSize / Size : null;
+    public double? CompressionRatio =>
+        !IsDirectory && UncompressedSize is > 0 and { } size && PackedSize is { } packed ? (double)packed / size : null;
 
-    public string FormattedSize => IsDirectory ? "—" : ByteCountFormatter.Format(Size);
-    public string FormattedPackedSize => IsDirectory ? "—" : ByteCountFormatter.Format(PackedSize);
+    public string FormattedSize => !IsDirectory && UncompressedSize is { } size ? ByteCountFormatter.Format(size) : "—";
+    public string FormattedPackedSize => !IsDirectory && PackedSize is { } packed ? ByteCountFormatter.Format(packed) : "—";
     public string FormattedRatio => CompressionRatio is { } r ? $"{Math.Round(r * 100)}%" : "—";
+    public ArchiveEntry WithoutPackedSize() =>
+        new(Path, IsDirectory, UncompressedSize, null, ModifiedDate, IsEncrypted, Id, Crc, Method, Attributes);
+
     public string FormattedModified => ModifiedDate?.ToString("yyyy-MM-dd HH:mm", CultureInfo.CurrentCulture) ?? "—";
 
     public string KindLabel

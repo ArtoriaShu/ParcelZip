@@ -122,11 +122,18 @@ public final class SevenZipEngine: @unchecked Sendable {
             let probe = try run(switches + result.typeArguments + ["-p", "--", url.standardizedFileURL.path], handle: handle)
             headerEncrypted = probe.passwordFailure
         }
+        let payloadOffset = UInt64(listing.properties["Offset"] ?? "") ?? detection?.payloadOffset ?? 0
+        var physicalSize = UInt64(listing.properties["Physical Size"] ?? "")
+        if physicalSize == nil, payloadOffset == 0, !listing.isSplitVolume,
+           type.caseInsensitiveCompare("bzip2") == .orderedSame,
+           let fileSize = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize {
+            physicalSize = UInt64(exactly: fileSize)
+        }
         let metadata = ArchiveMetadata(
             url: url,
             archiveType: type,
-            physicalSize: UInt64(listing.properties["Physical Size"] ?? "") ?? 0,
-            payloadOffset: UInt64(listing.properties["Offset"] ?? "") ?? detection?.payloadOffset ?? 0,
+            physicalSize: physicalSize ?? 0,
+            payloadOffset: payloadOffset,
             isZip64: listing.properties["64-bit"] == "+" ||
                 listing.properties["Characteristics"]?.localizedCaseInsensitiveContains("Zip64") == true ||
                 detection?.isZip64 == true ||
@@ -778,6 +785,14 @@ public final class SevenZipEngine: @unchecked Sendable {
         var entries: [ArchiveEntry] = []
         entries.reserveCapacity(rawRecords.count)
         var seenCounts: [String: Int] = [:]
+        // 7-Zip reports a shared (solid) block's whole packed size on its first file and leaves the others blank,
+        // so no file in such a block has a size of its own. A block holding a single file reports a real one.
+        let sharedBlocks = Set(rawRecords.compactMap { record -> String? in
+            guard let block = record.fields["Block"], !block.isEmpty,
+                  UInt64(record.fields["Packed Size"] ?? "") == nil,
+                  UInt64(record.fields["Size"] ?? "") ?? 0 > 0 else { return nil }
+            return block
+        })
 
         for (index, record) in rawRecords.enumerated() {
             let f = record.fields
@@ -809,14 +824,15 @@ public final class SevenZipEngine: @unchecked Sendable {
                 }
             }
             seenCounts[normalized] = count
-            let entrySize = UInt64(f["Size"] ?? "") ?? 0
-            let entryPacked = UInt64(f["Packed Size"] ?? "") ?? 0
-            if entrySize > UInt64(UInt32.max) || entryPacked > UInt64(UInt32.max) {
+            let entrySize = UInt64(f["Size"] ?? "")
+            let listedPacked = UInt64(f["Packed Size"] ?? "")
+            if entrySize ?? 0 > UInt64(UInt32.max) || listedPacked ?? 0 > UInt64(UInt32.max) {
                 hasZip64Entry = true
             }
             entries.append(ArchiveEntry(
                 id: uniqueID, path: path, displayPath: displayPath, isDirectory: isDirectory,
-                size: entrySize, packedSize: entryPacked, modifiedDate: previousDate,
+                size: entrySize, packedSize: f["Block"].map(sharedBlocks.contains) == true ? nil : listedPacked,
+                modifiedDate: previousDate,
                 isEncrypted: f["Encrypted"] == "+", crc: f["CRC"].flatMap { $0.isEmpty ? nil : $0 },
                 method: f["Method"].flatMap { $0.isEmpty ? nil : $0 }, attributes: attributes
             ))

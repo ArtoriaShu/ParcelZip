@@ -899,8 +899,8 @@ public struct PreviewInspectorView: View {
             firstRowMuted = !entry.isDirectory && entry.fileExtension.isEmpty
         }
 
-        let sizeValue = entry.isDirectory ? "—" : formatByteCount(entry.size)
-        let packedValue = entry.isDirectory ? "—" : formatByteCount(entry.packedSize)
+        let packedSize = entry.isDirectory ? nil : entry.packedSize
+        let packedValue = packedSize.map { formatByteCount($0) } ?? "—"
         let ratioText: String? = (!entry.isDirectory && entry.compressionRatio != nil)
             ? "(\(Int(((entry.compressionRatio ?? 0) * 100).rounded()))%)"
             : nil
@@ -916,8 +916,8 @@ public struct PreviewInspectorView: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 metadataRow(label: firstRowLabel, value: firstRowValue, muted: firstRowMuted)
-                metadataRow(label: L10n.s("原始大小"), value: sizeValue, muted: entry.isDirectory)
-                metadataRow(label: L10n.s("压缩后"), value: packedValue, secondaryValue: ratioText, muted: entry.isDirectory)
+                metadataRow(label: L10n.s("原始大小"), value: entry.formattedSize, muted: entry.isDirectory || entry.uncompressedSize == nil)
+                metadataRow(label: L10n.s("压缩后"), value: packedValue, secondaryValue: ratioText, muted: packedSize == nil)
                 metadataRow(label: L10n.s("方式"), value: methodValue, muted: entry.method?.isEmpty != false)
                 metadataRow(label: "CRC32", value: crcValue, monospaced: true, muted: entry.crc?.isEmpty != false)
             }
@@ -1069,7 +1069,7 @@ public struct PreviewInspectorView: View {
             let isTabular = entry.isTabularFile
             let isTSV = entry.fileExtension == "tsv"
             let fileExt = entry.fileExtension
-            let entrySize = entry.size
+            let entrySize = entry.uncompressedSize
             let preferredCP = viewModel.codePage
             decodeTask = Task.detached(priority: .userInitiated) {
                 let result = Self.readTextPreview(at: url, maxBytes: 512 * 1024, preferredCodePage: preferredCP)
@@ -1140,7 +1140,7 @@ public struct PreviewInspectorView: View {
                 }
             }
         } else if !entry.isPDFFile && !entry.isFontFile && !entry.isKnownArchiveFile {
-            let entrySize = entry.size
+            let entrySize = entry.uncompressedSize
             decodeTask = Task.detached(priority: .utility) {
                 let hex = HexPreviewModel.inspect(at: url, totalBytes: entrySize)
                 guard !Task.isCancelled else { return }

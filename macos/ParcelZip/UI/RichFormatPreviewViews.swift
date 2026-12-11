@@ -506,9 +506,9 @@ public struct HexPreviewModel: Sendable {
     public let dumpText: String
     public let signatureLabel: String
     public let inspectedBytes: Int
-    public let totalBytes: UInt64
+    public let totalBytes: UInt64?
 
-    public static func inspect(at url: URL, totalBytes: UInt64, maxBytes: Int = 8192) -> HexPreviewModel? {
+    public static func inspect(at url: URL, totalBytes: UInt64?, maxBytes: Int = 8192) -> HexPreviewModel? {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
         let data = (try? handle.read(upToCount: maxBytes)) ?? Data()
@@ -537,7 +537,7 @@ public struct HexPreviewModel: Sendable {
             dumpText: lines.joined(separator: "\n"),
             signatureLabel: sig,
             inspectedBytes: bytes.count,
-            totalBytes: totalBytes
+            totalBytes: totalBytes ?? (try? handle.seekToEnd())
         )
     }
 
@@ -583,7 +583,7 @@ public struct HexPreviewView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                 Spacer()
-                Text(L10n.f("前 %@ / %@", formatByteCount(UInt64(model.inspectedBytes)), formatByteCount(model.totalBytes)))
+                Text(L10n.f("前 %@ / %@", formatByteCount(UInt64(model.inspectedBytes)), model.totalBytes.map(formatByteCount) ?? "—"))
                     .font(.system(size: 10.5).monospacedDigit())
                     .foregroundStyle(.tertiary)
             }

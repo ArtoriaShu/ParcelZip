@@ -6,7 +6,7 @@ import SwiftUI
 public enum ArchiveSortColumn: String, CaseIterable, Sendable {
     case name
     case size
-    case packedSize
+    case ratio
     case modifiedDate
     case method
 }
@@ -174,6 +174,8 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     private struct ArchiveTotals {
         var totalSize: UInt64 = 0
         var sizeWithoutJunk: UInt64 = 0
+        var hasUnknownSize = false
+        var hasUnknownSizeWithoutJunk = false
         var files = 0
         var filesWithoutJunk = 0
         var firstFile: ArchiveEntry?
@@ -187,11 +189,13 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         for entry in allEntries where !entry.isDirectory {
             let (sum, overflow) = totals.totalSize.addingReportingOverflow(entry.size)
             totals.totalSize = overflow ? UInt64.max : sum
+            totals.hasUnknownSize = totals.hasUnknownSize || entry.uncompressedSize == nil
             totals.files += 1
             if totals.firstFile == nil { totals.firstFile = entry }
             if !Self.isMacJunkPath(entry) {
                 let (includedSize, includedOverflow) = totals.sizeWithoutJunk.addingReportingOverflow(entry.size)
                 totals.sizeWithoutJunk = includedOverflow ? UInt64.max : includedSize
+                totals.hasUnknownSizeWithoutJunk = totals.hasUnknownSizeWithoutJunk || entry.uncompressedSize == nil
                 totals.filesWithoutJunk += 1
                 if totals.firstFileWithoutJunk == nil { totals.firstFileWithoutJunk = entry }
             }
@@ -373,11 +377,18 @@ public final class ArchiveDocumentViewModel: ObservableObject {
             case .name:
                 ordered = lhs.name.localizedStandardCompare(rhs.name)
             case .size:
-                ordered = lhs.size == rhs.size ? lhs.name.localizedStandardCompare(rhs.name)
-                    : (lhs.size < rhs.size ? .orderedAscending : .orderedDescending)
-            case .packedSize:
-                ordered = lhs.packedSize == rhs.packedSize ? lhs.name.localizedStandardCompare(rhs.name)
-                    : (lhs.packedSize < rhs.packedSize ? .orderedAscending : .orderedDescending)
+                if (lhs.uncompressedSize == nil) != (rhs.uncompressedSize == nil) {
+                    ordered = lhs.uncompressedSize == nil ? .orderedAscending : .orderedDescending
+                } else {
+                    ordered = lhs.size == rhs.size ? lhs.name.localizedStandardCompare(rhs.name)
+                        : (lhs.size < rhs.size ? .orderedAscending : .orderedDescending)
+                }
+            case .ratio:
+                // Unknown ratios group together instead of mixing with real 0% values.
+                let lr = lhs.compressionRatio ?? -1
+                let rr = rhs.compressionRatio ?? -1
+                ordered = lr == rr ? lhs.name.localizedStandardCompare(rhs.name)
+                    : (lr < rr ? .orderedAscending : .orderedDescending)
             case .modifiedDate:
                 let ld = lhs.modifiedDate ?? .distantPast
                 let rd = rhs.modifiedDate ?? .distantPast
@@ -417,17 +428,22 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         return skipMacJunkForDisplay ? totals.filesWithoutJunk : totals.files
     }
 
-    public var totalUncompressedSize: UInt64 {
+    public var totalUncompressedSize: UInt64? {
         let totals = currentArchiveTotals
-        return skipMacJunkForDisplay ? totals.sizeWithoutJunk : totals.totalSize
+        if skipMacJunkForDisplay {
+            return totals.hasUnknownSizeWithoutJunk ? nil : totals.sizeWithoutJunk
+        }
+        return totals.hasUnknownSize ? nil : totals.totalSize
     }
 
-    public var selectedTotalSize: UInt64 {
-        selectedEntries.reduce(0) { acc, entry in
-            guard !entry.isDirectory else { return acc }
-            let (sum, ov) = acc.addingReportingOverflow(entry.size)
-            return ov ? UInt64.max : sum
+    public var selectedTotalSize: UInt64? {
+        var total: UInt64 = 0
+        for entry in selectedEntries where !entry.isDirectory {
+            guard let size = entry.uncompressedSize else { return nil }
+            let (sum, overflow) = total.addingReportingOverflow(size)
+            total = overflow ? UInt64.max : sum
         }
+        return total
     }
 
     private var canStartDocumentAction: Bool {
@@ -733,7 +749,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     public func drillIntoNestedArchive(_ entry: ArchiveEntry, fallbackToQuickLook: Bool = false) async {
         guard let currentArchiveURL = archiveURL,
               let operation = beginDocumentOperation(for: currentArchiveURL,
-                                                     title: L10n.f("正在提取 %@（%@）", entry.name, formatByteCount(entry.size))) else { return }
+                                                     title: L10n.f("正在提取 %@（%@）", entry.name, entry.formattedSize)) else { return }
         defer { finishDocumentOperation(operation) }
 
         // Check disk space upfront before touching disk

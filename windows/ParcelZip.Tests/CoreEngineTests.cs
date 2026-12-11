@@ -596,9 +596,11 @@ public sealed class CoreEngineTests : IDisposable
         {
             var archive = Path.Combine(regDir, $"pkg.{fmt.FileExtension()}");
             await engine.CreateArchiveAsync([projDir], new CompressionOptions { OutputPath = archive, Format = fmt });
-            var (_, entries) = await engine.ListArchiveAsync(archive);
+            var (metadata, entries) = await engine.ListArchiveAsync(archive);
             Assert.Single(entries);
             Assert.EndsWith(".tar", entries[0].NormalizedPath, StringComparison.OrdinalIgnoreCase);
+            if (fmt == OutputArchiveFormat.TarBz2)
+                Assert.Equal((ulong)new FileInfo(archive).Length, metadata.PhysicalSize);
 
             var outDir = Path.Combine(regDir, $"out_{fmt}");
             var rep = await NestedWorkspaceManager.Shared.RecursiveExtractAsync(
