@@ -99,9 +99,7 @@ public struct MarkdownPreviewView: View {
         case .listItem(let marker, let indent, let checked, let text):
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 if let checked {
-                    Image(systemName: checked ? "checkmark.square.fill" : "square")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(checked ? Color.accentColor : .secondary)
+                    MarkdownTaskBox(checked: checked)
                 } else {
                     Text(marker)
                         .font(.system(size: 12, weight: .semibold).monospacedDigit())
@@ -393,5 +391,31 @@ public enum MarkdownBlockParser {
         if trimmed.hasPrefix("|") { trimmed.removeFirst() }
         if trimmed.hasSuffix("|") { trimmed.removeLast() }
         return trimmed.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+}
+
+/// Task-list box, as on Windows: a green filled square with a thin inner ring when done, an empty
+/// outline otherwise (GitHub-style greens, #15803D light / #4ADE80 dark).
+private struct MarkdownTaskBox: View {
+    let checked: Bool
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var green: Color {
+        colorScheme == .dark
+            ? Color(red: 0x4A / 255, green: 0xDE / 255, blue: 0x80 / 255)
+            : Color(red: 0x15 / 255, green: 0x80 / 255, blue: 0x3D / 255)
+    }
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+            .strokeBorder(checked ? green : Color.secondary.opacity(0.55), lineWidth: 1.5)
+            .background(
+                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                    .fill(checked ? green : .clear)
+                    .padding(3.5)
+            )
+            .frame(width: 12, height: 12)
+            // Sit on the text baseline like the old SF Symbol did.
+            .alignmentGuide(.firstTextBaseline) { d in d[.bottom] - 1.5 }
     }
 }

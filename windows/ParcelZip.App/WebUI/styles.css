@@ -4775,3 +4775,98 @@ button, input, select, textarea { font-family: inherit; }
 /* Icon sprite holder: in the layout tree (gradients and filters must render) but takes no space. */
 .pz-sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
 body.is-file-dragover .welcome-emblem .welcome-drop-badge svg { animation: none; }
+
+/* Markdown task lists, lyric rows, and subtitle cue cards */
+.markdown-viewer input[type="checkbox"]:disabled {
+  appearance: none;
+  box-sizing: border-box;
+  width: 13px;
+  height: 13px;
+  margin: 0 6px 0 0;
+  border: 1.5px solid var(--border-strong);
+  border-radius: 4px;
+  background: transparent;
+  opacity: 1;
+  vertical-align: -2px;
+}
+
+.markdown-viewer {
+  --task-checked-color: #15803D;
+}
+
+[data-theme="dark"] .markdown-viewer {
+  --task-checked-color: #4ADE80;
+}
+
+.markdown-viewer input[type="checkbox"]:disabled:checked {
+  border-color: var(--task-checked-color);
+  background: var(--task-checked-color);
+  box-shadow: inset 0 0 0 2px var(--bg-main);
+}
+
+.subtitle-viewer .sub-meta-bar {
+  margin-bottom: 12px;
+}
+
+.subtitle-viewer .sub-cue-list {
+  gap: 8px;
+}
+
+.subtitle-viewer .sub-lyrics-list {
+  gap: 3px;
+}
+
+.subtitle-viewer .sub-cue-row {
+  gap: 14px;
+  font-size: 14px;
+}
+
+.subtitle-viewer .sub-time,
+.subtitle-viewer .sub-cue-number {
+  font-family: "Cascadia Code", "SF Mono", Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+}
+
+.subtitle-viewer .sub-time {
+  font-size: 11.5px;
+}
+
+.subtitle-viewer .sub-cue-row .sub-time {
+  flex-shrink: 0;
+  max-width: 50%;
+  overflow-wrap: anywhere;
+}
+
+.subtitle-viewer .sub-cue-card {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  column-gap: 10px;
+  row-gap: 2px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+}
+
+.subtitle-viewer .sub-cue-number {
+  grid-row: 1 / span 2;
+  align-self: start;
+  font-size: 12px;
+}
+
+.subtitle-viewer .sub-cue-header {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+}
+
+.subtitle-viewer .sub-cue-header .sub-time {
+  min-height: 1em;
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+
+.subtitle-viewer .sub-text {
+  font-size: 14px;
+}

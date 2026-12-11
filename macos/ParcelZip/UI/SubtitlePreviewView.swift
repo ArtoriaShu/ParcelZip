@@ -338,9 +338,14 @@ public struct SubtitlePreviewView: View {
         self.document = document
     }
 
+    /// Lyrics read as a list of lines; subtitles as numbered cue cards (same as the Windows preview).
+    private var isLyrics: Bool {
+        ["LRC", "KRC", "TRC", "YRC"].contains(document.formatLabel)
+    }
+
     public var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 6) {
+            LazyVStack(alignment: .leading, spacing: isLyrics ? 2 : 8) {
                 if !document.metadata.isEmpty {
                     SubtitleFlowLayout(spacing: 6) {
                         ForEach(document.metadata.prefix(12)) { tag in
@@ -358,40 +363,85 @@ public struct SubtitlePreviewView: View {
                             .background(Color.primary.opacity(0.06), in: Capsule())
                         }
                     }
-                    .padding(.bottom, 6)
+                    .padding(.bottom, 10)
+                    Divider()
+                        .padding(.bottom, isLyrics ? 6 : 4)
                 }
 
-                ForEach(document.cues) { cue in
-                    HStack(alignment: .top, spacing: 10) {
-                        if let ts = cue.timestamp {
-                            Text(ts)
-                                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                                .foregroundStyle(Color.accentColor)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Color.accentColor.opacity(0.11), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                                .lineLimit(1)
-                                .fixedSize()
-                        }
-
-                        VStack(alignment: .leading, spacing: 2) {
-                            if let actor = cue.actor {
-                                Text(actor)
-                                    .font(.system(size: 10.5, weight: .semibold))
-                                    .foregroundStyle(.secondary)
-                            }
-                            Text(cue.text)
-                                .font(.system(size: 12.5))
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
+                ForEach(Array(document.cues.enumerated()), id: \.element.id) { index, cue in
+                    if isLyrics {
+                        lyricLine(cue)
+                    } else {
+                        cueCard(cue, number: index + 1)
                     }
-                    .padding(.vertical, 2)
                 }
             }
             .padding(14)
         }
         .background(Color(nsColor: .textBackgroundColor))
+    }
+
+    /// A lyric line: quiet timestamp, then the words; the row highlights under the pointer.
+    private func lyricLine(_ cue: SubtitleCueItem) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 14) {
+            if let ts = cue.timestamp {
+                Text(ts)
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            Text(cue.text.isEmpty ? "♪" : cue.text)
+                .font(.system(size: 13))
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.vertical, 5)
+        .padding(.horizontal, 8)
+        .pzHoverHighlight(cornerRadius: 7)
+    }
+
+    /// A subtitle cue: number, time range (and speaker), then the dialogue, in a bordered card.
+    private func cueCard(_ cue: SubtitleCueItem, number: Int) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Text("\(number)")
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(.tertiary)
+                .frame(width: 24, alignment: .leading)
+                .padding(.top, 1)
+
+            VStack(alignment: .leading, spacing: 2) {
+                if cue.timestamp != nil || cue.actor != nil {
+                    HStack(spacing: 8) {
+                        if let ts = cue.timestamp {
+                            Text(ts)
+                                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                .foregroundStyle(Color.accentColor)
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                        if let actor = cue.actor {
+                            Text(actor)
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1)
+                                .background(Color.primary.opacity(0.06), in: Capsule())
+                        }
+                    }
+                }
+                Text(cue.text)
+                    .font(.system(size: 13))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(.vertical, 7)
+        .padding(.horizontal, 10)
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
+        )
     }
 }
 

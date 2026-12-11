@@ -1688,7 +1688,8 @@
     const metaChips = [];
     const cues = [];
 
-    if (ext === 'lrc' || ext === 'krc' || ext === 'trc' || ext === 'yrc') {
+    const isLyrics = ext === 'lrc' || ext === 'krc' || ext === 'trc' || ext === 'yrc';
+    if (isLyrics) {
       const metaLabelMap = { ti: t('标题'), ar: t('艺术家'), al: t('专辑'), by: t('制作'), offset: t('偏移') };
       const metaRe = /^\[([a-zA-Z]+):([^\]]*)\]$/;
       const tsRe = /\[(\d{1,3}:\d{2}(?:[.:]\d{1,3})?)\]/g;
@@ -1788,15 +1789,17 @@
       ? `<div class="sub-meta-bar">${metaChips.map((c) => `<span class="sub-meta-chip"><strong>${escapeHtml(c.k)}</strong> ${escapeHtml(c.v)}</span>`).join('')}</div>`
       : '';
 
-    const cuesHtml = cues.map((cue) => {
-      const tsHtml = cue.timestamps && cue.timestamps.length
-        ? `<div class="sub-ts-group">${cue.timestamps.map((ts) => `<span class="sub-ts-pill">${escapeHtml(ts)}</span>`).join('')}</div>`
-        : '';
+    const cuesHtml = cues.map((cue, index) => {
+      const timestamps = escapeHtml(cue.timestamps.join(' '));
+      if (isLyrics) {
+        const timeHtml = timestamps ? `<span class="sub-time">${timestamps}</span>` : '';
+        return `<div class="sub-cue-row">${timeHtml}<div class="sub-text">${escapeHtml(cue.text || '♪')}</div></div>`;
+      }
       const actorHtml = cue.actor ? `<span class="sub-actor-pill">${escapeHtml(cue.actor)}</span>` : '';
-      return `<div class="sub-cue-row">${tsHtml}${actorHtml}<div class="sub-text">${escapeHtml(cue.text || '♪')}</div></div>`;
+      return `<div class="sub-cue-card"><span class="sub-cue-number">${index + 1}</span><div class="sub-cue-header"><span class="sub-time">${timestamps}</span>${actorHtml}</div><div class="sub-text">${escapeHtml(cue.text)}</div></div>`;
     }).join('');
 
-    return `<div class="subtitle-viewer">${metaHtml}<div class="sub-cue-list">${cuesHtml}</div></div>`;
+    return `<div class="subtitle-viewer">${metaHtml}<div class="sub-cue-list${isLyrics ? ' sub-lyrics-list' : ''}">${cuesHtml}</div></div>`;
   }
 
   function renderMarkdownSafeHtml(mdText) {
@@ -1916,7 +1919,7 @@
           const task = itemText.match(/^\[([ xX])\]\s+(.*)$/);
           if (task) {
             const checked = task[1].toLowerCase() === 'x';
-            items.push(`<li style="list-style:none;margin-left:-1.1em"><input type="checkbox" disabled ${checked ? 'checked' : ''} /> ${formatInline(task[2])}</li>`);
+            items.push(`<li style="list-style:none;margin-left:-1.1em"><input type="checkbox" disabled${checked ? ' checked' : ''} />${formatInline(task[2])}</li>`);
           } else {
             items.push(`<li>${formatInline(itemText)}</li>`);
           }
