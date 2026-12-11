@@ -846,6 +846,7 @@ public struct MainWindowView: View {
             .scaleEffect(isDropTargeted && !PZMotion.reduceMotion ? 1.015 : 1)
             .pzEntrance(delay: 0, offset: 14)
 
+                    .pzWelcomeButtonHover(prominent: true)
             HStack(spacing: 12) {
                 featureChip(icon: "film.stack", tint: .orange, title: L10n.s("识别伪装压缩包"), detail: L10n.s("拖入 .mp4、.jpg 等文件即可识别"))
                     .pzEntrance(delay: 0.2)
@@ -855,6 +856,7 @@ public struct MainWindowView: View {
                     .pzEntrance(delay: 0.3)
             }
             .fixedSize(horizontal: false, vertical: true)
+                    .pzWelcomeButtonHover()
             .frame(maxWidth: 760)
 
             Text(L10n.s("松开鼠标即可打开压缩包或添加到归档"))
@@ -863,6 +865,7 @@ public struct MainWindowView: View {
                 .opacity(isDropTargeted ? 1 : 0)
                 .animation(PZMotion.snappy, value: isDropTargeted)
 
+                    .pzWelcomeButtonHover()
             Spacer(minLength: 0)
         }
         .padding(32)

@@ -114,6 +114,40 @@ extension ButtonStyle where Self == PZPressableButtonStyle {
     static var pzPressable: PZPressableButtonStyle { PZPressableButtonStyle() }
 }
 
+// MARK: - Welcome button hover
+
+/// The welcome card's big buttons answer the pointer the way the Windows welcome
+/// card does (styles.css `.welcome-actions .btn-lg`): a 1 pt lift, the prominent
+/// button darkens and the bordered ones deepen their fill a touch. Only that
+/// card uses it; ordinary controls keep the native, hover-less macOS behaviour.
+private struct PZWelcomeButtonHover: ViewModifier {
+    var prominent: Bool
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isHovering = false
+
+    func body(content: Content) -> some View {
+        content
+            // Prominent: the user's accent, about 15 % darker (Windows: #2563EB -> #1D4ED8); the label stays white.
+            .tint(prominent && isHovering ? Self.hoverAccent : nil)
+            .brightness(!prominent && isHovering ? (colorScheme == .dark ? 0.06 : -0.035) : 0)
+            .offset(y: isHovering && !PZMotion.reduceMotion ? -1 : 0)
+            .onHover { hovering in
+                withAnimation(PZMotion.hover) { isHovering = hovering }
+            }
+    }
+
+    private static var hoverAccent: Color {
+        let accent = NSColor.controlAccentColor.usingColorSpace(.sRGB) ?? .controlAccentColor
+        return Color(nsColor: accent.blended(withFraction: 0.15, of: .black) ?? accent)
+    }
+}
+
+extension View {
+    func pzWelcomeButtonHover(prominent: Bool = false) -> some View {
+        modifier(PZWelcomeButtonHover(prominent: prominent))
+    }
+}
+
 // MARK: - Hover lift (cards)
 
 private struct PZHoverLift: ViewModifier {
