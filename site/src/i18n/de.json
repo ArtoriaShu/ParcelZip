@@ -824,14 +824,32 @@
    ],
    "a": [
     "Gleiche Vorschau auf beiden Plattformen",
-    "Verlässliche Zahlen"
+    "Eigene Symbolleiste für jedes macOS-Fenster"
+   ]
+  },
+  {
+   "t": "Korrekturen für Archivgrößen und Systemintegration",
+   "s": "Beide Plattformen zeigen die GZIP-Größe korrekt an. macOS prüft mehrdeutige Einträge, und der Windows-Explorer behält beim Start der portablen Ausgabe sein Ziel.",
+   "b": [
+    "GZIP-Archive konnten 0 B anzeigen",
+    "Normale .bin-Dateien konnten als verschachtelte Archive erscheinen",
+    "Die portable Ausgabe konnte das Explorer-Ziel ändern"
+   ],
+   "c": [
+    "Korrekte Gesamtgröße für .gz und .tar.gz",
+    "macOS prüft den Inhalt, bevor es auf ein inneres Archiv hinweist",
+    "Der Windows-Explorer behält den registrierten Programmpfad"
+   ],
+   "a": [
+    "Korrekte GZIP-Größen",
+    "Stabiles Startziel im Explorer"
    ]
   },
   {
    "t": "Nächste Version",
    "s": "In Arbeit: diese Website und Paketmanager. Homebrew und Scoop sind live, winget ist in Prüfung.",
    "b": [
-    "1.5.2"
+    "1.5.3"
    ],
    "c": [
     "Website",

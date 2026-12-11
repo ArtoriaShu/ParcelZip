@@ -824,14 +824,32 @@
    ],
    "a": [
     "Same previews on both platforms",
-    "Numbers you can trust"
+    "Separate controls for each macOS window"
+   ]
+  },
+  {
+   "t": "Archive sizes and system integration fixes",
+   "s": "GZIP sizes display correctly on both platforms, macOS checks ambiguous inner files, and portable Windows launches preserve the installed Explorer target.",
+   "b": [
+    "GZIP archives could show 0 B",
+    "Ordinary .bin files could trigger a nested-archive notice",
+    "A portable launch could redirect Explorer"
+   ],
+   "c": [
+    "Correct total size for .gz and .tar.gz",
+    "macOS checks ambiguous entries before showing the nested-archive notice",
+    "Windows Explorer keeps the registered application target"
+   ],
+   "a": [
+    "Correct GZIP sizes",
+    "Reliable Explorer launch target"
    ]
   },
   {
    "t": "Next",
    "s": "In the works: this website and package managers. Homebrew and Scoop are live; winget is under review.",
    "b": [
-    "1.5.2"
+    "1.5.3"
    ],
    "c": [
     "Website",
