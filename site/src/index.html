@@ -822,7 +822,7 @@ const onLang=[];
 /* ---------- static data ---------- */
 /* Release timeline. To add a release: append its version before null, add its change types to ITT and its date key to ITD,
    and add its entry to it[] in every src/i18n/*.json (before the trailing "Next" entry). */
-const VER=['1.0','1.1','1.2','1.3.0','1.3.3','1.3.4','1.3.5','1.3.6','1.3.7','1.3.8','1.3.9','1.4.0','1.4.1','1.5.0','1.5.1',null];
+const VER=['1.0','1.1','1.2','1.3.0','1.3.3','1.3.4','1.3.5','1.3.6','1.3.7','1.3.8','1.3.9','1.4.0','1.4.1','1.5.0','1.5.1','1.5.2',null];
 const LAST=VER.length-1,CUR=LAST-1;
 const LANES=[['engine','L'],['integration','L'],['security','L'],['preview','R'],['workspace','R'],['delivery','R']];
 const F=[['e7z','engine',0,'mw'],['fastzip','engine',5,'mw'],['polyglot','engine',0,'mw'],['nested','engine',0,'mw'],['smart','engine',0,'mw'],['repair','engine',0,'mw'],['encoding','engine',0,'mw'],['create','engine',0,'mw'],['sfx','engine',9,'mw'],
@@ -832,8 +832,8 @@ const F=[['e7z','engine',0,'mw'],['fastzip','engine',5,'mw'],['polyglot','engine
  ['panes','workspace',0,'mw'],['crumb','workspace',0,'mw'],['hud','workspace',0,'mw'],['dbl','workspace',3,'mw'],['i18n','workspace',0,'mw'],['theme','workspace',3,'mw'],
  ['pkgs','delivery',1,'mw'],['ci','delivery',6,'mw'],['bench','delivery',6,'mw'],['notary','delivery',6,'m'],['pm','delivery',9,'mw']
 ].map(([id,lane,v,pl])=>({id,lane,v,pl}));
-const ITT=[['add','add','add','add','imp','ref','add'],['imp','add','add','add','add'],['add','add','add','add','add','add'],['ref','add','add','add','fix','fix'],['add','add','fix','fix','imp'],['perf','add','add','perf'],['add','add','add','add','fix'],['fix','fix','add','fix'],['perf','perf','imp'],['add','add','imp','add','fix','imp'],['imp','imp','imp','perf','add','fix','imp'],['add','add','add','imp','imp','fix'],['fix','fix','fix','fix','imp'],['add','imp','add','add','add','fix'],['imp','imp','add','add'],['add','add','add','add']];
-const ITD=['dec7','dec7','dec7','dec7','dec7','dec8','dec8','dec8','dec8','dec8','dec8','dec9','dec9','dec10','dec10','prog'];
+const ITT=[['add','add','add','add','imp','ref','add'],['imp','add','add','add','add'],['add','add','add','add','add','add'],['ref','add','add','add','fix','fix'],['add','add','fix','fix','imp'],['perf','add','add','perf'],['add','add','add','add','fix'],['fix','fix','add','fix'],['perf','perf','imp'],['add','add','imp','add','fix','imp'],['imp','imp','imp','perf','add','fix','imp'],['add','add','add','imp','imp','fix'],['fix','fix','fix','fix','imp'],['add','imp','add','add','add','fix'],['imp','imp','add','add'],['imp','imp','add','fix','fix','fix'],['add','add','add','add']];
+const ITD=['dec7','dec7','dec7','dec7','dec7','dec8','dec8','dec8','dec8','dec8','dec8','dec9','dec9','dec10','dec10','dec11','prog'];
 const TYC={add:'--t-add',imp:'--t-imp',fix:'--t-fix',ref:'--t-ref',perf:'--t-perf'};
 const FN=[
  ['ctx',20,44,210,50,'entry'],['dbl',20,140,210,50,'entry'],['open',20,260,210,50,'entry'],['set',20,380,210,50,'entry'],['new',20,500,210,50,'entry'],

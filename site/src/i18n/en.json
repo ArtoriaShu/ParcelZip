@@ -187,7 +187,8 @@
   "pvx.al": "Album",
   "pvx.foot": "Audio and video play right in the preview. Any other file shows an info card, or its bytes in HEX.",
   "pvx.csvinfo": "3 columns · 6 rows",
-  "pvx.res": "Resolution"
+  "pvx.res": "Resolution",
+  "d.dec11": "Dec 11"
  },
  "lanes": {
   "engine": "Engine",
@@ -806,10 +807,31 @@
    ]
   },
   {
+   "t": "Clearer previews, multi-window fixes",
+   "s": "Lyrics, subtitles and Markdown task lists look the same on macOS and Windows, sizes are right for .bz2 and solid 7z archives, and every macOS window keeps its own title and toolbar.",
+   "b": [
+    "Lyrics and subtitles looked alike",
+    "Sizes were off for .bz2 and solid 7z",
+    "Later macOS windows kept the welcome toolbar"
+   ],
+   "c": [
+    "Lyric lines with blue timestamps, numbered subtitle cards",
+    "Green task boxes in Markdown",
+    "Hover on the macOS welcome buttons",
+    "Correct sizes and ratios for .bz2 and solid 7z",
+    "Each macOS window shows its own title and toolbar",
+    "Windows: extracted files keep their modified time"
+   ],
+   "a": [
+    "Same previews on both platforms",
+    "Numbers you can trust"
+   ]
+  },
+  {
    "t": "Next",
    "s": "In the works: this website and package managers. Homebrew and Scoop are live; winget is under review.",
    "b": [
-    "1.5.1"
+    "1.5.2"
    ],
    "c": [
     "Website",

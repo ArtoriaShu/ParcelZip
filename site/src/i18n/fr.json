@@ -187,7 +187,8 @@
   "pvx.al": "Album",
   "pvx.foot": "L’audio et la vidéo se lisent directement dans l’aperçu. Les autres fichiers affichent une fiche d’infos, ou leurs octets en HEX.",
   "pvx.csvinfo": "3 colonnes · 6 lignes",
-  "pvx.res": "Résolution"
+  "pvx.res": "Résolution",
+  "d.dec11": "11 déc."
  },
  "lanes": {
   "engine": "Moteur",
@@ -806,10 +807,31 @@
    ]
   },
   {
+   "t": "Aperçus plus clairs, correctifs multi-fenêtres",
+   "s": "Paroles, sous-titres et listes de tâches Markdown s’affichent de la même façon sur macOS et Windows, les tailles sont justes pour .bz2 et les 7z solides, et chaque fenêtre macOS garde son propre titre et sa barre d’outils.",
+   "b": [
+    "Paroles et sous-titres se ressemblaient",
+    "Tailles fausses pour .bz2 et 7z solide",
+    "Les fenêtres macOS suivantes gardaient la barre d’accueil"
+   ],
+   "c": [
+    "Lignes de paroles avec horodatage bleu, sous-titres en cartes numérotées",
+    "Cases de tâches vertes en Markdown",
+    "Survol sur les boutons d’accueil macOS",
+    "Tailles et taux justes pour .bz2 et 7z solide",
+    "Chaque fenêtre macOS affiche son titre et sa barre d’outils",
+    "Windows : les fichiers extraits gardent leur date de modification"
+   ],
+   "a": [
+    "Même aperçu sur les deux plateformes",
+    "Des chiffres fiables"
+   ]
+  },
+  {
    "t": "Prochaine version",
    "s": "En cours : ce site et les gestionnaires de paquets. Homebrew et Scoop sont en ligne, winget est en examen.",
    "b": [
-    "1.5.1"
+    "1.5.2"
    ],
    "c": [
     "Site web",

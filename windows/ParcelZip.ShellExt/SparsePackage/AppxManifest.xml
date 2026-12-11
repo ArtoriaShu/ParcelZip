@@ -12,7 +12,7 @@
   <Identity
     Name="ParcelZip.ShellExtension"
     Publisher="CN=ParcelZip"
-    Version="1.5.1.0"
+    Version="1.5.2.0"
     ProcessorArchitecture="x64" />
 
   <Properties>
