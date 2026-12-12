@@ -29,7 +29,7 @@
 
 轻量版需要 .NET 10 桌面运行库。[查看所有版本与 SHA-256 校验值](https://github.com/ArtoriaShu/ParcelZip/releases)。
 
-<details>
+<details open>
 <summary><strong>macOS 首次打开与访达右键设置</strong></summary>
 
 将 ParcelZip 拖入「应用程序」。社区版使用本地临时签名。如果系统阻止打开，请先核对发布页的 DMG 校验值，确认信任来源后再执行以下命令。
@@ -62,7 +62,7 @@ xattr -dr com.apple.quarantine /Applications/ParcelZip.app
 
 <img src="docs/images/nested-unpack-zh.svg" width="100%" alt="多层解压示意图" />
 
-<details>
+<details open>
 <summary><strong>查看伪装 ZIP 的修复过程</strong></summary>
 
 <img src="docs/images/polyglot-repair-zh.svg" width="100%" alt="剥离媒体前缀" />
@@ -71,14 +71,14 @@ xattr -dr com.apple.quarantine /Applications/ParcelZip.app
 
 </details>
 
-<details>
+<details open>
 <summary><strong>查看右键菜单布局</strong></summary>
 
 <img src="docs/images/context-menus-zh.svg" width="100%" alt="两种右键菜单布局" />
 
 </details>
 
-<details>
+<details open>
 <summary><strong>查看预览与压缩格式</strong></summary>
 
 | 预览类型 | 代表格式 |
@@ -98,7 +98,7 @@ xattr -dr com.apple.quarantine /Applications/ParcelZip.app
 
 </details>
 
-<details>
+<details open>
 <summary><strong>常用快捷键</strong></summary>
 
 | 操作 | macOS | Windows |
@@ -118,7 +118,7 @@ xattr -dr com.apple.quarantine /Applications/ParcelZip.app
 
 ## 开发与测试
 
-<details>
+<details open>
 <summary><strong>从源码构建与打包</strong></summary>
 
 - **macOS**：macOS 14.0+（Apple Silicon `arm64`），源码编译需 Xcode。
@@ -154,7 +154,7 @@ powershell -ExecutionPolicy Bypass -File windows\scripts\build-release.ps1 -Vers
 
 </details>
 
-<details>
+<details open>
 <summary><strong>自动化测试、验收与基准</strong></summary>
 
 [双平台全量验收指南](docs/ACCEPTANCE.md) 和 [逐项用例](docs/acceptance.tsv) 包含桌面操作、跨平台互解、证据记录及复验方法。
@@ -177,7 +177,7 @@ pwsh -File windows/scripts/run-tests.ps1 -Configuration Release
 
 </details>
 
-<details>
+<details open>
 <summary><strong>项目目录结构</strong></summary>
 
 ```text

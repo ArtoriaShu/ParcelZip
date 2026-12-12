@@ -29,7 +29,7 @@
 
 The lightweight ZIP requires .NET 10 Desktop Runtime. [All releases and SHA-256 checksums](https://github.com/ArtoriaShu/ParcelZip/releases).
 
-<details>
+<details open>
 <summary><strong>First launch on macOS and Finder integration</strong></summary>
 
 Drag ParcelZip into Applications. The community build is ad-hoc signed. If Gatekeeper blocks it, verify the DMG against the release checksum and confirm you trust the source before running the following command.
@@ -62,7 +62,7 @@ Open a ZIP hidden in a video or image without renaming it. Double-click an inner
 
 <img src="docs/images/nested-unpack-en.svg" width="100%" alt="Extract a nested archive" />
 
-<details>
+<details open>
 <summary><strong>How disguised ZIP repair works</strong></summary>
 
 <img src="docs/images/polyglot-repair-en.svg" width="100%" alt="Removing a media prefix" />
@@ -71,14 +71,14 @@ Open a ZIP hidden in a video or image without renaming it. Double-click an inner
 
 </details>
 
-<details>
+<details open>
 <summary><strong>Finder and Explorer menus</strong></summary>
 
 <img src="docs/images/context-menus-en.svg" width="100%" alt="Context menu layouts" />
 
 </details>
 
-<details>
+<details open>
 <summary><strong>Preview and archive formats</strong></summary>
 
 | Category | Supported Formats |
@@ -98,7 +98,7 @@ Passwords are reused in memory for the open document. Extracted files inherit th
 
 </details>
 
-<details>
+<details open>
 <summary><strong>Keyboard shortcuts</strong></summary>
 
 | Action | macOS | Windows |
@@ -118,7 +118,7 @@ Passwords are reused in memory for the open document. Extracted files inherit th
 
 ## Development
 
-<details>
+<details open>
 <summary><strong>Build from source and package releases</strong></summary>
 
 - **macOS**: macOS 14.0+ on Apple Silicon (`arm64`); Xcode required only for source builds.
@@ -154,7 +154,7 @@ powershell -ExecutionPolicy Bypass -File windows\scripts\build-release.ps1 -Vers
 
 </details>
 
-<details>
+<details open>
 <summary><strong>Tests, acceptance checks and benchmarks</strong></summary>
 
 The [acceptance guide](docs/ACCEPTANCE.md) and [case list](docs/acceptance.tsv) (in Chinese) cover desktop workflows, cross-platform archive exchange, evidence collection and retesting.
@@ -177,7 +177,7 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for opt-in 10k / 100k directory and
 
 </details>
 
-<details>
+<details open>
 <summary><strong>Repository layout</strong></summary>
 
 ```text
