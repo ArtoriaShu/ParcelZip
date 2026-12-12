@@ -1573,30 +1573,10 @@ public sealed partial class WebBridge : IDisposable
         using var response = await Releases.SendAsync(request);
         response.EnsureSuccessStatusCode();
         using var document = JsonDocument.Parse(await response.Content.ReadAsStreamAsync());
-        var data = document.RootElement;
-        var tag = data.GetProperty("tag_name").GetString();
-        if (data.GetProperty("draft").GetBoolean() || data.GetProperty("prerelease").GetBoolean() ||
-            tag == null || !tag.StartsWith('v') || !Version.TryParse(tag[1..], out var version) ||
-            version.Build < 0 || version.Revision >= 0 || tag != "v" + version)
-            throw new InvalidDataException();
-        var current = typeof(WebBridge).Assembly.GetName().Version!;
-        var newer = version > new Version(current.ToString(3));
-        const string root = "https://github.com/ArtoriaShu/ParcelZip/releases/";
-        var assets = data.GetProperty("assets").EnumerateArray().Select(a => a.GetProperty("name").GetString()).ToHashSet();
+        var match = StableRelease.Match(document.RootElement, typeof(WebBridge).Assembly.GetName().Version!);
         _releaseLinks.Clear();
-        _releaseLinks.Add(root + "tag/" + tag);
-        var names = new List<string> { L10n.S("发布说明") };
-        if (newer)
-        {
-            foreach (var suffix in new[] { "setup.exe", "portable.zip", "lightweight.zip" })
-            {
-                string file = $"ParcelZip-{version}-windows-x64-{suffix}";
-                if (!assets.Contains(file)) continue;
-                _releaseLinks.Add(root + "download/" + tag + "/" + file);
-                names.Add(file);
-            }
-        }
-        return new { current = current.ToString(3), tag, newer, names };
+        _releaseLinks.AddRange(match.Links);
+        return new { match.Current, match.Tag, match.Newer, match.Names };
     }
 
     private object BuildArchiveState(bool fullSnapshot = false)

@@ -1599,7 +1599,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     public func toggleLightboxForSelected() {
         if isLightboxPresented {
             isLightboxPresented = false
-            if !isPreviewVisible {
+            if !isPreviewVisible && layout != .gallery {
                 previewTask?.cancel()
                 previewLoadingSpinnerTask?.cancel()
                 prefetchTask?.cancel()
@@ -1897,38 +1897,26 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     }
 
     private func expandSelectedEntriesForExtraction(_ entries: [ArchiveEntry]) -> [ArchiveEntry] {
+        // Scan the listing once even when thousands of folders are selected.
+        let folders = Set(entries.lazy.filter(\.isDirectory).map(\.normalizedPath))
+        let paths = Set(entries.lazy.filter { !$0.isDirectory }.map(\.path))
         var seen: Set<String> = []
-        var result: [ArchiveEntry] = []
-        for entry in entries {
-            if entry.isDirectory {
-                let prefix = entry.normalizedPath + "/"
-                let children = allEntries.filter {
-                    $0.normalizedPath == entry.normalizedPath || $0.normalizedPath.hasPrefix(prefix)
-                }
-                for child in (children.isEmpty ? [entry] : children) where seen.insert(child.path).inserted {
-                    result.append(child)
-                }
-            } else if seen.insert(entry.path).inserted {
-                result.append(entry)
+        return (folders.isEmpty ? entries : allEntries).filter { entry in
+            if paths.contains(entry.path) || folders.contains(entry.normalizedPath) {
+                return seen.insert(entry.path).inserted
             }
+            var parent = entry.parentPath[...]
+            while !parent.isEmpty {
+                if folders.contains(String(parent)) { return seen.insert(entry.path).inserted }
+                guard let slash = parent.lastIndex(of: "/") else { break }
+                parent = parent[..<slash]
+            }
+            return false
         }
-        return result
     }
 
     private func expandSelectedPathsForExtraction(_ entries: [ArchiveEntry]) -> [String] {
-        var result: [String] = []
-        for entry in entries {
-            if entry.isDirectory {
-                let prefix = entry.normalizedPath + "/"
-                let children = allEntries.filter {
-                    $0.normalizedPath == entry.normalizedPath || $0.normalizedPath.hasPrefix(prefix)
-                }.map(\.path)
-                result.append(contentsOf: children.isEmpty ? [entry.path] : children)
-            } else {
-                result.append(entry.path)
-            }
-        }
-        return Array(Set(result))
+        expandSelectedEntriesForExtraction(entries).map(\.path)
     }
 
     // MARK: - Integrity Test

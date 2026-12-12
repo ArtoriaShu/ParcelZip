@@ -1001,26 +1001,20 @@ public sealed partial class ArchiveDocumentViewModel : INotifyPropertyChanged, I
 
     private List<string> ExpandSelectedPaths(IReadOnlyList<ArchiveEntry> selected)
     {
-        var paths = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var item in selected)
+        var paths = selected.Where(e => !e.IsDirectory).Select(e => e.Path).ToHashSet(StringComparer.Ordinal);
+        var folders = selected.Where(e => e.IsDirectory).Select(e => e.NormalizedPath).ToHashSet(StringComparer.Ordinal);
+        if (folders.Count != 0)
         {
-            if (item.IsDirectory)
+            foreach (var entry in _allEntries)
             {
-                var prefix = item.NormalizedPath + "/";
-                bool matchedAny = false;
-                foreach (var e in _allEntries)
+                var path = entry.NormalizedPath;
+                while (path.Length > 0)
                 {
-                    if (e.NormalizedPath == item.NormalizedPath || e.NormalizedPath.StartsWith(prefix, StringComparison.Ordinal))
-                    {
-                        paths.Add(e.Path);
-                        matchedAny = true;
-                    }
+                    if (folders.Contains(path)) { paths.Add(entry.Path); break; }
+                    int slash = path.LastIndexOf('/');
+                    if (slash < 0) break;
+                    path = path[..slash];
                 }
-                if (!matchedAny) paths.Add(item.Path);
-            }
-            else
-            {
-                paths.Add(item.Path);
             }
         }
         return paths.ToList();

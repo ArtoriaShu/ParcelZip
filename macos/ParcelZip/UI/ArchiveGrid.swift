@@ -128,7 +128,7 @@ final class ArchiveTile: NSCollectionViewItem {
             defer { Task { await ThumbnailExtractionLimiter.shared.release() } }
             let request = Task {
                 try await PreviewCacheManager.shared.cachedFileURL(
-                for: url, entry: entry, password: password, codePage: cp, explicitType: typeHint
+                    for: url, entry: entry, password: password, codePage: cp, explicitType: typeHint
                 )
             }
             let deadline = Task {

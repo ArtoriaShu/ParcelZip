@@ -74,7 +74,11 @@ final class BrowserTasks: ObservableObject {
         waiting.append(Job(owner: owner, name: name, run: run))
         advance()
     }
-    func removePending(owner: ArchiveDocumentViewModel) { waiting.removeAll { $0.owner === owner } }
+    func removePending(owner: ArchiveDocumentViewModel) {
+        for job in waiting where job.owner === owner { cancel(job) }
+        if let running, running.owner === owner { cancel(running) }
+        history.removeAll { $0.retry?.owner === owner }
+    }
     func cancel(_ job: Job) {
         if running?.id == job.id {
             worker?.cancel()

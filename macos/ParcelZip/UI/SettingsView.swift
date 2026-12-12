@@ -223,6 +223,27 @@ struct StableRelease: Decodable, Sendable {
     struct Asset: Decodable, Sendable { let name: String }
     let assets: [Asset]
 
+    struct Match {
+        let newer: Bool
+        let notes: URL
+        let package: URL?
+    }
+
+    func match(current: String) throws -> Match {
+        let version = String(tag_name.dropFirst())
+        guard !draft, !prerelease, tag_name.first == "v",
+              let latest = Self.components(version),
+              latest.map(String.init).joined(separator: ".") == version,
+              let installed = Self.components(current) else { throw URLError(.badServerResponse) }
+        let newer = installed.lexicographicallyPrecedes(latest)
+        let root = "https://github.com/ArtoriaShu/ParcelZip/releases/"
+        let file = "ParcelZip-" + version + "-arm64.dmg"
+        guard let notes = URL(string: root + "tag/" + tag_name) else { throw URLError(.badURL) }
+        let package = newer && assets.contains(where: { $0.name == file })
+            ? URL(string: root + "download/" + tag_name + "/" + file) : nil
+        return Match(newer: newer, notes: notes, package: package)
+    }
+
     static func components(_ version: String) -> [Int]? {
         let parts = version.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count == 3, parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy { $0.isASCII && $0.isNumber } }) else { return nil }
@@ -263,19 +284,13 @@ private struct ReleaseCheckView: View {
             request.timeoutInterval = 12
             request.setValue("ParcelZip", forHTTPHeaderField: "User-Agent")
             let (data, response) = try await URLSession.shared.data(for: request)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
             let release = try JSONDecoder().decode(StableRelease.self, from: data)
-            guard (response as? HTTPURLResponse)?.statusCode == 200, !release.draft, !release.prerelease,
-                  release.tag_name.first == "v",
-                  let latest = StableRelease.components(String(release.tag_name.dropFirst())),
-                  let installed = StableRelease.components(current) else { throw URLError(.badServerResponse) }
-            let newer = installed.lexicographicallyPrecedes(latest)
-            status = (newer ? L10n.s("发现新版本") : L10n.s("已是最新版本")) + " · " + release.tag_name
-            let root = "https://github.com/ArtoriaShu/ParcelZip/releases/"
-            notes = URL(string: root + "tag/" + release.tag_name)
-            let file = "ParcelZip-" + String(release.tag_name.dropFirst()) + "-arm64.dmg"
-            if newer && release.assets.contains(where: { $0.name == file }) {
-                package = URL(string: root + "download/" + release.tag_name + "/" + file)
-            }
+            let match = try release.match(current: current)
+            status = (match.newer ? L10n.s("发现新版本") : L10n.s("已是最新版本")) + " · " + release.tag_name
+            if match.newer && match.package == nil { status += "\n" + L10n.s("此版本暂无适用于本机的下载") }
+            notes = match.notes
+            package = match.package
         } catch { status = L10n.s("检查更新失败，请稍后重试") }
     }
 }

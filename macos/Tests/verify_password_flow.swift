@@ -37,6 +37,21 @@ struct DocumentFlowVerifier {
                   StableRelease.components("1.10.0-rc") == nil, StableRelease.components("1..3") == nil else {
                 throw Failure("Release version ordering")
             }
+            let release = StableRelease(tag_name: "v1.10.0", draft: false, prerelease: false,
+                                        assets: [.init(name: "ParcelZip-1.10.0-arm64.dmg")])
+            guard try release.match(current: "1.9.9").package?.lastPathComponent == "ParcelZip-1.10.0-arm64.dmg",
+                  try release.match(current: "1.10.0").package == nil,
+                  try StableRelease(tag_name: "v1.10.0", draft: false, prerelease: false, assets: [])
+                      .match(current: "1.0.0").package == nil,
+                  (try? StableRelease(tag_name: "v1.10.0", draft: false, prerelease: true, assets: [])
+                      .match(current: "1.0.0")) == nil else { throw Failure("Release asset filtering") }
+            print("PASS Release ordering, matching, missing package and prerelease")
+            let margin: UInt64 = 100 * 1024 * 1024
+            guard !DiskSpaceInfo(requiredBytes: .max, availableBytes: .max, targetVolumePath: "/").isSufficient,
+                  DiskSpaceInfo(requiredBytes: 1, availableBytes: margin + 1, targetVolumePath: "/").isSufficient,
+                  !DiskSpaceInfo(requiredBytes: 1, availableBytes: margin, targetVolumePath: "/").isSufficient,
+                  formatByteCount(1023) == "1023 B", formatByteCount(1024).hasSuffix(" KB"),
+                  formatByteCount(1 << 20).hasSuffix(" MB") else { throw Failure("Size boundaries") }
             let writer = ArchiveWriter.shared
             let first = ArchiveTaskHandle(), second = ArchiveTaskHandle()
             try await writer.acquire("first", handle: first)
@@ -72,6 +87,15 @@ struct DocumentFlowVerifier {
               browser.selectedTotalSize == browser.allEntries.first(where: { $0.name == "4.jpg" })?.size else {
             throw Failure("Selected folder and child must count once")
         }
+        let destination = directory.appendingPathComponent("selected-browser", isDirectory: true)
+        browser.extract(to: destination, selectedOnly: true)
+        try await wait("publish selected output") { BrowserTasks.shared.running == nil }
+        let file = destination.appendingPathComponent("sub/4.jpg")
+        guard try Data(contentsOf: file) == expectedJPEG,
+              try FileManager.default.contentsOfDirectory(atPath: destination.path) == ["sub"] else {
+            throw Failure("Extract selected output mismatch")
+        }
+        print("PASS Selected parent and child extracted exactly once into the chosen directory")
         browser.searchQuery = ""
         browser.imageScope = 1
         guard browser.displayedEntries.count == 4 else { throw Failure("Folder images") }

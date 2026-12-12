@@ -5215,6 +5215,10 @@ TRANSLATIONS.update({
     '空间可能不足': ('Space may be insufficient', '空間可能不足', '空き容量が不足する可能性があります', '공간이 부족할 수 있습니다', 'Möglicherweise zu wenig Speicherplatz', 'Espace potentiellement insuffisant', 'Es posible que falte espacio'),
 })
 
+TRANSLATIONS.update({
+    '此版本暂无适用于本机的下载': ('No download for this device in this release', '此版本暫無適用於本機的下載', 'このリリースにはこのデバイス用のダウンロードがありません', '이 버전에는 이 기기용 다운로드가 없습니다', 'Kein Download für dieses Gerät verfügbar', 'Aucun téléchargement pour cet appareil dans cette version', 'Esta versión no tiene descargas para este dispositivo'),
+})
+
 def _merge_onboarding_translations() -> None:
     import importlib.util
 

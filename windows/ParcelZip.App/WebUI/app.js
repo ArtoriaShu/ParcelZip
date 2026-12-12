@@ -5205,6 +5205,7 @@
           try {
             const release = await invokeHost('checkUpdates');
             info.textContent = 'v' + release.current + ' · ' + t(release.newer ? '发现新版本' : '已是最新版本') + ' · ' + release.tag;
+            if (release.newer && release.names.length === 1) info.textContent += ' · ' + t('此版本暂无适用于本机的下载');
             release.names.forEach((name,index) => {
               const link = document.createElement('button');
               link.className = 'path-result';
@@ -6057,7 +6058,7 @@
               i18nStrings = msg.data.strings;
               applyStaticI18n();
               renderToolbarStates();
-              renderStatusBar();
+              updateSelectionUI();
               renderedRows.entries = null;
               renderFileList();
               if (appState.primarySelectedId) {

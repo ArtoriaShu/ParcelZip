@@ -60,6 +60,11 @@ public sealed class DocumentFlowTests : IDisposable
         _document.SetImageScope(2);
         Assert.Equal(2, _document.VisibleEntries.Count);
         Assert.Equal((ulong)Image.Length, await _document.EstimateSelectedSizeAsync([folder, _document.FindVisibleEntry("sub/two.png")!]));
+        var output = Path.Combine(_root, "selected-output");
+        Assert.NotNull(await _document.ExtractSelectedEntriesAsync([folder, _document.FindVisibleEntry("sub/two.png")!], output));
+        var extracted = Assert.Single(Directory.EnumerateFiles(output, "*", SearchOption.AllDirectories));
+        Assert.Equal(Path.Combine(output, "sub", "two.png"), extracted);
+        Assert.Equal(Image, await File.ReadAllBytesAsync(extracted));
         Assert.Equal("sub/two.png", _document.ShowInOriginalFolder("sub/two.png"));
         Assert.Equal("sub", _document.CurrentDirectoryPath);
         Assert.Equal(0, _document.ImageScope);
@@ -99,6 +104,62 @@ public sealed class DocumentFlowTests : IDisposable
             Assert.Equal(ArchiveEngineErrorKind.Cancelled, error.Kind);
         }
         using var next = await ParcelZip.App.ArchiveWriter.AcquireAsync(token: timeout.Token);
+    }
+
+    [Fact]
+    public void DiskHeadroomAndUnitBoundaries()
+    {
+        const ulong margin = 100UL * 1024 * 1024;
+        Assert.False(new DiskSpaceInfo(ulong.MaxValue, ulong.MaxValue, _root).IsSufficient);
+        Assert.True(new DiskSpaceInfo(1, margin + 1, _root).IsSufficient);
+        Assert.False(new DiskSpaceInfo(1, margin, _root).IsSufficient);
+        Assert.Equal("1023 B", ByteCountFormatter.Format(1023));
+        Assert.EndsWith(" KB", ByteCountFormatter.Format(1024));
+        Assert.EndsWith(" MB", ByteCountFormatter.Format(1 << 20));
+    }
+
+    [Fact]
+    public async Task CancelledSearchDoesNotOverrideNewerResults()
+    {
+        var path = Path.Combine(_root, "search.zip");
+        using (var zip = System.IO.Compression.ZipFile.Open(path, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            for (int i = 0; i < 1200; i++) zip.CreateEntry($"folder/{i}.txt");
+            zip.CreateEntry("target.jpg");
+        }
+        Assert.True(await _document.OpenArchiveAsync(path));
+        using var cancellation = new CancellationTokenSource();
+        var old = _document.FindFilesAsync(1, "folder", "", null, null, cancellation.Token);
+        cancellation.Cancel();
+        var latest = _document.FindFilesAsync(1, "target", "jpg", null, null, CancellationToken.None);
+        await Task.WhenAll(old, latest);
+        Assert.Equal("target.jpg", await _document.LocateFileAsync(0));
+        Assert.Null(await _document.LocateFileAsync(1));
+    }
+
+    [Theory]
+    [InlineData("v1.10.0", false, 4)]
+    [InlineData("v1.9.9", false, 1)]
+    [InlineData("v1.11.0", false, 1)]
+    [InlineData("v1.10.0", true, 0)]
+    [InlineData("v1.10.0-rc", false, 0)]
+    [InlineData("v1.10.0.0", false, 0)]
+    public void ReleaseLinksAreCanonicalAndPlatformSpecific(string tag, bool prerelease, int count)
+    {
+        var data = System.Text.Json.JsonSerializer.SerializeToElement(new {
+            tag_name = tag, draft = false, prerelease,
+            assets = new[] { "setup.exe", "portable.zip", "lightweight.zip", "other.zip" }
+                .Select(suffix => new { name = "ParcelZip-1.10.0-windows-x64-" + suffix })
+        });
+        var current = new Version(1, 9, 9);
+        if (count == 0)
+        {
+            Assert.Throws<InvalidDataException>(() => ParcelZip.App.StableRelease.Match(data, current));
+            return;
+        }
+        var release = ParcelZip.App.StableRelease.Match(data, current);
+        Assert.Equal(count, release.Links.Count);
+        Assert.All(release.Links, link => Assert.StartsWith("https://github.com/ArtoriaShu/ParcelZip/releases/", link));
     }
 
     private async Task<string> OpenAsync(string childPassword)
