@@ -703,7 +703,7 @@
   // 8. State Rendering (Titlebar, Breadcrumbs, Sidebar Tree, File List, Status)
   // =========================================================================
   // Keep manual overrides private to the current document, never store archive paths.
-  const browserView = { mode: 'list', overrides: new Map(), listPreview: true };
+  const browserView = { mode: 'list', overrides: new Map(), positions: new Map(), listPreview: true };
   function viewPref(key, fallback) {
     try { return localStorage.getItem('pz-view-' + key) ?? fallback; } catch { return fallback; }
   }
@@ -737,6 +737,7 @@
 
   function handleStateUpdate(newState) {
     if (!newState) return;
+    const previousPosition = { ids: [...appState.selectedIds], primary: appState.primarySelectedId, y: dom.filelistBody.scrollTop };
     const prevOpen = appState.archive.isOpen;
     const oldDirectory = appState.archive.currentDirectoryPath;
     const oldArchivePath = appState.archive.archivePath;
@@ -796,8 +797,12 @@
     const crumbSig = (st.breadcrumbs || []).map((b) => `${b.frameIndex}:${b.label}`).join('/');
     const dirKey = `${st.archivePath || ''}|${crumbSig}|${st.currentDirectoryPath || ''}`;
     if (dirKey !== lastDirKey) {
+      if (lastDirKey) browserView.positions.set(lastDirKey, previousPosition);
       lastDirKey = dirKey;
-      if (!prevOpen || (archiveChanged && (st.breadcrumbs || []).filter(c => c.isArchiveFrame).length <= 1 && !st.restoredEntryId)) browserView.overrides.clear();
+      if (!prevOpen || (archiveChanged && !st.isNested && !st.restoredEntryId)) {
+        browserView.overrides.clear();
+        browserView.positions.clear();
+      }
       switchView(preferredLayout(dirKey, st.entries || []), false);
       appState.thumbCache.clear();
       appState.thumbFailed.clear();
@@ -826,6 +831,13 @@
 
     renderFileList();
     renderFilmstrip();
+    const position = directoryChanged && browserView.positions.get(dirKey);
+    if (position) {
+      appState.selectedIds = new Set(position.ids.filter(id => entryPositions.has(id)));
+      appState.primarySelectedId = appState.selectedIds.has(position.primary) ? position.primary : null;
+      dom.filelistBody.scrollTop = position.y;
+      if (appState.primarySelectedId) loadEntryPreview(appState.primarySelectedId);
+    }
     const restoredId = archiveChanged ? newState.restoredEntryId : null;
     if (restoredId && entryPositions.has(restoredId)) {
       selectSingleEntry(restoredId, entryPositions.get(restoredId));
@@ -2265,6 +2277,7 @@
   }
 
   async function loadEntryPreview(entryId, force = false, unlock = false) {
+    if (!appState.previewVisible && !appState.lightboxOpen && !force && !unlock) return;
     const entry = findArchiveEntry(entryId);
     if (!entry) {
       clearPreview();
@@ -3659,7 +3672,10 @@
     hideAnimated(dom.lightbox, () => {
       dom.lightboxStage.innerHTML = '';
     });
-    if (appState.previewVisible && appState.archive.isOpen) {
+    if (browserView.mode === 'grid') {
+      scrollEntryRowIntoView(appState.primarySelectedId);
+      scheduleVisibleThumbnailLoad();
+    } else if (appState.previewVisible && appState.archive.isOpen) {
       scheduleFilmstripRender(false);
     } else {
       cancelPendingThumbnails();

@@ -61,6 +61,7 @@ public struct RepairTargetRequest: Identifiable, Sendable {
 public final class ArchiveDocumentViewModel: ObservableObject {
     enum Layout: String { case list, grid, gallery }
     @Published private(set) var layout: Layout = .list
+    private var directorySelections: [URL: [String: Set<String>]] = [:]
     private var rememberedLayouts: [URL: [String: Layout]] = [:]
     private var listPreview = AppSettings.shared.showPreviewInspectorByDefault
 
@@ -690,6 +691,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                 formatLabel: meta.archiveType.uppercased()
             )
             rememberedLayouts.removeAll()
+            directorySelections.removeAll()
             nestedStack = [rootFrame]
             commitOpenedArchive(url: url, metadata: meta, entries: entries, password: resolvedPW, restoreDirectory: nil, restoreSelection: [])
             isLoadingArchive = false
@@ -822,6 +824,9 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     }
 
     public func navigateToDirectory(_ path: String) {
+        if let archiveURL, searchQuery.isEmpty {
+            directorySelections[archiveURL, default: [:]][selectedDirectoryPath] = selectedEntryIDs
+        }
         resetSearch()
         selectedDirectoryPath = path
         restoreLayout()
@@ -836,6 +841,9 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         previewErrorMessage = nil
         previewNeedsPassword = false
         previewSkippedTooLarge = false
+        if let archiveURL, let ids = directorySelections[archiveURL]?[path] {
+            updateSelection(ids.filter { displayedRow(for: $0) != nil })
+        }
     }
 
     public func navigateUpDirectoryOrLayer() {

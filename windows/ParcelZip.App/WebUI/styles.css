@@ -4878,8 +4878,8 @@ body.is-file-dragover .welcome-emblem .welcome-drop-badge svg { animation: none;
 /* Browser controls live above the split panes, including in a narrow window. */
 #view-panel {
   position: fixed; inset: auto; margin: 0; width: min(300px, 94vw); padding: 14px;
-  border: 1px solid var(--border); border-radius: 14px; color: var(--text-primary);
-  background: var(--bg-primary, Canvas); box-shadow: 0 8px 32px #0002;
+  border: 1px solid var(--border-hairline); border-radius: 14px; color: var(--text-primary);
+  background: var(--bg-surface); box-shadow: 0 8px 32px #0002;
 }
 #view-panel label { display: block; margin: 14px 0 6px; color: var(--text-secondary); font-size: 12px; }
 #view-panel select, #view-panel input { width: 100%; accent-color: var(--accent); }
