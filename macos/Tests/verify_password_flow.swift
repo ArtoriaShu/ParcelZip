@@ -21,6 +21,13 @@ struct DocumentFlowVerifier {
         )
         let directory = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
         do {
+            let photos = (1...7).map { ArchiveEntry(path: "\($0).jpg", isDirectory: false, size: 1, packedSize: 1, modifiedDate: nil, isEncrypted: false) }
+            let docs = (1...4).map { ArchiveEntry(path: "\($0).txt", isDirectory: false, size: 1, packedSize: 1, modifiedDate: nil, isEncrypted: false) }
+            guard ArchiveDocumentViewModel.imageDominant(photos + docs.dropLast()),
+                  !ArchiveDocumentViewModel.imageDominant(photos + docs),
+                  !ArchiveDocumentViewModel.imageDominant(Array(photos.prefix(3))) else {
+                throw Failure("Smart layout threshold")
+            }
             guard !AppSettings.shared.revealInFinderAfterExtract else {
                 throw Failure("Finder reveal must be disabled for these tests")
             }

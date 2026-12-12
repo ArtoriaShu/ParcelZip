@@ -246,7 +246,7 @@ public struct MainWindowView: View {
         }
         .onChange(of: settings.showPreviewInspectorByDefault) { _, newValue in
             withAnimation(PZMotion.smooth) {
-                viewModel.isPreviewVisible = newValue
+                viewModel.setListPreview(newValue)
             }
             if newValue {
                 viewModel.refreshPreviewForSelection()
@@ -1203,6 +1203,9 @@ public struct MainWindowView: View {
                 Button {
                     withAnimation(PZMotion.smooth) {
                         viewModel.isPreviewVisible.toggle()
+                        if viewModel.layout == .grid {
+                            UserDefaults.standard.set(viewModel.isPreviewVisible, forKey: "gridPreview")
+                        }
                     }
                     if viewModel.isPreviewVisible {
                         viewModel.refreshPreviewForSelection()

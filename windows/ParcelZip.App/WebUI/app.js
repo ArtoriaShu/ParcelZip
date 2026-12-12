@@ -700,6 +700,28 @@
   // =========================================================================
   // 8. State Rendering (Titlebar, Breadcrumbs, Sidebar Tree, File List, Status)
   // =========================================================================
+  // Keep manual overrides private to the current document, never store archive paths.
+  const browserView = { mode: 'list', overrides: new Map(), listPreview: true };
+  function viewPref(key, fallback) {
+    try { return localStorage.getItem('pz-view-' + key) ?? fallback; } catch { return fallback; }
+  }
+  function saveViewPref(key, value) {
+    try { localStorage.setItem('pz-view-' + key, String(value)); } catch {}
+  }
+  function preferredLayout(key, entries) {
+    if (browserView.overrides.has(key)) return browserView.overrides.get(key);
+    const policy = viewPref('policy', 'auto');
+    if (policy === 'list' || policy === 'grid') return policy;
+    if (policy === 'last') return viewPref('last', 'list');
+    let files = 0, images = 0;
+    for (const entry of entries) {
+      if (entry.isDirectory) continue;
+      files++;
+      if (entry.fileType === 'image') images++;
+    }
+    return files >= 4 && images * 10 >= files * 7 ? 'grid' : 'list';
+  }
+
   let lastDirKey = '';
   let entryPositions = new Map();
   const fileRowHeight = 32;

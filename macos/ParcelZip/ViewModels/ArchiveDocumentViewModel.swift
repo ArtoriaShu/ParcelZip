@@ -59,6 +59,53 @@ public struct RepairTargetRequest: Identifiable, Sendable {
 
 @MainActor
 public final class ArchiveDocumentViewModel: ObservableObject {
+    enum Layout: String { case list, grid, gallery }
+    @Published private(set) var layout: Layout = .list
+    private var rememberedLayouts: [URL: [String: Layout]] = [:]
+    private var listPreview = AppSettings.shared.showPreviewInspectorByDefault
+
+    static func imageDominant(_ entries: [ArchiveEntry]) -> Bool {
+        var images = 0, files = 0
+        for entry in entries where !entry.isDirectory {
+            files += 1
+            if entry.isImageFile { images += 1 }
+        }
+        return files >= 4 && images * 10 >= files * 7
+    }
+
+    func chooseLayout(_ mode: Layout, manual: Bool = true) {
+        if manual, let archiveURL {
+            rememberedLayouts[archiveURL, default: [:]][selectedDirectoryPath] = mode
+            UserDefaults.standard.set(mode.rawValue, forKey: "lastLayout")
+        }
+        if layout == .list { listPreview = isPreviewVisible }
+        layout = mode
+        isPreviewVisible = mode == .list ? listPreview : UserDefaults.standard.bool(forKey: "gridPreview")
+        if manual { refreshPreviewForSelection() }
+    }
+
+    func restoreLayout(reset: Bool = false) {
+        guard let archiveURL else { return }
+        if reset { rememberedLayouts[archiveURL] = nil }
+        let prefs = UserDefaults.standard
+        let mode: Layout
+        if let saved = rememberedLayouts[archiveURL]?[selectedDirectoryPath] { mode = saved }
+        else {
+            switch prefs.string(forKey: "layoutPolicy") {
+            case "list": mode = .list
+            case "grid": mode = .grid
+            case "last": mode = Layout(rawValue: prefs.string(forKey: "lastLayout") ?? "") ?? .list
+            default: mode = Self.imageDominant(displayedEntries) ? .grid : .list
+            }
+        }
+        chooseLayout(mode, manual: false)
+    }
+
+    func setListPreview(_ visible: Bool) {
+        listPreview = visible
+        if layout == .list { isPreviewVisible = visible }
+    }
+
     // MARK: - Open Archive State
     @Published public var archiveURL: URL?
     @Published public var metadata: ArchiveMetadata?
@@ -642,6 +689,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                 isZip64: meta.isZip64,
                 formatLabel: meta.archiveType.uppercased()
             )
+            rememberedLayouts.removeAll()
             nestedStack = [rootFrame]
             commitOpenedArchive(url: url, metadata: meta, entries: entries, password: resolvedPW, restoreDirectory: nil, restoreSelection: [])
             isLoadingArchive = false
@@ -738,6 +786,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         } else {
             self.selectedDirectoryPath = ""
         }
+        restoreLayout()
         self.selectedEntryIDs = restoreSelection
         refreshPreviewForSelection()
     }
@@ -775,6 +824,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     public func navigateToDirectory(_ path: String) {
         resetSearch()
         selectedDirectoryPath = path
+        restoreLayout()
         selectedEntryIDs = []
         isLightboxPresented = false
         previewTask?.cancel()
