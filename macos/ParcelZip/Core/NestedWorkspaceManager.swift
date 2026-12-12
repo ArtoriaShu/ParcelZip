@@ -105,23 +105,28 @@ public final class NestedWorkspaceManager: @unchecked Sendable {
         return (files, primaryEntry)
     }
 
+    // The optional callback receives newly verified passwords by the UTF-8 entry path of each layer,
+    // relative to the starting archive. The empty path identifies the starting archive.
     public func recursiveExtract(
         from archiveURL: URL, destinationParent: URL, mode: ExtractMode = .smart, initialPassword: String? = nil,
         codePage: CodePageOption = .auto, skipMacJunk: Bool = true, conflictPolicy: ExtractConflictPolicy = .keepBoth,
         maxDepth: Int = 8, taskHandle: ArchiveTaskHandle? = nil,
         passwordProvider: @escaping ArchivePasswordProvider,
+        onPasswordsVerified: (@MainActor @Sendable ([[Data]: String]) -> Void)? = nil,
         onProgress: (@Sendable (ArchiveTaskProgress) -> Void)? = nil
     ) async throws -> RecursiveExtractReport {
         let engine = SevenZipEngine.shared
         let smartExtract = SmartExtractService.shared
         var currentURL = archiveURL
         var layers = [archiveURL.lastPathComponent]
+        var layerPath: [Data] = []
+        var suppliedPasswords: [[Data]: String] = [:]
         var sessionPassword = initialPassword
         var cleanupDirs: [URL] = []
         defer { cleanupDirs.reversed().forEach(releaseScratchDirectory) }
 
         func withPassword<Value: Sendable>(
-            for name: String, perform: @escaping @MainActor @Sendable (String?) async throws -> Value
+            for name: String, at path: [Data], perform: @escaping @MainActor @Sendable (String?) async throws -> Value
         ) async throws -> Value {
             try SmartExtractService.checkCancellation(taskHandle)
             do {
@@ -133,6 +138,7 @@ public final class NestedWorkspaceManager: @unchecked Sendable {
                 await passwordProvider(name, false, $0)
             }
             sessionPassword = password
+            if onPasswordsVerified != nil { suppliedPasswords[path] = password }
             return result
         }
 
@@ -141,7 +147,7 @@ public final class NestedWorkspaceManager: @unchecked Sendable {
             let encryptedFiles = included.filter { !$0.isDirectory && $0.isEncrypted }
             guard let smallest = encryptedFiles.min(by: { ($0.size, $0.packedSize ?? 0) < ($1.size, $1.packedSize ?? 0) }) else { return }
 
-            try await withPassword(for: layerName) { password in
+            try await withPassword(for: layerName, at: layerPath) { password in
                 let fastResult = try await FastZipExtractor.shared.tryVerifyPassword(
                     archiveURL: url,
                     password: password,
@@ -169,7 +175,7 @@ public final class NestedWorkspaceManager: @unchecked Sendable {
             }
         }
 
-        let initialListing = try await withPassword(for: layers[0]) {
+        let initialListing = try await withPassword(for: layers[0], at: layerPath) {
             try await engine.listing(at: archiveURL, password: $0, codePage: codePage, taskHandle: taskHandle)
         }
         var currentMetadata: ArchiveMetadata = initialListing.metadata
@@ -195,7 +201,7 @@ public final class NestedWorkspaceManager: @unchecked Sendable {
                 if let onProgress {
                     onProgress(ArchiveTaskProgress(title: title, fractionCompleted: 0, currentItem: primaryName))
                 }
-                try await withPassword(for: layers.last ?? currentURL.lastPathComponent) { [currentURL] password in
+                try await withPassword(for: layers.last ?? currentURL.lastPathComponent, at: layerPath) { [currentURL] password in
                     try await engine.extractEntries(
                         from: currentURL, entries: splitGroup.entries.map(\.path), destination: scratch,
                         password: password, codePage: codePage, skipMacJunk: skipMacJunk,
@@ -223,8 +229,9 @@ public final class NestedWorkspaceManager: @unchecked Sendable {
                     }
                 }
                 guard allValidRegular, let primaryURL = SharedConstants.primaryVolumes(in: contents).first else { break }
+                let childPath = layerPath + [Data(splitGroup.primaryEntry.path.utf8)]
                 do {
-                    let nextListing = try await withPassword(for: primaryName) {
+                    let nextListing = try await withPassword(for: primaryName, at: childPath) {
                         try await engine.listing(at: primaryURL, password: $0, codePage: codePage, taskHandle: taskHandle)
                     }
                     currentMetadata = nextListing.metadata
@@ -234,6 +241,7 @@ public final class NestedWorkspaceManager: @unchecked Sendable {
                 }
                 currentURL = primaryURL
                 layers.append(primaryName)
+                layerPath = childPath
                 try await ensureLayerPasswordVerified(for: currentURL, layerName: primaryName, layerEntries: entries, layerMetadata: currentMetadata)
                 continue
             }
@@ -248,7 +256,7 @@ public final class NestedWorkspaceManager: @unchecked Sendable {
                 onProgress(ArchiveTaskProgress(title: title, fractionCompleted: 0, currentItem: entry.name))
             }
             let extractedName = entry.name
-            try await withPassword(for: layers.last ?? currentURL.lastPathComponent) { [currentURL] password in
+            try await withPassword(for: layers.last ?? currentURL.lastPathComponent, at: layerPath) { [currentURL] password in
                 try await engine.extractEntries(
                     from: currentURL, entries: [entry.path], destination: scratch, password: password, codePage: codePage,
                     skipMacJunk: skipMacJunk, keepDirectoryStructure: false, totalExpectedBytes: entry.size,
@@ -267,8 +275,9 @@ public final class NestedWorkspaceManager: @unchecked Sendable {
             var st = stat()
             guard lstat(extracted.path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { break }
 
+            let childPath = layerPath + [Data(entry.path.utf8)]
             do {
-                let nextListing = try await withPassword(for: entry.name) {
+                let nextListing = try await withPassword(for: entry.name, at: childPath) {
                     try await engine.listing(at: extracted, password: $0, codePage: codePage, taskHandle: taskHandle)
                 }
                 currentMetadata = nextListing.metadata
@@ -286,10 +295,13 @@ public final class NestedWorkspaceManager: @unchecked Sendable {
             }
             currentURL = extracted
             layers.append(entry.name)
+            layerPath = childPath
             try await ensureLayerPasswordVerified(for: currentURL, layerName: entry.name, layerEntries: entries, layerMetadata: currentMetadata)
         }
 
-        let output = try await withPassword(for: layers.last ?? currentURL.lastPathComponent) { [currentURL, entries, preparedFile, currentMetadata] password in
+        let output = try await withPassword(
+            for: layers.last ?? currentURL.lastPathComponent, at: layerPath
+        ) { [currentURL, entries, preparedFile, currentMetadata] password in
             try await smartExtract.extractPayload(
                 archiveURL: currentURL, entries: entries, mode: mode, destinationOverrideParent: destinationParent,
                 password: password, codePage: codePage, skipMacJunk: skipMacJunk, conflictPolicy: conflictPolicy,
@@ -297,6 +309,7 @@ public final class NestedWorkspaceManager: @unchecked Sendable {
                 listedMetadata: currentMetadata
             )
         }
+        if !suppliedPasswords.isEmpty { await onPasswordsVerified?(suppliedPasswords) }
         return RecursiveExtractReport(
             layersTraversed: layers, outputURL: output.outputURL, extractedFileCount: output.extractedFileCount
         )

@@ -15,10 +15,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="../ParcelZip.App/ViewModels/ArchiveDocumentViewModel.cs" Link="ViewModels/ArchiveDocumentViewModel.cs" />
     <ProjectReference Include="..\ParcelZip.Core\ParcelZip.Core.csproj" />
   </ItemGroup>
 
   <ItemGroup>
+    <None Include="..\ParcelZip.App\WebUI\index.html" CopyToOutputDirectory="PreserveNewest" Link="WebUI\index.html" />
     <None Include="..\ParcelZip.App\Bin\7z.exe" CopyToOutputDirectory="PreserveNewest" Link="Bin\7z.exe" />
     <None Include="..\ParcelZip.App\Bin\7z.dll" CopyToOutputDirectory="PreserveNewest" Link="Bin\7z.dll" />
     <None Include="..\ParcelZip.App\Bin\7z.sfx" CopyToOutputDirectory="PreserveNewest" Link="Bin\7z.sfx" />

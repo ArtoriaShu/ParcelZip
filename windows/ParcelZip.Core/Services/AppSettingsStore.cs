@@ -71,7 +71,14 @@ public sealed class AppSettingsData
     public string FilmstripContent { get; set; } = "all";
 }
 
-public sealed class AppSettingsStore
+public interface IExtractionSettings
+{
+    bool SkipMacJunkOnExtract { get; }
+    ExtractConflictPolicy ExtractConflictPolicy { get; }
+    bool RevealInExplorerAfterExtract { get; }
+}
+
+public sealed class AppSettingsStore : IExtractionSettings
 {
     public static readonly AppSettingsStore Shared = new();
 

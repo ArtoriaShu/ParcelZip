@@ -102,21 +102,30 @@ struct FileAssociationsPanel: View {
     }
 
     private var legend: some View {
-        HStack(spacing: 14) {
-            legendItem(.green, L10n.s("已关联"))
-            legendItem(.secondary, L10n.s("其他应用"))
-            legendItem(.orange, L10n.s("待系统确认"))
-            legendItem(.secondary, "\(L10n.s("尚未注册")) / \(L10n.s("无默认应用"))", faded: true)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 14) { legendItems }
+                .fixedSize(horizontal: true, vertical: false)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 144), alignment: .leading)], spacing: 6) {
+                legendItems
+            }
         }
         .font(.system(size: 11))
         .foregroundStyle(.secondary)
         .accessibilityHidden(true)
     }
 
+    @ViewBuilder private var legendItems: some View {
+        legendItem(.green, L10n.s("已关联"))
+        legendItem(.secondary, L10n.s("其他应用"))
+        legendItem(.orange, L10n.s("待系统确认"))
+        legendItem(.red, L10n.s("注册异常"))
+        legendItem(.secondary, "\(L10n.s("尚未注册")) / \(L10n.s("无默认应用"))", faded: true)
+    }
+
     private func legendItem(_ tint: Color, _ text: String, faded: Bool = false) -> some View {
         HStack(spacing: 5) {
             Circle().fill(tint).frame(width: 7, height: 7).opacity(faded ? 0.45 : 1)
-            Text(text)
+            Text(text).fixedSize(horizontal: false, vertical: true)
         }
     }
 

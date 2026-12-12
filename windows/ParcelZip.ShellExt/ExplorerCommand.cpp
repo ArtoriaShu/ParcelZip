@@ -17,6 +17,7 @@
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "shlwapi.lib")
+#pragma comment(lib, "user32.lib")
 
 namespace {
 
@@ -100,6 +101,11 @@ bool TrySendViaNamedPipe(const std::string& action, const std::vector<std::wstri
 
     OVERLAPPED ov{};
     ov.hEvent = hEvent;
+    // The Explorer invocation can grant the running app foreground access before it opens the window.
+    ULONG serverProcessId = 0;
+    if (GetNamedPipeServerProcessId(hPipe, &serverProcessId)) {
+        AllowSetForegroundWindow(serverProcessId);
+    }
     DWORD written = 0;
     BOOL ok = WriteFile(hPipe, json.data(), static_cast<DWORD>(json.size()), &written, &ov);
     if (!ok) {

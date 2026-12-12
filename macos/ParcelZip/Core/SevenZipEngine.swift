@@ -167,7 +167,7 @@ public final class SevenZipEngine: @unchecked Sendable {
         try await ArchiveProcess.perform(handle: taskHandle) { handle in
             // nil selects the full archive. An explicit empty selection has no work.
             guard entries?.isEmpty != true else { return }
-            let list = try Self.makeListFile(entries ?? [])
+            let list = try entries.map(Self.makeListFile)
             defer { if let list { try? FileManager.default.removeItem(at: list) } }
             // Only mark trees this call created, never pre-existing unrelated files in the destination.
             let destinationWasEmpty = ((try? FileManager.default.contentsOfDirectory(atPath: destination.path)) ?? []).isEmpty
@@ -217,10 +217,13 @@ public final class SevenZipEngine: @unchecked Sendable {
         }
         try await ArchiveProcess.perform(handle: taskHandle) { handle in
             let detection = Self.detectForRead(url, explicitType: explicitType)
-            let switches = ["t", "-y", "-mmt=on", "-bsp0", "-spd", "-ssc"] + Self.codePageArguments(codePage)
+            // Process normalizes macOS argv. A UTF-8 list preserves the archive's exact entry name.
+            let list = try Self.makeListFile([entryPath])
+            defer { try? FileManager.default.removeItem(at: list) }
+            let switches = ["t", "-y", "-mmt=on", "-bsp0", "-spd", "-ssc", "-scsUTF-8"] + Self.codePageArguments(codePage)
             let result = try self.readArchive(password: password, explicitType: explicitType,
                                               detection: detection, handle: handle) {
-                switches + $0 + ["--", url.standardizedFileURL.path, entryPath]
+                switches + $0 + [url.standardizedFileURL.path, "@\(list.path)"]
             }
             try result.checkPassword(password)
             try result.checkSuccess(password: password)
@@ -255,11 +258,13 @@ public final class SevenZipEngine: @unchecked Sendable {
             let output = try FileHandle(forWritingTo: destinationFile)
             defer { try? output.close() }
             let detection = Self.detectForRead(url, explicitType: explicitType)
-            let switches = ["x", "-so", "-y", "-bso2", "-bsp0", "-spd", "-ssc"] + Self.codePageArguments(codePage)
+            let list = try Self.makeListFile([entryPath])
+            defer { try? FileManager.default.removeItem(at: list) }
+            let switches = ["x", "-so", "-y", "-bso2", "-bsp0", "-spd", "-ssc", "-scsUTF-8"] + Self.codePageArguments(codePage)
             let result = try self.readArchive(password: password, explicitType: explicitType,
                                               detection: detection, handle: handle, output: output,
                                               maxOutputBytes: maxBytes) {
-                switches + $0 + ["--", url.standardizedFileURL.path, entryPath]
+                switches + $0 + [url.standardizedFileURL.path, "@\(list.path)"]
             }
             try result.checkSuccess(password: password)
             if result.stderr.split(separator: "\n").contains("No files to process") {
@@ -518,7 +523,8 @@ public final class SevenZipEngine: @unchecked Sendable {
 
     public func deleteEntries(from archiveURL: URL, entryPaths: [String], password: String? = nil) async throws {
         try await ArchiveProcess.perform { handle in
-            guard let list = try Self.makeListFile(entryPaths) else { return }
+            guard !entryPaths.isEmpty else { return }
+            let list = try Self.makeListFile(entryPaths)
             defer { try? FileManager.default.removeItem(at: list) }
             let transport = PasswordTransport.forWrite(password)
             let switches = ["d", "-y", "-spd", "-ssc", "-scsUTF-8"] + transport.flags
@@ -550,8 +556,7 @@ public final class SevenZipEngine: @unchecked Sendable {
     }
 
 
-    private static func makeListFile(_ paths: [String]) throws -> URL? {
-        guard !paths.isEmpty else { return nil }
+    private static func makeListFile(_ paths: [String]) throws -> URL {
         guard paths.allSatisfy({ !$0.isEmpty && !$0.contains("\r") && !$0.contains("\n") }) else {
             throw ArchiveEngineError.unsupportedOperation(L10n.s("文件列表不能包含空路径或换行符。"))
         }

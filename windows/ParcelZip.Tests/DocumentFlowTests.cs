@@ -1,0 +1,302 @@
+using ParcelZip.App.ViewModels;
+using ParcelZip.Core.Models;
+using ParcelZip.Core.Services;
+using DropAction = ParcelZip.App.ViewModels.ArchiveDocumentViewModel.DropAction;
+using Xunit;
+
+namespace ParcelZip.Tests;
+
+public sealed class DocumentFlowTests : IDisposable
+{
+    private sealed class Settings : IExtractionSettings
+    {
+        public bool SkipMacJunkOnExtract => true;
+        public ExtractConflictPolicy ExtractConflictPolicy => ExtractConflictPolicy.KeepBoth;
+        public bool RevealInExplorerAfterExtract => false;
+    }
+
+    private readonly string _root = Directory.CreateTempSubdirectory("ParcelZipDocument-").FullName;
+    private readonly ArchiveDocumentViewModel _document = new(new Settings());
+    private const string Outer = "outer-fixture";
+    private const string Inner = "inner-fixture";
+    private const string Photo = "画像サンプル.png";
+    private static readonly byte[] Image = Convert.FromBase64String(
+        "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFklEQVR42mPQCDjxvwKIGTQWABlADABTZAo9Dx1ELAAAAABJRU5ErkJggg==");
+    private readonly Queue<string> _answers = new();
+    private int _prompts;
+
+    public DocumentFlowTests()
+    {
+        _document.PasswordPromptHandler = async (_, _, _, verify, token) =>
+        {
+            _prompts++;
+            if (!_answers.TryDequeue(out var answer)) return null;
+            await verify(answer, token);
+            return answer;
+        };
+    }
+
+    private async Task<string> OpenAsync(string childPassword)
+    {
+        var photo = Path.Combine(_root, Photo);
+        File.WriteAllBytes(photo, Image);
+        var engine = SevenZipEngine.Shared;
+        var child = await engine.CreateArchiveAsync([photo], new CompressionOptions
+        {
+            OutputPath = Path.Combine(_root, "inner.zip"), Password = childPassword, UseAes256 = false
+        });
+        var outer = await engine.CreateArchiveAsync([child], new CompressionOptions
+        {
+            OutputPath = Path.Combine(_root, "outer.zip"), Password = Outer, UseAes256 = false
+        });
+        Assert.True(await _document.OpenArchiveAsync(outer));
+        return outer;
+    }
+
+    private async Task EnterAsync()
+    {
+        var result = await _document.DrillIntoNestedEntryAsync(Assert.Single(_document.VisibleEntries));
+        Assert.Equal(ArchiveDocumentViewModel.DrillOutcome.Entered, result);
+        Assert.Equal(Photo, Assert.Single(_document.VisibleEntries).Name);
+    }
+
+    private async Task CheckPreviewAsync()
+    {
+        var entry = Assert.Single(_document.VisibleEntries);
+        var frame = _document.CurrentFrame!;
+        var path = await new PreviewCacheManager(Path.Combine(_root, "preview")).GetCachedFilePathAsync(
+            frame.ArchivePath, entry, frame.Password, CodePageOption.Auto, null);
+        Assert.Equal(Image, File.ReadAllBytes(path));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PreviewSelectionNeverPromptsAndOnlyReusesMatchingPassword(bool shared)
+    {
+        await OpenAsync(shared ? Outer : Inner);
+        _answers.Enqueue(Outer);
+        await EnterAsync();
+        var entry = Assert.Single(_document.VisibleEntries);
+        var frame = _document.CurrentFrame!;
+        var cache = new PreviewCacheManager(Path.Combine(_root, "preview"));
+        Task<string> Preview(bool unlock) => _document.ExecuteWithPasswordRetryAsync(
+            entry.Name, (password, token) => cache.GetCachedFilePathAsync(
+                frame.ArchivePath, entry, password, CodePageOption.Auto, null, token), allowPrompt: unlock);
+        if (!shared)
+        {
+            var error = await Assert.ThrowsAsync<ArchiveEngineException>(() => Preview(false));
+            Assert.True(ArchivePasswordAttempt.IsPasswordError(error));
+            Assert.Null(frame.Password);
+            Assert.Equal(1, _prompts);
+            _answers.Enqueue(Inner);
+        }
+        Assert.Equal(Image, File.ReadAllBytes(await Preview(!shared)));
+        Assert.Equal(shared ? 1 : 2, _prompts);
+        await CheckPreviewAsync();
+    }
+
+    [Fact]
+    public async Task CancellingInnerPromptDoesNotPublishPartialOutputOrPasswords()
+    {
+        await OpenAsync(Inner);
+        _answers.Enqueue(Outer);
+        var output = Path.Combine(_root, "cancelled");
+        Assert.Null(await _document.RecursiveExtractToBottomAsync(output));
+        Assert.Equal(2, _prompts);
+        Assert.Null(_document.CurrentFrame!.Password);
+        Assert.False(File.Exists(Path.Combine(output, Photo)));
+        Assert.Null(_document.ActiveTask);
+        _answers.Enqueue(Outer);
+        _answers.Enqueue(Inner);
+        Assert.NotNull(await _document.RecursiveExtractToBottomAsync(output));
+        Assert.Equal(4, _prompts);
+        Assert.Equal(Image, File.ReadAllBytes(Path.Combine(output, Photo)));
+    }
+
+    [Fact]
+    public async Task EditSearchSortExtractAndReopen()
+    {
+        string Source(string name, string text)
+        {
+            var file = Path.Combine(_root, name);
+            File.WriteAllText(file, text);
+            return file;
+        }
+        var first = Source("a.txt", "abc");
+        var second = Source("b.txt", "b");
+        var archive = await SevenZipEngine.Shared.CreateArchiveAsync([first, second],
+            new CompressionOptions { OutputPath = Path.Combine(_root, "edit.zip") });
+        Assert.True(await _document.OpenArchiveAsync(archive));
+        await _document.AddFilesToCurrentArchiveAsync([Source("c.txt", "新内容")]);
+        Assert.Equal(3, _document.VisibleEntries.Count);
+        _document.ToggleSort(ArchiveSortColumn.Size);
+        Assert.Equal(new[] { "b.txt", "a.txt", "c.txt" }, _document.VisibleEntries.Select(e => e.Name));
+        _document.SearchQuery = "MISSING";
+        Assert.Empty(_document.VisibleEntries);
+        _document.SearchQuery = "C.TXT";
+        await _document.RenameEntryAsync(Assert.Single(_document.VisibleEntries), "新 名称.txt");
+        _document.SearchQuery = "";
+        var changed = _document.VisibleEntries.Single(e => e.Name == "新 名称.txt");
+        var output = Path.Combine(_root, "selected");
+        Assert.NotNull(await _document.ExtractSelectedEntriesAsync([changed], output));
+        Assert.Equal("新内容", File.ReadAllText(Assert.Single(Directory.GetFiles(output))));
+        await _document.DeleteEntriesAsync([_document.VisibleEntries.Single(e => e.Name == "b.txt")]);
+        await _document.SaveArchiveCommentAsync("测试 café");
+        Assert.True(await _document.OpenArchiveAsync(archive));
+        Assert.Equal("测试 café", _document.Metadata!.Comment);
+        Assert.Equal(new[] { "a.txt", "新 名称.txt" }, _document.VisibleEntries.Select(e => e.Name).Order(StringComparer.Ordinal));
+        Assert.True((await _document.TestIntegrityAsync())?.Passed);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExtractFirstThenBrowseBothLayers(bool recursive)
+    {
+        await OpenAsync(Inner);
+        _answers.Enqueue(Outer);
+        _answers.Enqueue(Inner);
+        var output = Path.Combine(_root, "result");
+        if (recursive)
+            Assert.NotNull(await _document.RecursiveExtractToBottomAsync(output));
+        else
+            Assert.NotNull(await _document.ExtractCurrentArchiveAsync(ExtractMode.ToCustom(output)));
+        Assert.Equal(Image, File.ReadAllBytes(Path.Combine(output, Photo)));
+        Assert.Equal(2, _prompts);
+        await EnterAsync();
+        await CheckPreviewAsync();
+        Assert.Equal(2, _prompts);
+    }
+
+    [Fact]
+    public async Task ParentBreadcrumbRestoresChildWithinFolder()
+    {
+        await OpenAsync(Inner);
+        var folder = Directory.CreateDirectory(Path.Combine(_root, "folder")).FullName;
+        File.Copy(Path.Combine(_root, "inner.zip"), Path.Combine(folder, "inner.zip"));
+        var archive = await SevenZipEngine.Shared.CreateArchiveAsync([folder, Path.Combine(_root, Photo)],
+            new CompressionOptions { OutputPath = Path.Combine(_root, "folders.zip") });
+        Assert.True(await _document.OpenArchiveAsync(archive));
+        _document.CurrentDirectoryPath = "folder";
+        var id = Assert.Single(_document.VisibleEntries).Id;
+        await EnterAsync();
+        await _document.NavigateToBreadcrumbAsync(_document.Breadcrumbs[0]);
+        Assert.Equal("folder", _document.CurrentDirectoryPath);
+        Assert.Equal(id, _document.RestoredEntryId);
+        _document.CurrentDirectoryPath = "";
+        Assert.Null(_document.RestoredEntryId);
+    }
+
+    [Fact]
+    public async Task ReturnToChildThenSwitchToSameNamedDocument()
+    {
+        var outer = await OpenAsync(Inner);
+        _answers.Enqueue(Outer);
+        await EnterAsync();
+        _answers.Enqueue(Inner);
+        var output = Path.Combine(_root, "result");
+        Assert.NotNull(await _document.ExtractCurrentArchiveAsync(ExtractMode.ToCustom(output)));
+        Assert.Equal(Image, File.ReadAllBytes(Path.Combine(output, Photo)));
+        await CheckPreviewAsync();
+        await _document.NavigateUpAsync();
+        Assert.Equal(Assert.Single(_document.VisibleEntries).Id, _document.RestoredEntryId);
+        await EnterAsync();
+        Assert.Null(_document.RestoredEntryId);
+        await CheckPreviewAsync();
+        Assert.Equal(2, _prompts);
+
+        var copy = Path.Combine(Directory.CreateDirectory(Path.Combine(_root, "other")).FullName, "outer.zip");
+        File.Copy(outer, copy);
+        Assert.True(await _document.OpenArchiveAsync(copy));
+        Assert.Null(_document.CurrentFrame!.Password);
+        _answers.Enqueue(Outer);
+        await EnterAsync();
+        Assert.Equal(3, _prompts);
+        Assert.Null(_document.CurrentFrame!.Password);
+    }
+
+    private async Task<string> CreateDropTargetAsync()
+    {
+        var file = Path.Combine(_root, "original.txt");
+        File.WriteAllText(file, "original");
+        return await SevenZipEngine.Shared.CreateArchiveAsync([file],
+            new CompressionOptions { OutputPath = Path.Combine(_root, "target.zip") });
+    }
+
+    [Fact]
+    public async Task DropRequiresExplicitAddBeforeModifyingArchive()
+    {
+        var target = await CreateDropTargetAsync();
+        var original = File.ReadAllBytes(target);
+        var file = Path.Combine(_root, "dropped.txt");
+        File.WriteAllText(file, "dropped");
+        Assert.True(await _document.OpenArchiveAsync(target));
+        var decision = new TaskCompletionSource<DropAction>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pending = _document.HandleDroppedPathsAsync([file], count =>
+        {
+            Assert.Equal(1, count);
+            return decision.Task;
+        }, _ => Assert.Fail("Unexpected create dialog"));
+        Assert.False(pending.IsCompleted);
+        Assert.Equal(original, File.ReadAllBytes(target));
+        decision.SetResult(DropAction.Cancel);
+        await pending;
+        Assert.Equal(original, File.ReadAllBytes(target));
+
+        IReadOnlyList<string>? sources = null;
+        await _document.HandleDroppedPathsAsync([file], _ => Task.FromResult(DropAction.Create), files => sources = files);
+        Assert.NotNull(sources);
+        Assert.Equal(file, Assert.Single(sources));
+        Assert.Equal(original, File.ReadAllBytes(target));
+
+        await _document.HandleDroppedPathsAsync([file], _ => Task.FromResult(DropAction.Add),
+            _ => Assert.Fail("Unexpected create dialog"));
+        Assert.True(await _document.OpenArchiveAsync(target));
+        Assert.Contains(_document.VisibleEntries, e => e.Name == "dropped.txt");
+        Assert.Contains(_document.VisibleEntries, e => e.Name == "original.txt");
+    }
+
+    [Fact]
+    public async Task StaleDropCannotWriteIntoAnotherArchive()
+    {
+        var target = await CreateDropTargetAsync();
+        var other = Path.Combine(_root, "other.zip");
+        File.Copy(target, other);
+        var original = File.ReadAllBytes(target);
+        var file = Path.Combine(_root, "extra.txt");
+        File.WriteAllText(file, "extra");
+        Assert.True(await _document.OpenArchiveAsync(target));
+        await _document.HandleDroppedPathsAsync([file], async _ =>
+        {
+            Assert.True(await _document.OpenArchiveAsync(other));
+            return DropAction.Add;
+        }, _ => Assert.Fail("Unexpected create dialog"));
+        Assert.Equal(original, File.ReadAllBytes(target));
+        Assert.Equal(original, File.ReadAllBytes(other));
+    }
+
+    [Fact]
+    public async Task DroppedArchiveOpensAndNamedExtractionUnpacksSingleInnerArchive()
+    {
+        var html = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "WebUI", "index.html"));
+        Assert.Matches("data-extract=\"folder\"[^>]*>(?:(?!</button>)[\\s\\S])*data-i18n=\"解压到同名文件夹（自动展开单一内层包）\"", html);
+
+        var inner = await CreateDropTargetAsync();
+        var outer = await SevenZipEngine.Shared.CreateArchiveAsync([inner],
+            new CompressionOptions { OutputPath = Path.Combine(_root, "bundle.zip") });
+        await _document.HandleDroppedPathsAsync([outer], _ => throw new InvalidOperationException("Unexpected prompt"),
+            _ => Assert.Fail("Unexpected create dialog"));
+        Assert.Equal("target.zip", Assert.Single(_document.VisibleEntries).Name);
+        Assert.NotNull(await _document.ExtractCurrentArchiveAsync(ExtractMode.ToNamedFolder));
+        var output = Assert.Single(Directory.GetFiles(Path.Combine(_root, "bundle")));
+        Assert.Equal("original.txt", Path.GetFileName(output));
+        Assert.Equal("original", File.ReadAllText(output));
+    }
+
+    public void Dispose()
+    {
+        _document.Dispose();
+        WindowsPathSanitizer.SafeDeleteDirectory(_root);
+    }
+}

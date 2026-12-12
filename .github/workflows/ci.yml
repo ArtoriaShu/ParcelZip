@@ -53,10 +53,21 @@ jobs:
         run: |
           python3 shared/tools/generate-lproj.py
           python3 windows/scripts/generate-win-assets.py --l10n-only
+          python3 shared/acceptance/catalogs.py
           git diff --exit-code -- macos/Resources/Localization windows/ParcelZip.App/Assets/Localization windows/ParcelZip.ShellExt/LocalizedMenuStrings.hpp
 
       - name: Run macOS verification and shared corpus suite
         run: ./macos/scripts/run-tests.sh
+
+      - name: Create and verify macOS archives
+        run: python3 shared/acceptance/roundtrip.py --export build/exchange
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: archives-macos
+          path: build/exchange/
+          retention-days: 1
+          if-no-files-found: error
 
       - name: Build Release app, FinderSync extension, and ad-hoc DMG
         run: ./macos/scripts/build-dmg.sh
@@ -91,5 +102,49 @@ jobs:
       - name: Run Windows xUnit and shared corpus test suite
         run: pwsh -File windows/scripts/run-tests.ps1 -Configuration Release -SkipFetch7z -UseExistingX64Build
 
+      - name: Create and verify Windows archives
+        run: python shared/acceptance/roundtrip.py --export build/exchange
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: archives-windows
+          path: build/exchange/
+          retention-days: 1
+          if-no-files-found: error
+
       - name: Build C++20 Windows 11 Explorer Shell Extension
         run: powershell -ExecutionPolicy Bypass -File windows\scripts\build-shellext.ps1
+
+  exchange:
+    name: Read ${{ matrix.source }} archives on ${{ matrix.os }}
+    needs: [macos, windows]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            source: windows
+          - os: windows-latest
+            source: macos
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: archives-${{ matrix.source }}
+          path: build/exchange
+      - uses: actions/setup-dotnet@v4
+        if: runner.os == 'Windows'
+        with:
+          dotnet-version: "10.0.x"
+      - name: Read macOS archives
+        if: runner.os == 'Windows'
+        run: |
+          ./windows/scripts/fetch-7z-win.ps1
+          python shared/acceptance/roundtrip.py --verify build/exchange
+      - name: Read Windows archives
+        if: runner.os == 'macOS'
+        run: |
+          ./macos/scripts/fetch-7zz.sh
+          python3 shared/acceptance/roundtrip.py --verify build/exchange

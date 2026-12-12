@@ -319,7 +319,8 @@ public final class SmartExtractService: @unchecked Sendable {
            range.lowerBound > name.startIndex {
             return String(name[..<range.lowerBound])
         }
-        let stem = url.deletingPathExtension().lastPathComponent
+        // URL can truncate a percent-encoded extension mid-character (e.g. inner.zi删除p).
+        let stem = (name as NSString).deletingPathExtension
         return stem.isEmpty || stem == "." || stem == ".." ? "Archive" : stem
     }
 

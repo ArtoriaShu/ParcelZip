@@ -193,7 +193,8 @@ public sealed class NestedWorkspaceManager
         ArchiveTaskHandle? taskHandle = null,
         Action<ArchiveTaskProgress>? onProgress = null,
         CancellationToken cancellationToken = default,
-        ExtractMode? mode = null)
+        ExtractMode? mode = null,
+        Action<IReadOnlyList<string>, string>? onPasswordVerified = null)
     {
         var effectiveMode = mode ?? ExtractMode.Smart;
         var engine = SevenZipEngine.Shared;
@@ -201,6 +202,8 @@ public sealed class NestedWorkspaceManager
         var currentPath = Path.GetFullPath(archivePath);
         var layers = new List<string> { Path.GetFileName(currentPath) };
         string? sessionPassword = initialPassword;
+        var entryPaths = new List<string>();
+        var verified = new Dictionary<int, string>();
         var cleanupDirs = new List<string>();
 
         async Task<(ArchiveMetadata Metadata, List<ArchiveEntry> Entries)> ListLayerAsync(string path, string name)
@@ -250,6 +253,7 @@ public sealed class NestedWorkspaceManager
                 var (result, acceptedPassword) = await ArchivePasswordAttempt.RunAsync(
                     operation, verify => passwordProvider(layerName, false, verify));
                 sessionPassword = acceptedPassword;
+                verified[entryPaths.Count] = acceptedPassword;
                 return result;
             }
         }
@@ -305,10 +309,12 @@ public sealed class NestedWorkspaceManager
 
                     try
                     {
+                        entryPaths.Add(splitGroup.PrimaryEntry.Path);
                         (metadata, entries) = await ListLayerAsync(primaryExtracted, primaryName);
                     }
                     catch (ArchiveEngineException ex) when (ex.Kind == ArchiveEngineErrorKind.NotAnArchive)
                     {
+                        entryPaths.RemoveAt(entryPaths.Count - 1);
                         break;
                     }
 
@@ -347,10 +353,12 @@ public sealed class NestedWorkspaceManager
 
                 try
                 {
+                    entryPaths.Add(entry.Path);
                     (metadata, entries) = await ListLayerAsync(extracted, entry.Name);
                 }
                 catch (ArchiveEngineException ex) when (ex.Kind == ArchiveEngineErrorKind.NotAnArchive)
                 {
+                    entryPaths.RemoveAt(entryPaths.Count - 1);
                     var pathSegments = WindowsPathSanitizer.SplitArchiveSegments(entry.Path);
                     bool allParentDirsMatch = included.All(item =>
                     {
@@ -382,6 +390,11 @@ public sealed class NestedWorkspaceManager
                     pwd, codePage, skipMacJunk, conflictPolicy, taskHandle, onProgress, preparedFile, token,
                     namingArchivePath: archivePath));
 
+            // Publish only after extraction succeeds. A display name alone cannot identify a layer.
+            if (onPasswordVerified is not null)
+                foreach (var (depth, password) in verified)
+                    if (depth <= entryPaths.Count)
+                        onPasswordVerified(entryPaths.GetRange(0, depth), password);
             return new RecursiveExtractReport(layers, outputPath, count);
         }
         finally

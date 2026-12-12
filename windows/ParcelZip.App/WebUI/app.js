@@ -469,52 +469,48 @@
     pane._pzSplitAnim?.cancel();
     pane._pzAnim = null;
     pane._pzSplitAnim = null;
-    pane.classList.remove('pane-animating');
+    pane.classList.remove('pane-animating', 'pane-sliding');
+    pane.style.removeProperty('--pane-w');
   }
 
-  function setPaneShown(pane, splitter, visible, animate, fromWidth) {
+  function capturePaneMotion(pane, splitter) {
     const wasShown = pane._pzShown ?? !pane.classList.contains('hidden');
-    pane._pzShown = visible;
+    return {
+      wasShown,
+      width: paneWidthNow(pane),
+      contentWidth: pane.style.getPropertyValue('--pane-w'),
+      opacity: pane._pzSplitAnim ? Number(getComputedStyle(splitter).opacity) : (wasShown ? 1 : 0),
+    };
+  }
 
-    if (!animate) {
-      if (pane._pzAnim && visible === wasShown) return; // let the running slide land on its own
-      stopPaneAnimation(pane);
-      pane.classList.toggle('hidden', !visible);
-      splitter.classList.toggle('hidden', !visible);
-      return;
-    }
-
-    // Reversing mid-flight continues from where the divider is, so the line never blinks.
-    const fromOpacity = pane._pzSplitAnim ? Number(getComputedStyle(splitter).opacity) : (wasShown ? 1 : 0);
+  function setPaneShown(pane, splitter, visible) {
     stopPaneAnimation(pane);
+    pane._pzShown = visible;
+    pane.classList.toggle('hidden', !visible);
+    splitter.classList.toggle('hidden', !visible);
+  }
+
+  function animatePane(pane, splitter, visible, from, toWidth) {
+    if (Math.abs(toWidth - from.width) < 1) return;
+
     pane.classList.remove('hidden');
     splitter.classList.remove('hidden');
-    const toWidth = visible ? pane.getBoundingClientRect().width : 0;
-    if (Math.abs(toWidth - fromWidth) < 1) {
-      pane.classList.toggle('hidden', !visible);
-      splitter.classList.toggle('hidden', !visible);
-      return;
-    }
-
-    const sliding = visible !== wasShown;
-    if (sliding) {
-      pane.style.setProperty('--pane-w', `${Math.round(Math.max(fromWidth, toWidth))}px`);
-      pane.classList.add('pane-animating');
+    pane.classList.add('pane-animating');
+    if (visible !== from.wasShown || from.contentWidth) {
+      const contentWidth = visible ? `${toWidth}px` : from.contentWidth || `${from.width}px`;
+      pane.style.setProperty('--pane-w', contentWidth);
+      pane.classList.add('pane-sliding');
+      // Reversing mid-flight continues from the current divider opacity.
       pane._pzSplitAnim = splitter.animate(
-        [{ opacity: fromOpacity }, { opacity: visible ? 1 : 0 }],
+        [{ opacity: from.opacity }, { opacity: visible ? 1 : 0 }],
         { duration: PANE_MS, easing: visible ? 'cubic-bezier(0, 0, 0.2, 1)' : 'cubic-bezier(0.6, 0, 1, 1)', fill: 'forwards' });
     }
     const anim = pane.animate(
-      [{ width: `${fromWidth}px`, minWidth: '0px' }, { width: `${toWidth}px`, minWidth: '0px' }],
+      [{ width: `${from.width}px` }, { width: `${toWidth}px` }],
       { duration: PANE_MS, easing: PANE_EASE, fill: 'forwards' });
     pane._pzAnim = anim;
     anim.onfinish = () => {
-      if (pane._pzAnim !== anim) return;
-      stopPaneAnimation(pane);
-      if (!pane._pzShown) {
-        pane.classList.add('hidden');
-        splitter.classList.add('hidden');
-      }
+      if (pane._pzAnim === anim) setPaneShown(pane, splitter, visible);
     };
   }
 
@@ -532,8 +528,11 @@
 
   function updatePaneVisibility(opts = {}) {
     const animate = !!opts.animate && paneMotionAllowed();
-    const fromSidebar = animate ? paneWidthNow(dom.sidebarPane) : 0;
-    const fromPreview = animate ? paneWidthNow(dom.previewPane) : 0;
+    const panes = [
+      [dom.sidebarPane, dom.splitterLeft, appState.sidebarVisible],
+      [dom.previewPane, dom.splitterRight, appState.previewVisible],
+    ];
+    const from = animate ? panes.map(([pane, splitter]) => capturePaneMotion(pane, splitter)) : null;
 
     dom.btnToggleSidebar.classList.toggle('active', appState.sidebarVisible);
     dom.btnTogglePreview.classList.toggle('active', appState.previewVisible);
@@ -541,8 +540,15 @@
     dom.sidebarPane.style.width = `${appState.sidebarWidth}px`;
     dom.previewPane.style.width = `${previewPercentToApply()}%`;
 
-    setPaneShown(dom.sidebarPane, dom.splitterLeft, appState.sidebarVisible, animate, fromSidebar);
-    setPaneShown(dom.previewPane, dom.splitterRight, appState.previewVisible, animate, fromPreview);
+    for (const [pane, splitter, visible] of panes) {
+      if (!animate && pane._pzAnim && visible === pane._pzShown) continue;
+      setPaneShown(pane, splitter, visible);
+    }
+    if (from) {
+      // Measure both final widths before animating either pane. A preset can change both at once.
+      const widths = panes.map(([pane]) => paneWidthNow(pane));
+      panes.forEach(([pane, splitter, visible], i) => animatePane(pane, splitter, visible, from[i], widths[i]));
+    }
 
     dom.layoutPresets.querySelectorAll('.seg-btn').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.preset === appState.activePreset);
@@ -794,6 +800,12 @@
 
     renderFileList();
     renderFilmstrip();
+    const restoredId = archiveChanged ? newState.restoredEntryId : null;
+    if (restoredId && entryPositions.has(restoredId)) {
+      selectSingleEntry(restoredId, entryPositions.get(restoredId));
+      scrollEntryRowIntoView(restoredId);
+      return;
+    }
     if (appState.lightboxOpen) {
       renderLightboxFilmstrip();
       updateLightboxHeader();
@@ -1675,14 +1687,23 @@
     const source = String(text ?? '').replace(/\r\n/g, '\n');
     const highlighted = window.ParcelHighlight ? window.ParcelHighlight.highlight(source, fileName) : null;
     const lines = highlighted ? splitHighlightedLines(highlighted.html) : source.split('\n').map(escapeHtml);
-    const rows = lines.map((line, i) =>
-      `<tr><td class="code-line-num">${i + 1}</td><td class="code-line-text">${line || '&nbsp;'}</td></tr>`
-    ).join('');
+    // The preview byte limit still allows hundreds of thousands of short lines.
+    // Keep those out of WebView2's per-row table layout and accessibility tree.
+    const blockSize = lines.length > 4096 ? 256 : 1;
+    const rows = [];
+    for (let i = 0; i < lines.length; i += blockSize) {
+      const count = Math.min(blockSize, lines.length - i);
+      const numbers = count === 1 ? i + 1 : Array.from({ length: count }, (_, j) => i + j + 1).join('\n');
+      const body = count === 1 ? lines[i] : lines.slice(i, i + count).join('\n');
+      const trailingBlank = !lines[i + count - 1] ? '&nbsp;' : '';
+      rows.push(`<tr><td class="code-line-num">${numbers}</td><td class="code-line-text">${body}${trailingBlank}</td></tr>`);
+    }
     const lang = highlighted ? ` data-language="${escapeHtml(highlighted.language)}"` : '';
     // Fixed gutter width from the digit count, so the viewer's background can paint the gutter down
     // to the bottom of the pane (as on macOS) instead of stopping after the last line.
     const gutter = Math.max(44, Math.ceil(String(lines.length).length * 7.5 + 22));
-    return `<div class="text-viewer${highlighted ? ' is-highlighted' : ''}"${lang} style="--gutter-w:${gutter}px"><table class="code-table"><tbody>${rows}</tbody></table></div>`;
+    const tableClass = blockSize > 1 ? 'code-table code-blocks' : 'code-table';
+    return `<div class="text-viewer${highlighted ? ' is-highlighted' : ''}"${lang} style="--gutter-w:${gutter}px"><table class="${tableClass}"><tbody>${rows.join('')}</tbody></table></div>`;
   }
 
   function renderSubtitleRichHtml(text, fileName) {
@@ -4501,7 +4522,7 @@
             <div class="form-group">
               <span class="form-label">${escapeHtml(t('主题模式'))}</span>
               <div class="segmented-control" id="set-theme-seg" style="width:100%">
-                <button class="seg-btn ${curTheme === 'system' ? 'active' : ''}" style="flex:1" data-theme-val="system" type="button">${escapeHtml(t('跟随系统'))}</button>
+                <button class="seg-btn ${curTheme === 'system' ? 'active' : ''}" style="flex:1" data-theme-val="system" type="button">${escapeHtml(t('跟随系统外观'))}</button>
                 <button class="seg-btn ${curTheme === 'light' ? 'active' : ''}" style="flex:1" data-theme-val="light" type="button">${escapeHtml(t('浅色'))}</button>
                 <button class="seg-btn ${curTheme === 'dark' ? 'active' : ''}" style="flex:1" data-theme-val="dark" type="button">${escapeHtml(t('深色'))}</button>
               </div>
@@ -4894,11 +4915,35 @@
     });
   }
 
+  function openDropModal({ requestId, count }) {
+    const reply = action => invokeHost('resolveDrop', { requestId, action }).catch(handleHostError);
+    if (appState.activeModal) return reply('cancel');
+    showModal('drop', 'drop-dialog', `
+      <div class="modal-header">
+        <h2 class="modal-title">${escapeHtml(t('如何处理拖入的 %d 个项目？', count))}</h2>
+      </div>
+      <div class="modal-body">${escapeHtml(t('你可以将它们直接添加到当前压缩包，或打包成新的压缩包。'))}</div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" data-drop-action="cancel">${escapeHtml(t('取消'))}</button>
+        <button type="button" class="btn btn-secondary" data-drop-action="create">${escapeHtml(t('新建压缩包…'))}</button>
+        <button type="button" class="btn btn-primary" data-drop-action="add">${escapeHtml(t('添加到当前压缩包'))}</button>
+      </div>
+    `, () => reply('cancel'));
+    dom.modalContainer.querySelectorAll('[data-drop-action]').forEach(button => {
+      button.addEventListener('click', () => {
+        closeModal(false);
+        reply(button.dataset.dropAction);
+      });
+    });
+    dom.modalContainer.querySelector('[data-drop-action="cancel"]').focus();
+  }
+
   function handleOpenDialog(data) {
     if (!data || !data.dialog) return;
     const payload = data.payload || {};
     switch (data.dialog) {
       case 'password': openPasswordModal(payload); break;
+      case 'drop': openDropModal(payload); break;
       case 'create': openCreateModal(payload); break;
       case 'repair': openRepairModal(payload); break;
       case 'batchResults': openBatchResultsModal(payload); break;
@@ -5399,6 +5444,12 @@
           case 'state':
             handleStateUpdate(msg.data);
             break;
+          case 'refreshLockedPreview':
+            if (appState.previewData?.kind === 'locked' &&
+                appState.previewData.entryId === appState.primarySelectedId) {
+              loadEntryPreview(appState.primarySelectedId).catch(handleHostError);
+            }
+            break;
           case 'progress':
             handleProgressUpdate(msg.data);
             break;
@@ -5462,6 +5513,7 @@
       e.preventDefault();
       dragDepth = 0;
       document.body.classList.remove('is-file-dragover');
+      if (appState.activeModal) return;
       const files = e.dataTransfer && e.dataTransfer.files ? Array.from(e.dataTransfer.files) : [];
       // A dropped file must never end up hidden behind the first-run onboarding.
       if (files.length > 0) window.ParcelOnboarding?.suspend();

@@ -3093,6 +3093,15 @@ TRANSLATIONS.update({
         "Extraire dans un dossier du même nom",
         "Extraer en carpeta con el mismo nombre",
     ),
+    "解压到同名文件夹（自动展开单一内层包）": (
+        "Extract to Named Folder (Unpack a Single Inner Archive)",
+        "解壓到同名資料夾（自動展開單一內層壓縮檔）",
+        "アーカイブ名のフォルダに展開（内側の単一アーカイブも展開）",
+        "같은 이름의 폴더에 압축 풀기 (내부 압축 파일이 하나면 함께 풀기)",
+        "In gleichnamigen Ordner entpacken (einzelnes inneres Archiv mitentpacken)",
+        "Extraire dans un dossier du même nom (décompresser aussi l’archive interne unique)",
+        "Extraer en carpeta con el mismo nombre (descomprimir el único archivo interno)",
+    ),
     "解压到当前文件夹": (
         "Extract Here",
         "解壓到目前資料夾",
@@ -3335,6 +3344,15 @@ TRANSLATIONS.update({
         "Systemsprache",
         "Selon le système",
         "Según el sistema",
+    ),
+    "跟随系统外观": (
+        "Follow System Appearance",
+        "跟隨系統外觀",
+        "システムの外観に合わせる",
+        "시스템 테마 따르기",
+        "Systemdarstellung",
+        "Selon l’apparence du système",
+        "Según la apariencia del sistema",
     ),
     "跳过已存在文件": (
         "Skip Existing Files",

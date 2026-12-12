@@ -26,7 +26,14 @@ public sealed record BreadcrumbSegment(
 
 public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposable
 {
+    private readonly IExtractionSettings _settings;
+
+    public ArchiveDocumentViewModel() : this(AppSettingsStore.Shared) { }
+
+    internal ArchiveDocumentViewModel(IExtractionSettings settings) => _settings = settings;
+
     private readonly List<NestedArchiveFrame> _archiveStack = new();
+    private readonly Dictionary<string, string> _nestedPasswords = new(StringComparer.Ordinal);
     private List<ArchiveEntry> _allEntries = new();
     private ILookup<string, ArchiveEntry> _entriesByParent = Array.Empty<ArchiveEntry>().ToLookup(e => e.ParentPath);
     private Dictionary<string, int> _visiblePositions = new(StringComparer.Ordinal);
@@ -55,6 +62,7 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
 
     public IReadOnlyList<ArchiveEntry> VisibleEntries { get; private set; } = Array.Empty<ArchiveEntry>();
     public long VisibleEntriesRevision { get; private set; }
+    public string? RestoredEntryId { get; private set; }
     public ObservableCollection<BreadcrumbSegment> Breadcrumbs { get; } = new();
 
     public delegate Task<string?> PasswordPrompt(
@@ -72,7 +80,7 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
     public bool CanNavigateUp => !string.IsNullOrEmpty(_currentDirectoryPath) || _archiveStack.Count > 1;
     public int NestedDepth => Math.Max(0, _archiveStack.Count - 1);
 
-    public bool CanQuickRecursiveUnpack => IsArchiveOpen && (AppSettingsStore.Shared.SkipMacJunkOnExtract
+    public bool CanQuickRecursiveUnpack => IsArchiveOpen && (_settings.SkipMacJunkOnExtract
         ? _recursiveCandidateWithoutJunk : _recursiveCandidateWithJunk);
 
     public string CurrentDirectoryPath
@@ -270,6 +278,7 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
 
         ReleaseAllNestedScratch();
         _archiveStack.Clear();
+        _nestedPasswords.Clear();
         _searchQuery = string.Empty;
 
         var (meta, entries, usedPassword) = loaded.Value;
@@ -298,10 +307,18 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
         ApplyLoadedFrame(loaded.Value.Metadata, loaded.Value.Entries, savedDir);
     }
 
-    /// <summary>
-    /// Runs an archive operation with automatic password prompting and session caching on PasswordRequired / WrongPassword.
-    /// Crucial for standard encrypted ZIP archives where filenames are unencrypted so listing succeeds with Password == null.
-    /// </summary>
+    // Keep path components distinct across archive boundaries, even for repeated filenames.
+    private string LayerKey(IEnumerable<string> descendants) =>
+        string.Join('\0', _archiveStack.Skip(1).Select(f => f.SourceEntryPath!).Concat(descendants));
+
+    private void RememberPassword(NestedArchiveFrame frame, IReadOnlyList<string> descendants, string password)
+    {
+        if (!ReferenceEquals(frame, CurrentFrame)) return;
+        if (descendants.Count == 0) frame.Password = password;
+        if (_archiveStack.Count > 1 || descendants.Count > 0)
+            _nestedPasswords[LayerKey(descendants)] = password;
+    }
+
     /// <summary>
     /// Passwords already entered for the outer layers, innermost first. Nested sets usually share one
     /// password, so these are tried quietly before asking (a wrong guess is never shown as "wrong password").
@@ -320,7 +337,7 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
 
     public async Task<T> ExecuteWithPasswordRetryAsync<T>(
         string displayName, Func<string?, CancellationToken, Task<T>> operation,
-        PasswordPrompt? passwordPrompt = null, CancellationToken cancellationToken = default)
+        PasswordPrompt? passwordPrompt = null, CancellationToken cancellationToken = default, bool allowPrompt = true)
     {
         var frame = CurrentFrame;
         string? password = frame?.Password;
@@ -343,6 +360,7 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
                     triedOuterPassword = true;
                     continue;
                 }
+                if (!allowPrompt) throw;
                 var prompt = passwordPrompt ?? PasswordPromptHandler;
                 if (prompt is null) throw;
                 bool isRetry = ex.Kind == ArchiveEngineErrorKind.WrongPassword && !triedOuterPassword && !string.IsNullOrEmpty(password);
@@ -352,7 +370,7 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
                 break;
             }
         }
-        if (frame is not null && password is not null) frame.Password = password;
+        if (frame is not null && password is not null) RememberPassword(frame, [], password);
         return result;
     }
 
@@ -422,17 +440,16 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
                 return DrillOutcome.Failed;
             }
 
-            // The child starts without a password of its own (macOS: startingPassword nil); the outer
-            // layers' passwords are only tried quietly, so a different inner password is asked for
-            // normally instead of being reported as wrong.
-            var loaded = await LoadArchiveWithPasswordAsync(innerPath, entry.Name, null, OuterLayerPasswords(null));
+            _nestedPasswords.TryGetValue(LayerKey([entry.Path]), out var remembered);
+            var loaded = await LoadArchiveWithPasswordAsync(innerPath, entry.Name, remembered, OuterLayerPasswords(null));
             if (loaded is null || gen != Volatile.Read(ref _loadGeneration) || !ReferenceEquals(CurrentFrame, originalFrame))
             {
                 NestedWorkspaceManager.Shared.ReleaseScratchDirectory(scratch);
                 return DrillOutcome.Failed;
             }
 
-            originalFrame.SavedDirectoryPath = _currentDirectoryPath;
+            // A search result can be below the directory from which the search started.
+            originalFrame.SavedDirectoryPath = entry.ParentPath;
             _searchQuery = string.Empty;
             var (meta, entries, usedPwd) = loaded.Value;
             _archiveStack.Add(new NestedArchiveFrame(
@@ -481,6 +498,7 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
         if (loaded is null || gen != Volatile.Read(ref _loadGeneration)) return;
         if (segment.FrameIndex >= _archiveStack.Count || !ReferenceEquals(_archiveStack[segment.FrameIndex], target)) return;
 
+        var sourcePath = _archiveStack[segment.FrameIndex + 1].SourceEntryPath;
         // Pop frames above target and free their temporary scratch workspaces only after reload succeeds
         while (_archiveStack.Count - 1 > segment.FrameIndex)
         {
@@ -493,7 +511,7 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
         }
 
         _searchQuery = string.Empty;
-        ApplyLoadedFrame(loaded.Value.Metadata, loaded.Value.Entries, segment.DirectoryPath);
+        ApplyLoadedFrame(loaded.Value.Metadata, loaded.Value.Entries, target.SavedDirectoryPath, sourcePath);
     }
 
     public async Task NavigateUpAsync()
@@ -522,7 +540,7 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
         if (!TryBeginTask(L10n.S("正在解压"), 0, string.Empty, out var handle, out var taskId)) return null;
         var rootArchiveDir = Path.GetDirectoryName(_archiveStack[0].ArchivePath) ?? Environment.CurrentDirectory;
         var archivePath = CurrentFrame.ArchivePath;
-        var displayName = CurrentFrame.DisplayName;
+        var frame = CurrentFrame;
         var initialPassword = CurrentFrame.Password;
         try
         {
@@ -535,31 +553,26 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
                 passwordProvider: async (layerName, isRetry, verify) =>
                 {
                     if (PasswordPromptHandler is null) return null;
-                    var entered = await PasswordPromptHandler(
+                    return await PasswordPromptHandler(
                         isRetry ? L10n.S("密码错误，请重试") : L10n.S("输入解压密码"),
                         L10n.F("「%@」需要密码。", layerName),
                         isRetry, verify, default);
-                    if (!string.IsNullOrEmpty(entered) && CurrentFrame is not null &&
-                        string.Equals(layerName, displayName, StringComparison.OrdinalIgnoreCase))
-                    {
-                        CurrentFrame.Password = entered;
-                    }
-                    return entered;
                 },
                 initialPassword: initialPassword,
                 codePage: _codePage,
-                skipMacJunk: AppSettingsStore.Shared.SkipMacJunkOnExtract,
-                conflictPolicy: AppSettingsStore.Shared.ExtractConflictPolicy,
+                skipMacJunk: _settings.SkipMacJunkOnExtract,
+                conflictPolicy: _settings.ExtractConflictPolicy,
                 taskHandle: handle,
                 onProgress: p => ReportTaskProgress(taskId, p),
-                mode: mode);
+                mode: mode,
+                onPasswordVerified: (path, password) => RememberPassword(frame, path, password));
 
             var outPath = report.OutputPath;
             if (report.LayersTraversed.Count > 1)
                 ShowToast(L10n.F("逐层解压完成（%d 层 · %d 个文件）：%@", report.LayersTraversed.Count, report.ExtractedFileCount, Path.GetFileName(outPath)));
             else
                 ShowToast(L10n.F("已解压至「%@」", Path.GetFileName(outPath)));
-            if (AppSettingsStore.Shared.RevealInExplorerAfterExtract)
+            if (_settings.RevealInExplorerAfterExtract)
             {
                 ShellIntegrationService.RevealInExplorer(outPath);
             }
@@ -602,13 +615,13 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
                     destinationDirectory,
                     password: pwd,
                     codePage: _codePage,
-                    skipMacJunk: AppSettingsStore.Shared.SkipMacJunkOnExtract,
-                    conflictPolicy: AppSettingsStore.Shared.ExtractConflictPolicy,
+                    skipMacJunk: _settings.SkipMacJunkOnExtract,
+                    conflictPolicy: _settings.ExtractConflictPolicy,
                     taskHandle: handle,
                     onProgress: p => ReportTaskProgress(taskId, p), cancellationToken: token));
 
             ShowToast(L10n.F("已解压 %d 项到「%@」", selected.Count, Path.GetFileName(destinationDirectory)));
-            if (AppSettingsStore.Shared.RevealInExplorerAfterExtract)
+            if (_settings.RevealInExplorerAfterExtract)
             {
                 ShellIntegrationService.RevealInExplorer(outPath);
             }
@@ -659,7 +672,7 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
                     destinationDirectory: scratch,
                     password: pwd,
                     codePage: _codePage,
-                    skipMacJunk: AppSettingsStore.Shared.SkipMacJunkOnExtract,
+                    skipMacJunk: _settings.SkipMacJunkOnExtract,
                     keepDirectoryStructure: selected.Any(e => e.IsDirectory), cancellationToken: token);
                 return true;
             });
@@ -679,6 +692,7 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
         if (CurrentFrame is null) return null;
         if (!TryBeginTask(L10n.S("正在逐层解压全部内容"), 0, string.Empty, out var handle, out var taskId)) return null;
         var targetDir = destinationParent ?? Path.GetDirectoryName(_archiveStack[0].ArchivePath) ?? Environment.CurrentDirectory;
+        var frame = CurrentFrame;
         var archivePath = CurrentFrame.ArchivePath;
         var initialPassword = CurrentFrame.Password;
 
@@ -697,15 +711,16 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
                 },
                 initialPassword: initialPassword,
                 codePage: _codePage,
-                skipMacJunk: AppSettingsStore.Shared.SkipMacJunkOnExtract,
-                conflictPolicy: AppSettingsStore.Shared.ExtractConflictPolicy,
+                skipMacJunk: _settings.SkipMacJunkOnExtract,
+                conflictPolicy: _settings.ExtractConflictPolicy,
                 taskHandle: handle,
-                onProgress: p => ReportTaskProgress(taskId, p));
+                onProgress: p => ReportTaskProgress(taskId, p),
+                onPasswordVerified: (path, password) => RememberPassword(frame, path, password));
 
             ShowToast(L10n.F("已逐层解压 %d 层，共 %d 个文件至「%@」",
                 report.LayersTraversed.Count, report.ExtractedFileCount, Path.GetFileName(report.OutputPath)));
 
-            if (AppSettingsStore.Shared.RevealInExplorerAfterExtract)
+            if (_settings.RevealInExplorerAfterExtract)
             {
                 ShellIntegrationService.RevealInExplorer(report.OutputPath);
             }
@@ -761,6 +776,33 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
         finally
         {
             EndTask(taskId);
+        }
+    }
+
+    internal enum DropAction { Cancel, Create, Add }
+
+    internal async Task HandleDroppedPathsAsync(IReadOnlyList<string> paths,
+        Func<int, Task<DropAction>> chooseAction, Action<IReadOnlyList<string>> createArchive)
+    {
+        if (paths.Count == 0 || HasActiveTask) return;
+        if (paths.Count == 1 && File.Exists(paths[0]) &&
+            (SharedConstants.IsKnownArchivePath(paths[0]) || PolyglotDetector.QuickDetect(paths[0]) is not null))
+        {
+            await OpenArchiveAsync(paths[0]);
+            return;
+        }
+
+        var target = CurrentFrame;
+        var directory = CurrentDirectoryPath;
+        var action = target is not null && IsEditable ? await chooseAction(paths.Count) : DropAction.Create;
+        if (action == DropAction.Create)
+        {
+            createArchive(paths);
+        }
+        else if (action == DropAction.Add && ReferenceEquals(target, CurrentFrame) && directory == CurrentDirectoryPath)
+        {
+            // A delayed confirmation must never write to a different archive or folder.
+            await AddFilesToCurrentArchiveAsync(paths);
         }
     }
 
@@ -988,7 +1030,8 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
     }
 
     /// <param name="targetDirectory">Folder to show, or null for a freshly opened archive (see <see cref="InitialDirectoryPath"/>).</param>
-    private void ApplyLoadedFrame(ArchiveMetadata meta, List<ArchiveEntry> entries, string? targetDirectory)
+    private void ApplyLoadedFrame(ArchiveMetadata meta, List<ArchiveEntry> entries, string? targetDirectory,
+        string? restorePath = null)
     {
         _metadata = meta;
         _allEntries = entries;
@@ -1012,6 +1055,8 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
         _currentDirectoryPath = targetDirectory ?? InitialDirectoryPath();
 
         RefreshVisibleEntries();
+        if (restorePath is not null)
+            RestoredEntryId = VisibleEntries.FirstOrDefault(e => e.Path == restorePath)?.Id;
         RebuildBreadcrumbs();
         NotifyAllHeaderProperties();
         ArchiveStateChanged?.Invoke();
@@ -1025,7 +1070,7 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
             return;
         }
 
-        bool skipMacJunk = AppSettingsStore.Shared.SkipMacJunkOnExtract;
+        bool skipMacJunk = _settings.SkipMacJunkOnExtract;
         var query = _searchQuery.Trim();
         var items = new List<ArchiveEntry>();
 
@@ -1096,6 +1141,7 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
         var positions = new Dictionary<string, int>(entries.Count, StringComparer.Ordinal);
         for (int i = 0; i < entries.Count; i++) positions.TryAdd(entries[i].Id, i);
         _visiblePositions = positions;
+        RestoredEntryId = null;
         VisibleEntries = entries;
         VisibleEntriesRevision++;
     }
@@ -1158,7 +1204,7 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
     private string InitialDirectoryPath()
     {
         if (_rootDirectory is null) return string.Empty;
-        bool skipMacJunk = AppSettingsStore.Shared.SkipMacJunkOnExtract;
+        bool skipMacJunk = _settings.SkipMacJunkOnExtract;
         string? onlyFolder = null;
         foreach (var child in _rootDirectory.Children)
         {
@@ -1215,6 +1261,7 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
         _toastCts?.Cancel();
         _toastCts?.Dispose();
         ReleaseAllNestedScratch();
+        _nestedPasswords.Clear();
     }
 
     private void OnPropertyChanged([CallerMemberName] string? name = null) =>

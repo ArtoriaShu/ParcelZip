@@ -11,7 +11,7 @@ public enum AppThemeMode: String, CaseIterable, Identifiable, Sendable {
 
     public var displayName: String {
         switch self {
-        case .system: return L10n.s("跟随系统")
+        case .system: return L10n.s("跟随系统外观")
         case .light: return L10n.s("浅色")
         case .dark: return L10n.s("深色")
         }

@@ -247,6 +247,11 @@ struct ParcelZipVerifier {
 
         // MARK: - Test 3: Smart Extract (single root with keepBoth/skip/overwrite + multi-item)
         print("\n===[3/7] Smart Extract (conflict policies & single root vs multi-item) ===")
+        for (filename, expected) in [("inner.zi删除p", "inner"), ("写真.中文", "写真"),
+                                     ("bundle.v2.tar.gz", "bundle.v2"), ("分卷.7z.001", "分卷")] {
+            let stem = SmartExtractService.shared.cleanArchiveStem(for: workDir.appendingPathComponent(filename))
+            try assert(stem == expected, "Expected folder '\(expected)' for '\(filename)', got '\(stem)'")
+        }
         let smartOut1 = try await SmartExtractService.shared.extract(archiveURL: storeZip, mode: .smart, conflictPolicy: .keepBoth)
         try assert(smartOut1.lastPathComponent == "src (2)", "Single root archive with existing 'src' and keepBoth should extract as 'src (2)', got \(smartOut1.lastPathComponent)")
         print("  Single-root smart extract (keepBoth collision-safe) -> \(smartOut1.lastPathComponent) ✓")
@@ -259,6 +264,24 @@ struct ParcelZipVerifier {
         let smartOut2 = try await SmartExtractService.shared.extract(archiveURL: looseZip, mode: .smart)
         try assert(smartOut2.lastPathComponent == "loose_pack", "Multi-item archive should create named folder 'loose_pack', got \(smartOut2.lastPathComponent)")
         print("  Multi-item smart extract -> \(smartOut2.lastPathComponent) ✓")
+
+        let conflicts = workDir.appendingPathComponent("multiple-conflicts", isDirectory: true)
+        try fm.createDirectory(at: conflicts, withIntermediateDirectories: true)
+        let sentinel = conflicts.appendingPathComponent("untouched.txt")
+        try Data("sentinel".utf8).write(to: sentinel)
+        for source in [f1, f2] {
+            try Data("old".utf8).write(to: conflicts.appendingPathComponent(source.lastPathComponent))
+        }
+        _ = try await SmartExtractService.shared.extract(
+            archiveURL: looseZip, mode: .here, destinationOverrideParent: conflicts, conflictPolicy: .overwrite
+        )
+        for source in [f1, f2] {
+            let replacement = conflicts.appendingPathComponent(source.lastPathComponent)
+            try assert(try Data(contentsOf: replacement) == Data(contentsOf: source), "Incorrect overwritten file")
+        }
+        try assert(try Data(contentsOf: sentinel) == Data("sentinel".utf8), "Unrelated file changed")
+        try assert(try fm.contentsOfDirectory(atPath: conflicts.path).count == 3, "Leftover staging or backup files")
+        print("  Multi-file overwrite preserved unrelated files and cleaned up staging ✓")
 
         // MARK: - Test 3.5: NestedWorkspaceManager disk check & Recursive Unpack (.7z -> disguised .jpg ZIP -> files)
         print("\n===[3.5/7] NestedWorkspaceManager & Recursive Unpack ===")
@@ -478,6 +501,48 @@ struct ParcelZipVerifier {
         }
         print("  ZipCrypto ZIP: bad-pw rejected + 32 files multi-threaded extract verified ✓")
 
+        // Use NFC in the ZIP even on filesystems or tools that write decomposed filenames.
+        let exactName = "画像サンプル.jpg"
+        let asciiName = String(repeating: "q", count: exactName.utf8.count)
+        let asciiSource = workDir.appendingPathComponent(asciiName)
+        let exactPayload = Data(repeating: 42, count: 4096)
+        try exactPayload.write(to: asciiSource)
+        let patchableZip = workDir.appendingPathComponent("exact-name.zip")
+        _ = try await SevenZipEngine.shared.createArchive(
+            sources: [asciiSource],
+            options: CompressionOptions(outputURL: patchableZip, format: .zip, level: .normal, password: "ExactPathZip", useAES256: false)
+        )
+        var exactNameBytes = try Data(contentsOf: patchableZip)
+        for (headerLength, flagsOffset) in [(30, 6), (46, 8)] {
+            guard let nameRange = exactNameBytes.range(of: Data(asciiName.utf8)) else {
+                throw ArchiveEngineError.unsupportedOperation("Missing fixture ZIP filename")
+            }
+            let flagsIndex = nameRange.lowerBound - headerLength + flagsOffset
+            let flags = readZIPField(exactNameBytes, at: flagsIndex, as: UInt16.self)
+            writeZIPField(flags | 0x0800, in: &exactNameBytes, at: flagsIndex)
+            exactNameBytes.replaceSubrange(nameRange, with: exactName.utf8)
+        }
+        let exactArchive = workDir.appendingPathComponent("exact-name.payload")
+        try exactNameBytes.write(to: exactArchive)
+        let exactListing = try await SevenZipEngine.shared.listArchive(at: exactArchive, explicitType: .zip)
+        try assert(exactListing.entries.first?.path.utf8.elementsEqual(exactName.utf8) == true, "Fixture must contain the exact NFC path")
+        try await SevenZipEngine.shared.verifyEntryPassword(
+            at: exactArchive, entryPath: exactName, password: "ExactPathZip", explicitType: .zip
+        )
+        do {
+            try await SevenZipEngine.shared.verifyEntryPassword(
+                at: exactArchive, entryPath: exactName, password: "wrong", explicitType: .zip
+            )
+            try assert(false, "Wrong password must be rejected for an exact Unicode entry")
+        } catch ArchiveEngineError.wrongPassword {}
+        let exactPreview = workDir.appendingPathComponent("exact-name-preview.jpg")
+        _ = try await SevenZipEngine.shared.extractSingleFileToTemp(
+            from: exactArchive, entryPath: exactName, destinationFile: exactPreview,
+            password: "ExactPathZip", explicitType: .zip, maxBytes: UInt64(exactPayload.count)
+        )
+        try assert(try Data(contentsOf: exactPreview) == exactPayload, "Streamed preview must extract the exact NFC path")
+        print("  ZipCrypto preview and verification preserve NFC entry paths ✓")
+
         // 4) Disguised JPG+AES-256 ZIP polyglot + recursiveExtract pre-check password flow
         let polyAesJpg = workDir.appendingPathComponent("disguised_aes.jpg")
         var polyAesData = Data([0xFF, 0xD8, 0xFF, 0xE0])
@@ -490,6 +555,14 @@ struct ParcelZipVerifier {
         final class PromptCounter: @unchecked Sendable {
             let lock = NSLock()
             var calls: [(name: String, isRetry: Bool)] = []
+            private var passwords: [[Data]: String] = [:]
+
+            var verifiedPasswords: [[Data]: String] { lock.withLock { passwords } }
+
+            func recordVerifiedPasswords(_ values: [[Data]: String]) {
+                lock.withLock { passwords = values }
+            }
+
             func record(_ name: String, _ retry: Bool) -> Int {
                 lock.withLock {
                     calls.append((name, retry))
@@ -513,11 +586,13 @@ struct ParcelZipVerifier {
                         return "AesSecret#2026"
                     } catch { return nil }
                 } catch { return nil }
-            }
+            },
+            onPasswordsVerified: { promptCounter.recordVerifiedPasswords($0) }
         )
         try assert(promptCounter.calls.count == 1, "Password retry should stay in the initial prompt")
         try assert(!promptCounter.calls[0].isRetry, "Initial prompt should not start in the retry state")
         try assert(precheckReport.extractedFileCount == 32, "Expected 32 extracted files from disguised AES polyglot")
+        try assert(promptCounter.verifiedPasswords == [[]: "AesSecret#2026"], "Successful extraction must report only the verified layer password")
         print("  Disguised JPG+AES256 ZIP pre-check & retry password flow verified ✓")
 
         // MARK: - Test 5: Portable Shared Synthetic Corpus (ZIP64, harmless sample, conflict, cancel, password)

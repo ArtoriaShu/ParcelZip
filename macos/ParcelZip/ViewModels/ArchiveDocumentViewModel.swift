@@ -128,6 +128,8 @@ public final class ArchiveDocumentViewModel: ObservableObject {
 
     // Session-only password (strictly in-memory for the active archive frame; NO password manager)
     public private(set) var sessionPassword: String?
+    // Exact entry paths keep credentials scoped to their layer, even when archive names repeat.
+    private var nestedPasswords: [[Data]: String] = [:]
 
     private var openGeneration: UInt64 = 0
     private var archiveListingID = UUID()
@@ -141,7 +143,6 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     private final class DocumentOperation: @unchecked Sendable {
         let handle = ArchiveTaskHandle()
         let cancellable: Bool
-        @MainActor var rootPassword: String?
         private let lock = NSLock()
         private var generation: UUID?
 
@@ -525,7 +526,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
 
     private func promptForTaskPassword(
         _ operation: DocumentOperation, title: String, subtitle: String, isRetry: Bool, resumeTitle: String,
-        rememberRootPassword: Bool = false, verifyPassword: @escaping ArchivePasswordVerifier
+        verifyPassword: @escaping ArchivePasswordVerifier
     ) async -> String? {
         guard !operation.handle.isCancelled else { return nil }
         hideProgress(for: operation)
@@ -533,7 +534,6 @@ public final class ArchiveDocumentViewModel: ObservableObject {
             title: title, subtitle: subtitle, isRetry: isRetry, verifyPassword: verifyPassword
         ),
               !operation.handle.isCancelled else { return nil }
-        if rememberRootPassword { operation.rootPassword = password }
         showProgress(resumeTitle, for: operation)
         return password
     }
@@ -541,6 +541,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     private func runPasswordProtectedOperation<Value: Sendable>(
         startingPassword: String?, title: String, subtitle: String,
         operation: DocumentOperation? = nil, resumeTitle: String = "",
+        startingPasswordIsGuess: Bool = false,
         perform: @escaping @MainActor @Sendable (String?) async throws -> Value
     ) async throws -> (Value, String?) {
         let isRetry: Bool
@@ -549,7 +550,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         } catch ArchiveEngineError.passwordRequired {
             isRetry = false
         } catch ArchiveEngineError.wrongPassword {
-            isRetry = true
+            isRetry = !startingPasswordIsGuess
         }
         return try await runVerifiedPasswordAttempt(perform) { verify in
             if let operation {
@@ -562,10 +563,27 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         }
     }
 
+    private var nestedEntryPath: [Data] {
+        nestedStack.compactMap(\.sourceEntryPath).map { Data($0.utf8) }
+    }
+
     private func cacheSessionPassword(_ password: String?, for url: URL) {
         guard let password, archiveURL == url else { return }
+        let changed = sessionPassword != password
         sessionPassword = password
         if !nestedStack.isEmpty { nestedStack[nestedStack.count - 1].password = password }
+        let path = nestedEntryPath
+        if !path.isEmpty { nestedPasswords[path] = password }
+        if changed && previewNeedsPassword { refreshPreviewForSelection() }
+    }
+
+    private func cacheExtractedLayerPasswords(_ passwords: [[Data]: String], for url: URL) {
+        guard archiveURL == url else { return }
+        let parentPath = nestedEntryPath
+        for (path, password) in passwords where !path.isEmpty {
+            nestedPasswords[parentPath + path] = password
+        }
+        cacheSessionPassword(passwords[[]], for: url)
     }
 
     private func rebuildDirectoryTree() {
@@ -613,6 +631,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
 
             // Release any scratch directories owned by the previous nested stack before replacing!
             releaseAllScratchFromStack()
+            nestedPasswords.removeAll()
 
             let rootFrame = NestedArchiveFrame(
                 displayName: url.lastPathComponent,
@@ -732,12 +751,14 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     private func loadWithPasswordLoop(
         url: URL,
         codePage: CodePageOption,
-        startingPassword: String?
+        startingPassword: String?,
+        startingPasswordIsGuess: Bool = false
     ) async throws -> (ArchiveMetadata, [ArchiveEntry], String?) {
         let (listing, password) = try await runPasswordProtectedOperation(
             startingPassword: startingPassword,
             title: L10n.s("打开加密压缩包"),
-            subtitle: L10n.f("「%@」已加密文件名，请输入密码查看内容。", url.lastPathComponent)
+            subtitle: L10n.f("「%@」已加密文件名，请输入密码查看内容。", url.lastPathComponent),
+            startingPasswordIsGuess: startingPasswordIsGuess
         ) {
             try await SevenZipEngine.shared.listArchive(at: url, password: $0, codePage: codePage)
         }
@@ -837,19 +858,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
 
             if !isArchive {
                 if fallbackToQuickLook {
-                    // Keep file briefly? Better: move to preview cache or show directly if small
-                    if entry.size <= Self.autoPreviewImageTextLimitBytes,
-                       let cached = try? await PreviewCacheManager.shared.cachedFileURL(
-                           for: currentArchiveURL,
-                           entry: entry,
-                           password: sessionPassword,
-                           codePage: codePage,
-                           explicitType: explicitArchiveType
-                       ) {
-                        QuickLookCoordinator.shared.showPreview(url: cached, title: entry.name)
-                    } else {
-                        showToast(L10n.f("「%@」不是嵌套压缩包", entry.name))
-                    }
+                    await quickLook(entry: entry, in: currentArchiveURL)
                 } else {
                     showToast(L10n.f("「%@」不是有效的嵌套压缩包", entry.name))
                 }
@@ -860,10 +869,13 @@ public final class ArchiveDocumentViewModel: ObservableObject {
             openGeneration &+= 1
             let gen = openGeneration
             isLoadingArchive = true
+            let layerPath = nestedEntryPath + [Data(entry.path.utf8)]
+            let rememberedPassword = nestedPasswords[layerPath]
             let (childMeta, childEntries, childPW) = try await loadWithPasswordLoop(
                 url: extractedFile,
                 codePage: codePage,
-                startingPassword: nil
+                startingPassword: rememberedPassword ?? sessionPassword,
+                startingPasswordIsGuess: rememberedPassword == nil
             )
             guard openGeneration == gen else {
                 return
@@ -977,6 +989,11 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                             resumeTitle: title, verifyPassword: verifyPassword
                         )
                     },
+                    onPasswordsVerified: { [weak self] passwords in
+                        if !operation.handle.isCancelled {
+                            self?.cacheExtractedLayerPasswords(passwords, for: archiveURL)
+                        }
+                    },
                     onProgress: reportProgress(for: operation)
                 )
                 showToast(L10n.f("逐层解压完成（%d 层 · %d 个文件）：%@", report.layersTraversed.count, report.extractedFileCount, report.outputURL.lastPathComponent))
@@ -1045,6 +1062,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         documentOperation?.handle.cancel()
         for handle in dragPromiseHandles.values { handle.cancel() }
         cancelAllPasswordPrompts()
+        nestedPasswords.removeAll()
         releasePreviewScratchDirectory()
         releaseAllScratchFromStack()
     }
@@ -1223,6 +1241,8 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                 if let self, self.sessionPassword == pw {
                     self.sessionPassword = nil
                     if !self.nestedStack.isEmpty { self.nestedStack[self.nestedStack.count - 1].password = nil }
+                    let path = self.nestedEntryPath
+                    if self.nestedPasswords[path] == pw { self.nestedPasswords.removeValue(forKey: path) }
                 }
                 self?.previewEntryID = entry.id
                 self?.previewFileURL = nil
@@ -1360,11 +1380,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                     )
                 }
             ), archiveListingID == listingID, primarySelectedEntry?.id == entry.id else { return }
-            sessionPassword = pw
-            if !nestedStack.isEmpty {
-                nestedStack[nestedStack.count - 1].password = pw
-            }
-            refreshPreviewForSelection()
+            cacheSessionPassword(pw, for: archiveURL)
         }
     }
 
@@ -1435,6 +1451,10 @@ public final class ArchiveDocumentViewModel: ObservableObject {
               let entry = primarySelectedEntry,
               !entry.isDirectory else { return }
 
+        await quickLook(entry: entry, in: archiveURL)
+    }
+
+    private func quickLook(entry: ArchiveEntry, in archiveURL: URL) async {
         // Respect large-file guard on Spacebar too!
         let limit = Self.autoPreviewLimitBytes(for: entry)
         if entry.size > limit {
@@ -1505,6 +1525,8 @@ public final class ArchiveDocumentViewModel: ObservableObject {
 
     public func extractToChosenFolder(selectedOnly: Bool) {
         guard let archiveURL else { return }
+        let selection = selectedOnly ? selectedEntries : []
+        guard !selectedOnly || !selection.isEmpty else { return }
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
@@ -1513,8 +1535,8 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         panel.directoryURL = outermostArchiveParentDirectory ?? archiveURL.deletingLastPathComponent()
         guard panel.runModal() == .OK, let dest = panel.url else { return }
 
-        if selectedOnly && !selectedEntries.isEmpty {
-            let entriesToExtract = expandSelectedEntriesForExtraction(selectedEntries)
+        if selectedOnly {
+            let entriesToExtract = expandSelectedEntriesForExtraction(selection)
             Task { await runExtractSelected(archiveURL: archiveURL, entries: entriesToExtract, destination: dest) }
         } else {
             Task { await runExtract(archiveURL: archiveURL, mode: .toCustom(dest)) }
@@ -1547,16 +1569,16 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                             : L10n.f("「%@」受密码保护。", archiveName),
                         isRetry: isRetry,
                         resumeTitle: L10n.f("正在解压 %@", archiveName),
-                        rememberRootPassword: archiveName == archiveURL.lastPathComponent,
                         verifyPassword: verifyPassword
                     )
                 },
+                onPasswordsVerified: { [weak self] passwords in
+                    if !operation.handle.isCancelled {
+                        self?.cacheExtractedLayerPasswords(passwords, for: archiveURL)
+                    }
+                },
                 onProgress: reportProgress(for: operation)
             )
-            if let password = operation.rootPassword {
-                sessionPassword = password
-                if !nestedStack.isEmpty { nestedStack[nestedStack.count - 1].password = password }
-            }
             if report.layersTraversed.count > 1 {
                 showToast(L10n.f("逐层解压完成（%d 层 · %d 个文件）：%@", report.layersTraversed.count, report.extractedFileCount, report.outputURL.lastPathComponent))
             } else {

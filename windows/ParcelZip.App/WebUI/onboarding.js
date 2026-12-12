@@ -299,6 +299,7 @@
           <span><span class="pz-dot ok"></span>${esc(t('已关联'))}</span>
           <span><span class="pz-dot neutral"></span>${esc(t('其他应用'))}</span>
           <span><span class="pz-dot pending"></span>${esc(t('待系统确认'))}</span>
+          <span><span class="pz-dot warn"></span>${esc(t('注册异常'))}</span>
           <span><span class="pz-dot muted"></span>${esc(t('尚未注册'))} / ${esc(t('无默认应用'))}</span>
         </div>`;
     }
@@ -960,7 +961,7 @@
       <div class="form-group">
         <span class="form-label">${esc(t('主题模式'))}</span>
         <div class="pz-theme-cards" role="radiogroup" aria-label="${esc(t('主题模式'))}">
-          ${themeCard('system', t('跟随系统'))}${themeCard('light', t('浅色'))}${themeCard('dark', t('深色'))}
+          ${themeCard('system', t('跟随系统外观'))}${themeCard('light', t('浅色'))}${themeCard('dark', t('深色'))}
         </div>
       </div>
       <div class="form-group">

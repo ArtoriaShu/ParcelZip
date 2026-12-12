@@ -490,7 +490,9 @@ public struct MainWindowView: View {
 
     /// Unified Top Breadcrumb Bar: Nesting Layer Capsules + Folder Segments + Layer Export/Repair Menu + Search
     private var unifiedBreadcrumbAndFilterBar: some View {
-        HStack(spacing: 8) {
+        let searchWidth: CGFloat = isSearchFocused || !viewModel.searchQuery.isEmpty ? 190 : 150
+
+        return HStack(spacing: 8) {
             Button {
                 viewModel.navigateUpDirectoryOrLayer()
             } label: {
@@ -502,127 +504,11 @@ public struct MainWindowView: View {
             .buttonStyle(.pzPressable)
             .disabled(viewModel.selectedDirectoryPath.isEmpty && !viewModel.isInsideNestedArchive)
             .opacity(viewModel.selectedDirectoryPath.isEmpty && !viewModel.isInsideNestedArchive ? 0.35 : 1)
+            .accessibilityLabel(L10n.s("返回上一级目录或上一层压缩包 (⌘↑)"))
             .pzHelp(L10n.s("返回上一级目录或上一层压缩包 (⌘↑)"))
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) {
-                    // Archive Layer Capsules
-                    ForEach(Array(viewModel.nestedStack.enumerated()), id: \.element.id) { idx, frame in
-                        let isCurrentLayer = idx == viewModel.nestedStack.count - 1
-                        if idx > 0 {
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 9, weight: .bold))
-                                .foregroundStyle(.orange)
-                        }
-                        if isCurrentLayer {
-                            Menu {
-                                Button(L10n.s("返回此层根目录")) {
-                                    viewModel.navigateToDirectory("")
-                                }
-                                if !viewModel.isInsideNestedArchive, let rootURL = viewModel.archiveURL {
-                                    Divider()
-                                    Button(L10n.s("在访达中显示原文件")) {
-                                        NSWorkspace.shared.activateFileViewerSelecting([rootURL])
-                                    }
-                                    Button(L10n.s("修复此压缩包…")) {
-                                        viewModel.openRepairSheetForCurrentArchive()
-                                    }
-                                }
-                                if viewModel.isInsideNestedArchive {
-                                    Divider()
-                                    Button(L10n.s("将此层导出到原目录…")) {
-                                        viewModel.exportCurrentNestedLayer()
-                                    }
-                                    Button(L10n.s("移除前置数据并另存到原目录…")) {
-                                        viewModel.openRepairSheetForCurrentArchive()
-                                    }
-                                    Button(L10n.s("返回上一层（并释放临时缓存）")) {
-                                        viewModel.navigateToNestedFrame(at: idx - 1)
-                                    }
-                                }
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: frame.isDisguised ? "film.stack" : "archivebox.fill")
-                                        .font(.system(size: 10.5))
-                                    Text(frame.displayName)
-                                        .font(.system(size: 11.5, weight: .semibold))
-                                        .lineLimit(1)
-                                    if viewModel.nestedStack.count > 1 {
-                                        Text(L10n.f("第 %d 层", idx + 1))
-                                            .font(.system(size: 9.5, weight: .bold))
-                                            .padding(.horizontal, 4)
-                                            .padding(.vertical, 1)
-                                            .background(Color.orange.opacity(0.22), in: Capsule())
-                                    }
-                                }
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(
-                                    (frame.isDisguised ? Color.orange : Color.accentColor).opacity(0.14),
-                                    in: Capsule()
-                                )
-                                .overlay(
-                                    Capsule().strokeBorder(
-                                        (frame.isDisguised ? Color.orange : Color.accentColor).opacity(0.22),
-                                        lineWidth: 0.5
-                                    )
-                                )
-                            }
-                            .menuStyle(.borderlessButton)
-                            .fixedSize()
-                        } else {
-                            Button {
-                                viewModel.navigateToNestedFrame(at: idx)
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "archivebox")
-                                        .font(.system(size: 10))
-                                    Text(frame.displayName)
-                                        .font(.system(size: 11.5))
-                                        .lineLimit(1)
-                                }
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3)
-                                .background(Color.primary.opacity(0.06), in: Capsule())
-                                .pzHoverHighlight(cornerRadius: 999)
-                            }
-                            .buttonStyle(.pzPressable)
-                            .transition(.opacity.combined(with: .move(edge: .leading)))
-                            .pzHelp(L10n.f("点击返回第 %d 层：%@", idx + 1, frame.displayName))
-                        }
-                    }
-
-                    // Directory Segments inside current layer
-                    let segments = viewModel.selectedDirectoryPath.split(separator: "/").map(String.init)
-                    ForEach(Array(segments.enumerated()), id: \.offset) { idx, seg in
-                        let fullPath = segments.prefix(idx + 1).joined(separator: "/")
-                        let isLast = idx == segments.count - 1
-                        HStack(spacing: 4) {
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 9, weight: .semibold))
-                                .foregroundStyle(.tertiary)
-                            Button {
-                                viewModel.navigateToDirectory(fullPath)
-                            } label: {
-                                Text(seg)
-                                    .font(.system(size: 12, weight: isLast ? .semibold : .regular))
-                                    .foregroundStyle(isLast ? .primary : .secondary)
-                                    .lineLimit(1)
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 2)
-                                    .pzHoverHighlight(cornerRadius: 5)
-                            }
-                            .buttonStyle(.pzPressable)
-                        }
-                        .id(fullPath)
-                        .transition(.opacity.combined(with: .move(edge: .leading)))
-                    }
-                }
-                .animation(PZMotion.snappy, value: viewModel.selectedDirectoryPath)
-                .animation(PZMotion.snappy, value: viewModel.nestedStack.count)
-            }
-
-            Spacer(minLength: 8)
+            breadcrumbPath
+                .frame(maxWidth: .infinity, alignment: .leading)
 
             HStack(spacing: 5) {
                 Image(systemName: "magnifyingglass")
@@ -631,8 +517,15 @@ public struct MainWindowView: View {
                 TextField(L10n.s("筛选文件名… (⌘F)"), text: $viewModel.searchQuery)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12))
-                    .frame(width: isSearchFocused || !viewModel.searchQuery.isEmpty ? 190 : 150)
+                    .frame(minWidth: 64, idealWidth: searchWidth, maxWidth: searchWidth)
                     .focused($isSearchFocused)
+                    .onExitCommand {
+                        if viewModel.searchQuery.isEmpty {
+                            isSearchFocused = false
+                        } else {
+                            viewModel.searchQuery = ""
+                        }
+                    }
                 if !viewModel.searchQuery.isEmpty {
                     Button {
                         viewModel.searchQuery = ""
@@ -642,6 +535,7 @@ public struct MainWindowView: View {
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.pzPressable)
+                    .accessibilityLabel(L10n.s("清除"))
                     .transition(.scale(scale: 0.5).combined(with: .opacity))
                 }
             }
@@ -662,6 +556,175 @@ public struct MainWindowView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
         .background(Color(nsColor: .controlBackgroundColor).opacity(0.55))
+    }
+
+    private var breadcrumbPath: some View {
+        let layers = viewModel.nestedStack
+        let segments = viewModel.selectedDirectoryPath.split(separator: "/").map(String.init)
+
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 4) {
+                ForEach(Array(layers.enumerated()), id: \.element.id) { index, layer in
+                    if index > 0 {
+                        breadcrumbSeparator(.orange)
+                    }
+                    if index == layers.count - 1 {
+                        currentArchiveBreadcrumb(layer, index: index)
+                    } else {
+                        Button {
+                            viewModel.navigateToNestedFrame(at: index)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "archivebox")
+                                    .font(.system(size: 10))
+                                    .accessibilityHidden(true)
+                                Text(layer.displayName)
+                                    .font(.system(size: 11.5))
+                            }
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Color.primary.opacity(0.06), in: Capsule())
+                            .pzHoverHighlight(cornerRadius: 999)
+                        }
+                        .buttonStyle(.pzPressable)
+                        .pzHelp(L10n.f("点击返回第 %d 层：%@", index + 1, layer.displayName))
+                    }
+                }
+
+                ForEach(segments.indices, id: \.self) { index in
+                    breadcrumbSeparator(.tertiary)
+                    directoryBreadcrumb(
+                        name: segments[index],
+                        path: segments.prefix(index + 1).joined(separator: "/"),
+                        isCurrent: index == segments.count - 1
+                    )
+                }
+            }
+            .fixedSize(horizontal: true, vertical: false)
+
+            HStack(spacing: 4) {
+                if layers.count > 1 || !segments.isEmpty {
+                    Menu {
+                        ForEach(Array(layers.enumerated()), id: \.element.id) { index, layer in
+                            if index < layers.count - 1 {
+                                Button(layer.displayName) {
+                                    viewModel.navigateToNestedFrame(at: index)
+                                }
+                            } else if !segments.isEmpty {
+                                Menu(layer.displayName) {
+                                    currentArchiveBreadcrumbActions(index: index)
+                                }
+                            }
+                        }
+                        ForEach(segments.indices.dropLast(), id: \.self) { index in
+                            Button(segments[index]) {
+                                viewModel.navigateToDirectory(segments.prefix(index + 1).joined(separator: "/"))
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 12, weight: .semibold))
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .accessibilityLabel(L10n.s("更多"))
+                }
+
+                if let name = segments.last {
+                    directoryBreadcrumb(name: name, path: viewModel.selectedDirectoryPath, isCurrent: true)
+                } else if let layer = layers.last {
+                    currentArchiveBreadcrumb(layer, index: layers.count - 1, showLayerBadge: false)
+                }
+            }
+        }
+    }
+
+    private func breadcrumbSeparator<S: ShapeStyle>(_ style: S) -> some View {
+        Image(systemName: "chevron.right")
+            .font(.system(size: 9, weight: .semibold))
+            .foregroundStyle(style)
+            .accessibilityHidden(true)
+    }
+
+    private func directoryBreadcrumb(name: String, path: String, isCurrent: Bool) -> some View {
+        Button {
+            viewModel.navigateToDirectory(path)
+        } label: {
+            Text(name)
+                .font(.system(size: 12, weight: isCurrent ? .semibold : .regular))
+                .foregroundStyle(isCurrent ? .primary : .secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 2)
+                .pzHoverHighlight(cornerRadius: 5)
+        }
+        .buttonStyle(.pzPressable)
+        .accessibilityLabel(name)
+        .pzHelp(path)
+    }
+
+    private func currentArchiveBreadcrumb(
+        _ layer: NestedArchiveFrame,
+        index: Int,
+        showLayerBadge: Bool = true
+    ) -> some View {
+        let capsuleColor = layer.isDisguised ? Color.orange : Color.accentColor
+        return Menu {
+            currentArchiveBreadcrumbActions(index: index)
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: layer.isDisguised ? "film.stack" : "archivebox.fill")
+                    .font(.system(size: 10.5))
+                    .accessibilityHidden(true)
+                Text(layer.displayName)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if showLayerBadge && viewModel.isInsideNestedArchive {
+                    Text(L10n.f("第 %d 层", index + 1))
+                        .font(.system(size: 9.5, weight: .bold))
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(Color.orange.opacity(0.22), in: Capsule())
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(capsuleColor.opacity(0.14), in: Capsule())
+            .overlay(Capsule().strokeBorder(capsuleColor.opacity(0.22), lineWidth: 0.5))
+        }
+        .menuStyle(.borderlessButton)
+        .accessibilityLabel(layer.displayName)
+        .pzHelp(layer.displayName)
+    }
+
+    @ViewBuilder
+    private func currentArchiveBreadcrumbActions(index: Int) -> some View {
+        Button(L10n.s("返回此层根目录")) {
+            viewModel.navigateToDirectory("")
+        }
+        if viewModel.isInsideNestedArchive {
+            Divider()
+            Button(L10n.s("将此层导出到原目录…")) {
+                viewModel.exportCurrentNestedLayer()
+            }
+            Button(L10n.s("移除前置数据并另存到原目录…")) {
+                viewModel.openRepairSheetForCurrentArchive()
+            }
+            Button(L10n.s("返回上一层（并释放临时缓存）")) {
+                viewModel.navigateToNestedFrame(at: index - 1)
+            }
+        } else if let rootURL = viewModel.archiveURL {
+            Divider()
+            Button(L10n.s("在访达中显示原文件")) {
+                NSWorkspace.shared.activateFileViewerSelecting([rootURL])
+            }
+            Button(L10n.s("修复此压缩包…")) {
+                viewModel.openRepairSheetForCurrentArchive()
+            }
+        }
     }
 
     private func singleNestedBanner(for candidate: ArchiveEntry) -> some View {
@@ -1064,7 +1127,7 @@ public struct MainWindowView: View {
                 Menu {
                     Button(viewModel.smartExtractMenuTitle) { viewModel.smartExtractCurrentArchive() }
                     Button(L10n.s("解压到原目录")) { viewModel.extractHereCurrentArchive() }
-                    Button(L10n.s("解压到同名文件夹")) { viewModel.extractToNamedFolderCurrentArchive() }
+                    Button(L10n.s("解压到同名文件夹（自动展开单一内层包）")) { viewModel.extractToNamedFolderCurrentArchive() }
                     if viewModel.singleNestedCandidate != nil {
                         Divider()
                         Button(L10n.s("逐层解压全部内容（不保留中间压缩包）")) { viewModel.recursiveExtractCurrentArchive() }
@@ -1080,6 +1143,8 @@ public struct MainWindowView: View {
                 } primaryAction: {
                     viewModel.smartExtractCurrentArchive()
                 }
+                // AppKit caches the split button's menu after its first opening.
+                .id(viewModel.selectedEntryIDs.isEmpty)
                 .help(L10n.s("智能解压（下拉查看精确目标路径与更多模式）"))
             }
 

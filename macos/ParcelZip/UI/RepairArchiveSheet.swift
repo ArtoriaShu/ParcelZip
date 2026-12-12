@@ -10,6 +10,10 @@ public struct RepairArchiveSheet: View {
     public let onClose: () -> Void
     public let onOpenRepaired: (URL) -> Void
 
+    private enum ScrollTarget {
+        case repairReport
+    }
+
     @State private var selectedMode: RepairMode = .stripDisguiseAndFixStructure
     @State private var outputURL: URL
     @State private var password: String = ""
@@ -52,6 +56,18 @@ public struct RepairArchiveSheet: View {
     }
 
     public var body: some View {
+        ScrollViewReader { proxy in
+            repairSheet
+                .onChange(of: report?.succeeded) { _, succeeded in
+                    guard succeeded == true else { return }
+                    withAnimation(PZMotion.smooth) {
+                        proxy.scrollTo(ScrollTarget.repairReport, anchor: .top)
+                    }
+                }
+        }
+    }
+
+    private var repairSheet: some View {
         VStack(spacing: 0) {
             // Header
             HStack(spacing: 10) {
@@ -224,6 +240,7 @@ public struct RepairArchiveSheet: View {
                     // Completion Report
                     if let rep = report {
                         repairReportView(rep)
+                            .id(ScrollTarget.repairReport)
                     }
                 }
                 .padding(20)
@@ -294,11 +311,13 @@ public struct RepairArchiveSheet: View {
                 Image(systemName: rep.succeeded ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
                     .font(.system(size: 20))
                     .foregroundStyle(rep.succeeded ? .green : .orange)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(rep.mode == .stripDisguiseAndFixStructure
                          ? (rep.succeeded ? L10n.s("结构剥离与修复完成（可正常打开目录）") : L10n.s("结构修复未完成"))
                          : (rep.succeeded ? L10n.s("已尽力抢救出完好文件") : L10n.s("未能抢救出完好文件")))
                         .font(.system(size: 13.5, weight: .bold))
+                        .accessibilityAddTraits(.isHeader)
                     Text(rep.summary)
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)

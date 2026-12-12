@@ -813,41 +813,60 @@ public struct PreviewInspectorView: View {
                 Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             Divider()
-            HStack(spacing: 8) {
-                if entry.isPotentiallyNestedArchive {
-                    Button(L10n.s("打开内层压缩包")) {
-                        Task { await viewModel.drillIntoNestedArchive(entry) }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    inlineQuickLookActions(for: entry, cachedURL: cachedURL)
                 }
-                if hexPreview != nil {
-                    Button {
-                        showHexInspector.toggle()
-                    } label: {
-            PZStableLabel(showHexInspector ? L10n.s("返回快速预览") : L10n.s("十六进制查看"),
-                          variants: [L10n.s("返回快速预览"), L10n.s("十六进制查看")])
-        }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                }
-                Spacer()
-                Button(L10n.s("用默认应用打开")) {
-                    NSWorkspace.shared.open(cachedURL)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .fixedSize(horizontal: true, vertical: false)
 
-                Button(L10n.s("快速查看 (空格)")) {
-                    QuickLookCoordinator.shared.showPreview(url: cachedURL, title: entry.name)
+                VStack(alignment: .leading, spacing: 6) {
+                    inlineQuickLookActions(for: entry, cachedURL: cachedURL)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .controlSize(.small)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .background(Color(nsColor: .controlBackgroundColor).opacity(0.45))
         }
+    }
+
+    @ViewBuilder
+    private func inlineQuickLookActions(for entry: ArchiveEntry, cachedURL: URL) -> some View {
+        if entry.isPotentiallyNestedArchive {
+            Button {
+                Task { await viewModel.drillIntoNestedArchive(entry) }
+            } label: {
+                Text(L10n.s("打开内层压缩包"))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .buttonStyle(.borderedProminent)
+        }
+        if hexPreview != nil {
+            Button {
+                showHexInspector.toggle()
+            } label: {
+                PZStableLabel(showHexInspector ? L10n.s("返回快速预览") : L10n.s("十六进制查看"),
+                              variants: [L10n.s("返回快速预览"), L10n.s("十六进制查看")])
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .buttonStyle(.bordered)
+        }
+        Button {
+            NSWorkspace.shared.open(cachedURL)
+        } label: {
+            Text(L10n.s("用默认应用打开"))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .buttonStyle(.bordered)
+
+        Button {
+            QuickLookCoordinator.shared.showPreview(url: cachedURL, title: entry.name)
+        } label: {
+            Text(L10n.s("快速查看 (空格)"))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .buttonStyle(.bordered)
     }
 
     private func metadataRow(label: String, value: String, monospaced: Bool = false, secondaryValue: String? = nil, muted: Bool = false) -> some View {

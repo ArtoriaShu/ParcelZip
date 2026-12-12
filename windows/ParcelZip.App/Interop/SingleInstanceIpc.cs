@@ -26,6 +26,8 @@ public sealed class SingleInstanceIpc : IDisposable
                 PipeDirection.Out,
                 PipeOptions.CurrentUserOnly);
             client.Connect(timeoutMs);
+            // Pass on any activation rights from Explorer before the running instance handles the command.
+            Win32InteropHelper.GrantForegroundToPipeServer(client.SafePipeHandle);
             var bytes = Encoding.UTF8.GetBytes(payload.ToJson());
             client.Write(bytes, 0, bytes.Length);
             client.Flush();

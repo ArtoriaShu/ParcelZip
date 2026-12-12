@@ -1,3 +1,4 @@
+using Microsoft.Win32.SafeHandles;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
 using System.Text;
@@ -29,6 +30,9 @@ public static class Win32InteropHelper
     private static extern bool SetForegroundWindow(IntPtr hWnd);
 
     [DllImport("user32.dll")]
+    private static extern bool AllowSetForegroundWindow(uint processId);
+
+    [DllImport("user32.dll")]
     private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
     [DllImport("dwmapi.dll")]
@@ -48,6 +52,9 @@ public static class Win32InteropHelper
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern IntPtr GlobalLock(IntPtr hMem);
+
+    [DllImport("kernel32.dll")]
+    private static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe, out uint serverProcessId);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GlobalUnlock(IntPtr hMem);
@@ -100,6 +107,14 @@ public static class Win32InteropHelper
             SetForegroundWindow(form.Handle);
         }
         catch { }
+    }
+
+    internal static void GrantForegroundToPipeServer(SafePipeHandle pipe)
+    {
+        if (GetNamedPipeServerProcessId(pipe, out uint processId))
+        {
+            AllowSetForegroundWindow(processId);
+        }
     }
 
     public static string? PickOpenArchiveFile(IWin32Window owner)

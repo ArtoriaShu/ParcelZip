@@ -1001,7 +1001,8 @@ body.is-file-dragover::after {
 
 /* Center Pane: File List */
 .filelist-pane {
-  flex: 1 1 auto;
+  /* Fill the remaining width independently of the columns selected by ResizeObserver. */
+  flex: 1 1 0;
   min-width: 240px;
   display: flex;
   flex-direction: column;
@@ -1502,6 +1503,13 @@ body.is-file-dragover::after {
   white-space: pre-wrap;
   word-break: break-word;
   color: var(--text-primary);
+}
+
+/* Each block shares one gutter. Keep a fixed line height in both columns. */
+.code-blocks td {
+  white-space: pre;
+  line-height: 21px;
+  vertical-align: top;
 }
 
 /* Subtitle / Lyric Rich Preview */
@@ -2433,6 +2441,7 @@ body.is-file-dragover::after {
 }
 
 .modal-dialog.modal-wide { max-width: 660px; }
+.drop-dialog .modal-footer { flex-wrap: wrap; }
 /* Settings keeps one height for every tab, so switching tabs never moves or resizes the dialog
    (each tab's content scrolls inside the body instead). */
 .modal-dialog.modal-settings { height: min(732px, calc(100vh - 48px)); }
@@ -3381,13 +3390,12 @@ html.theme-transition #btn-theme-toggle svg:not(.hidden) {
   from { opacity: 0; transform: translateY(-4px); }
   to { opacity: 1; transform: translateY(0); }
 }
-/* Panes open/close by width (app.js setPaneShown); the content keeps its full width and slides
+/* Panes open/close by width (app.js animatePane); the content keeps its full width and slides
    with the moving edge instead of squeezing, so nothing reflows inside the pane mid-animation. */
 .sidebar-pane.pane-animating,
-.preview-pane.pane-animating { min-width: 0; will-change: width; }
-.sidebar-pane.pane-animating { align-items: flex-end; }
-.preview-pane.pane-animating { align-items: flex-start; }
-.pane-animating > * { width: var(--pane-w); min-width: var(--pane-w); flex-shrink: 0; }
+.preview-pane.pane-animating { min-width: 0; flex-shrink: 0; will-change: width; }
+.sidebar-pane.pane-sliding { align-items: flex-end; }
+.pane-sliding > * { width: var(--pane-w); }
 .recursive-banner:not(.hidden) {
   animation: fade-rise var(--dur-base) var(--ease-emphasized);
 }
@@ -3910,6 +3918,7 @@ body.is-file-dragover .welcome-drop-hint { max-height: 40px; margin-top: 18px; }
 .pathbar .crumb-btn.is-current, .pathbar .crumb-sep { flex-shrink: 0; }
 .pathbar .search-box { width: auto; flex: 0 1 200px; min-width: 120px; }
 .pathbar .search-box:focus-within { width: auto; flex-basis: 240px; }
+.pathbar .search-box input { min-width: 0; }
 
 /* ==========================================================================
    Single-row title bar: navigation + title on the left, actions on the right
@@ -3952,7 +3961,6 @@ body.is-file-dragover .welcome-drop-hint { max-height: 40px; margin-top: 18px; }
 @container (max-width: 560px) {
   .pathbar .search-box { flex: 0 0 30px; min-width: 30px; width: 30px; padding: 0; justify-content: center; cursor: pointer; }
   .pathbar .search-box input { width: 0; min-width: 0; padding: 0; opacity: 0; }
-  .pathbar .search-box .search-clear { display: none; }
   .pathbar .search-box:focus-within,
   .pathbar .search-box:has(input:not(:placeholder-shown)) { flex: 0 0 190px; width: 190px; padding: 0 8px; justify-content: flex-start; }
   .pathbar .search-box:focus-within input,
@@ -4025,6 +4033,8 @@ body.is-file-dragover .welcome-drop-hint { max-height: 40px; margin-top: 18px; }
 .dropdown-item { justify-content: flex-start; gap: 10px; padding: 0 12px 0 10px; font-size: 13px; }
 .dropdown-item .mi { width: 17px; height: 17px; flex: none; color: var(--text-secondary); transition: color var(--dur-fast) var(--ease-standard); }
 .dropdown-item .dropdown-title { flex: 1; min-width: 0; }
+#extract-dropdown { width: min(328px, 60vw); }
+#extract-dropdown .dropdown-item { height: auto; min-height: 34px; padding-block: 7px; white-space: normal; }
 .dropdown-item.accent-item .mi { color: var(--accent); }
 .dropdown-item:hover:not(:disabled) .mi, .dropdown-item:focus-visible .mi { color: #fff; }
 .dropdown-item:disabled .mi { opacity: 0.6; }

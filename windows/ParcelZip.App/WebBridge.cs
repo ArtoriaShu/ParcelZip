@@ -10,6 +10,7 @@ using ParcelZip.Core.Constants;
 using ParcelZip.Core.Localization;
 using ParcelZip.Core.Models;
 using ParcelZip.Core.Services;
+using DropAction = ParcelZip.App.ViewModels.ArchiveDocumentViewModel.DropAction;
 
 namespace ParcelZip.App;
 
@@ -37,6 +38,7 @@ public sealed partial class WebBridge : IDisposable
     }
 
     private readonly ConcurrentDictionary<string, PendingPasswordPrompt> _pendingPasswords = new();
+    private (string Id, TaskCompletionSource<DropAction> Reply)? _pendingDrop;
     private ArchiveTaskHandle? _modalTaskHandle;
     private readonly object _externalTasksLock = new();
     private readonly HashSet<ArchiveTaskHandle> _externalTaskHandles = new();
@@ -275,7 +277,7 @@ public sealed partial class WebBridge : IDisposable
             // Handle native dropped files via WebView2 AdditionalObjects
             if (root.TryGetProperty("type", out var typeProp) && typeProp.GetString() == "dropFiles")
             {
-                if (_isDraggingOut) return; // Ignore self-drops while dragging out of this window
+                if (_isDraggingOut || _pendingDrop is not null) return;
                 var droppedPaths = new List<string>();
                 if (e.AdditionalObjects is not null)
                 {
@@ -289,7 +291,7 @@ public sealed partial class WebBridge : IDisposable
                 }
                 if (droppedPaths.Count > 0)
                 {
-                    await HandleDroppedPathsAsync(droppedPaths);
+                    await _vm.HandleDroppedPathsAsync(droppedPaths, RequestDropActionAsync, OpenCreateDialog);
                 }
                 return;
             }
@@ -300,7 +302,11 @@ public sealed partial class WebBridge : IDisposable
 
             try
             {
+                var frame = method is "extractArchive" or "extractEntries" or "testIntegrity" ? _vm.CurrentFrame : null;
+                var previousPassword = frame?.Password;
                 var result = await DispatchMethodAsync(method, p);
+                if (frame is not null && ReferenceEquals(frame, _vm.CurrentFrame) && frame.Password != previousPassword)
+                    PushEvent("refreshLockedPreview", null);
                 if (id > 0) SendResponse(id, ok: true, data: result);
             }
             catch (Exception ex)
@@ -517,6 +523,18 @@ public sealed partial class WebBridge : IDisposable
                 return null;
             }
 
+            case "resolveDrop":
+                if (_pendingDrop is { } drop && drop.Id == GetString(p, "requestId"))
+                {
+                    drop.Reply.TrySetResult(GetString(p, "action") switch
+                    {
+                        "add" => DropAction.Add,
+                        "create" => DropAction.Create,
+                        _ => DropAction.Cancel
+                    });
+                }
+                return null;
+
             case "addFilesToArchive":
             {
                 var files = await RunOnUiAsync(() => Win32InteropHelper.PickMultipleFiles(_window));
@@ -683,21 +701,20 @@ public sealed partial class WebBridge : IDisposable
         }
     }
 
-    private async Task HandleDroppedPathsAsync(List<string> paths)
+    private async Task<DropAction> RequestDropActionAsync(int count)
     {
-        if (paths.Count == 1 && File.Exists(paths[0]) &&
-            (SharedConstants.IsKnownArchivePath(paths[0]) || PolyglotDetector.QuickDetect(paths[0]) is not null))
+        if (_core is null || _window.IsDisposed || _pendingDrop is not null) return DropAction.Cancel;
+        var requestId = Guid.NewGuid().ToString("N");
+        var reply = new TaskCompletionSource<DropAction>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _pendingDrop = (requestId, reply);
+        try
         {
-            await _vm.OpenArchiveAsync(paths[0]);
-            return;
+            PushEvent("openDialog", new { dialog = "drop", payload = new { requestId, count } });
+            return await reply.Task;
         }
-        if (_vm.IsEditable)
+        finally
         {
-            await _vm.AddFilesToCurrentArchiveAsync(paths);
-        }
-        else
-        {
-            OpenCreateDialog(paths);
+            _pendingDrop = null;
         }
     }
 
@@ -745,9 +762,9 @@ public sealed partial class WebBridge : IDisposable
             };
         }
 
-        // Encrypted entry and no password yet: show the lock card and wait for the user to ask
-        // for the password (macOS previewNeedsPassword), instead of popping the dialog on selection.
-        if (entry.IsEncrypted && string.IsNullOrEmpty(_vm.CurrentFrame.Password) && !unlock)
+        // A regular ZIP can list its child without verifying its contents. Try known
+        // layer passwords quietly on selection, and only prompt on an explicit unlock.
+        if (entry.IsEncrypted && !unlock && !_vm.ArchiveStack.Any(f => !string.IsNullOrEmpty(f.Password)))
         {
             return new { kind = "locked", entryId = entry.Id, name = entry.Name, sizeText = entry.FormattedSize, kindLabel = entry.KindLabel };
         }
@@ -763,7 +780,7 @@ public sealed partial class WebBridge : IDisposable
                     L10n.F("「%@」位于加密压缩包内，密码仅在当前窗口会话中生效。", entry.Name),
                     isRetry, showSessionReuseOption: false, showSkipButton: false, verify, token);
                 return response.Cancelled ? null : response.Password;
-            }, fgToken);
+            }, fgToken, allowPrompt: unlock || !entry.IsEncrypted);
 
         if (entry.IsEncrypted)
         {
@@ -773,7 +790,8 @@ public sealed partial class WebBridge : IDisposable
                 await LoadWithPasswordAsync((pwd, token) =>
                     PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null, PreviewPriority.Foreground, token));
             }
-            catch (ArchiveEngineException ex) when (ex.Kind == ArchiveEngineErrorKind.Cancelled)
+            catch (ArchiveEngineException ex) when (ex.Kind == ArchiveEngineErrorKind.Cancelled ||
+                                                     (!unlock && ArchivePasswordAttempt.IsPasswordError(ex)))
             {
                 return new { kind = "locked", entryId = entry.Id, name = entry.Name, sizeText = entry.FormattedSize, kindLabel = entry.KindLabel };
             }
@@ -1468,6 +1486,7 @@ public sealed partial class WebBridge : IDisposable
         if (fullSnapshot || _sentEntriesRevision != _vm.VisibleEntriesRevision)
         {
             state["entries"] = _vm.VisibleEntries.Select(BuildEntryDto).ToArray();
+            state["restoredEntryId"] = _vm.RestoredEntryId;
             _sentEntriesRevision = _vm.VisibleEntriesRevision;
         }
         return state;
@@ -1814,6 +1833,7 @@ public sealed partial class WebBridge : IDisposable
 
     public void Dispose()
     {
+        _pendingDrop?.Reply.TrySetResult(DropAction.Cancel);
         _modalTaskHandle?.Cancel();
         CancelExternalTaskHandles();
         CancelManagedCts(ref _foregroundPreviewCts);

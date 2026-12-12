@@ -187,7 +187,11 @@ public sealed class ParcelZipAppContext : ApplicationContext
 
         _userOpenedWindow = true;
         var primary = GetOrCreatePrimaryWindow();
-        Win32InteropHelper.BringToForeground(primary);
+        // Open activates the window selected for the archive. A bare relaunch still activates the current one.
+        if (payload.Action != ExplorerCommandAction.Open || payload.Paths.Count == 0)
+        {
+            Win32InteropHelper.BringToForeground(primary);
+        }
         _ = DispatchCommandSafelyAsync(primary, payload);
     }
 
@@ -265,6 +269,7 @@ public sealed class ParcelZipAppContext : ApplicationContext
         _userOpenedWindow = true;
         var w = CreateNewWindow();
         w.Show();
+        Win32InteropHelper.BringToForeground(w);
         try
         {
             await w.ReadyTask;
@@ -303,7 +308,6 @@ public sealed class ParcelZipAppContext : ApplicationContext
                         }
                         else
                         {
-                            Win32InteropHelper.BringToForeground(host);
                             await OpenArchivesInWindowsAsync(host, archives);
                         }
                     }
@@ -366,6 +370,7 @@ public sealed class ParcelZipAppContext : ApplicationContext
         {
             if (first && !host.ViewModel.IsArchiveOpen)
             {
+                Win32InteropHelper.BringToForeground(host);
                 await host.ViewModel.OpenArchiveAsync(path);
                 first = false;
             }
