@@ -122,8 +122,9 @@ Passwords are reused in memory for the open document. Extracted files inherit th
 Use **View** beside the filename filter to switch between Details, Icons and Gallery. Automatic mode chooses Icons for folders with at least four files when 70% or more are images. You can also fix a layout or remember your last choice. Icons has four sizes and a slider. Its preview pane starts collapsed.
 
 - Select an image, navigate with the arrow keys and press Space for a temporary preview. Right-click an image in a recursive image view or search result and choose **Show in original folder** to locate it.
-- **Extract all** processes the current archive. To extract a subset, select files and click **Extract selected** in the status bar. **Tasks** shows estimates for this layer and your selection, plus free space on the archive and temporary drives. Recursive extraction may need more space.
-- **View → Advanced search** filters by extension, minimum size and modification date. Only **Include nested archives** opens inner archives. A search is limited to four nested levels, 48 archives, 256 MiB of declared inner archive sizes, 150,000 entries and 1,000 hits. A notice flags incomplete results when an archive is locked, unreadable or over budget.
+- **Extract all** processes the current archive. To extract a subset, select files and click **Extract selected** in the status bar. Use **Tasks** to choose an output folder, check estimates for this layer and your selection, see available space on the destination and temporary drives, or cancel a queued job. Recursive extraction may need more space.
+- Files in solid archives can share a compressed block. Thumbnails start off to avoid decoding that block repeatedly while scrolling. You can enable them in **View**.
+- **View → Advanced search** filters by extension, minimum size and modification date. Only **Include nested archives** opens inner archives. Each search has a 45-second time budget and limits of four nested levels, 48 archives, 256 MiB of inner archive data, 150,000 entries and 1,000 hits. A notice flags incomplete results when an archive is locked, unreadable or over budget.
 - Recent archives is off by default. Enable it on the welcome screen to retain up to ten outer archive paths. Check for updates manually in Settings and choose a download from the official release.
 
 ## Development
