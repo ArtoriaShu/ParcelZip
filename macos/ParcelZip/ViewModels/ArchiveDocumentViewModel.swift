@@ -62,6 +62,8 @@ public struct RepairTargetRequest: Identifiable, Sendable {
 public final class ArchiveDocumentViewModel: ObservableObject {
     enum Layout: String { case list, grid, gallery }
     @Published private(set) var layout: Layout = .list
+    @Published var allowSolidThumbnails = false
+    var canLoadThumbnails: Bool { metadata?.isSolid != true || allowSolidThumbnails }
     @Published var imageScope = 0 {
         didSet {
             displayedSnapshot = nil
@@ -76,6 +78,21 @@ public final class ArchiveDocumentViewModel: ObservableObject {
            let entry = displayedEntries.first(where: { !$0.isDirectory }) {
             selectedEntryIDs = [entry.id]
         }
+    }
+
+    struct ScrollKey: Hashable {
+        let document: UUID
+        let archive: URL?
+        let directory: String
+        let layout: Layout
+        let imageScope: Int
+        let searching: Bool
+    }
+    private var browserSession = UUID()
+    var scrollOffsets: [ScrollKey: CGFloat] = [:]
+    var scrollKey: ScrollKey {
+        ScrollKey(document: browserSession, archive: archiveURL, directory: selectedDirectoryPath,
+                  layout: layout, imageScope: imageScope, searching: !searchQuery.isEmpty)
     }
 
     private var directorySelections: [URL: [String: Set<String>]] = [:]
@@ -134,6 +151,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
             displayedSnapshot = nil
             archiveTotals = nil
             archiveListingID = UUID()
+            allowSolidThumbnails = false
         }
     }
     @Published public var rootDirectoryNode: ArchiveDirectoryNode? {
@@ -769,6 +787,8 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                 formatLabel: meta.archiveType.uppercased()
             )
             rememberedLayouts.removeAll()
+            browserSession = UUID()
+            scrollOffsets.removeAll()
             directorySelections.removeAll()
             nestedStack = [rootFrame]
             let defaults = UserDefaults.standard
@@ -1421,6 +1441,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         codePage: CodePageOption,
         explicitType: DetectedArchiveType?
     ) {
+        guard canLoadThumbnails else { return }
         let images = imageEntriesInCurrentView
         guard let idx = images.firstIndex(where: { $0.id == entry.id }) else { return }
         var neighbors: [ArchiveEntry] = []

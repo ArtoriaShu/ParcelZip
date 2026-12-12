@@ -5204,6 +5204,10 @@ TRANSLATIONS.update({
     '搜索超时，已保留找到的结果': ('Search timed out. Results found so far are shown.', '搜尋逾時，已保留找到的結果', '検索がタイムアウトしました。取得済みの結果を表示します。', '검색 시간이 초과되어 찾은 결과만 표시합니다.', 'Zeitlimit erreicht. Bisherige Treffer werden angezeigt.', 'Délai dépassé. Les résultats trouvés sont affichés.', 'Tiempo agotado. Se muestran los resultados encontrados.'),
 })
 
+TRANSLATIONS.update({
+    '固实压缩包缩略图（可能较慢）': ('Solid archive thumbnails (may be slow)', '固實壓縮檔縮圖（可能較慢）', 'ソリッド書庫のサムネイル（時間がかかる場合があります）', '솔리드 압축 파일의 축소판(느릴 수 있음)', 'Vorschaubilder für solide Archive (evtl. langsam)', 'Miniatures des archives solides (parfois lent)', 'Miniaturas de archivos sólidos (puede tardar)'),
+})
+
 def _merge_onboarding_translations() -> None:
     import importlib.util
 

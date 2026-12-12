@@ -703,7 +703,7 @@
   // 8. State Rendering (Titlebar, Breadcrumbs, Sidebar Tree, File List, Status)
   // =========================================================================
   // Keep manual overrides private to the current document, never store archive paths.
-  const browserView = { mode: 'list', overrides: new Map(), positions: new Map(), listPreview: true };
+  const browserView = { mode: 'list', overrides: new Map(), positions: new Map(), offsets: new Map(), listPreview: true };
   function viewPref(key, fallback) {
     try { return localStorage.getItem('pz-view-' + key) ?? fallback; } catch { return fallback; }
   }
@@ -737,13 +737,26 @@
 
   function handleStateUpdate(newState) {
     if (!newState) return;
-    const previousPosition = { ids: [...appState.selectedIds], primary: appState.primarySelectedId, y: dom.filelistBody.scrollTop };
+    const oldScope = appState.archive.imageScope || 0;
+    const changedListing = Object.hasOwn(newState, 'listingGeneration') &&
+      appState.archive.listingGeneration !== newState.listingGeneration;
+    const previousPosition = { ids: [...appState.selectedIds], primary: appState.primarySelectedId,
+      anchor: appState.archive.entries?.[appState.lastClickedIndex]?.id, y: dom.filelistBody.scrollTop };
     const prevOpen = appState.archive.isOpen;
     const oldDirectory = appState.archive.currentDirectoryPath;
     const oldArchivePath = appState.archive.archivePath;
     const anchor = appState.archive.entries?.[appState.lastClickedIndex]?.id;
     appState.archive = { ...appState.archive, ...newState };
     const st = appState.archive;
+    document.getElementById('solid-control').classList.toggle('hidden', !st.isSolid);
+    if (changedListing) {
+      document.getElementById('solid-thumbs').checked = false;
+      cancelPendingThumbnails();
+      appState.thumbCache.clear();
+      appState.thumbFailed.clear();
+      appState.thumbLocked.clear();
+      renderedRows.entries = null;
+    }
     document.getElementById('image-scope').value = st.imageScope || 0;
     document.getElementById('view-toggle').classList.toggle('active', !!st.imageScope);
     if (st.isOpen && !st.isNested && st.archivePath && oldArchivePath !== st.archivePath && viewPref('remember','0') === '1') {
@@ -758,7 +771,8 @@
       });
       appState.lastClickedIndex = directoryChanged ? -1 : (entryPositions.get(anchor) ?? -1);
     }
-    if (directoryChanged) dom.filelistBody.scrollTop = 0;
+    const scopeChanged = oldScope !== (st.imageScope || 0);
+    if (directoryChanged || scopeChanged) dom.filelistBody.scrollTop = 0;
     if (archiveChanged) {
       appState.selectedIds.clear();
       if (typeof sendSearch?.cancel === 'function') sendSearch.cancel();
@@ -801,12 +815,16 @@
     // Directory change detection -> refresh filmstrip & prune stale selection
     const crumbSig = (st.breadcrumbs || []).map((b) => `${b.frameIndex}:${b.label}`).join('/');
     const dirKey = `${st.archivePath || ''}|${crumbSig}|${st.currentDirectoryPath || ''}`;
+    if (lastDirKey && (lastDirKey !== dirKey || scopeChanged)) {
+      browserView.positions.set(lastDirKey + '|' + oldScope, previousPosition);
+    }
     if (dirKey !== lastDirKey) {
-      if (lastDirKey) browserView.positions.set(lastDirKey, previousPosition);
       lastDirKey = dirKey;
-      if (!prevOpen || (archiveChanged && !st.isNested && !st.restoredEntryId)) {
+      if (!prevOpen || (archiveChanged && !st.isNested && browserView.outerPath !== st.archivePath)) {
         browserView.overrides.clear();
         browserView.positions.clear();
+        browserView.outerPath = st.archivePath;
+        browserView.offsets.clear();
       }
       switchView(preferredLayout(dirKey, st.entries || []), false);
       appState.thumbCache.clear();
@@ -836,16 +854,18 @@
 
     renderFileList();
     renderFilmstrip();
-    const position = directoryChanged && browserView.positions.get(dirKey);
+    const position = (directoryChanged || scopeChanged) && browserView.positions.get(dirKey + '|' + (st.imageScope || 0));
     if (position) {
       appState.selectedIds = new Set(position.ids.filter(id => entryPositions.has(id)));
       appState.primarySelectedId = appState.selectedIds.has(position.primary) ? position.primary : null;
       dom.filelistBody.scrollTop = position.y;
+      appState.lastClickedIndex = entryPositions.get(position.anchor) ?? entryPositions.get(appState.primarySelectedId) ?? -1;
+      renderFileList();
       if (appState.primarySelectedId) loadEntryPreview(appState.primarySelectedId);
     }
     chooseGalleryEntry();
     const restoredId = archiveChanged ? newState.restoredEntryId : null;
-    if (restoredId && entryPositions.has(restoredId)) {
+    if (!position?.ids.length && restoredId && entryPositions.has(restoredId)) {
       selectSingleEntry(restoredId, entryPositions.get(restoredId));
       scrollEntryRowIntoView(restoredId);
       return;
@@ -1276,6 +1296,10 @@
     anims[0].finished.then(() => { if (treeCollapseAnims === anims) finish(); }).catch(() => {});
   }
 
+  function gridPixels() {
+    return Math.min(512, Math.ceil(browserView.side * (window.devicePixelRatio || 1) / 128) * 128);
+  }
+
   function gridMetrics() {
     const grid = browserView.mode === 'grid';
     const columns = grid ? Math.max(1, Math.floor((dom.filelistBody.clientWidth - 12) / (browserView.side + 22))) : 1;
@@ -1296,6 +1320,11 @@
   }
 
   function switchView(mode, manual) {
+    const offsetKey = lastDirKey + '|' + (appState.archive.imageScope || 0) + '|';
+    const changing = browserView.mode !== mode;
+    if (manual && changing && browserView.mode !== 'gallery') {
+      browserView.offsets.set(offsetKey + browserView.mode, dom.filelistBody.scrollTop);
+    }
     if (manual) {
       browserView.overrides.set(lastDirKey, mode);
       saveViewPref('last', mode);
@@ -1319,6 +1348,10 @@
     updatePaneVisibility();
     if (manual) {
       renderFileList();
+      if (changing && mode !== 'gallery') {
+        dom.filelistBody.scrollTop = browserView.offsets.get(offsetKey + mode) || 0;
+        renderFileList();
+      }
       scrollEntryRowIntoView(appState.primarySelectedId);
       if (appState.previewVisible && appState.primarySelectedId) loadEntryPreview(appState.primarySelectedId);
     }
@@ -1489,6 +1522,14 @@
       advancedSearch();
     };
 
+    document.getElementById('solid-thumbs').onchange = async event => {
+      const enabled = event.target.checked;
+      cancelPendingThumbnails();
+      try {
+        await invokeHost('solidThumbnails', {enabled});
+        if (enabled) scheduleVisibleThumbnailLoad(true);
+      } catch (err) { handleHostError(err); }
+    };
     document.getElementById('image-scope').onchange = e => invokeHost('setImageScope', {scope:Number(e.target.value)}).catch(handleHostError);
     document.getElementById('gallery-rotate').onclick = () => {
       const img = dom.previewStage.querySelector('.preview-img');
@@ -1519,7 +1560,12 @@
     scale.value = viewPref('side', '128');
     browserView.side = scale.valueAsNumber;
     scale.oninput = () => {
+      const previousPixels = gridPixels();
       browserView.side = scale.valueAsNumber;
+      if (previousPixels !== gridPixels()) {
+        cancelPendingThumbnails();
+        appState.thumbCache.clear();
+      }
       saveViewPref('side', browserView.side);
       switchView('grid', true);
     };
@@ -3457,6 +3503,8 @@
     const allFiles = filmstripShowsAllFiles();
     const P = window.ParcelHighlight;
     const children = [];
+    const duration = content?.duration;
+    if (duration) content = content.url;
     const isSnippet = !!(content && typeof content === 'object' && P);
     btn.classList.toggle('film-thumb-text', isSnippet);
     if (isSnippet) {
@@ -3475,6 +3523,12 @@
       im.alt = entry.name;
       im.decoding = 'async';
       children.push(im);
+      if (duration && btn.classList.contains('tile-face')) {
+        const badge = document.createElement('span');
+        badge.className = 'tile-duration';
+        badge.textContent = duration;
+        children.push(badge);
+      }
     } else if (!allFiles) {
       const ph = document.createElement('span');
       ph.className = 'film-thumb-placeholder';
@@ -3666,6 +3720,7 @@
   }
 
   function scheduleVisibleThumbnailLoad(immediate = false) {
+    if (appState.archive.isSolid && !document.getElementById('solid-thumbs').checked) return;
     if (thumbLoadTimer) {
       clearTimeout(thumbLoadTimer);
       thumbLoadTimer = null;
@@ -3733,7 +3788,7 @@
         const chunk = ids.slice(i, i + FILMSTRIP_THUMB_BATCH_SIZE);
         const res = await invokeHost('preloadThumbnails', {
           entryIds: chunk,
-          maxSize: browserView.mode === 'grid' ? 320 : FILMSTRIP_THUMB_MAX_PX,
+          maxSize: browserView.mode === 'grid' ? gridPixels() : FILMSTRIP_THUMB_MAX_PX,
           allFiles: browserView.mode === 'grid' || filmstripShowsAllFiles()
         });
         if (gen !== appState.thumbGen) return;
@@ -3741,7 +3796,7 @@
         for (const item of items) {
           if (!item || !item.entryId) continue;
           // Text and code come back as their first characters (drawn as a snapshot), the rest as images.
-          const content = typeof item.snippet === 'string' ? { snippet: item.snippet } : item.url;
+          const content = typeof item.snippet === 'string' ? { snippet: item.snippet } : item.duration ? item : item.url;
           if (!content) continue;
           appState.thumbFailed.delete(item.entryId);
           appState.thumbCache.set(item.entryId, content);
@@ -5458,7 +5513,15 @@
     bindJobs();
     bindViewControls();
     dom.filelistBody.addEventListener('scroll', scheduleFileListUpdate, { passive: true });
-    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(scheduleFileListUpdate).observe(dom.filelistBody);
+    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => {
+      scheduleFileListUpdate();
+      if (browserView.mode === 'grid' && renderedRows.columns !== gridMetrics().columns) {
+        const i = entryPositions.get(appState.primarySelectedId);
+        const top = Math.floor(i / renderedRows.columns) * gridMetrics().height;
+        if (top + gridMetrics().height > dom.filelistBody.scrollTop &&
+            top < dom.filelistBody.scrollTop + dom.filelistBody.clientHeight) scrollEntryRowIntoView(appState.primarySelectedId);
+      }
+    }).observe(dom.filelistBody);
     dom.filmstripTrack?.addEventListener('scroll', () => scheduleFilmstripRender(false), { passive: true });
     dom.lightboxFilmstripTrack?.addEventListener('scroll', () => scheduleFilmstripRender(true), { passive: true });
     if (typeof ResizeObserver !== 'undefined') {

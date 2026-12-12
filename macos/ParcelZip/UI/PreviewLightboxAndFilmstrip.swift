@@ -9,6 +9,14 @@ import UniformTypeIdentifiers
 
 // MARK: - Thumbnail Cache for Filmstrip
 
+extension ArchiveEntry {
+    var canLoadAutomaticThumbnail: Bool {
+        guard !isDirectory, let size = uncompressedSize, size <= 50 * 1024 * 1024 else { return false }
+        if size > 8 * 1024 * 1024, let packedSize, packedSize < size / 1000 { return false }
+        return true
+    }
+}
+
 extension ArchiveDocumentViewModel {
     /// What the filmstrip shows for the current folder: its images, or every file when the user
     /// picked "All files" (Settings → General, or the preview "…" menu).
@@ -115,7 +123,7 @@ public struct ImageFilmstripBar: View {
         NativeFilmstripScrollView(
             images: viewModel.filmstripEntriesInCurrentView,
             selectedID: viewModel.primarySelectedEntry?.id,
-            archiveURL: viewModel.archiveURL,
+            archiveURL: viewModel.canLoadThumbnails ? viewModel.archiveURL : nil,
             password: viewModel.sessionPassword,
             codePage: viewModel.codePage,
             explicitType: viewModel.explicitArchiveType,
@@ -781,7 +789,9 @@ private struct NativeFilmstripScrollView: NSViewRepresentable {
                 }
                 let cacheKey = thumbnailCacheKey(for: entry)
                 let isPicture = entry.isImageFile
-                if let cacheKey, let snapshot = FilmstripThumbnailCache.shared.cachedSnapshot(for: cacheKey) {
+                if !canExtractForThumbnail(entry) {
+                    tile.setImage(Self.typeIcon(for: entry), fitted: true)
+                } else if let cacheKey, let snapshot = FilmstripThumbnailCache.shared.cachedSnapshot(for: cacheKey) {
                     tile.setTextSnapshot(snapshot)
                 } else if let cacheKey, let hit = FilmstripThumbnailCache.shared.cachedImage(for: cacheKey) {
                     tile.setImage(hit, fitted: !isPicture)
@@ -809,7 +819,7 @@ private struct NativeFilmstripScrollView: NSViewRepresentable {
         }
 
         private func canExtractForThumbnail(_ entry: ArchiveEntry) -> Bool {
-            archiveURL != nil && entry.size <= Self.maxAutoThumbBytes
+            archiveURL != nil && entry.canLoadAutomaticThumbnail && entry.size <= Self.maxAutoThumbBytes
                 && (!entry.isEncrypted || !(password?.isEmpty ?? true))
         }
 

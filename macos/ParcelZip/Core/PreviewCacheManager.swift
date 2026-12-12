@@ -116,7 +116,7 @@ public final class PreviewCacheManager: @unchecked Sendable {
                 let temporaryFile = staging.appendingPathComponent(filename)
                 _ = try await SevenZipEngine.shared.extractSingleFileToTemp(
                     from: archiveURL, entryPath: entry.path, destinationFile: temporaryFile, password: password,
-                    codePage: codePage, explicitType: explicitType, maxBytes: sizeLimit
+                    codePage: codePage, explicitType: explicitType, maxBytes: min(entry.uncompressedSize ?? sizeLimit, sizeLimit)
                 )
                 guard let size = try Self.fileSize(at: temporaryFile), size <= sizeLimit else {
                     throw Self.previewTooLarge

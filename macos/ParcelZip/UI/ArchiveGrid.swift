@@ -1,5 +1,6 @@
 @preconcurrency import AppKit
 import SwiftUI
+import AVFoundation
 import UniformTypeIdentifiers
 
 private final class GridCollection: NSCollectionView {
@@ -12,6 +13,17 @@ private final class GridCollection: NSCollectionView {
             actions?.syncGrid(self)
         }
         return menu
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        let widthChanged = frame.width != newSize.width
+        super.setFrameSize(newSize)
+        if widthChanged, let first = selectionIndexPaths.min() {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.selectionIndexPaths.contains(first) else { return }
+                self.scrollToItems(at: [first], scrollPosition: .nearestVerticalEdge)
+            }
+        }
     }
 
     override func keyDown(with event: NSEvent) {
@@ -41,6 +53,7 @@ private final class GridCollection: NSCollectionView {
 
 final class ArchiveTile: NSCollectionViewItem {
     static let reuse = NSUserInterfaceItemIdentifier("ParcelArchiveTile")
+    private let badge = NSTextField(labelWithString: "")
     var loading: Task<Void, Never>?
     override func loadView() {
         view = NSView()
@@ -65,6 +78,14 @@ final class ArchiveTile: NSCollectionViewItem {
             title.topAnchor.constraint(equalTo: picture.bottomAnchor, constant: 5),
             title.bottomAnchor.constraint(lessThanOrEqualTo: view.bottomAnchor, constant: -3)
         ])
+        badge.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        badge.textColor = .white
+        badge.backgroundColor = NSColor.black.withAlphaComponent(0.72)
+        badge.drawsBackground = true
+        badge.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(badge)
+        badge.trailingAnchor.constraint(equalTo: picture.trailingAnchor).isActive = true
+        badge.bottomAnchor.constraint(equalTo: picture.bottomAnchor).isActive = true
         imageView = picture
         textField = title
     }
@@ -88,11 +109,12 @@ final class ArchiveTile: NSCollectionViewItem {
         let type = entry.isDirectory ? UTType.folder : UTType(filenameExtension: entry.fileExtension) ?? .data
         imageView?.image = NSWorkspace.shared.icon(for: type)
         paintSelection()
-        guard !entry.isDirectory, let url = model.archiveURL,
-              let bytes = entry.uncompressedSize, bytes <= 50 * 1024 * 1024,
+        badge.isHidden = true
+        guard model.canLoadThumbnails, entry.canLoadAutomaticThumbnail, let url = model.archiveURL,
               !entry.isEncrypted || model.sessionPassword != nil else { return }
-        let key = model.archiveListingID.uuidString + ":" + entry.id
-        if !entry.isEncrypted, let hit = FilmstripThumbnailCache.shared.cachedImage(for: key) {
+        let pixels = min(512, max(128, ((Int(side * (view.window?.backingScaleFactor ?? 2)) + 127) / 128) * 128))
+        let key = model.archiveListingID.uuidString + ":\(pixels):" + entry.id
+        if !entry.isEncrypted, !entry.isVideoFile, let hit = FilmstripThumbnailCache.shared.cachedImage(for: key) {
             imageView?.image = hit
             return
         }
@@ -104,13 +126,33 @@ final class ArchiveTile: NSCollectionViewItem {
                 try await ThumbnailExtractionLimiter.shared.acquire()
             } catch { return }
             defer { Task { await ThumbnailExtractionLimiter.shared.release() } }
-            guard !Task.isCancelled, let cached = try? await PreviewCacheManager.shared.cachedFileURL(
+            let request = Task {
+                try await PreviewCacheManager.shared.cachedFileURL(
                 for: url, entry: entry, password: password, codePage: cp, explicitType: typeHint
-            ), !Task.isCancelled else { return }
+                )
+            }
+            let deadline = Task {
+                do { try await Task.sleep(for: .seconds(12)) } catch { return }
+                request.cancel()
+            }
+            let cached = await withTaskCancellationHandler {
+                try? await request.value
+            } onCancel: { request.cancel() }
+            deadline.cancel()
+            guard !Task.isCancelled, let cached else { return }
+            if entry.isVideoFile {
+                let asset = AVURLAsset(url: cached)
+                if let time = try? await asset.load(.duration), !Task.isCancelled,
+                   time.seconds.isFinite, time.seconds >= 0, time.seconds < 1e9 {
+                    let seconds = Int(time.seconds.rounded())
+                    self?.badge.stringValue = String(format: " %d:%02d ", seconds / 60, seconds % 60)
+                    self?.badge.isHidden = false
+                }
+            }
             let image: NSImage?
             if entry.isImageFile {
                 let result = await Task.detached(priority: .utility) {
-                    DecodedThumbnailBox(image: FilmstripThumbnailCache.decodeThumbnail(at: cached, maxPixelSize: 512))
+                    DecodedThumbnailBox(image: FilmstripThumbnailCache.decodeThumbnail(at: cached, maxPixelSize: pixels))
                 }.value
                 image = result.image
             } else if entry.isTextLikeFile {
@@ -121,10 +163,10 @@ final class ArchiveTile: NSCollectionViewItem {
                 }.value
                 image = snapshot.flatMap { FilmstripTextSnapshotRenderer.image(for: $0, side: side, scale: 2) }
             } else {
-                image = await FilmstripThumbnailCache.systemThumbnail(at: cached, maxPixelSize: 512).image
+                image = await FilmstripThumbnailCache.systemThumbnail(at: cached, maxPixelSize: pixels).image
             }
             guard !Task.isCancelled, let image, let self else { return }
-            if !entry.isEncrypted && !entry.isTextLikeFile { FilmstripThumbnailCache.shared.store(image, for: key) }
+            if !entry.isEncrypted && !entry.isVideoFile && !entry.isTextLikeFile { FilmstripThumbnailCache.shared.store(image, for: key) }
             self.imageView?.image = image
         }
     }
@@ -164,6 +206,8 @@ struct ArchiveGrid: NSViewRepresentable {
         guard let grid = scroll.documentView as? GridCollection,
               let layout = grid.collectionViewLayout as? NSCollectionViewFlowLayout else { return }
         let c = context.coordinator
+        c.trackScroll(scroll)
+        defer { c.restoreScroll(scroll) }
         c.isSyncingSelectionFromSwiftUI = true
         defer { c.isSyncingSelectionFromSwiftUI = false }
         let resized = c.gridSide != side
@@ -171,11 +215,19 @@ struct ArchiveGrid: NSViewRepresentable {
             c.gridSide = side
             layout.itemSize = NSSize(width: side + 14, height: side + 49)
         }
-        if c.entriesRevision != viewModel.displayedEntriesRevision || c.gridPassword != viewModel.sessionPassword {
+        if c.entriesRevision != viewModel.displayedEntriesRevision || c.gridPassword != viewModel.sessionPassword ||
+            c.gridThumbnails != viewModel.canLoadThumbnails {
+            c.gridThumbnails = viewModel.canLoadThumbnails
             c.gridPassword = viewModel.sessionPassword
             c.entries = viewModel.displayedEntries
             c.entriesRevision = viewModel.displayedEntriesRevision
             grid.reloadData()
+        }
+        if resized {
+            for tile in grid.visibleItems().compactMap({ $0 as? ArchiveTile }) {
+                guard let path = grid.indexPath(for: tile), c.entries.indices.contains(path.item) else { continue }
+                tile.configure(c.entries[path.item], model: viewModel, side: side)
+            }
         }
         let selection = Set(viewModel.selectedEntryIDs.compactMap { id in
             viewModel.displayedRow(for: id).map { IndexPath(item: $0, section: 0) }

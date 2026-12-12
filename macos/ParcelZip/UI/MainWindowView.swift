@@ -551,6 +551,9 @@ public struct MainWindowView: View {
                     Label(L10n.s("画廊"), systemImage: "rectangle.stack").tag(ArchiveDocumentViewModel.Layout.gallery)
                 }
                 .pickerStyle(.inline)
+                if viewModel.metadata?.isSolid == true {
+                    Toggle(L10n.s("固实压缩包缩略图（可能较慢）"), isOn: $viewModel.allowSolidThumbnails)
+                }
                 Menu(L10n.s("图标大小")) {
                     ForEach([64, 128, 192, 256], id: \.self) { side in
                         Button([L10n.s("小"), L10n.s("中"), L10n.s("大"), L10n.s("超大")][side / 64 - 1]) {

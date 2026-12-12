@@ -108,11 +108,15 @@ public struct ArchiveFileListView: NSViewRepresentable {
             }
         }
 
+        coordinator.trackScroll(nsView)
+        defer { coordinator.restoreScroll(nsView) }
         let revision = viewModel.displayedEntriesRevision
         if coordinator.entriesRevision != revision || languageChanged {
             coordinator.entriesRevision = revision
             coordinator.entries = viewModel.displayedEntries
+            coordinator.isSyncingSelectionFromSwiftUI = true
             coordinator.tableView?.reloadData()
+            coordinator.isSyncingSelectionFromSwiftUI = false
         }
 
         if let tableView = coordinator.tableView, !coordinator.isUpdatingSelectionFromTable {
@@ -137,10 +141,59 @@ public struct ArchiveFileListView: NSViewRepresentable {
         var entriesRevision: UUID?
         public weak var tableView: NSTableView?
         var gridSide: CGFloat = 0
+        var gridThumbnails = false
         var gridPassword: String?
         public var isUpdatingSelectionFromTable = false
         public var isSyncingSelectionFromSwiftUI = false
         public var lastLanguage: AppLanguage = AppSettings.shared.appLanguage
+
+        private var location: ArchiveDocumentViewModel.ScrollKey?
+        private var restoring = false
+        private var observed = false
+
+        func trackScroll(_ scroll: NSScrollView) {
+            if !observed {
+                observed = true
+                scroll.contentView.postsBoundsChangedNotifications = true
+                NotificationCenter.default.addObserver(self, selector: #selector(scrolled(_:)),
+                    name: NSView.boundsDidChangeNotification, object: scroll.contentView)
+            }
+            let next = viewModel.scrollKey
+            if location != next {
+                location = next
+                restoring = true
+            }
+        }
+
+        @objc private func scrolled(_ note: Notification) {
+            guard !restoring, let location, location == viewModel.scrollKey,
+                  let clip = note.object as? NSClipView else { return }
+            viewModel.scrollOffsets[location] = max(0, clip.bounds.minY)
+        }
+
+        func restoreScroll(_ scroll: NSScrollView) {
+            guard restoring, let location else { return }
+            let offset = viewModel.scrollOffsets[location] ?? 0
+            DispatchQueue.main.async { [weak self, weak scroll] in
+                guard let self, self.location == location, self.restoring, let scroll else { return }
+                self.restoring = false
+                guard let document = scroll.documentView else { return }
+                document.layoutSubtreeIfNeeded()
+                let clip = scroll.contentView
+                var rect = clip.bounds
+                rect.origin.y = offset
+                clip.scroll(to: clip.constrainBoundsRect(rect).origin)
+                scroll.reflectScrolledClipView(clip)
+                if let table = document as? NSTableView, table.selectedRow >= 0 {
+                    table.scrollRowToVisible(table.selectedRow)
+                } else if let grid = document as? NSCollectionView, let first = grid.selectionIndexPaths.min() {
+                    grid.scrollToItems(at: [first], scrollPosition: .nearestVerticalEdge)
+                }
+                if let window = scroll.window, window.firstResponder === window {
+                    window.makeFirstResponder(document)
+                }
+            }
+        }
 
         private nonisolated let promiseQueue: OperationQueue = {
             let q = OperationQueue()

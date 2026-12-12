@@ -49,6 +49,8 @@ public sealed partial class WebBridge : IDisposable
     private CancellationTokenSource? _foregroundPreviewCts;
     private CancellationTokenSource? _officeSheetCts;
     private CancellationTokenSource? _adjacentPrefetchCts;
+    private bool _solidThumbnails;
+    private long _listingGeneration;
     private CancellationTokenSource? _searchCts;
     private CancellationTokenSource? _thumbnailBatchCts;
 
@@ -437,6 +439,11 @@ public sealed partial class WebBridge : IDisposable
                 PushEvent("state", BuildArchiveState());
                 return selected;
             }
+
+            case "solidThumbnails":
+                _solidThumbnails = GetBool(p, "enabled");
+                if (!_solidThumbnails) CancelManagedCts(ref _thumbnailBatchCts);
+                return null;
 
             case "setImageScope":
                 _vm.SetImageScope(GetInt(p, "scope", 0));
@@ -876,7 +883,7 @@ public sealed partial class WebBridge : IDisposable
             var fileName = Path.GetFileName(prepared.DisplayFilePath);
             var url = $"https://parcelzip.preview/{Uri.EscapeDataString(fileName)}";
             // Preload adjacent images in background with cancellation and lower priority than foreground preview
-            StartAdjacentImagePrefetch(entry, archivePath, usedPwd, cp);
+            if (_vm.Metadata?.IsSolid != true || _solidThumbnails) StartAdjacentImagePrefetch(entry, archivePath, usedPwd, cp);
             return new
             {
                 kind = "image",
@@ -1107,21 +1114,34 @@ public sealed partial class WebBridge : IDisposable
         });
     }
 
+    private static async Task<string?> VideoDurationAsync(string path, CancellationToken token)
+    {
+        try
+        {
+            var file = await Windows.Storage.StorageFile.GetFileFromPathAsync(path).AsTask(token).ConfigureAwait(false);
+            var props = await file.Properties.GetVideoPropertiesAsync().AsTask(token).ConfigureAwait(false);
+            var seconds = (long)Math.Round(props.Duration.TotalSeconds);
+            return seconds > 0 ? $"{seconds / 60}:{seconds % 60:00}" : null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException) { return null; }
+    }
+
     private async Task<object> PreloadThumbnailsAsync(List<string> entryIds, int maxSize = 160, bool allFiles = false)
     {
-        if (_vm.CurrentFrame is null || entryIds.Count == 0)
+        if (_vm.CurrentFrame is null || entryIds.Count == 0 || (_vm.Metadata?.IsSolid == true && !_solidThumbnails))
         {
             CancelManagedCts(ref _thumbnailBatchCts);
             return new { items = Array.Empty<object>() };
         }
 
         using var thumbScope = BeginThumbnailBatchScope();
+        thumbScope.Cts.CancelAfter(TimeSpan.FromSeconds(15));
         var ct = thumbScope.Token;
 
         var archivePath = _vm.CurrentFrame.ArchivePath;
         var pwd = _vm.CurrentFrame.Password;
         var cp = _vm.CodePage;
-        int maxDim = Math.Clamp(maxSize, 64, 320);
+        int maxDim = Math.Clamp(maxSize, 64, 512);
 
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var targets = new List<ArchiveEntry>();
@@ -1136,7 +1156,8 @@ public sealed partial class WebBridge : IDisposable
             if (entry is null || entry.IsDirectory) continue;
             bool isPicture = entry.IsImageFile || entry.IsSvgFile;
             if (!isPicture && !allFiles) continue;
-            if (entry.Size > 50UL * 1024 * 1024)
+            if (entry.UncompressedSize is null || entry.Size > 50UL * 1024 * 1024 ||
+                (entry.Size > 8UL * 1024 * 1024 && entry.PackedSize < entry.Size / 1000))
             {
                 if (isPicture) skippedIds.Add(entry.Id);
                 else iconOnly.Add(entry);
@@ -1202,7 +1223,10 @@ public sealed partial class WebBridge : IDisposable
                             // Explorer's own thumbnail (PDF page, video frame, document…), or its type icon.
                             var shellPath = await ShellThumbnailService.ThumbnailPngAsync(cached, entry.FileExtension, maxDim).ConfigureAwait(false);
                             if (shellPath is not null && !ct.IsCancellationRequested)
-                                results[idx] = new { entryId = entry.Id, url = PreviewUrl(shellPath) };
+                            {
+                                var duration = entry.IsVideoFile ? await VideoDurationAsync(cached, ct).ConfigureAwait(false) : null;
+                                results[idx] = new { entryId = entry.Id, url = PreviewUrl(shellPath), duration };
+                            }
                             else if (!ct.IsCancellationRequested)
                                 skippedIds.Add(entry.Id);
                             continue;
@@ -1563,6 +1587,8 @@ public sealed partial class WebBridge : IDisposable
             ["sortColumn"] = _vm.SortColumn.ToString().ToLowerInvariant(),
             ["sortAscending"] = _vm.SortAscending,
             ["currentDirectoryPath"] = _vm.CurrentDirectoryPath,
+            ["isSolid"] = _vm.Metadata?.IsSolid == true,
+            ["listingGeneration"] = _listingGeneration,
             ["imageScope"] = _vm.ImageScope,
             ["searchQuery"] = _vm.SearchQuery,
             ["polyglotBadge"] = _vm.PolyglotBadgeText,
@@ -1708,6 +1734,8 @@ public sealed partial class WebBridge : IDisposable
 
     private void OnArchiveStateChanged()
     {
+        _solidThumbnails = false;
+        _listingGeneration++;
         CancelManagedCts(ref _foregroundPreviewCts);
         CancelManagedCts(ref _officeSheetCts);
         CancelManagedCts(ref _adjacentPrefetchCts);

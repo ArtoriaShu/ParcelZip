@@ -195,6 +195,7 @@
 "启用访达右键菜单" = "Activar el menú contextual de Finder";
 "启用访达扩展" = "Activar la extensión de Finder";
 "启用资源管理器右键菜单" = "Activar el menú contextual del Explorador";
+"固实压缩包缩略图（可能较慢）" = "Miniaturas de archivos sólidos (puede tardar)";
 "图标大小" = "Tamaño de iconos";
 "在 Windows 11 中，经典右键菜单位于「显示更多选项」中（或按住 Shift 右键）。" = "En Windows 11 el menú clásico está en «Mostrar más opciones» (o Mayús + clic derecho).";
 "在原目录中显示" = "Mostrar en la carpeta original";

@@ -162,6 +162,9 @@ public static class PreviewImageTranscoder
 
         var (_, quickW, quickH) = TryReadQuickMetadata(cachedFilePath, ext);
 
+        if (quickW is > 0 && quickH is > 0 && (long)quickW.Value * quickH.Value > 180_000_000)
+            return new ImagePreviewResult(cachedFilePath, quickW, quickH, null, IsTranscoded: false, Supported: false);
+
         // 1. Browser-native formats: reuse original only if already within thumbnail bounds;
         //    otherwise downscale via WIC on Windows to avoid decoding multi-megapixel originals in filmstrip.
         if (BrowserNativeImageExts.Contains(ext))

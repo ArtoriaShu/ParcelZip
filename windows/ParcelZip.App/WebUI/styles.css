@@ -4927,3 +4927,6 @@ body.is-file-dragover .welcome-emblem .welcome-drop-badge svg { animation: none;
 #job-space { white-space:pre-wrap; overflow-wrap:anywhere; margin:12px 0; line-height:1.6; }
 #job-panel .view-line { align-items:center; gap:12px; padding-block:5px; white-space:normal; overflow-wrap:anywhere; }
 #job-panel button { flex:none; margin-left:auto; color:var(--accent); }
+
+#view-panel #solid-thumbs { width: auto; margin-right: 6px; }
+.tile-duration { position:absolute; bottom:2px; right:2px; padding:1px 4px; color:white; background:#000b; border-radius:3px; font-size:11px; font-variant-numeric:tabular-nums; }
