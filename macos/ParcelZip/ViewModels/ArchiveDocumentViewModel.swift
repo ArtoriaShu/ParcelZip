@@ -201,6 +201,29 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     private var isResettingSearch = false
     private var skipMacJunkForDisplay = AppSettings.shared.skipMacJunkOnExtract
     private var junkSettingsObservation: AnyCancellable?
+    private var queuedOutput: URL?
+    private var queuedFailure: String?
+    private var wasCancelled = false
+
+    private func enqueueExtraction(_ source: URL, job: @escaping @MainActor (ArchiveDocumentViewModel) async -> Void) {
+        let revision = archiveListingID
+        let identity = FastZipExtractor.IndexIdentity.readArchive(at: source)
+        BrowserTasks.shared.enqueue(owner: self, name: currentDisplayName) { [weak self] in
+            guard let self, self.archiveListingID == revision, self.archiveURL == source,
+                  let identity, FastZipExtractor.IndexIdentity.readArchive(at: source) == identity else {
+                return .failed(L10n.s("文件已改变，请重新打开"))
+            }
+            guard self.canStartDocumentAction else { return .failed(L10n.s("处理中")) }
+            self.queuedOutput = nil
+            self.queuedFailure = nil
+            self.wasCancelled = false
+            await job(self)
+            if let url = self.queuedOutput { return .completed(url) }
+            if self.wasCancelled { return .cancelled }
+            return .failed(self.queuedFailure ?? L10n.s("失败"))
+        }
+    }
+
     private var documentOperation: DocumentOperation?
     private var dragPromiseHandles: [UUID: ArchiveTaskHandle] = [:]
 
@@ -1053,7 +1076,12 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     /// One-click Recursive Unpack ("逐层解压全部内容")!
     public func recursiveExtractCurrentArchive() {
         guard let archiveURL, let destinationParent = outermostArchiveParentDirectory else { return }
-        Task { [self] in
+        enqueueExtraction(archiveURL) { model in
+            await model.runRecursive(archiveURL, destinationParent)
+        }
+    }
+
+    private func runRecursive(_ archiveURL: URL, _ destinationParent: URL) async {
             let title = L10n.f("正在逐层解压 %@", currentDisplayName)
             guard let operation = beginDocumentOperation(for: archiveURL, title: title) else { return }
             defer { finishDocumentOperation(operation) }
@@ -1082,16 +1110,18 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                     },
                     onProgress: reportProgress(for: operation)
                 )
+                queuedOutput = report.outputURL
                 showToast(L10n.f("逐层解压完成（%d 层 · %d 个文件）：%@", report.layersTraversed.count, report.extractedFileCount, report.outputURL.lastPathComponent))
                 if AppSettings.shared.revealInFinderAfterExtract {
                     NSWorkspace.shared.activateFileViewerSelecting([report.outputURL])
                 }
             } catch ArchiveEngineError.cancelled {
+                wasCancelled = true
                 showToast(L10n.s("已取消逐层解压"))
             } catch {
+                queuedFailure = error.localizedDescription
                 workspaceErrorMessage = L10n.f("逐层解压失败：%@", error.localizedDescription)
             }
-        }
     }
 
     /// Export current nested layer file directly to user-chosen location (anchored to outermost original archive folder).
@@ -1141,6 +1171,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     }
 
     public func cleanupAllOwnedScratchDirectories() {
+        BrowserTasks.shared.removePending(owner: self)
         previewTask?.cancel()
         previewLoadingSpinnerTask?.cancel()
         prefetchTask?.cancel()
@@ -1596,17 +1627,17 @@ public final class ArchiveDocumentViewModel: ObservableObject {
 
     public func smartExtractCurrentArchive() {
         guard let archiveURL else { return }
-        Task { await runExtract(archiveURL: archiveURL, mode: .smart) }
+        enqueueExtraction(archiveURL) { await $0.runExtract(archiveURL: archiveURL, mode: .smart) }
     }
 
     public func extractHereCurrentArchive() {
         guard let archiveURL else { return }
-        Task { await runExtract(archiveURL: archiveURL, mode: .here) }
+        enqueueExtraction(archiveURL) { await $0.runExtract(archiveURL: archiveURL, mode: .here) }
     }
 
     public func extractToNamedFolderCurrentArchive() {
         guard let archiveURL else { return }
-        Task { await runExtract(archiveURL: archiveURL, mode: .toNamedFolder) }
+        enqueueExtraction(archiveURL) { await $0.runExtract(archiveURL: archiveURL, mode: .toNamedFolder) }
     }
 
     public func extractToChosenFolder(selectedOnly: Bool) {
@@ -1623,9 +1654,9 @@ public final class ArchiveDocumentViewModel: ObservableObject {
 
         if selectedOnly {
             let entriesToExtract = expandSelectedEntriesForExtraction(selection)
-            Task { await runExtractSelected(archiveURL: archiveURL, entries: entriesToExtract, destination: dest) }
+            enqueueExtraction(archiveURL) { await $0.runExtractSelected(archiveURL: archiveURL, entries: entriesToExtract, destination: dest) }
         } else {
-            Task { await runExtract(archiveURL: archiveURL, mode: .toCustom(dest)) }
+            enqueueExtraction(archiveURL) { await $0.runExtract(archiveURL: archiveURL, mode: .toCustom(dest)) }
         }
     }
 
@@ -1665,6 +1696,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                 },
                 onProgress: reportProgress(for: operation)
             )
+            queuedOutput = report.outputURL
             if report.layersTraversed.count > 1 {
                 showToast(L10n.f("逐层解压完成（%d 层 · %d 个文件）：%@", report.layersTraversed.count, report.extractedFileCount, report.outputURL.lastPathComponent))
             } else {
@@ -1674,8 +1706,10 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                 NSWorkspace.shared.activateFileViewerSelecting([report.outputURL])
             }
         } catch ArchiveEngineError.cancelled {
+            wasCancelled = true
             showToast(L10n.s("已取消解压"))
         } catch {
+            queuedFailure = error.localizedDescription
             workspaceErrorMessage = L10n.f("解压失败：%@", error.localizedDescription)
         }
     }
@@ -1704,13 +1738,16 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                 )
             }
             cacheSessionPassword(password, for: archiveURL)
+            queuedOutput = destination
             showToast(L10n.f("已提取选中项到 %@", destination.lastPathComponent))
             if AppSettings.shared.revealInFinderAfterExtract {
                 NSWorkspace.shared.activateFileViewerSelecting([destination])
             }
         } catch ArchiveEngineError.cancelled {
+            wasCancelled = true
             showToast(L10n.s("已取消解压"))
         } catch {
+            queuedFailure = error.localizedDescription
             workspaceErrorMessage = L10n.f("解压失败：%@", error.localizedDescription)
         }
     }

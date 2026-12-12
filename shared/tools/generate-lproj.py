@@ -5170,6 +5170,19 @@ TRANSLATIONS.update({
     '找不到文件': ('File not found', '找不到檔案', 'ファイルが見つかりません', '파일을 찾을 수 없음', 'Datei nicht gefunden', 'Fichier introuvable', 'No se encontró el archivo'),
 })
 
+TRANSLATIONS.update({
+    '任务中心': ('Tasks', '工作中心', 'タスク', '작업 센터', 'Aufgaben', 'Tâches', 'Tareas'),
+    '排队中': ('Queued', '排隊中', '待機中', '대기 중', 'Warteschlange', 'En attente', 'En cola'),
+    '处理中': ('Running', '處理中', '処理中', '처리 중', 'In Arbeit', 'En cours', 'En curso'),
+    '等待密码': ('Waiting for password', '等候密碼', 'パスワード待ち', '암호 대기 중', 'Passwort erforderlich', 'En attente du mot de passe', 'Esperando contraseña'),
+    '正在完成写入…': ('Finishing writes…', '正在完成寫入…', '書き込みを完了中…', '쓰기 마무리 중…', 'Schreibvorgang abschließen…', 'Fin de l’écriture…', 'Finalizando escritura…'),
+    '本层预计大小': ('Estimated size of this layer', '本層預估大小', 'この階層の推定サイズ', '현재 단계 예상 크기', 'Größe dieser Ebene', 'Taille estimée de ce niveau', 'Tamaño estimado de esta capa'),
+    '目标盘可用': ('Destination space available', '目標磁碟可用', '保存先の空き容量', '대상 여유 공간', 'Freier Zielspeicher', 'Espace disponible à destination', 'Disponible en destino'),
+    '临时盘可用': ('Temporary space available', '暫存磁碟可用', '一時領域の空き容量', '임시 여유 공간', 'Freier temporärer Speicher', 'Espace temporaire disponible', 'Espacio temporal disponible'),
+    '已取消': ('Cancelled', '已取消', 'キャンセル済み', '취소됨', 'Abgebrochen', 'Annulé', 'Cancelado'),
+    '文件已改变，请重新打开': ('File changed. Reopen the archive.', '檔案已變更，請重新開啟', 'ファイルが変更されました。開き直してください', '파일이 변경되었습니다. 다시 열어 주세요', 'Datei geändert. Archiv erneut öffnen.', 'Fichier modifié. Rouvrez l’archive.', 'Archivo modificado. Vuelva a abrirlo.'),
+})
+
 def _merge_onboarding_translations() -> None:
     import importlib.util
 

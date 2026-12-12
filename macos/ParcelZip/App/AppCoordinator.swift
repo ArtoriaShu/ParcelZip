@@ -589,6 +589,10 @@ public final class AppCoordinator: ObservableObject {
             NSWorkspace.shared.activateFileViewerSelecting(outputs)
         }
 
+        for result in results {
+            BrowserTasks.shared.record(result.archiveURL.lastPathComponent, output: result.outputURL,
+                                       state: result.succeeded ? L10n.s("完成") : result.summary)
+        }
         var batch = CompletedBatch(action: payload.action, mode: mode, items: results)
         if let retry = command.retry, let retried = results.first {
             batch = retry.batch

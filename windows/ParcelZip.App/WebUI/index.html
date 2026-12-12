@@ -453,6 +453,11 @@
         <span id="status-selection" class="status-selection hidden"></span>
         <button id="extract-picked" class="mini-btn hidden" type="button"></button>
       </div>
+      <button id="job-toggle" class="status-link-btn" data-i18n="任务中心" popovertarget="job-panel"></button>
+      <div id="job-panel" popover>
+        <div class="view-line"><strong data-i18n="任务中心"></strong><button id="jobs-clear" data-i18n="清空记录"></button></div>
+        <div id="job-space"></div><div id="job-list"></div>
+      </div>
     </footer>
 
     <!-- Floating stack, bottom centre (macOS: toast above the task card, 40pt from the bottom) -->

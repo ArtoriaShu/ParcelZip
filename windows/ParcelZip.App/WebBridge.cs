@@ -472,21 +472,44 @@ public sealed partial class WebBridge : IDisposable
                 return null;
             }
 
+            case "spaceSummary": return await SpaceSummaryAsync();
+            case "browserJobs": return BrowserJobs();
+            case "clearJobs":
+                _jobs.RemoveAll(j => j.State is not ("queued" or "running"));
+                return null;
+            case "stopJob":
+            case "retryJob":
+            {
+                var job = _jobs.Find(j => j.Id.ToString() == GetString(p, "id"));
+                if (job == null) return null;
+                if (method == "stopJob" && job.State is ("queued" or "running"))
+                {
+                    job.Stop.Cancel();
+                    if (job.State == "running") _vm.CancelActiveTask();
+                }
+                if (method == "retryJob" && job.State == "failed")
+                {
+                    _jobs.Remove(job);
+                    await RunQueuedJobAsync(new ExtractionJob { Name = job.Name, Run = job.Run });
+                }
+                return null;
+            }
+
             case "extractArchive":
             {
                 var mode = GetString(p, "mode");
                 switch (mode)
                 {
-                    case "here": await _vm.ExtractCurrentArchiveAsync(ExtractMode.Here); break;
-                    case "folder": await _vm.ExtractCurrentArchiveAsync(ExtractMode.ToNamedFolder); break;
+                    case "here": await EnqueueExtractionAsync(() => _vm.ExtractCurrentArchiveAsync(ExtractMode.Here)); break;
+                    case "folder": await EnqueueExtractionAsync(() => _vm.ExtractCurrentArchiveAsync(ExtractMode.ToNamedFolder)); break;
                     case "custom":
                     {
                         var dir = await RunOnUiAsync(() => Win32InteropHelper.PickFolder(_window));
-                        if (!string.IsNullOrEmpty(dir)) await _vm.ExtractCurrentArchiveAsync(ExtractMode.ToCustom(dir));
+                        if (!string.IsNullOrEmpty(dir)) await EnqueueExtractionAsync(() => _vm.ExtractCurrentArchiveAsync(ExtractMode.ToCustom(dir)));
                         break;
                     }
-                    case "recursive": await _vm.RecursiveExtractToBottomAsync(); break;
-                    default: await _vm.ExtractCurrentArchiveAsync(ExtractMode.Smart); break;
+                    case "recursive": await EnqueueExtractionAsync(async () => (await _vm.RecursiveExtractToBottomAsync())?.OutputPath); break;
+                    default: await EnqueueExtractionAsync(() => _vm.ExtractCurrentArchiveAsync(ExtractMode.Smart)); break;
                 }
                 return null;
             }
@@ -497,7 +520,7 @@ public sealed partial class WebBridge : IDisposable
                 if (entries.Count > 0)
                 {
                     var dir = await RunOnUiAsync(() => Win32InteropHelper.PickFolder(_window));
-                    if (!string.IsNullOrEmpty(dir)) await _vm.ExtractSelectedEntriesAsync(entries, dir);
+                    if (!string.IsNullOrEmpty(dir)) await EnqueueExtractionAsync(() => _vm.ExtractSelectedEntriesAsync(entries, dir));
                 }
                 return null;
             }
@@ -1859,6 +1882,7 @@ public sealed partial class WebBridge : IDisposable
 
     public void Dispose()
     {
+        _windowClosing.Cancel();
         _pendingDrop?.Reply.TrySetResult(DropAction.Cancel);
         CancelManagedCts(ref _searchCts);
         _modalTaskHandle?.Cancel();

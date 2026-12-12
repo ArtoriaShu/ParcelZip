@@ -140,6 +140,7 @@ public struct MainWindowView: View {
                 initialSources: viewModel.createInitialSources,
                 onCreated: { newArchiveURL in
                     viewModel.showCreateSheet = false
+                    BrowserTasks.shared.record(newArchiveURL.lastPathComponent, output: newArchiveURL)
                     viewModel.showToast(L10n.f("已创建压缩包：%@", newArchiveURL.lastPathComponent))
                     Task { await viewModel.openArchive(url: newArchiveURL) }
                 },
@@ -502,6 +503,7 @@ public struct MainWindowView: View {
     }
 
     /// Unified Top Breadcrumb Bar: Nesting Layer Capsules + Folder Segments + Layer Export/Repair Menu + Search
+    @State private var showTasks = false
     @State private var searching = false
     @AppStorage("recordRecent") private var recordRecent = false
     @AppStorage("recentArchives") private var recentData = Data()
@@ -964,6 +966,10 @@ public struct MainWindowView: View {
             }
 
             Spacer()
+            Button { showTasks.toggle() } label: {
+                Label(L10n.s("任务中心"), systemImage: "list.bullet.rectangle")
+            }.buttonStyle(.link).fixedSize()
+            .popover(isPresented: $showTasks) { BrowserTasksPanel(model: viewModel) }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)

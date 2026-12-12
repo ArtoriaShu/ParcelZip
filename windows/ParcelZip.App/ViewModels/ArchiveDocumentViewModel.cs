@@ -39,6 +39,8 @@ public sealed partial class ArchiveDocumentViewModel : INotifyPropertyChanged, I
     private Dictionary<string, int> _visiblePositions = new(StringComparer.Ordinal);
     private int _fileCount;
     private ulong? _totalFileSize;
+    public ulong? LogicalSize => _totalFileSize;
+    public bool LastExtractionCancelled { get; set; }
     private bool _recursiveCandidateWithJunk;
     private bool _recursiveCandidateWithoutJunk;
     private ArchiveMetadata? _metadata;
@@ -587,6 +589,7 @@ public sealed partial class ArchiveDocumentViewModel : INotifyPropertyChanged, I
         }
         catch (ArchiveEngineException ex) when (ex.Kind == ArchiveEngineErrorKind.Cancelled)
         {
+            LastExtractionCancelled = true;
             ShowToast(L10n.S("操作已取消。"));
             return null;
         }
@@ -636,6 +639,7 @@ public sealed partial class ArchiveDocumentViewModel : INotifyPropertyChanged, I
         }
         catch (ArchiveEngineException ex) when (ex.Kind == ArchiveEngineErrorKind.Cancelled)
         {
+            LastExtractionCancelled = true;
             ShowToast(L10n.S("操作已取消。"));
             return null;
         }
@@ -735,6 +739,7 @@ public sealed partial class ArchiveDocumentViewModel : INotifyPropertyChanged, I
         }
         catch (ArchiveEngineException ex) when (ex.Kind == ArchiveEngineErrorKind.Cancelled)
         {
+            LastExtractionCancelled = true;
             ShowToast(L10n.S("操作已取消。"));
             return null;
         }

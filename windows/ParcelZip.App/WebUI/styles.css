@@ -4913,3 +4913,10 @@ body.is-file-dragover .welcome-emblem .welcome-drop-badge svg { animation: none;
 .path-result { display:block; width:100%; text-align:left; margin:4px 0; padding:8px; color:inherit; background:var(--bg-hover); border-radius:6px; overflow-wrap:anywhere; }
 .path-result:hover { color:var(--accent); }
 #search-hits { max-height:42vh; overflow:auto; }
+
+#job-toggle { margin-left:auto; flex-shrink:0; }
+#job-panel { position:fixed; inset:auto 14px 38px auto; margin:0; padding:16px; width:min(440px,90vw); max-height:70vh; overflow:auto;
+  background:var(--bg-surface); color:var(--text-primary); border:1px solid var(--border-hairline); border-radius:12px; box-shadow:0 6px 30px #0002; }
+#job-space { white-space:pre-wrap; overflow-wrap:anywhere; margin:12px 0; line-height:1.6; }
+#job-panel .view-line { align-items:center; gap:12px; padding-block:5px; white-space:normal; overflow-wrap:anywhere; }
+#job-panel button { flex:none; margin-left:auto; color:var(--accent); }
