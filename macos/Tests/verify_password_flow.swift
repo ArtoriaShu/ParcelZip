@@ -33,6 +33,11 @@ struct DocumentFlowVerifier {
             }
             let jpeg = try Data(contentsOf: directory.appendingPathComponent("expected.jpg"))
             let verifier = Self(directory: directory, expectedJPEG: jpeg)
+            guard StableRelease.components("1.9.9")!.lexicographicallyPrecedes(StableRelease.components("1.10.0")!),
+                  StableRelease.components("1.10.0-rc") == nil, StableRelease.components("1..3") == nil else {
+                throw Failure("Release version ordering")
+            }
+            try await verifier.checkBrowser()
             try await verifier.runPasswordFlows()
             if !CommandLine.arguments.contains("--password-flow-only") {
                 try await verifier.checkEditsAndExport()
@@ -41,6 +46,41 @@ struct DocumentFlowVerifier {
             FileHandle.standardError.write(Data("Document flow failed: \(error)\n".utf8))
             exit(1)
         }
+    }
+
+    private func checkBrowser() async throws {
+        let browser = ArchiveDocumentViewModel()
+        defer { browser.cleanupAllOwnedScratchDirectories() }
+        await browser.openArchive(url: directory.appendingPathComponent("browser.zip"))
+        guard browser.isArchiveOpen else { throw Failure("Open browser fixture") }
+        browser.searchQuery = "sub"
+        browser.updateSelection(Set(browser.displayedEntries.map(\.id)))
+        guard browser.selectedEntries.count == 2,
+              browser.selectedTotalSize == browser.allEntries.first(where: { $0.name == "4.jpg" })?.size else {
+            throw Failure("Selected folder and child must count once")
+        }
+        browser.searchQuery = ""
+        browser.imageScope = 1
+        guard browser.displayedEntries.count == 4 else { throw Failure("Folder images") }
+        browser.imageScope = 2
+        guard browser.displayedEntries.count == 5 else { throw Failure("Images in subfolders") }
+        browser.updateSelection(["0.jpg", "2.jpg"])
+        browser.chooseLayout(.gallery, manual: false)
+        guard browser.selectedEntryIDs == ["0.jpg", "2.jpg"] else { throw Failure("Gallery lost selection") }
+        await browser.locateSearchHit(["sub/4.jpg"])
+        guard browser.imageScope == 0, browser.selectedDirectoryPath == "sub",
+              browser.primarySelectedEntry?.name == "4.jpg" else { throw Failure("Original folder") }
+        browser.navigateToDirectory("")
+        browser.imageScope = 0
+        let shallow = await browser.findFiles(scope: 1, query: "needle", ext: "", minMB: 0, since: nil)
+        let deep = await browser.findFiles(scope: 2, query: "needle", ext: ".TXT", minMB: 0, since: nil)
+        guard shallow.hits.isEmpty, !deep.partial, deep.hits == [["nested.zip", "images/needle.txt"]] else {
+            throw Failure("Nested search results: \(deep)")
+        }
+        await browser.locateSearchHit(deep.hits[0])
+        guard browser.nestedStack.count == 2, browser.primarySelectedEntry?.name == "needle.txt",
+              browser.selectedDirectoryPath == "images" else { throw Failure("Nested location") }
+        print("PASS Browser image scopes and nested search locate the expected file")
     }
 
     private func checkEditsAndExport() async throws {

@@ -55,65 +55,80 @@ struct ArchiveSearchView: View {
     }
 
     private func locate(_ hit: [String]) async {
-        guard model.archiveListingID == revision else { return }
-        for id in hit.dropLast() {
-            guard let entry = model.allEntries.first(where: { $0.id == id }) else { return }
-            let depth = model.nestedStack.count
-            await model.drillIntoNestedArchive(entry)
-            guard model.nestedStack.count == depth + 1 else { return }
-        }
-        guard let item = model.allEntries.first(where: { $0.id == hit.last }) else { return }
-        model.navigateToDirectory(item.parentPath)
-        model.updateSelection([item.id])
+        guard revision == model.archiveListingID else { return }
+        await model.locateSearchHit(hit)
     }
 
     private func perform() async {
-        guard let url = model.archiveURL else { return }
         revision = model.archiveListingID
         matches = []
         partial = false
         ran = true
+        let result = await model.findFiles(scope: scope, query: query, ext: ext,
+            minMB: Double(minMB) ?? 0, since: useDate ? Calendar.current.startOfDay(for: since) : nil)
+        guard !Task.isCancelled, revision == model.archiveListingID else { return }
+        matches = result.hits
+        partial = result.partial
+    }
+}
+
+extension ArchiveDocumentViewModel {
+    func locateSearchHit(_ hit: [String]) async {
+        for id in hit.dropLast() {
+            guard let entry = allEntries.first(where: { $0.id == id }) else { return }
+            let depth = nestedStack.count
+            await drillIntoNestedArchive(entry)
+            guard nestedStack.count == depth + 1 else { return }
+        }
+        guard let item = allEntries.first(where: { $0.id == hit.last }) else { return }
+        navigateToDirectory(item.parentPath)
+        updateSelection([item.id])
+    }
+
+    func findFiles(scope: Int, query: String, ext: String, minMB: Double, since: Date?) async
+        -> (hits: [[String]], partial: Bool) {
+        guard let url = archiveURL else { return ([], false) }
+        let revision = archiveListingID
+        var partial = false
         let prefix = ext.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ". "))
-        let bytes = (Double(minMB) ?? 0) * 1048576
-        let date = Calendar.current.startOfDay(for: since)
-        let cp = model.codePage
+        let bytes = minMB * 1048576
+        let date = since ?? .distantPast
+        let cp = codePage
         let started = Date()
         var left = 256 * 1024 * 1024, count = 0, archives = 0
         var hits: [[String]] = []
-        var stack: [(URL, [ArchiveEntry], [String])] = [(url, model.allEntries, [])]
+        var stack: [(URL, [ArchiveEntry], [String])] = [(url, allEntries, [])]
         while let (source, entries, path) = stack.popLast() {
             for entry in entries where !entry.isDirectory {
                 count += 1
                 if count % 256 == 0 { await Task.yield() }
-                guard !Task.isCancelled, model.archiveListingID == revision else { return }
+                guard !Task.isCancelled, archiveListingID == revision else { return ([], true) }
                 if count > 150000 || hits.count >= 1000 || Date().timeIntervalSince(started) > 45 {
-                    partial = true
-                    matches = hits
-                    return
+                    return (hits, true)
                 }
-                if scope == 0 && entry.parentPath != model.selectedDirectoryPath { continue }
-                if AppSettings.shared.skipMacJunkOnExtract && model.isHiddenMacJunk(entry) { continue }
+                if scope == 0 && entry.parentPath != selectedDirectoryPath { continue }
+                if isHiddenMacJunk(entry) { continue }
                 if (query.isEmpty || entry.normalizedPath.localizedCaseInsensitiveContains(query)),
                    (prefix.isEmpty || entry.fileExtension.lowercased() == prefix),
                    (bytes == 0 || Double(entry.uncompressedSize ?? 0) >= bytes),
-                   (!useDate || (entry.modifiedDate ?? .distantPast) >= date) {
+                   (entry.modifiedDate ?? .distantPast) >= date {
                     hits.append(path + [entry.id])
                 }
                 guard scope == 2, entry.isKnownArchiveFile else { continue }
                 guard path.count < 4, archives < 48, let size = entry.uncompressedSize, size <= left,
-                      !entry.isEncrypted || (path.isEmpty && model.sessionPassword != nil) else { partial = true; continue }
+                      !entry.isEncrypted || (path.isEmpty && sessionPassword != nil) else { partial = true; continue }
                 archives += 1
                 left -= Int(size)
                 do {
                     let child = try await PreviewCacheManager.shared.cachedFileURL(for: source, entry: entry,
-                        password: path.isEmpty ? model.sessionPassword : nil, codePage: cp,
-                        explicitType: path.isEmpty ? model.explicitArchiveType : nil)
+                        password: path.isEmpty ? sessionPassword : nil, codePage: cp,
+                        explicitType: path.isEmpty ? explicitArchiveType : nil)
                     try Task.checkCancellation()
                     let listing = try await SevenZipEngine.shared.listArchive(at: child, codePage: cp)
                     stack.append((child, listing.entries, path + [entry.id]))
                 } catch { partial = true }
             }
         }
-        matches = hits
+        return (hits, partial)
     }
 }

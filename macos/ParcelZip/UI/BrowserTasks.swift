@@ -22,13 +22,18 @@ final class BrowserTasks: ObservableObject {
     @Published private(set) var running: Job?
     @Published private(set) var history: [Record] = []
 
+    private var worker: Task<Void, Never>?
+
     func enqueue(owner: ArchiveDocumentViewModel, name: String, run: @escaping @MainActor () async -> Result) {
         waiting.append(Job(owner: owner, name: name, run: run))
         advance()
     }
     func removePending(owner: ArchiveDocumentViewModel) { waiting.removeAll { $0.owner === owner } }
     func cancel(_ job: Job) {
-        if running?.id == job.id { job.owner?.cancelActiveTask() }
+        if running?.id == job.id {
+            worker?.cancel()
+            job.owner?.cancelActiveTask()
+        }
         else { waiting.removeAll { $0.id == job.id }; record(job.name, state: L10n.s("已取消")) }
     }
     func clear() { history.removeAll() }
@@ -45,12 +50,14 @@ final class BrowserTasks: ObservableObject {
         guard running == nil, !waiting.isEmpty else { return }
         let job = waiting.removeFirst()
         running = job
-        Task {
-            switch await job.run() {
+        worker = Task {
+            let result = Task.isCancelled ? Result.cancelled : await job.run()
+            switch result {
             case .completed(let url): record(job.name, output: url)
             case .failed(let message): record(job.name, state: message, retry: job)
             case .cancelled: record(job.name, state: L10n.s("已取消"))
             }
+            worker = nil
             running = nil
             advance()
         }
@@ -75,6 +82,9 @@ struct BrowserTasksPanel: View {
                 Text(parent.path).font(.caption).lineLimit(1).truncationMode(.middle)
                 Grid(alignment: .leading) {
                     GridRow { Text(L10n.s("本层预计大小")); Text(model.totalUncompressedSize.map(formatByteCount) ?? "—") }
+                    if !model.selectedEntryIDs.isEmpty {
+                        GridRow { Text(L10n.s("所选预计大小")); Text(model.selectedTotalSize.map(formatByteCount) ?? "—") }
+                    }
                     GridRow { Text(L10n.s("目标盘可用")); Text(available) }
                     GridRow { Text(L10n.s("临时盘可用")); Text(temporary) }
                 }.font(.callout.monospacedDigit())

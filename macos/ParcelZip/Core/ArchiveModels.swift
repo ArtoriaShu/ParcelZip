@@ -222,6 +222,7 @@ public final class ArchiveDirectoryNode: Identifiable, Hashable, @unchecked Send
     public var directFileCount: Int = 0
     public var totalFileCount: Int = 0
     public var totalSize: UInt64 = 0
+    public private(set) var hasUnknownSize = false
 
     public init(fullPath: String, name: String) {
         self.id = fullPath
@@ -269,6 +270,7 @@ public final class ArchiveDirectoryNode: Identifiable, Hashable, @unchecked Send
             } else {
                 let parent = entry.parentPath.isEmpty ? root : ensureDirectory(entry.parentPath)
                 parent.directFileCount += 1
+                if entry.uncompressedSize == nil { parent.hasUnknownSize = true }
                 let (sum, ov) = parent.totalSize.addingReportingOverflow(entry.size)
                 parent.totalSize = ov ? UInt64.max : sum
             }
@@ -280,6 +282,7 @@ public final class ArchiveDirectoryNode: Identifiable, Hashable, @unchecked Send
             var size = node.totalSize
             for child in node.children {
                 let (cf, cs) = sortAndAggregate(child)
+                if child.hasUnknownSize { node.hasUnknownSize = true }
                 files += cf
                 let (sum, ov) = size.addingReportingOverflow(cs)
                 size = ov ? UInt64.max : sum

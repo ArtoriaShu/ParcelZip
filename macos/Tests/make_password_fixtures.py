@@ -15,6 +15,11 @@ def main(output: Path) -> None:
     png.write_bytes(corpus["make_tiny_png"]())
     subprocess.run(["sips", "-s", "format", "jpeg", png, "--out", jpg], check=True, stdout=subprocess.DEVNULL)
 
+    nested = build_zip([entry("images/needle.txt", b"result")])
+    (output / "browser.zip").write_bytes(build_zip(
+        [entry(f"{i}.jpg", jpg.read_bytes()) for i in range(4)] +
+        [entry("sub/", b""), entry("sub/4.jpg", jpg.read_bytes()), entry("nested.zip", nested)]))
+
     # Write the NFC path directly to ZIP records so filesystem normalization cannot change it.
     image = entry("画像サンプル.jpg", jpg.read_bytes(), encrypt=True)
     for variant, password in [("same", "outer-fixture"), ("different", "inner-fixture")]:

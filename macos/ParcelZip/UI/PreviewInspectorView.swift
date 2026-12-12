@@ -147,10 +147,15 @@ public struct PreviewInspectorView: View {
         VStack(spacing: 0) {
             headerBar
             Divider()
-            contentArea
-                .rotationEffect(.degrees(Double(turns) * 90))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .pzRevealOnChange(of: contentRevealKey)
+            GeometryReader { proxy in
+                let size = proxy.size
+                let sideways = turns % 2 != 0
+                contentArea
+                    .frame(width: sideways ? size.height : size.width, height: sideways ? size.width : size.height)
+                    .rotationEffect(.degrees(Double(turns) * 90))
+                    .position(x: size.width / 2, y: size.height / 2)
+                    .pzRevealOnChange(of: contentRevealKey)
+            }.clipped()
             if viewModel.filmstripEntriesInCurrentView.count >= 2 && !viewModel.isLightboxPresented {
                 Divider()
                 ImageFilmstripBar(viewModel: viewModel, darkAppearance: false)
@@ -360,18 +365,18 @@ public struct PreviewInspectorView: View {
                 }
 
                 if viewModel.layout != .gallery {
-                Menu {
-                    Button(L10n.s("紧凑预览（26% 宽）")) { onSelectProportion(0.26) }
-                    Button(L10n.s("标准预览（40% 宽）")) { onSelectProportion(0.40) }
-                    Button(L10n.s("半屏预览（55% 宽）")) { onSelectProportion(0.55) }
-                    Button(L10n.s("沉浸大图（72% 宽）")) { onSelectProportion(0.72) }
-                } label: {
-                    Label(L10n.s("预览区占比"), systemImage: "rectangle.split.2x1")
-                }
+                    Menu {
+                        Button(L10n.s("紧凑预览（26% 宽）")) { onSelectProportion(0.26) }
+                        Button(L10n.s("标准预览（40% 宽）")) { onSelectProportion(0.40) }
+                        Button(L10n.s("半屏预览（55% 宽）")) { onSelectProportion(0.55) }
+                        Button(L10n.s("沉浸大图（72% 宽）")) { onSelectProportion(0.72) }
+                    } label: {
+                        Label(L10n.s("预览区占比"), systemImage: "rectangle.split.2x1")
+                    }
 
-                Button(isExpandedLayout ? L10n.s("恢复三栏布局") : L10n.s("隐藏侧边栏 · 专注看图")) {
-                    onToggleExpandedLayout()
-                }
+                    Button(isExpandedLayout ? L10n.s("恢复三栏布局") : L10n.s("隐藏侧边栏 · 专注看图")) {
+                        onToggleExpandedLayout()
+                    }
                 }
             } label: {
                 Image(systemName: "ellipsis.circle")

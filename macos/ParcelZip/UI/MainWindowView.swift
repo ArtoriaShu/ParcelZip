@@ -568,6 +568,7 @@ public struct MainWindowView: View {
                 Menu(L10n.s("排序")) {
                     Button(L10n.s("名称")) { sortBy(.name) }
                     Button(L10n.s("原始大小")) { sortBy(.size) }
+                    Button(L10n.s("类型")) { sortBy(.kind) }
                     Button(L10n.s("修改时间")) { sortBy(.modifiedDate) }
                     Button(L10n.s("压缩率")) { sortBy(.ratio) }
                 }

@@ -1374,6 +1374,13 @@ body.is-file-dragover::after {
   padding: 12px;
 }
 
+.image-viewport:has(.sideways) { container-type: size; }
+.image-viewport:not(.zoomed) .preview-img.sideways {
+  max-width: 100cqh;
+  max-height: 100cqw;
+  flex-shrink: 0;
+}
+
 .image-viewport.zoomed {
   padding: 0;
   cursor: grab;

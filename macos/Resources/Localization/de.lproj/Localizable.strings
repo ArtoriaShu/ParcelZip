@@ -197,6 +197,7 @@
 "启用资源管理器右键菜单" = "Kontextmenü im Explorer aktivieren";
 "图标大小" = "Symbolgröße";
 "在 Windows 11 中，经典右键菜单位于「显示更多选项」中（或按住 Shift 右键）。" = "Unter Windows 11 liegt das klassische Menü unter „Weitere Optionen anzeigen“ (oder Umschalt + Rechtsklick).";
+"在原目录中显示" = "Im ursprünglichen Ordner anzeigen";
 "在右键菜单中识别伪装成视频或图片的压缩包" = "Als Video oder Bild getarnte Archive im Kontextmenü erkennen";
 "在文件上点右键即可解压或压缩。勾选并点击「启用并继续」后才会启用，可随时在设置中关闭。" = "Per Rechtsklick entpacken oder komprimieren. Aktiviert wird erst nach Häkchen und „Aktivieren und weiter“; jederzeit in den Einstellungen abschaltbar.";
 "在文件上点右键即可解压或压缩。勾选并点击「启用并继续」后才会注册，可随时在设置中关闭。" = "Per Rechtsklick entpacken oder komprimieren. Registriert wird erst nach Häkchen und „Aktivieren und weiter“; jederzeit in den Einstellungen abschaltbar.";
@@ -337,6 +338,7 @@
 "成功抢救文件" = "Gerettete Dateien";
 "所有文件" = "Alle Dateien";
 "所有文件：图片、PDF、视频显示画面，文本和代码显示开头几行，每个缩略图都标出文件格式。" = "Alle Dateien: Bilder, PDFs und Videos zeigen ihr Bild, Text und Code ihre ersten Zeilen, und jede Miniatur ist mit ihrem Format beschriftet.";
+"所选预计大小" = "Geschätzte Größe der Auswahl";
 "打开" = "Öffnen";
 "打开修复包" = "Repariertes Archiv öffnen";
 "打开内层压缩包" = "Inneres Archiv öffnen";

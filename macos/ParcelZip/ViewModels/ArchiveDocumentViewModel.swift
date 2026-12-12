@@ -6,6 +6,7 @@ import SwiftUI
 public enum ArchiveSortColumn: String, CaseIterable, Sendable {
     case name
     case size
+    case kind
     case ratio
     case modifiedDate
     case method
@@ -64,6 +65,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     @Published var imageScope = 0 {
         didSet {
             displayedSnapshot = nil
+            guard !isResettingSearch else { return }
             selectedEntryIDs = selectedEntryIDs.filter { displayedRow(for: $0) != nil }
             selectGalleryDefault()
             refreshPreviewForSelection()
@@ -96,7 +98,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         }
         if layout == .list { listPreview = isPreviewVisible }
         layout = mode
-        selectGalleryDefault()
+        if manual { selectGalleryDefault() }
         isPreviewVisible = mode == .list ? listPreview : mode == .grid && UserDefaults.standard.bool(forKey: "gridPreview")
         if manual { refreshPreviewForSelection() }
     }
@@ -116,6 +118,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
             }
         }
         chooseLayout(mode, manual: false)
+        if reset { selectGalleryDefault() }
     }
 
     func setListPreview(_ visible: Bool) {
@@ -133,12 +136,17 @@ public final class ArchiveDocumentViewModel: ObservableObject {
             archiveListingID = UUID()
         }
     }
-    @Published public var rootDirectoryNode: ArchiveDirectoryNode?
+    @Published public var rootDirectoryNode: ArchiveDirectoryNode? {
+        didSet { directoryIndex = nil }
+    }
+    private var directoryIndex: [String: ArchiveDirectoryNode]?
     @Published public var selectedDirectoryPath: String = ""
     @Published public var selectedEntryIDs: Set<String> = []
     @Published public var searchQuery: String = "" {
         didSet {
             if !isResettingSearch, oldValue != searchQuery {
+                selectedEntryIDs = selectedEntryIDs.filter { displayedRow(for: $0) != nil }
+                selectGalleryDefault()
                 refreshPreviewForSelection()
             }
         }
@@ -510,6 +518,9 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                     ordered = lhs.size == rhs.size ? lhs.name.localizedStandardCompare(rhs.name)
                         : (lhs.size < rhs.size ? .orderedAscending : .orderedDescending)
                 }
+            case .kind:
+                let types = lhs.fileExtension.localizedStandardCompare(rhs.fileExtension)
+                ordered = types == .orderedSame ? lhs.name.localizedStandardCompare(rhs.name) : types
             case .ratio:
                 // Unknown ratios group together instead of mixing with real 0% values.
                 let lr = lhs.compressionRatio ?? -1
@@ -564,9 +575,35 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     }
 
     public var selectedTotalSize: UInt64? {
+        let entries = selectedEntries
+        let folders = Set(entries.lazy.filter(\.isDirectory).map(\.normalizedPath))
+        if !folders.isEmpty, directoryIndex == nil, let rootDirectoryNode {
+            var index: [String: ArchiveDirectoryNode] = [:]
+            var pending = [rootDirectoryNode]
+            while let node = pending.popLast() {
+                index[node.fullPath] = node
+                pending.append(contentsOf: node.children)
+            }
+            directoryIndex = index
+        }
         var total: UInt64 = 0
-        for entry in selectedEntries where !entry.isDirectory {
-            guard let size = entry.uncompressedSize else { return nil }
+        for entry in entries {
+            // Search may select the folder and any number of its descendants together.
+            if !folders.isEmpty {
+                var parent = entry.parentPath[...]
+                while !parent.isEmpty && !folders.contains(String(parent)) {
+                    guard let slash = parent.lastIndex(of: "/") else { parent = ""; break }
+                    parent = parent[..<slash]
+                }
+                if !parent.isEmpty { continue }
+            }
+            let size: UInt64
+            if entry.isDirectory {
+                guard let node = directoryIndex?[entry.normalizedPath], !node.hasUnknownSize else { return nil }
+                size = node.totalSize
+            } else if let known = entry.uncompressedSize {
+                size = known
+            } else { return nil }
             let (sum, overflow) = total.addingReportingOverflow(size)
             total = overflow ? UInt64.max : sum
         }
@@ -874,7 +911,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     }
 
     public func navigateToDirectory(_ path: String) {
-        if let archiveURL, searchQuery.isEmpty {
+        if let archiveURL, searchQuery.isEmpty, imageScope == 0 {
             directorySelections[archiveURL, default: [:]][selectedDirectoryPath] = selectedEntryIDs
         }
         resetSearch()
@@ -1082,46 +1119,46 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     }
 
     private func runRecursive(_ archiveURL: URL, _ destinationParent: URL) async {
-            let title = L10n.f("正在逐层解压 %@", currentDisplayName)
-            guard let operation = beginDocumentOperation(for: archiveURL, title: title) else { return }
-            defer { finishDocumentOperation(operation) }
-            do {
-                let report = try await NestedWorkspaceManager.shared.recursiveExtract(
-                    from: archiveURL,
-                    destinationParent: destinationParent,
-                    initialPassword: sessionPassword,
-                    codePage: codePage,
-                    skipMacJunk: AppSettings.shared.skipMacJunkOnExtract,
-                    conflictPolicy: AppSettings.shared.extractConflictPolicy,
-                    taskHandle: operation.handle,
-                    passwordProvider: { [weak self] archiveName, isRetry, verifyPassword in
-                        await self?.promptForTaskPassword(
-                            operation,
-                            title: isRetry ? L10n.s("密码错误，请重试") : L10n.s("内层压缩包需要密码"),
-                            subtitle: L10n.f("内层压缩包「%@」受密码保护。", archiveName),
-                            isRetry: isRetry,
-                            resumeTitle: title, verifyPassword: verifyPassword
-                        )
-                    },
-                    onPasswordsVerified: { [weak self] passwords in
-                        if !operation.handle.isCancelled {
-                            self?.cacheExtractedLayerPasswords(passwords, for: archiveURL)
-                        }
-                    },
-                    onProgress: reportProgress(for: operation)
-                )
-                queuedOutput = report.outputURL
-                showToast(L10n.f("逐层解压完成（%d 层 · %d 个文件）：%@", report.layersTraversed.count, report.extractedFileCount, report.outputURL.lastPathComponent))
-                if AppSettings.shared.revealInFinderAfterExtract {
-                    NSWorkspace.shared.activateFileViewerSelecting([report.outputURL])
-                }
-            } catch ArchiveEngineError.cancelled {
-                wasCancelled = true
-                showToast(L10n.s("已取消逐层解压"))
-            } catch {
-                queuedFailure = error.localizedDescription
-                workspaceErrorMessage = L10n.f("逐层解压失败：%@", error.localizedDescription)
+        let title = L10n.f("正在逐层解压 %@", currentDisplayName)
+        guard let operation = beginDocumentOperation(for: archiveURL, title: title) else { return }
+        defer { finishDocumentOperation(operation) }
+        do {
+            let report = try await NestedWorkspaceManager.shared.recursiveExtract(
+                from: archiveURL,
+                destinationParent: destinationParent,
+                initialPassword: sessionPassword,
+                codePage: codePage,
+                skipMacJunk: AppSettings.shared.skipMacJunkOnExtract,
+                conflictPolicy: AppSettings.shared.extractConflictPolicy,
+                taskHandle: operation.handle,
+                passwordProvider: { [weak self] archiveName, isRetry, verifyPassword in
+                    await self?.promptForTaskPassword(
+                        operation,
+                        title: isRetry ? L10n.s("密码错误，请重试") : L10n.s("内层压缩包需要密码"),
+                        subtitle: L10n.f("内层压缩包「%@」受密码保护。", archiveName),
+                        isRetry: isRetry,
+                        resumeTitle: title, verifyPassword: verifyPassword
+                    )
+                },
+                onPasswordsVerified: { [weak self] passwords in
+                    if !operation.handle.isCancelled {
+                        self?.cacheExtractedLayerPasswords(passwords, for: archiveURL)
+                    }
+                },
+                onProgress: reportProgress(for: operation)
+            )
+            queuedOutput = report.outputURL
+            showToast(L10n.f("逐层解压完成（%d 层 · %d 个文件）：%@", report.layersTraversed.count, report.extractedFileCount, report.outputURL.lastPathComponent))
+            if AppSettings.shared.revealInFinderAfterExtract {
+                NSWorkspace.shared.activateFileViewerSelecting([report.outputURL])
             }
+        } catch ArchiveEngineError.cancelled {
+            wasCancelled = true
+            showToast(L10n.s("已取消逐层解压"))
+        } catch {
+            queuedFailure = error.localizedDescription
+            workspaceErrorMessage = L10n.f("逐层解压失败：%@", error.localizedDescription)
+        }
     }
 
     /// Export current nested layer file directly to user-chosen location (anchored to outermost original archive folder).

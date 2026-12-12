@@ -375,6 +375,9 @@ public struct ArchiveFileListView: NSViewRepresentable {
             guard !selected.isEmpty else { return }
 
             if selected.count == 1, let item = selected.first {
+                if !item.isDirectory && (viewModel.imageScope == 2 || !viewModel.searchQuery.isEmpty) {
+                    menu.addItem(withTitle: L10n.s("在原目录中显示"), action: #selector(contextLocate), keyEquivalent: "").target = self
+                }
                 if item.isDirectory {
                     menu.addItem(withTitle: L10n.s("打开文件夹"), action: #selector(contextOpenItem), keyEquivalent: "").target = self
                 } else {
@@ -401,6 +404,12 @@ public struct ArchiveFileListView: NSViewRepresentable {
                 }
                 menu.addItem(withTitle: L10n.s("从压缩包删除"), action: #selector(contextDelete), keyEquivalent: "").target = self
             }
+        }
+
+        @objc private func contextLocate() {
+            guard let entry = viewModel.primarySelectedEntry else { return }
+            viewModel.navigateToDirectory(entry.parentPath)
+            viewModel.updateSelection([entry.id])
         }
 
         @objc private func contextOpenItem() {

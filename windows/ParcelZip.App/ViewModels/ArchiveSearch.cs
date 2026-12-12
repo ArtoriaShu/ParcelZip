@@ -6,11 +6,13 @@ namespace ParcelZip.App.ViewModels;
 
 public sealed partial class ArchiveDocumentViewModel
 {
+    private long _searchRevision;
     private (List<ArchiveEntry> Source, List<string[]> Hits)? _searchResults;
 
     public async Task<object> FindFilesAsync(int scope, string query, string extension, string? minMB,
         string? since, CancellationToken token)
     {
+        var revision = ++_searchRevision;
         var source = _allEntries;
         var frame = CurrentFrame;
         var directory = _currentDirectoryPath;
@@ -65,7 +67,7 @@ public sealed partial class ArchiveDocumentViewModel
 
         object Finish(bool incomplete)
         {
-            if (source == _allEntries && ReferenceEquals(frame, CurrentFrame)) _searchResults = (source, hits);
+            if (revision == _searchRevision && source == _allEntries && ReferenceEquals(frame, CurrentFrame)) _searchResults = (source, hits);
             return new { hits, partial = incomplete };
         }
     }
@@ -80,7 +82,12 @@ public sealed partial class ArchiveDocumentViewModel
             var nested = _allEntries.Find(e => e.Id == id);
             if (nested is null || await DrillIntoNestedEntryAsync(nested) != DrillOutcome.Entered) return null;
         }
-        var file = _allEntries.Find(e => e.Id == chain[^1]);
+        return ShowInOriginalFolder(chain[^1]);
+    }
+
+    public string? ShowInOriginalFolder(string id)
+    {
+        var file = _allEntries.Find(e => e.Id == id);
         if (file is null) return null;
         ImageScope = 0;
         _searchQuery = string.Empty;

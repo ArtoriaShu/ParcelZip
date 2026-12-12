@@ -425,6 +425,12 @@ public sealed partial class WebBridge : IDisposable
                 return await _vm.FindFilesAsync(GetInt(p, "scope", 1), GetString(p, "query") ?? "",
                     GetString(p, "ext") ?? "", GetString(p, "minMB"), GetString(p, "since"), search.Token);
             }
+            case "showInOriginalFolder":
+            {
+                var selected = _vm.ShowInOriginalFolder(GetString(p, "id") ?? "");
+                PushEvent("state", BuildArchiveState());
+                return selected;
+            }
             case "locateFile":
             {
                 var selected = await _vm.LocateFileAsync(GetInt(p, "index", -1));
@@ -472,6 +478,12 @@ public sealed partial class WebBridge : IDisposable
                 return null;
             }
 
+            case "selectedSize":
+            {
+                var selected = FindVisibleEntries(GetStringArray(p, "entryIds"));
+                var size = await _vm.EstimateSelectedSizeAsync(selected);
+                return size.HasValue ? ByteCountFormatter.Format(size.Value) : "—";
+            }
             case "spaceSummary": return await SpaceSummaryAsync();
             case "browserJobs": return BrowserJobs();
             case "clearJobs":

@@ -5191,6 +5191,14 @@ TRANSLATIONS.update({
     '发布说明': ('Release notes', '版本說明', 'リリースノート', '릴리스 노트', 'Versionshinweise', 'Notes de version', 'Notas de versión'),
 })
 
+TRANSLATIONS.update({
+    '在原目录中显示': ('Show in original folder', '在原目錄中顯示', '元のフォルダで表示', '원래 폴더에서 보기', 'Im ursprünglichen Ordner anzeigen', 'Afficher dans le dossier d’origine', 'Mostrar en la carpeta original'),
+})
+
+TRANSLATIONS.update({
+    '所选预计大小': ('Estimated selection size', '所選預計大小', '選択項目の推定サイズ', '선택 항목 예상 크기', 'Geschätzte Größe der Auswahl', 'Taille estimée de la sélection', 'Tamaño estimado de la selección'),
+})
+
 def _merge_onboarding_translations() -> None:
     import importlib.util
 

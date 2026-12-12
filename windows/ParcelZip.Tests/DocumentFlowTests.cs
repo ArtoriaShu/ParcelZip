@@ -36,6 +36,55 @@ public sealed class DocumentFlowTests : IDisposable
         };
     }
 
+    [Fact]
+    public async Task ImageScopeAndNestedSearchRespectLocationAndLimits()
+    {
+        var file = Path.Combine(_root, "browser.zip");
+        using (var zip = System.IO.Compression.ZipFile.Open(file, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            foreach (var name in new[] { "one.png", "sub/two.png" })
+            {
+                using var picture = zip.CreateEntry(name).Open();
+                picture.Write(Image);
+            }
+            using var child = zip.CreateEntry("nested.zip").Open();
+            using var nested = new System.IO.Compression.ZipArchive(child, System.IO.Compression.ZipArchiveMode.Create);
+            using var item = nested.CreateEntry("images/needle.txt").Open();
+            item.Write("result"u8);
+        }
+        Assert.True(await _document.OpenArchiveAsync(file));
+        var folder = Assert.Single(_document.VisibleEntries, e => e.IsDirectory);
+        Assert.Equal((ulong)Image.Length, await _document.EstimateSelectedSizeAsync([folder]));
+        _document.SetImageScope(1);
+        Assert.Single(_document.VisibleEntries);
+        _document.SetImageScope(2);
+        Assert.Equal(2, _document.VisibleEntries.Count);
+        Assert.Equal((ulong)Image.Length, await _document.EstimateSelectedSizeAsync([folder, _document.FindVisibleEntry("sub/two.png")!]));
+        Assert.Equal("sub/two.png", _document.ShowInOriginalFolder("sub/two.png"));
+        Assert.Equal("sub", _document.CurrentDirectoryPath);
+        Assert.Equal(0, _document.ImageScope);
+        _document.CurrentDirectoryPath = "";
+        await _document.FindFilesAsync(1, "needle", "", null, null, CancellationToken.None);
+        Assert.Null(await _document.LocateFileAsync(0));
+        await _document.FindFilesAsync(2, "needle", "txt", "1", null, CancellationToken.None);
+        Assert.Null(await _document.LocateFileAsync(0));
+        await _document.FindFilesAsync(2, "needle", ".TXT", null, null, CancellationToken.None);
+        Assert.Equal("images/needle.txt", await _document.LocateFileAsync(0));
+        Assert.Equal("images", _document.CurrentDirectoryPath);
+        Assert.Equal(1, _document.NestedDepth);
+        Assert.Null(await _document.LocateFileAsync(0));
+        Assert.Equal(0, _prompts);
+    }
+
+    [Fact]
+    public async Task LockedNestedSearchDoesNotPrompt()
+    {
+        await OpenAsync(Inner);
+        await _document.FindFilesAsync(2, Photo, "", null, null, CancellationToken.None);
+        Assert.Null(await _document.LocateFileAsync(0));
+        Assert.Equal(0, _prompts);
+    }
+
     private async Task<string> OpenAsync(string childPassword)
     {
         var photo = Path.Combine(_root, Photo);

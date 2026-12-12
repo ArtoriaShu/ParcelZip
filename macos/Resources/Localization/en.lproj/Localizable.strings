@@ -197,6 +197,7 @@
 "启用资源管理器右键菜单" = "Enable the File Explorer context menu";
 "图标大小" = "Icon size";
 "在 Windows 11 中，经典右键菜单位于「显示更多选项」中（或按住 Shift 右键）。" = "On Windows 11 the classic context menu is under “Show more options” (or Shift + right-click).";
+"在原目录中显示" = "Show in original folder";
 "在右键菜单中识别伪装成视频或图片的压缩包" = "Detect archives disguised as video or image files in the context menu";
 "在文件上点右键即可解压或压缩。勾选并点击「启用并继续」后才会启用，可随时在设置中关闭。" = "Right-click a file to extract or compress it. Nothing is enabled until you check it and click “Enable and Continue”; turn it off anytime in Settings.";
 "在文件上点右键即可解压或压缩。勾选并点击「启用并继续」后才会注册，可随时在设置中关闭。" = "Right-click a file to extract or compress it. Nothing is registered until you check it and click “Enable and Continue”; turn it off anytime in Settings.";
@@ -337,6 +338,7 @@
 "成功抢救文件" = "Salvaged Files";
 "所有文件" = "All files";
 "所有文件：图片、PDF、视频显示画面，文本和代码显示开头几行，每个缩略图都标出文件格式。" = "All files: images, PDFs and videos show their picture, text and code show their first lines, and every thumbnail is labelled with its format.";
+"所选预计大小" = "Estimated selection size";
 "打开" = "Open";
 "打开修复包" = "Open Repaired Archive";
 "打开内层压缩包" = "Open Nested Archive";

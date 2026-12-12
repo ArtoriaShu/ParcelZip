@@ -836,7 +836,6 @@
 
     renderFileList();
     renderFilmstrip();
-    chooseGalleryEntry();
     const position = directoryChanged && browserView.positions.get(dirKey);
     if (position) {
       appState.selectedIds = new Set(position.ids.filter(id => entryPositions.has(id)));
@@ -844,6 +843,7 @@
       dom.filelistBody.scrollTop = position.y;
       if (appState.primarySelectedId) loadEntryPreview(appState.primarySelectedId);
     }
+    chooseGalleryEntry();
     const restoredId = archiveChanged ? newState.restoredEntryId : null;
     if (restoredId && entryPositions.has(restoredId)) {
       selectSingleEntry(restoredId, entryPositions.get(restoredId));
@@ -1106,10 +1106,6 @@
     dom.recursiveBanner.classList.toggle('hidden', !st.canQuickRecursiveUnpack || !!nested);
     dom.menuExtractRecursive.classList.toggle('hidden', !st.canQuickRecursiveUnpack);
     dom.menuExtractSelected.disabled = appState.selectedIds.size === 0;
-    const picked = document.getElementById('extract-picked');
-    picked.classList.toggle('hidden', !appState.selectedIds.size);
-    picked.textContent = t('提取所选（%d）', appState.selectedIds.size);
-
 
     // Sort indicators
     dom.filelistHeader.querySelectorAll('.col-header').forEach((btn) => {
@@ -1288,6 +1284,12 @@
 
   function chooseGalleryEntry() {
     if (browserView.mode !== 'gallery' || (appState.primarySelectedId && !findArchiveEntry(appState.primarySelectedId)?.isDirectory)) return;
+    const selected = [...appState.selectedIds].map(findArchiveEntry).find(e => e && !e.isDirectory);
+    if (selected) {
+      appState.primarySelectedId = selected.id;
+      loadEntryPreview(selected.id);
+      return;
+    }
     const first = appState.archive.entries?.find(e => !e.isDirectory);
     if (first) selectSingleEntry(first.id, entryPositions.get(first.id));
     else clearPreview();
@@ -1441,7 +1443,10 @@
           const button = (label,method,params) => {
             const b = document.createElement('button');
             b.textContent = t(label);
-            b.onclick = () => invokeHost(method,params).then(refresh).catch(handleHostError);
+            b.onclick = () => {
+              b.blur();
+              invokeHost(method,params).then(refresh).catch(handleHostError);
+            };
             line.append(b);
           };
           if (row.output) button('定位','revealInExplorer',{path:row.output});
@@ -1463,8 +1468,13 @@
       refresh();
       try {
         const s = await invokeHost('spaceSummary');
-        document.getElementById('job-space').textContent = [s.directory, t('本层预计大小')+' '+s.size,
-          t('目标盘可用')+' '+s.available,t('临时盘可用')+' '+s.temporary].join('\n');
+        const lines = [s.directory, t('本层预计大小')+' '+s.size];
+        if (appState.selectedIds.size) {
+          const size = await invokeHost('selectedSize', {entryIds: [...appState.selectedIds]});
+          lines.push(t('所选预计大小') + ' ' + size);
+        }
+        lines.push(t('目标盘可用')+' '+s.available,t('临时盘可用')+' '+s.temporary);
+        document.getElementById('job-space').textContent = lines.join('\n');
       } catch(e) { handleHostError(e); }
     };
   }
@@ -1479,7 +1489,10 @@
     document.getElementById('image-scope').onchange = e => invokeHost('setImageScope', {scope:Number(e.target.value)}).catch(handleHostError);
     document.getElementById('gallery-rotate').onclick = () => {
       const img = dom.previewStage.querySelector('.preview-img');
-      if (img) img.style.rotate = ((parseInt(img.style.rotate) || 0) + 90) % 360 + 'deg';
+      if (!img) return;
+      const angle = ((parseInt(img.style.rotate) || 0) + 90) % 360;
+      img.style.rotate = angle + 'deg';
+      img.classList.toggle('sideways', angle % 180 !== 0);
     };
     document.getElementById('gallery-details').onclick = () => dom.workspace.classList.toggle('hide-gallery-details');
     const toggle = document.getElementById('view-toggle');
@@ -1779,6 +1792,10 @@
 
     syncFilmstripSelection(!fromFilmstrip);
 
+    const picked = document.getElementById('extract-picked');
+    picked.classList.toggle('hidden', !appState.selectedIds.size);
+    picked.textContent = t('提取所选（%d）', appState.selectedIds.size);
+
     dom.menuExtractSelected.disabled = appState.selectedIds.size === 0;
     if (dom.btnDeleteEntries) {
       dom.btnDeleteEntries.disabled = !appState.archive.isEditable || appState.selectedIds.size === 0;
@@ -1796,7 +1813,12 @@
     }
   }
 
+  let selectionSizeTimer;
+  let selectionSizeRevision = 0;
+
   function renderStatusBar() {
+    clearTimeout(selectionSizeTimer);
+    const revision = ++selectionSizeRevision;
     const st = appState.archive;
     setRollingText(dom.statusSummary, st.isOpen
       ? (st.statusSummary || t('共 %d 个文件 · %@', (st.entries || []).length, ''))
@@ -1806,6 +1828,19 @@
       let totalSize = 0;
       for (const id of appState.selectedIds) {
         const e = findArchiveEntry(id);
+        if (e?.isDirectory) {
+          totalSize = null;
+          selectionSizeTimer = setTimeout(async () => {
+            const entryIds = [...appState.selectedIds];
+            try {
+              const size = await invokeHost('selectedSize', {entryIds});
+              if (revision === selectionSizeRevision) {
+                setRollingText(dom.statusSelection, t('已选 %d 项（%@）', entryIds.length, size));
+              }
+            } catch { /* Keep the unknown-size marker if the window closes. */ }
+          }, 100);
+          break;
+        }
         if (e && !e.isDirectory) {
           if (typeof e.size !== 'number') {
             totalSize = null;
@@ -2056,7 +2091,13 @@
     // to the bottom of the pane (as on macOS) instead of stopping after the last line.
     const gutter = Math.max(44, Math.ceil(String(lines.length).length * 7.5 + 22));
     if (blockSize > 1) {
-      const width = lines.reduce((n, line) => Math.max(n, line.length), 0);
+      // Markup and escaped entities have no bearing on the length of a displayed line.
+      let width = 0, start = 0;
+      for (let i = 0; i <= source.length; i++) {
+        if (i !== source.length && source[i] !== '\n') continue;
+        width = Math.max(width, i - start);
+        start = i + 1;
+      }
       return `<div class="text-viewer${highlighted ? ' is-highlighted' : ''}"${lang} style="--gutter-w:${gutter}px"><div class="code-table code-blocks" style="min-width:calc(${width}ch + var(--gutter-w) + 28px)">${rows.join('')}</div></div>`;
     }
     const tableClass = 'code-table';
@@ -3886,6 +3927,19 @@
     const isEditable = !!appState.archive.isEditable;
 
     const items = [];
+    if (single && !entry.isDirectory && (appState.archive.imageScope === 2 || appState.archive.searchQuery)) {
+      items.push({
+        label: t('在原目录中显示'),
+        action: async () => {
+          try {
+            const id = await invokeHost('showInOriginalFolder', { id: entry.id });
+            if (!entryPositions.has(id)) return;
+            selectSingleEntry(id, entryPositions.get(id));
+            scrollEntryRowIntoView(id);
+          } catch (err) { handleHostError(err); }
+        }
+      });
+    }
     if (single && entry.isDirectory) {
       items.push({
         label: t('进入此文件夹'),
@@ -5721,9 +5775,9 @@
           e.preventDefault();
           if (appState.archive.isOpen) {
             if (browserView.mode === 'gallery') { switchView('grid', true); return; }
-      appState.previewVisible = !appState.previewVisible;
-      if (browserView.mode === 'grid') saveViewPref('preview', appState.previewVisible);
-      if (appState.previewVisible && appState.primarySelectedId) loadEntryPreview(appState.primarySelectedId);
+            appState.previewVisible = !appState.previewVisible;
+            if (browserView.mode === 'grid') saveViewPref('preview', appState.previewVisible);
+            if (appState.previewVisible && appState.primarySelectedId) loadEntryPreview(appState.primarySelectedId);
             updatePaneVisibility({ animate: true });
           }
           return;

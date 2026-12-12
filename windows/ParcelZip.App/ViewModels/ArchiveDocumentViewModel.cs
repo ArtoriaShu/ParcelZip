@@ -91,6 +91,7 @@ public sealed partial class ArchiveDocumentViewModel : INotifyPropertyChanged, I
         set
         {
             if (_currentDirectoryPath == value) return;
+            ImageScope = 0;
             _currentDirectoryPath = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(CanNavigateUp));
@@ -967,6 +968,35 @@ public sealed partial class ArchiveDocumentViewModel : INotifyPropertyChanged, I
 
     // --- Internals ---
 
+    public Task<ulong?> EstimateSelectedSizeAsync(IReadOnlyList<ArchiveEntry> selected)
+    {
+        var entries = _allEntries;
+        bool skipJunk = _settings.SkipMacJunkOnExtract;
+        return Task.Run<ulong?>(() =>
+        {
+            var folders = selected.Where(e => e.IsDirectory).Select(e => e.NormalizedPath).ToHashSet(StringComparer.Ordinal);
+            var ids = selected.Select(e => e.Id).ToHashSet(StringComparer.Ordinal);
+            ulong sum = 0;
+            foreach (var file in folders.Count == 0 ? selected : entries)
+            {
+                if (file.IsDirectory || skipJunk && IsMacJunk(file)) continue;
+                if (!ids.Contains(file.Id))
+                {
+                    var parent = file.ParentPath;
+                    while (parent.Length != 0 && !folders.Contains(parent))
+                    {
+                        var slash = parent.LastIndexOf('/');
+                        parent = slash < 0 ? "" : parent[..slash];
+                    }
+                    if (parent.Length == 0) continue;
+                }
+                if (file.UncompressedSize is not { } size) return null;
+                sum = ulong.MaxValue - sum < size ? ulong.MaxValue : sum + size;
+            }
+            return sum;
+        });
+    }
+
     private List<string> ExpandSelectedPaths(IReadOnlyList<ArchiveEntry> selected)
     {
         var paths = new HashSet<string>(StringComparer.Ordinal);
@@ -1045,6 +1075,7 @@ public sealed partial class ArchiveDocumentViewModel : INotifyPropertyChanged, I
     private void ApplyLoadedFrame(ArchiveMetadata meta, List<ArchiveEntry> entries, string? targetDirectory,
         string? restorePath = null)
     {
+        _searchResults = null;
         _metadata = meta;
         ImageScope = 0;
         _allEntries = entries;
