@@ -24,7 +24,7 @@ public sealed record BreadcrumbSegment(
     bool IsArchiveFrame,
     bool IsDisguised);
 
-public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposable
+public sealed partial class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposable
 {
     private readonly IExtractionSettings _settings;
 

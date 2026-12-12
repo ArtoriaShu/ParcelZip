@@ -66,6 +66,7 @@ public struct MainWindowView: View {
                     .zIndex(65)
             }
         }
+        .sheet(isPresented: $searching) { ArchiveSearchView(model: viewModel) }
         .background(WindowHostObserver(windowBox: windowBox))
         .animation(PZMotion.bouncy, value: viewModel.activeTask != nil)
         .animation(PZMotion.bouncy, value: coordinator.activeBackgroundTask != nil)
@@ -501,6 +502,32 @@ public struct MainWindowView: View {
     }
 
     /// Unified Top Breadcrumb Bar: Nesting Layer Capsules + Folder Segments + Layer Export/Repair Menu + Search
+    @State private var searching = false
+    @AppStorage("recordRecent") private var recordRecent = false
+    @AppStorage("recentArchives") private var recentData = Data()
+    private var recent: [String] { (try? JSONDecoder().decode([String].self, from: recentData)) ?? [] }
+
+    private var recentMenu: some View {
+        Menu(L10n.s("最近打开")) {
+            Toggle(L10n.s("记录最近打开"), isOn: $recordRecent)
+            if recordRecent {
+                ForEach(recent, id: \.self) { path in
+                    Menu(path) {
+                        Button(L10n.s("打开压缩包…")) {
+                            Task { await viewModel.openArchive(url: URL(fileURLWithPath: path)) }
+                        }
+                        Button(L10n.s("移除记录")) {
+                            recentData = (try? JSONEncoder().encode(recent.filter { $0 != path })) ?? Data()
+                        }
+                    }
+                }
+                Button(L10n.s("清空记录")) { recentData = Data() }.disabled(recent.isEmpty)
+            }
+        }
+        .onChange(of: recordRecent) { _, enabled in if !enabled { recentData = Data() } }
+        .fixedSize()
+    }
+
     @AppStorage("iconSide") private var iconSide = 128.0
     @AppStorage("layoutPolicy") private var layoutPolicy = "auto"
 
@@ -535,6 +562,7 @@ public struct MainWindowView: View {
                     Text(L10n.s("仅图片")).tag(1)
                     Text(L10n.s("含子目录的图片")).tag(2)
                 }
+                Button(L10n.s("高级搜索")) { searching = true }
                 Menu(L10n.s("排序")) {
                     Button(L10n.s("名称")) { sortBy(.name) }
                     Button(L10n.s("原始大小")) { sortBy(.size) }
@@ -1029,6 +1057,7 @@ public struct MainWindowView: View {
                 }
                 .padding(.top, 4)
                 .pzEntrance(delay: 0.14)
+                recentMenu
             }
             .padding(.horizontal, 36)
             .padding(.vertical, 34)

@@ -1,0 +1,91 @@
+using System.Globalization;
+using ParcelZip.Core.Models;
+using ParcelZip.Core.Services;
+
+namespace ParcelZip.App.ViewModels;
+
+public sealed partial class ArchiveDocumentViewModel
+{
+    private (List<ArchiveEntry> Source, List<string[]> Hits)? _searchResults;
+
+    public async Task<object> FindFilesAsync(int scope, string query, string extension, string? minMB,
+        string? since, CancellationToken token)
+    {
+        var source = _allEntries;
+        var frame = CurrentFrame;
+        var directory = _currentDirectoryPath;
+        var cp = CodePage;
+        var skipJunk = _settings.SkipMacJunkOnExtract;
+        var hits = new List<string[]>();
+        var partial = false;
+        _searchResults = null;
+        if (frame is null) return new { hits, partial };
+        var ext = extension.Trim().TrimStart('.');
+        double.TryParse(minMB, NumberStyles.Float, CultureInfo.InvariantCulture, out var mb);
+        DateTime.TryParseExact(since, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var start);
+        var stack = new Stack<(string File, List<ArchiveEntry> Entries, string[] Path)>();
+        stack.Push((frame.ArchivePath, source, []));
+        ulong left = 256UL * 1024 * 1024;
+        int count = 0, archives = 0;
+        try
+        {
+            while (stack.TryPop(out var current))
+            {
+                foreach (var e in current.Entries)
+                {
+                    if (++count % 256 == 0) await Task.Yield();
+                    token.ThrowIfCancellationRequested();
+                    if (count > 150000 || hits.Count >= 1000 || source != _allEntries)
+                        return Finish(true);
+                    if (e.IsDirectory || skipJunk && IsMacJunk(e) || scope == 0 && e.ParentPath != directory) continue;
+                    if (e.NormalizedPath.Contains(query, StringComparison.OrdinalIgnoreCase)
+                        && (ext.Length == 0 || e.FileExtension.Equals(ext, StringComparison.OrdinalIgnoreCase))
+                        && (mb <= 0 || e.UncompressedSize >= mb * 1048576)
+                        && (start == default || e.ModifiedDate >= start))
+                        hits.Add([.. current.Path, e.Id]);
+                    if (scope != 2 || !e.IsKnownArchiveFile) continue;
+                    var password = current.Path.Length == 0 ? frame.Password : null;
+                    if (current.Path.Length >= 4 || archives >= 48 || e.UncompressedSize is not { } size ||
+                        size > left || (e.IsEncrypted && password is null)) { partial = true; continue; }
+                    left -= size;
+                    archives++;
+                    try
+                    {
+                        var child = await PreviewCacheManager.Shared.GetCachedFilePathAsync(current.File, e, password, cp, null, token);
+                        var listing = await SevenZipEngine.Shared.ListArchiveAsync(child, codePage: cp, cancellationToken: token);
+                        stack.Push((child, listing.Entries, [.. current.Path, e.Id]));
+                    }
+                    catch (Exception ex) when (ex is ArchiveEngineException or IOException or UnauthorizedAccessException)
+                    { partial = true; }
+                }
+            }
+        }
+        catch (OperationCanceledException) { partial = true; }
+        return Finish(partial);
+
+        object Finish(bool incomplete)
+        {
+            if (source == _allEntries && ReferenceEquals(frame, CurrentFrame)) _searchResults = (source, hits);
+            return new { hits, partial = incomplete };
+        }
+    }
+
+    public async Task<string?> LocateFileAsync(int index)
+    {
+        if (_searchResults is not { } result || result.Source != _allEntries ||
+            index < 0 || index >= result.Hits.Count) return null;
+        var chain = result.Hits[index];
+        foreach (var id in chain.SkipLast(1))
+        {
+            var nested = _allEntries.Find(e => e.Id == id);
+            if (nested is null || await DrillIntoNestedEntryAsync(nested) != DrillOutcome.Entered) return null;
+        }
+        var file = _allEntries.Find(e => e.Id == chain[^1]);
+        if (file is null) return null;
+        ImageScope = 0;
+        _searchQuery = string.Empty;
+        CurrentDirectoryPath = file.ParentPath;
+        RefreshVisibleEntries();
+        return file.Id;
+    }
+}

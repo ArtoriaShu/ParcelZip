@@ -49,6 +49,7 @@ public sealed partial class WebBridge : IDisposable
     private CancellationTokenSource? _foregroundPreviewCts;
     private CancellationTokenSource? _officeSheetCts;
     private CancellationTokenSource? _adjacentPrefetchCts;
+    private CancellationTokenSource? _searchCts;
     private CancellationTokenSource? _thumbnailBatchCts;
 
     public event Action? FrontendReady;
@@ -411,6 +412,24 @@ public sealed partial class WebBridge : IDisposable
                     };
                 }
                 return new { entered = false, notArchive = false, name = string.Empty };
+            }
+
+            case "stopSearch":
+                CancelManagedCts(ref _searchCts);
+                return null;
+            case "findFiles":
+            {
+                var cts = ReplaceManagedCts(ref _searchCts);
+                using var search = new CtsScope(cts, () => Interlocked.CompareExchange(ref _searchCts, null, cts));
+                cts.CancelAfter(TimeSpan.FromSeconds(45));
+                return await _vm.FindFilesAsync(GetInt(p, "scope", 1), GetString(p, "query") ?? "",
+                    GetString(p, "ext") ?? "", GetString(p, "minMB"), GetString(p, "since"), search.Token);
+            }
+            case "locateFile":
+            {
+                var selected = await _vm.LocateFileAsync(GetInt(p, "index", -1));
+                PushEvent("state", BuildArchiveState());
+                return selected;
             }
 
             case "setImageScope":
@@ -1841,6 +1860,7 @@ public sealed partial class WebBridge : IDisposable
     public void Dispose()
     {
         _pendingDrop?.Reply.TrySetResult(DropAction.Cancel);
+        CancelManagedCts(ref _searchCts);
         _modalTaskHandle?.Cancel();
         CancelExternalTaskHandles();
         CancelManagedCts(ref _foregroundPreviewCts);

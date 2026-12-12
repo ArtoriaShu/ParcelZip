@@ -711,6 +711,14 @@ public final class ArchiveDocumentViewModel: ObservableObject {
             rememberedLayouts.removeAll()
             directorySelections.removeAll()
             nestedStack = [rootFrame]
+            let defaults = UserDefaults.standard
+            if defaults.bool(forKey: "recordRecent") {
+                let saved = defaults.data(forKey: "recentArchives") ?? Data()
+                var recent = (try? JSONDecoder().decode([String].self, from: saved)) ?? []
+                recent.removeAll { $0 == url.path }
+                recent.insert(url.path, at: 0)
+                defaults.set(try? JSONEncoder().encode(Array(recent.prefix(10))), forKey: "recentArchives")
+            }
             commitOpenedArchive(url: url, metadata: meta, entries: entries, password: resolvedPW, restoreDirectory: nil, restoreSelection: [])
             isLoadingArchive = false
         } catch ArchiveEngineError.cancelled {
@@ -2147,7 +2155,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         }
     }
 
-    private func isHiddenMacJunk(_ entry: ArchiveEntry) -> Bool {
+    func isHiddenMacJunk(_ entry: ArchiveEntry) -> Bool {
         skipMacJunkForDisplay && Self.isMacJunkPath(entry)
     }
 

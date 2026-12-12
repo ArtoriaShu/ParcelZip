@@ -4907,3 +4907,9 @@ body.is-file-dragover .welcome-emblem .welcome-drop-badge svg { animation: none;
 .code-slice { display: flex; content-visibility: auto; contain-intrinsic-block-size: var(--slice-h); }
 .code-slice > div { white-space: pre; line-height: 21px; flex-shrink: 0; }
 #extract-picked { width: auto; flex-shrink: 0; color: var(--accent); white-space: nowrap; }
+
+#advanced-form { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin:14px 0; }
+#advanced-form :is(input,select) { background:var(--bg-hover); border:1px solid var(--border-hairline); padding:7px; border-radius:6px; color:inherit; }
+.path-result { display:block; width:100%; text-align:left; margin:4px 0; padding:8px; color:inherit; background:var(--bg-hover); border-radius:6px; overflow-wrap:anywhere; }
+.path-result:hover { color:var(--accent); }
+#search-hits { max-height:42vh; overflow:auto; }

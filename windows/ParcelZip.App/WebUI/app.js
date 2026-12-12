@@ -746,6 +746,9 @@
     const st = appState.archive;
     document.getElementById('image-scope').value = st.imageScope || 0;
     document.getElementById('view-toggle').classList.toggle('active', !!st.imageScope);
+    if (st.isOpen && !st.isNested && st.archivePath && oldArchivePath !== st.archivePath && viewPref('remember','0') === '1') {
+      saveViewPref('recent', JSON.stringify([st.archivePath,...recentPaths().filter(p => p !== st.archivePath)].slice(0,10)));
+    }
     const archiveChanged = oldArchivePath !== st.archivePath;
     const directoryChanged = archiveChanged || oldDirectory !== st.currentDirectoryPath;
     if (Object.hasOwn(newState, 'entries')) {
@@ -1319,7 +1322,100 @@
     }
   }
 
+  function recentPaths() {
+    try { return JSON.parse(viewPref('recent','[]')).filter(p => typeof p === 'string'); }
+    catch { return []; }
+  }
+
+  function recentDialog() {
+    const remember = viewPref('remember','0') === '1';
+    const paths = remember ? recentPaths() : [];
+    showModal('recent','modal-sm',`
+      <div class="modal-body">
+        <label><input id="remember" type="checkbox" ${remember ? 'checked' : ''}> ${escapeHtml(t('记录最近打开'))}</label>
+        ${paths.map((path,i) => `<div class="view-line"><button data-reopen="${i}" class="path-result">${escapeHtml(path)}</button>
+          <button data-forget="${i}" style="flex:none" aria-label="${escapeHtml(t('移除记录'))}">×</button></div>`).join('')}
+      </div><div class="modal-footer">
+        <button class="btn" id="clear-recent" ${paths.length ? '' : 'disabled'}>${escapeHtml(t('清空记录'))}</button>
+        <button class="btn" id="recent-close">${escapeHtml(t('关闭'))}</button></div>`);
+    document.getElementById('remember').onchange = e => {
+      saveViewPref('remember', e.target.checked ? '1' : '0');
+      if (!e.target.checked) saveViewPref('recent','[]');
+      recentDialog();
+    };
+    document.querySelectorAll('[data-forget]').forEach(b => b.onclick = () => {
+      paths.splice(Number(b.dataset.forget),1);
+      saveViewPref('recent', JSON.stringify(paths));
+      recentDialog();
+    });
+    document.querySelectorAll('[data-reopen]').forEach(b => b.onclick = () => {
+      closeModal();
+      invokeHost('openArchivePath', {path:paths[Number(b.dataset.reopen)]}).catch(handleHostError);
+    });
+    document.getElementById('clear-recent').onclick = () => { saveViewPref('recent','[]'); recentDialog(); };
+    document.getElementById('recent-close').onclick = () => closeModal();
+  }
+
+  function advancedSearch() {
+    const label = key => escapeHtml(t(key));
+    showModal('findFiles','modal-wide',`
+      <div class="modal-body">
+        <h3>${label('高级搜索')}</h3>
+        <form id="advanced-form">
+          <select name="scope">${['当前目录','整个压缩包','包含内层包'].map((key,i) => `<option value="${i}" ${i===1?'selected':''}>${label(key)}</option>`).join('')}</select>
+          <input name="query" placeholder="${label('查找文件名')}">
+          <input name="ext" placeholder="${label('扩展名')}">
+          <input name="minMB" type="number" min="0" step="any" placeholder="${label('最小大小 (MB)')}">
+          <label>${label('修改于此日期之后')}<input name="since" type="date"></label>
+          <button class="btn btn-primary">${label('搜索')}</button>
+        </form>
+        <p id="search-summary"></p><div id="search-hits"></div>
+      </div><div class="modal-footer"><button id="find-close" class="btn">${label('关闭')}</button></div>`,
+      () => invokeHost('stopSearch').catch(()=>{}));
+    const form = document.getElementById('advanced-form');
+    const summary = document.getElementById('search-summary');
+    const results = document.getElementById('search-hits');
+    document.getElementById('find-close').onclick = () => closeModal();
+    form.onsubmit = async e => {
+      e.preventDefault();
+      const values = Object.fromEntries(new FormData(form));
+      values.scope = Number(values.scope);
+      const submit = form.querySelector('button');
+      submit.disabled = true;
+      results.replaceChildren();
+      summary.textContent = t('搜索中…');
+      try {
+        const data = await invokeHost('findFiles', values);
+        if (!form.isConnected) return;
+        summary.textContent = t('找到 %d 项',data.hits.length) + (data.partial ? ' · ' + t('部分内容未搜索（加密、读取失败或达到限制）') : '');
+        data.hits.forEach((path,index) => {
+          const b = document.createElement('button');
+          b.className = 'path-result';
+          b.textContent = path.join('  ›  ');
+          b.onclick = async () => {
+            closeModal(false);
+            try {
+              const id = await invokeHost('locateFile',{index});
+              if (id && entryPositions.has(id)) {
+                selectSingleEntry(id,entryPositions.get(id));
+                scrollEntryRowIntoView(id);
+              }
+            } catch(err) { handleHostError(err); }
+          };
+          results.append(b);
+        });
+      } catch(err) { summary.textContent = err.message; }
+      finally { submit.disabled = false; }
+    };
+  }
+
   function bindViewControls() {
+    document.getElementById('recent-button').onclick = recentDialog;
+    document.getElementById('advanced-search').onclick = () => {
+      document.getElementById('view-panel').hidePopover();
+      advancedSearch();
+    };
+
     document.getElementById('image-scope').onchange = e => invokeHost('setImageScope', {scope:Number(e.target.value)}).catch(handleHostError);
     document.getElementById('gallery-rotate').onclick = () => {
       const img = dom.previewStage.querySelector('.preview-img');

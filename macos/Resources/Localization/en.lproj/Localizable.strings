@@ -102,6 +102,7 @@
 "修复注册信息" = "Repair Registration";
 "修复注册信息失败：%@" = "Couldn’t repair registration: %@";
 "修复的 ZIP 仍包含前置数据或无法读取中央目录。" = "The repaired ZIP still contains prepended data or an unreadable central directory.";
+"修改于此日期之后" = "Modified since";
 "修改时间" = "Date Modified";
 "偏移" = "Offset";
 "停止" = "Stop";
@@ -149,6 +150,7 @@
 "勾选只表示本次要设置的格式，点击按钮后才会生效。" = "Checking a format only marks it for this change; nothing happens until you click the button.";
 "包体积：%@" = "Archive Size: %@";
 "包内图片预览" = "In-Archive Image Preview";
+"包含内层包" = "Include nested archives";
 "十六进制查看" = "Hex Inspector";
 "半屏预览（55% 宽）" = "Half-Screen Preview (55% Width)";
 "压缩为 .7z" = "Compress to .7z";
@@ -342,11 +344,14 @@
 "打开系统设置" = "Open System Settings";
 "打开系统设置…" = "Open System Settings…";
 "打开软件界面浏览" = "Open in ParcelZip";
+"扩展名" = "Extension";
 "批处理已取消" = "Batch cancelled";
 "批量操作结果" = "Batch Results";
 "批量选择" = "Bulk selection";
 "找不到 ZIP 中央目录结束记录。" = "ZIP End of Central Directory record not found.";
 "找不到内置 7zz 引擎：%@" = "Bundled 7zz engine not found: %@";
+"找不到文件" = "File not found";
+"找到 %d 项" = "%d matches";
 "抢救恢复" = "salvaged";
 "抢救提取目标文件夹" = "Destination Folder for Salvaged Files";
 "拖入 .mp4、.jpg 等文件即可识别" = "Drop in .mp4, .jpg and similar files";
@@ -371,12 +376,15 @@
 "提取选中项到…" = "Extract Selected To…";
 "提取选中项到此处" = "Extract Selected Here";
 "提示" = "Notice";
+"搜索" = "Search";
+"搜索中…" = "Searching…";
 "摘要：%@" = "Summary: %@";
 "操作失败" = "Operation Failed";
 "操作已取消。" = "Operation cancelled.";
 "支持常见压缩格式，也能直接打开嵌在视频或图片中的压缩包" = "Opens all common archive formats, including archives embedded in video or image files";
 "收进一个子菜单（推荐）" = "Group under one submenu (Recommended)";
 "放大" = "Zoom In";
+"整个压缩包" = "Entire archive";
 "文件体积为 %@，为避免占用临时空间与等待，默认不自动提取预览。" = "This file is %@. Auto-preview is skipped to avoid temporary disk usage and delay.";
 "文件关联" = "File Associations";
 "文件关联失败：%@" = "File association failed: %@";
@@ -424,7 +432,9 @@
 "替换已存在文件" = "Replace Existing Files";
 "最大化" = "Maximize";
 "最小化" = "Minimize";
+"最小大小 (MB)" = "Minimum size (MB)";
 "最快速度" = "Fastest";
+"最近打开" = "Recent archives";
 "最高压缩率" = "Ultra";
 "未启用" = "Not enabled";
 "未启用 / 已跳过" = "Not enabled / skipped";
@@ -538,6 +548,7 @@
 "添加文件到当前压缩包" = "Add Files to Current Archive";
 "添加文件或文件夹…" = "Add Files or Folders…";
 "添加注释" = "Add Comment";
+"清空记录" = "Clear history";
 "清除" = "Clear";
 "清除选择" = "Clear Selection";
 "源文件：%@" = "Source: %@";
@@ -564,6 +575,7 @@
 "移除前置数据并修复…" = "Remove Prepended Data & Repair…";
 "移除前置数据并另存到原目录…" = "Remove Prepended Data & Save to Original Folder…";
 "移除压缩包前附加的视频或图片数据及尾部多余字节，校正 ZIP 中央目录，另存为标准压缩包" = "Remove prepended video or image data and trailing bytes, correct the ZIP central directory, and save a standard archive";
+"移除记录" = "Remove from history";
 "稍后继续" = "Continue Later";
 "稍后设置" = "Set Up Later";
 "立即清理" = "Clear Now";
@@ -615,6 +627,7 @@
 "解压结果" = "Extraction Results";
 "让 ParcelZip 打开压缩文件" = "Let ParcelZip Open Your Archives";
 "记住上次视图" = "Remember last view";
+"记录最近打开" = "Remember recent archives";
 "设为默认应用" = "Set as Default";
 "设置" = "Settings";
 "设置密码加密（AES-256）" = "Encrypt with Password (AES-256)";
@@ -699,6 +712,7 @@
 "通过" = "Passed";
 "通过（%d 个文件）" = "Passed (%d files)";
 "遇到同名文件或文件夹时" = "When destination item exists";
+"部分内容未搜索（加密、读取失败或达到限制）" = "Partial results (locked, unreadable or limit reached)";
 "重命名" = "Rename";
 "重命名…" = "Rename…";
 "重命名失败：%@" = "Rename failed: %@";
@@ -720,6 +734,7 @@
 "预览面板" = "Preview Pane";
 "首次启动引导" = "First-Run Setup";
 "高压缩率" = "Maximum";
+"高级搜索" = "Advanced search";
 "默认右侧预览宽度" = "Default Quick Preview width";
 "默认打开方式与临时缓存" = "Default App & Temporary Cache";
 "默认用 ParcelZip 打开：%@" = "Open with ParcelZip by default: %@";

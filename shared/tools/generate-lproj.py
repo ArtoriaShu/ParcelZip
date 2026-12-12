@@ -5152,6 +5152,24 @@ TRANSLATIONS.update({
     '提取所选（%d）': ('Extract selected (%d)', '提取所選（%d）', '選択項目を展開（%d）', '선택 항목 풀기(%d)', 'Auswahl entpacken (%d)', 'Extraire la sélection (%d)', 'Extraer selección (%d)'),
 })
 
+TRANSLATIONS.update({
+    '最近打开': ('Recent archives', '最近開啟', '最近開いた書庫', '최근 압축 파일', 'Zuletzt geöffnet', 'Archives récentes', 'Archivos recientes'),
+    '记录最近打开': ('Remember recent archives', '記錄最近開啟', '履歴を保存', '최근 기록 저장', 'Verlauf speichern', 'Conserver l’historique', 'Guardar historial'),
+    '清空记录': ('Clear history', '清空記錄', '履歴を消去', '기록 지우기', 'Verlauf löschen', 'Effacer l’historique', 'Borrar historial'),
+    '移除记录': ('Remove from history', '移除記錄', '履歴から削除', '기록에서 삭제', 'Aus Verlauf entfernen', 'Retirer de l’historique', 'Quitar del historial'),
+    '高级搜索': ('Advanced search', '進階搜尋', '詳細検索', '고급 검색', 'Erweiterte Suche', 'Recherche avancée', 'Búsqueda avanzada'),
+    '包含内层包': ('Include nested archives', '包含內層壓縮檔', '入れ子の書庫を含める', '중첩 압축 파일 포함', 'Innere Archive einbeziehen', 'Inclure les archives imbriquées', 'Incluir archivos anidados'),
+    '整个压缩包': ('Entire archive', '整個壓縮檔', '書庫全体', '전체 압축 파일', 'Gesamtes Archiv', 'Archive entière', 'Archivo completo'),
+    '扩展名': ('Extension', '副檔名', '拡張子', '확장자', 'Erweiterung', 'Extension', 'Extensión'),
+    '最小大小 (MB)': ('Minimum size (MB)', '最小大小 (MB)', '最小サイズ (MB)', '최소 크기 (MB)', 'Mindestgröße (MB)', 'Taille minimale (Mo)', 'Tamaño mínimo (MB)'),
+    '修改于此日期之后': ('Modified since', '修改於此日期之後', '更新日以降', '수정일 이후', 'Geändert seit', 'Modifié depuis le', 'Modificado desde'),
+    '搜索': ('Search', '搜尋', '検索', '검색', 'Suchen', 'Rechercher', 'Buscar'),
+    '搜索中…': ('Searching…', '搜尋中…', '検索中…', '검색 중…', 'Suche läuft…', 'Recherche…', 'Buscando…'),
+    '找到 %d 项': ('%d matches', '找到 %d 項', '%d 件', '결과 %d개', '%d Treffer', '%d résultats', '%d resultados'),
+    '部分内容未搜索（加密、读取失败或达到限制）': ('Partial results (locked, unreadable or limit reached)', '部分內容未搜尋（加密、讀取失敗或達到限制）', '一部未検索（暗号化、読込失敗または上限）', '일부 검색 제외(암호화, 읽기 실패 또는 제한)', 'Teilweise durchsucht (gesperrt, Lesefehler oder Limit)', 'Résultats partiels (verrouillage, erreur ou limite)', 'Resultados parciales (bloqueo, error o límite)'),
+    '找不到文件': ('File not found', '找不到檔案', 'ファイルが見つかりません', '파일을 찾을 수 없음', 'Datei nicht gefunden', 'Fichier introuvable', 'No se encontró el archivo'),
+})
+
 def _merge_onboarding_translations() -> None:
     import importlib.util
 
