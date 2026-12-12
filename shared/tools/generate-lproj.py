@@ -5199,6 +5199,11 @@ TRANSLATIONS.update({
     '所选预计大小': ('Estimated selection size', '所選預計大小', '選択項目の推定サイズ', '선택 항목 예상 크기', 'Geschätzte Größe der Auswahl', 'Taille estimée de la sélection', 'Tamaño estimado de la selección'),
 })
 
+TRANSLATIONS.update({
+    '跳过加密包 %d · 读取失败 %d · 达到限制 %d': ('Skipped encrypted %d · Read errors %d · Limits %d', '略過加密檔 %d · 讀取失敗 %d · 達到限制 %d', '暗号化 %d · 読み込み失敗 %d · 上限 %d', '암호화 건너뜀 %d · 읽기 실패 %d · 제한 %d', 'Verschlüsselt %d · Lesefehler %d · Limits %d', 'Chiffrés ignorés %d · Erreurs de lecture %d · Limites %d', 'Cifrados omitidos %d · Errores de lectura %d · Límites %d'),
+    '搜索超时，已保留找到的结果': ('Search timed out. Results found so far are shown.', '搜尋逾時，已保留找到的結果', '検索がタイムアウトしました。取得済みの結果を表示します。', '검색 시간이 초과되어 찾은 결과만 표시합니다.', 'Zeitlimit erreicht. Bisherige Treffer werden angezeigt.', 'Délai dépassé. Les résultats trouvés sont affichés.', 'Tiempo agotado. Se muestran los resultados encontrados.'),
+})
+
 def _merge_onboarding_translations() -> None:
     import importlib.util
 

@@ -10,7 +10,7 @@ struct ArchiveSearchView: View {
     @State private var since = Date()
     @State private var useDate = false
     @State private var matches: [[String]] = []
-    @State private var partial = false
+    @State private var notice = ""
     @State private var ran = false
     @State private var search: Task<Void, Never>?
     @State private var revision: UUID?
@@ -34,7 +34,7 @@ struct ArchiveSearchView: View {
                     DatePicker("", selection: $since, displayedComponents: .date).disabled(!useDate)
                 }
             }.disabled(search != nil)
-            if partial { Text(L10n.s("部分内容未搜索（加密、读取失败或达到限制）")).foregroundStyle(.secondary) }
+            if !notice.isEmpty { Text(notice).foregroundStyle(.secondary) }
             List(matches, id: \.self) { hit in
                 Button(hit.joined(separator: "  ›  ")) {
                     dismiss()
@@ -62,13 +62,13 @@ struct ArchiveSearchView: View {
     private func perform() async {
         revision = model.archiveListingID
         matches = []
-        partial = false
+        notice = ""
         ran = true
         let result = await model.findFiles(scope: scope, query: query, ext: ext,
             minMB: Double(minMB) ?? 0, since: useDate ? Calendar.current.startOfDay(for: since) : nil)
         guard !Task.isCancelled, revision == model.archiveListingID else { return }
         matches = result.hits
-        partial = result.partial
+        notice = result.notice
     }
 }
 
@@ -85,50 +85,84 @@ extension ArchiveDocumentViewModel {
         updateSelection([item.id])
     }
 
-    func findFiles(scope: Int, query: String, ext: String, minMB: Double, since: Date?) async
-        -> (hits: [[String]], partial: Bool) {
-        guard let url = archiveURL else { return ([], false) }
+    struct SearchResult {
+        var hits: [[String]] = []
+        var encrypted = 0, failed = 0, limited = 0
+        var timedOut = false
+        var partial: Bool { timedOut || encrypted + failed + limited > 0 }
+        var notice: String {
+            guard partial else { return "" }
+            let counts = L10n.f("跳过加密包 %d · 读取失败 %d · 达到限制 %d", encrypted, failed, limited)
+            return timedOut ? L10n.s("搜索超时，已保留找到的结果") + "\n" + counts : counts
+        }
+    }
+
+    func findFiles(scope: Int, query: String, ext: String, minMB: Double, since: Date?,
+                   timeout: Duration = .seconds(45)) async -> SearchResult {
+        var result = SearchResult()
+        guard let url = archiveURL else { return result }
         let revision = archiveListingID
-        var partial = false
+        let handle = ArchiveTaskHandle()
+        let timer = Task.detached {
+            do { try await Task.sleep(for: timeout) } catch { return }
+            handle.cancel()
+        }
+        let workspace = NestedWorkspaceManager.shared
+        var scratch: [URL] = []
+        defer {
+            timer.cancel()
+            scratch.forEach(workspace.releaseScratchDirectory)
+        }
         let prefix = ext.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ". "))
         let bytes = minMB * 1048576
         let date = since ?? .distantPast
         let cp = codePage
-        let started = Date()
+        let deadline = ContinuousClock.now + timeout
         var left = 256 * 1024 * 1024, count = 0, archives = 0
-        var hits: [[String]] = []
         var stack: [(URL, [ArchiveEntry], [String])] = [(url, allEntries, [])]
         while let (source, entries, path) = stack.popLast() {
-            for entry in entries where !entry.isDirectory {
+            for entry in entries {
                 count += 1
                 if count % 256 == 0 { await Task.yield() }
-                guard !Task.isCancelled, archiveListingID == revision else { return ([], true) }
-                if count > 150000 || hits.count >= 1000 || Date().timeIntervalSince(started) > 45 {
-                    return (hits, true)
-                }
+                guard !Task.isCancelled, archiveListingID == revision else { return SearchResult() }
+                if handle.isCancelled || ContinuousClock.now >= deadline { result.timedOut = true; return result }
+                if count > 150000 || result.hits.count >= 1000 { result.limited += 1; return result }
+                if entry.isDirectory { continue }
                 if scope == 0 && entry.parentPath != selectedDirectoryPath { continue }
                 if isHiddenMacJunk(entry) { continue }
                 if (query.isEmpty || entry.normalizedPath.localizedCaseInsensitiveContains(query)),
                    (prefix.isEmpty || entry.fileExtension.lowercased() == prefix),
                    (bytes == 0 || Double(entry.uncompressedSize ?? 0) >= bytes),
                    (entry.modifiedDate ?? .distantPast) >= date {
-                    hits.append(path + [entry.id])
+                    result.hits.append(path + [entry.id])
                 }
                 guard scope == 2, entry.isKnownArchiveFile else { continue }
-                guard path.count < 4, archives < 48, let size = entry.uncompressedSize, size <= left,
-                      !entry.isEncrypted || (path.isEmpty && sessionPassword != nil) else { partial = true; continue }
+                let password = path.isEmpty ? sessionPassword : nil
+                if entry.isEncrypted && password == nil { result.encrypted += 1; continue }
+                guard path.count < 4, archives < 48, let size = entry.uncompressedSize,
+                      size <= left else { result.limited += 1; continue }
                 archives += 1
                 left -= Int(size)
                 do {
-                    let child = try await PreviewCacheManager.shared.cachedFileURL(for: source, entry: entry,
-                        password: path.isEmpty ? sessionPassword : nil, codePage: cp,
-                        explicitType: path.isEmpty ? explicitArchiveType : nil)
+                    let dir = try workspace.allocateScratchDirectory(requiredBytes: size)
+                    scratch.append(dir)
+                    let child = try await SevenZipEngine.shared.extractSingleFileToTemp(
+                        from: source, entryPath: entry.path, destinationFile: dir.appendingPathComponent("inner"),
+                        password: password, codePage: cp, explicitType: path.isEmpty ? explicitArchiveType : nil,
+                        maxBytes: size, taskHandle: handle)
                     try Task.checkCancellation()
-                    let listing = try await SevenZipEngine.shared.listArchive(at: child, codePage: cp)
+                    let listing = try await SevenZipEngine.shared.listing(at: child, password: nil,
+                        codePage: cp, taskHandle: handle)
                     stack.append((child, listing.entries, path + [entry.id]))
-                } catch { partial = true }
+                } catch ArchiveEngineError.passwordRequired, ArchiveEngineError.wrongPassword {
+                    result.encrypted += 1
+                } catch {
+                    if Task.isCancelled { return SearchResult() }
+                    if handle.isCancelled { result.timedOut = true; return result }
+                    result.failed += 1
+                }
             }
         }
-        return (hits, partial)
+        return result
     }
 }

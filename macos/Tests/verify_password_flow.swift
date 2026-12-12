@@ -72,6 +72,8 @@ struct DocumentFlowVerifier {
               browser.primarySelectedEntry?.name == "4.jpg" else { throw Failure("Original folder") }
         browser.navigateToDirectory("")
         browser.imageScope = 0
+        let expired = await browser.findFiles(scope: 2, query: "", ext: "", minMB: 0, since: nil, timeout: .zero)
+        guard expired.timedOut, expired.hits.isEmpty else { throw Failure("Expired search ran") }
         let shallow = await browser.findFiles(scope: 1, query: "needle", ext: "", minMB: 0, since: nil)
         let deep = await browser.findFiles(scope: 2, query: "needle", ext: ".TXT", minMB: 0, since: nil)
         guard shallow.hits.isEmpty, !deep.partial, deep.hits == [["nested.zip", "images/needle.txt"]] else {

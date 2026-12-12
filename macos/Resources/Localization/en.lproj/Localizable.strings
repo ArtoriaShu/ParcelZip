@@ -387,6 +387,7 @@
 "提示" = "Notice";
 "搜索" = "Search";
 "搜索中…" = "Searching…";
+"搜索超时，已保留找到的结果" = "Search timed out. Results found so far are shown.";
 "摘要：%@" = "Summary: %@";
 "操作失败" = "Operation Failed";
 "操作已取消。" = "Operation cancelled.";
@@ -678,6 +679,7 @@
 "跟随系统外观" = "Follow System Appearance";
 "跳过" = "Skip";
 "跳过全部" = "Skip All";
+"跳过加密包 %d · 读取失败 %d · 达到限制 %d" = "Skipped encrypted %d · Read errors %d · Limits %d";
 "跳过已存在文件" = "Skip Existing Files";
 "跳过引导" = "Skip Setup";
 "跳过此包" = "Skip Archive";

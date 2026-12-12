@@ -387,6 +387,7 @@
 "提示" = "Information";
 "搜索" = "Rechercher";
 "搜索中…" = "Recherche…";
+"搜索超时，已保留找到的结果" = "Délai dépassé. Les résultats trouvés sont affichés.";
 "摘要：%@" = "Résumé : %@";
 "操作失败" = "Échec de l’opération";
 "操作已取消。" = "Opération annulée.";
@@ -678,6 +679,7 @@
 "跟随系统外观" = "Selon l’apparence du système";
 "跳过" = "Ignorer";
 "跳过全部" = "Tout ignorer";
+"跳过加密包 %d · 读取失败 %d · 达到限制 %d" = "Chiffrés ignorés %d · Erreurs de lecture %d · Limites %d";
 "跳过已存在文件" = "Ignorer les fichiers existants";
 "跳过引导" = "Ignorer la configuration";
 "跳过此包" = "Ignorer cette archive";

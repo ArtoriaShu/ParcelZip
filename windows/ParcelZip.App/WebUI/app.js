@@ -1389,7 +1389,10 @@
       try {
         const data = await invokeHost('findFiles', values);
         if (!form.isConnected) return;
-        summary.textContent = t('找到 %d 项',data.hits.length) + (data.partial ? ' · ' + t('部分内容未搜索（加密、读取失败或达到限制）') : '');
+        const messages = [t('找到 %d 项', data.hits.length)];
+        if (data.timedOut) messages.push(t('搜索超时，已保留找到的结果'));
+        if (data.partial) messages.push(t('跳过加密包 %d · 读取失败 %d · 达到限制 %d', data.encrypted, data.failed, data.limited));
+        summary.textContent = messages.join(' · ');
         data.hits.forEach((path,index) => {
           const b = document.createElement('button');
           b.className = 'path-result';
