@@ -1462,24 +1462,19 @@
     };
   }
 
-  const sessionOutputs = [];
   let liveProgress = null;
-  function addOutput(name, state, output) {
-    sessionOutputs.unshift({name, state, output});
-    sessionOutputs.splice(30);
-  }
   function bindJobs() {
     const panel = document.getElementById('job-panel');
     const list = document.getElementById('job-list');
     let poll;
-    const states = { password:'等待密码', queued:'排队中', running:'处理中', failed:'失败', cancelled:'已取消', done:'完成' };
+    const states = { skipped:'已跳过', password:'等待密码', queued:'排队中', running:'处理中', failed:'失败', cancelled:'已取消', done:'完成' };
     const refresh = async () => {
       clearTimeout(poll);
       if (!panel.matches(':popover-open')) return;
       try {
         const jobs = await invokeHost('browserJobs');
-        const rows = jobs.concat(sessionOutputs);
-        if (liveProgress && !rows.some(row => row.state === 'running')) rows.unshift({name:liveProgress.title,state:'running'});
+        const rows = jobs;
+        if (liveProgress && !rows.some(row => ['queued','running','password'].includes(row.state))) rows.unshift({name:liveProgress.title,state:'running'});
         const frag = document.createDocumentFragment();
         rows.forEach(row => {
           const line = document.createElement('div');
@@ -1502,7 +1497,7 @@
             line.append(b);
           };
           if (row.output) button('定位','revealInExplorer',{path:row.output});
-          if (row.state === 'failed' && row.id) button('重试','retryJob',{id:row.id});
+          if (row.state === 'failed' && row.canRetry) button('重试','retryJob',{id:row.id});
           if (['running','queued','password'].includes(row.state)) button('取消',row.id?'stopJob':'cancelTask',{id:row.id});
           frag.append(line);
         });
@@ -1511,7 +1506,6 @@
       } catch(e) { handleHostError(e); }
     };
     document.getElementById('jobs-clear').onclick = () => {
-      sessionOutputs.length = 0;
       invokeHost('clearJobs').then(refresh).catch(handleHostError);
     };
     const all = document.getElementById('job-extract');
@@ -4606,7 +4600,6 @@
         });
         if (appState.activeModal === modalRef) closeModal(false);
         if (res && res.createdPath) {
-          addOutput(fileBaseName(res.createdPath),'done',res.createdPath);
           showToast(t('已创建压缩包：%@', fileBaseName(res.createdPath)));
         }
       } catch (err) {
@@ -5349,7 +5342,6 @@
   // --- 16.6 Batch Results Modal ---
   function openBatchResultsModal(payload = {}) {
     const items = Array.isArray(payload.items) ? payload.items : (Array.isArray(payload) ? payload : []);
-    items.forEach(item => addOutput(fileBaseName(item.archivePath || item.fileName || ''), item.succeeded ? 'done' : item.skipped ? 'cancelled' : 'failed', item.outputPath));
     const okCount = items.filter((i) => i.succeeded).length;
     const skipCount = items.filter((i) => i.skipped).length;
     const failCount = items.filter((i) => !i.succeeded && !i.skipped).length;
@@ -6021,9 +6013,6 @@
 
       if (msg.type === 'event') {
         switch (msg.event) {
-          case 'createdArchive':
-            addOutput(fileBaseName(msg.data), 'done', msg.data);
-            break;
           case 'listingChunk':
             receiveListingChunk(msg.data);
             break;

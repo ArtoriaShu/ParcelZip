@@ -71,12 +71,61 @@ public sealed partial class WebBridge
         }
     }
 
-    private object BrowserJobs() => OpenBridges.SelectMany(bridge => bridge._jobs.Select(job => new
+    private sealed record JobSummary(Guid Id, string Name, string State, string? Output,
+        string? Error, double? Fraction, bool CanRetry);
+
+    private static readonly List<ExternalJob> External = [];
+
+    // Shell operations and creation sheets can outlive a specific WebView. Retain
+    // only their display information, never the command, source paths or password.
+    internal sealed class ExternalJob : IDisposable
     {
-        job.Id, job.Name, job.Output, job.Error,
-        State = job.State == "running" && !bridge._pendingPasswords.IsEmpty ? "password" : job.State,
-        Fraction = job.State == "running" ? bridge._vm.ActiveTask?.FractionCompleted : null
-    })).ToArray();
+        internal readonly Guid Id = Guid.NewGuid();
+        internal readonly string Name;
+        internal string State = "queued";
+        internal string? Output;
+        internal ArchiveTaskHandle? Handle;
+        internal volatile ArchiveTaskProgress? Progress;
+
+        internal ExternalJob(string name, ArchiveTaskHandle handle)
+        {
+            Name = name;
+            Handle = handle;
+            lock (External) External.Insert(0, this);
+        }
+
+        internal void Complete(string path)
+        {
+            Output = path;
+            State = "done";
+        }
+
+        public void Dispose()
+        {
+            lock (External)
+            {
+                if (State is "queued" or "running" or "password")
+                    State = Handle?.IsCancelled == true ? "cancelled" : "failed";
+                Handle = null;
+                Progress = null;
+                foreach (var stale in External.Where(j => j.Handle == null).Skip(30).ToArray())
+                    External.Remove(stale);
+            }
+        }
+    }
+
+    private object BrowserJobs()
+    {
+        var rows = OpenBridges.SelectMany(bridge => bridge._jobs.Select(job => new JobSummary(
+            job.Id, job.Name,
+            job.State == "running" && !bridge._pendingPasswords.IsEmpty ? "password" : job.State,
+            job.Output, job.Error, job.State == "running" ? bridge._vm.ActiveTask?.FractionCompleted : null,
+            job.State == "failed"))).ToList();
+        lock (External)
+            rows.AddRange(External.Select(j => new JobSummary(j.Id, j.Name, j.State, j.Output,
+                null, j.Progress?.FractionCompleted, false)));
+        return rows.OrderBy(row => row.State is "queued" or "running" or "password" ? 0 : 1).ToArray();
+    }
 
     private string? _chosenDirectory;
 

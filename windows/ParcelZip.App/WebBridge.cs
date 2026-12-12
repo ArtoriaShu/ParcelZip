@@ -514,12 +514,19 @@ public sealed partial class WebBridge : IDisposable
             case "spaceSummary": return await SpaceSummaryAsync();
             case "browserJobs": return BrowserJobs();
             case "clearJobs":
+                lock (External) External.RemoveAll(j => j.Handle == null);
                 foreach (var owner in OpenBridges) owner._jobs.RemoveAll(j => j.State is not ("queued" or "running"));
                 return null;
             case "stopJob":
             case "retryJob":
             {
                 var id = GetString(p, "id");
+                if (method == "stopJob")
+                {
+                    ArchiveTaskHandle? external;
+                    lock (External) external = External.Find(j => j.Id.ToString() == id)?.Handle;
+                    if (external != null) { external.Cancel(); return null; }
+                }
                 var owner = OpenBridges.FirstOrDefault(b => b._jobs.Exists(j => j.Id.ToString() == id));
                 var job = owner?._jobs.Find(j => j.Id.ToString() == id);
                 if (owner == null || job == null) return null;
@@ -1143,7 +1150,7 @@ public sealed partial class WebBridge : IDisposable
         {
             var file = await Windows.Storage.StorageFile.GetFileFromPathAsync(path).AsTask(token).ConfigureAwait(false);
             var props = await file.Properties.GetVideoPropertiesAsync().AsTask(token).ConfigureAwait(false);
-            var seconds = (long)Math.Round(props.Duration.TotalSeconds);
+            var seconds = (long)Math.Round(props.Duration.TotalSeconds, MidpointRounding.AwayFromZero);
             return seconds > 0 ? $"{seconds / 60}:{seconds % 60:00}" : null;
         }
         catch (Exception ex) when (ex is not OperationCanceledException) { return null; }
@@ -1399,10 +1406,12 @@ public sealed partial class WebBridge : IDisposable
         var fileName = name.EndsWith(extSuffix, StringComparison.OrdinalIgnoreCase) ? name : $"{name}{extSuffix}";
         var outPath = Path.Combine(outputDir, fileName);
         _modalTaskHandle = new ArchiveTaskHandle();
+        using var job = new ExternalJob(fileName, _modalTaskHandle);
         try
         {
             PushProgress(new ArchiveTaskProgress(L10n.S("排队中"), -1, fileName));
             using var writer = await ArchiveWriter.AcquireAsync(_modalTaskHandle, _windowClosing.Token);
+            job.State = "running";
             var created = await SevenZipEngine.Shared.CreateArchiveAsync(
                 sources,
                 new CompressionOptions
@@ -1419,7 +1428,8 @@ public sealed partial class WebBridge : IDisposable
                     Comment = string.IsNullOrWhiteSpace(comment) ? null : comment
                 },
                 taskHandle: _modalTaskHandle,
-                onProgress: prog => PushProgress(prog));
+                onProgress: prog => { job.Progress = prog; PushProgress(prog); });
+            job.Complete(created);
             PushProgress(null);
             await _vm.OpenArchiveAsync(created, string.IsNullOrEmpty(pwd) ? null : pwd);
             return new { createdPath = created };

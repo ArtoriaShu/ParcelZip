@@ -472,14 +472,17 @@ public sealed class ParcelZipAppContext : ApplicationContext
                     : (Path.GetDirectoryName(Path.GetFullPath(archivePath)) ?? Environment.CurrentDirectory);
                 bool userSkipped = false;
 
+                using var job = new WebBridge.ExternalJob(Path.GetFileName(archivePath), taskHandle);
                 try
                 {
                     using var writer = await ArchiveWriter.AcquireAsync(taskHandle);
+                    job.State = "running";
                     var report = await NestedWorkspaceManager.Shared.RecursiveExtractAsync(
                         archivePath,
                         destinationParent,
                         passwordProvider: async (layerName, isRetry, verify) =>
                         {
+                            job.State = "password";
                             var subtitle = remaining > 1
                                 ? L10n.F("正在处理「%@」（本批还剩 %d 个）", layerName, remaining)
                                 : L10n.F("正在处理「%@」", layerName);
@@ -495,6 +498,7 @@ public sealed class ParcelZipAppContext : ApplicationContext
                                 userSkipped = true;
                                 return null;
                             }
+                            job.State = "running";
                             if (res.RememberForSession) sessionPassword = res.Password;
                             return res.Password;
                         },
@@ -504,12 +508,14 @@ public sealed class ParcelZipAppContext : ApplicationContext
                         taskHandle: taskHandle,
                         onProgress: prog =>
                         {
+                            job.Progress = prog;
                             latestProgress = prog;
                             var currentHud = hud;
                             if (currentHud is { IsDisposed: false }) currentHud.UpdateProgress(prog);
                         },
                         mode: mode);
 
+                    job.Complete(report.OutputPath);
                     var summary = report.LayersTraversed.Count > 1
                         ? L10n.F("逐层解压完成（%d 层 · %d 个文件）：%@", report.LayersTraversed.Count, report.ExtractedFileCount, Path.GetFileName(report.OutputPath))
                         : L10n.F("已解压至「%@」", Path.GetFileName(report.OutputPath));
@@ -517,6 +523,7 @@ public sealed class ParcelZipAppContext : ApplicationContext
                 }
                 catch (ArchiveEngineException ex) when (ex.Kind == ArchiveEngineErrorKind.Cancelled)
                 {
+                    job.State = userSkipped ? "skipped" : "cancelled";
                     if (userSkipped)
                     {
                         results.Add(new BatchItemResult(archivePath, false, L10n.S("已跳过"), Skipped: true));
@@ -583,15 +590,18 @@ public sealed class ParcelZipAppContext : ApplicationContext
                     : (Path.GetDirectoryName(Path.GetFullPath(archivePath)) ?? Environment.CurrentDirectory);
                 bool userSkipped = false;
 
+                using var job = new WebBridge.ExternalJob(Path.GetFileName(archivePath), batchHandle);
                 try
                 {
                     using var writer = await ArchiveWriter.AcquireAsync(batchHandle);
+                    job.State = "running";
                     var report = await NestedWorkspaceManager.Shared.RecursiveExtractAsync(
                         archivePath,
                         destinationParent,
                         passwordProvider: async (layerName, isRetry, verify) =>
                         {
                             if (bringToFrontOnPrompt && !host.IsDisposed) Win32InteropHelper.BringToForeground(host);
+                            job.State = "password";
                             var subtitle = remaining > 1
                                 ? L10n.F("正在处理「%@」（本批还剩 %d 个）", layerName, remaining)
                                 : L10n.F("正在处理「%@」", layerName);
@@ -604,6 +614,7 @@ public sealed class ParcelZipAppContext : ApplicationContext
                                 userSkipped = true;
                                 return null;
                             }
+                            job.State = "running";
                             if (res.RememberForSession) sessionPassword = res.Password;
                             return res.Password;
                         },
@@ -613,10 +624,12 @@ public sealed class ParcelZipAppContext : ApplicationContext
                         taskHandle: batchHandle,
                         onProgress: prog =>
                         {
+                            job.Progress = prog;
                             if (Volatile.Read(ref batchFinished) == 0 && !host.IsDisposed) host.Bridge.PushProgress(prog);
                         },
                         mode: mode);
 
+                    job.Complete(report.OutputPath);
                     var summary = report.LayersTraversed.Count > 1
                         ? L10n.F("逐层解压完成（%d 层 · %d 个文件）：%@", report.LayersTraversed.Count, report.ExtractedFileCount, Path.GetFileName(report.OutputPath))
                         : L10n.F("已解压至「%@」", Path.GetFileName(report.OutputPath));
@@ -624,6 +637,7 @@ public sealed class ParcelZipAppContext : ApplicationContext
                 }
                 catch (ArchiveEngineException ex) when (ex.Kind == ArchiveEngineErrorKind.Cancelled)
                 {
+                    job.State = userSkipped ? "skipped" : "cancelled";
                     if (userSkipped)
                     {
                         results.Add(new BatchItemResult(archivePath, false, L10n.S("已跳过"), Skipped: true));
@@ -737,21 +751,23 @@ public sealed class ParcelZipAppContext : ApplicationContext
         if (string.IsNullOrWhiteSpace(stem)) stem = "Archive";
         var outPath = Path.Combine(parent, $"{WindowsPathSanitizer.SanitizeSegment(stem)}.{fmt.FileExtension()}");
         var handle = new ArchiveTaskHandle();
+        using var job = new WebBridge.ExternalJob(Path.GetFileName(outPath), handle);
         host.Bridge.RegisterExternalTaskHandle(handle);
         try
         {
             host.Bridge.PushProgress(new ArchiveTaskProgress(L10n.S("排队中"), -1, stem));
             using var writer = await ArchiveWriter.AcquireAsync(handle);
+            job.State = "running";
             int n = 2;
             while (File.Exists(outPath) || Directory.Exists(outPath))
                 outPath = Path.Combine(parent, $"{WindowsPathSanitizer.SanitizeSegment(stem)} ({n++}).{fmt.FileExtension()}");
             var created = await SevenZipEngine.Shared.CreateArchiveAsync(paths, new CompressionOptions
             {
                 OutputPath = outPath, Format = fmt, Level = level, ExcludeMacJunk = AppSettingsStore.Shared.SkipMacJunkOnExtract
-            }, taskHandle: handle, onProgress: host.Bridge.PushProgress);
+            }, taskHandle: handle, onProgress: progress => { job.Progress = progress; host.Bridge.PushProgress(progress); });
+            job.Complete(created);
             if (!host.IsDisposed)
             {
-                host.Bridge.PushEvent("createdArchive", created);
                 host.Bridge.PushToast(L10n.F("已创建压缩包：%@", Path.GetFileName(created)));
             }
             if (AppSettingsStore.Shared.RevealInExplorerAfterExtract) ShellIntegrationService.RevealInExplorer(created);
