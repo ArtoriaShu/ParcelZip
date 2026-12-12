@@ -68,6 +68,7 @@ struct DocumentFlowVerifier {
             try await verifier.checkBrowser()
             try await verifier.runPasswordFlows()
             if !CommandLine.arguments.contains("--password-flow-only") {
+                try await verifier.checkDestinations()
                 try await verifier.checkEditsAndExport()
             }
         } catch {
@@ -122,6 +123,40 @@ struct DocumentFlowVerifier {
         print("PASS Browser image scopes and nested search locate the expected file")
     }
 
+    private func checkDestinations() async throws {
+        let custom = directory.appendingPathComponent("E04/chosen", isDirectory: true)
+        let cases: [(String, String, ExtractMode, String)] = [
+            ("E01", "single.zip", .smart, "root/"),
+            ("E02", "multi.zip", .here, ""),
+            ("E03", "multi.zip", .toNamedFolder, "multi/"),
+            ("E04", "multi.zip", .toCustom(custom), "chosen/")
+        ]
+        let fm = FileManager.default
+        for (id, name, mode, prefix) in cases {
+            let parent = directory.appendingPathComponent(id, isDirectory: true)
+            try fm.createDirectory(at: parent, withIntermediateDirectories: true)
+            if case .toCustom(let chosen) = mode { try fm.createDirectory(at: chosen, withIntermediateDirectories: true) }
+            let archive = directory.appendingPathComponent(name)
+            let before = try Data(contentsOf: archive)
+            _ = try await SmartExtractService.shared.extract(
+                archiveURL: archive, mode: mode, destinationOverrideParent: parent
+            )
+            var expected = [prefix + "a.txt": Data("alpha".utf8)]
+            if name == "multi.zip" { expected[prefix + "sub/b.txt"] = Data("beta".utf8) }
+            var actual: [String: Data] = [:]
+            for path in try fm.subpathsOfDirectory(atPath: parent.path) {
+                let url = parent.appendingPathComponent(path)
+                if try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true {
+                    actual[path] = try Data(contentsOf: url)
+                }
+            }
+            guard actual == expected, try Data(contentsOf: archive) == before else {
+                throw Failure("Destination mismatch \(id) \(actual.keys)")
+            }
+            print("PASS \(id) extraction paths and bytes \(actual.keys.sorted()), archive unchanged")
+        }
+    }
+
     private func checkEditsAndExport() async throws {
         func source(_ name: String, _ text: String) throws -> URL {
             let url = directory.appendingPathComponent(name)
@@ -136,28 +171,50 @@ struct DocumentFlowVerifier {
         await document.openArchive(url: archive)
         document.addExternalFiles([try source("c.txt", "新内容")])
         try await wait("add a file") { document.allEntries.count == 3 && !document.isLoadingArchive }
+        document.sortColumn = .name
+        document.sortAscending = true
+        document.updateSelection(["a.txt", "b.txt"])
+        guard document.selectedEntries.count == 2, document.selectedTotalSize == 4 else { throw Failure("Two-item selection") }
+        document.updateSelection(["b.txt"])
+        guard document.selectedEntries.map(\.name) == ["b.txt"], document.selectedTotalSize == 1 else {
+            throw Failure("Deselection changed the target")
+        }
+        print("PASS N04 Two files reduced to b.txt, size 4 to 1")
+        let ascending = document.displayedEntries.map(\.name)
+        document.sortAscending = false
+        guard ascending == ["a.txt", "b.txt", "c.txt"], document.displayedEntries.map(\.name) == ascending.reversed(),
+              document.primarySelectedEntry?.name == "b.txt" else { throw Failure("Name sort lost selection") }
+        print("PASS N02 Name order reversed with b.txt selected")
         document.sortColumn = .size
         document.sortAscending = true
         guard document.displayedEntries.map(\.name) == ["b.txt", "a.txt", "c.txt"] else {
             throw Failure("Size sort did not reflect the added file")
         }
-        document.searchQuery = "MISSING"
-        guard document.displayedEntries.isEmpty else { throw Failure("Expected an empty search result") }
+        print("PASS N03 Size order b.txt, a.txt, c.txt")
         document.searchQuery = "C.TXT"
         guard document.displayedEntries.count == 1, let entry = document.displayedEntries.first else {
             throw Failure("Search did not find the added file")
         }
+        document.searchQuery = "MISSING"
+        guard document.displayedEntries.isEmpty else { throw Failure("Search left stale results") }
+        document.searchQuery = "C.TXT"
+        print("PASS N06 Exact match followed by empty results")
         let renamed = "新 名称.txt"
         document.commitRename(entry: entry, newName: renamed)
         try await wait("rename a file") { document.allEntries.contains { $0.name == renamed } && !document.isLoadingArchive }
         document.searchQuery = ""
-        guard let item = document.displayedEntries.first(where: { $0.name == renamed }),
-              let snapshot = document.makeDragSnapshot(for: item) else {
-            throw Failure("Renamed entry missing from file list")
+        document.updateSelection(["a.txt", renamed])
+        let dragFolder = directory.appendingPathComponent("drag")
+        try FileManager.default.createDirectory(at: dragFolder, withIntermediateDirectories: true)
+        for item in document.selectedEntries {
+            guard let snapshot = document.makeDragSnapshot(for: item) else { throw Failure("Missing drag snapshot") }
+            try await document.fulfillDragPromise(snapshot: snapshot, to: dragFolder.appendingPathComponent(item.name))
         }
-        let output = directory.appendingPathComponent(renamed)
-        try await document.fulfillDragPromise(snapshot: snapshot, to: output)
-        guard try Data(contentsOf: output) == Data("新内容".utf8) else { throw Failure("Drag export changed bytes") }
+        guard try Data(contentsOf: dragFolder.appendingPathComponent(renamed)) == Data("新内容".utf8),
+              try Data(contentsOf: dragFolder.appendingPathComponent("a.txt")) == Data("abc".utf8) else {
+            throw Failure("Drag export changed bytes")
+        }
+        print("PASS E11 Two drag promises exported matching bytes")
         document.saveArchiveComment("测试 café")
         try await wait("save comment") { document.metadata?.comment == "测试 café" && !document.isLoadingArchive }
         await document.openArchive(url: archive)
@@ -165,6 +222,16 @@ struct DocumentFlowVerifier {
               Set(document.allEntries.map(\.name)) == ["a.txt", "b.txt", renamed] else {
             throw Failure("Reopening lost changes")
         }
+        let peer = ArchiveDocumentViewModel()
+        defer { peer.cleanupAllOwnedScratchDirectories() }
+        await peer.openArchive(url: directory.appendingPathComponent("browser.zip"))
+        document.searchQuery = "b.txt"
+        peer.searchQuery = "nested"
+        document.searchQuery = "a.txt"
+        guard document.displayedEntries.map(\.name) == ["a.txt"],
+              peer.displayedEntries.map(\.name) == ["nested.zip"] else { throw Failure("Search leaked across documents") }
+        print("PASS N15 Two document searches independent")
+        document.searchQuery = ""
         document.testCurrentArchiveIntegrity()
         try await wait("test edited archive") { document.integrityReport != nil }
         guard document.integrityReport?.passed == true else { throw Failure("Edited ZIP failed integrity check") }

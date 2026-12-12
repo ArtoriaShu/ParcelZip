@@ -20,6 +20,9 @@ def main(output: Path) -> None:
         [entry(f"{i}.jpg", jpg.read_bytes()) for i in range(4)] +
         [entry("sub/", b""), entry("sub/4.jpg", jpg.read_bytes()), entry("nested.zip", nested)]))
 
+    (output / "single.zip").write_bytes(build_zip([entry("root/a.txt", b"alpha")]))
+    (output / "multi.zip").write_bytes(build_zip([entry("a.txt", b"alpha"), entry("sub/b.txt", b"beta")]))
+
     # Write the NFC path directly to ZIP records so filesystem normalization cannot change it.
     image = entry("画像サンプル.jpg", jpg.read_bytes(), encrypt=True)
     for variant, password in [("same", "outer-fixture"), ("different", "inner-fixture")]:

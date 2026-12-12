@@ -22,6 +22,40 @@ public sealed class CoreEngineTests : IDisposable
         WindowsPathSanitizer.SafeDeleteDirectory(_workDir);
     }
 
+    [Theory]
+    [InlineData(ExtractModeKind.Smart, "root")]
+    [InlineData(ExtractModeKind.Here, "")]
+    [InlineData(ExtractModeKind.ToNamedFolder, "multi")]
+    [InlineData(ExtractModeKind.ToCustom, "chosen")]
+    public async Task DestinationModesPreservePathsAndBytes(ExtractModeKind kind, string prefix)
+    {
+        var single = kind == ExtractModeKind.Smart;
+        var archive = Path.Combine(_workDir, single ? "single.zip" : "multi.zip");
+        var files = new Dictionary<string, string> { [single ? "root/a.txt" : "a.txt"] = "alpha" };
+        if (!single) files["sub/b.txt"] = "beta";
+        using (var zip = System.IO.Compression.ZipFile.Open(archive, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            foreach (var (name, value) in files)
+            {
+                using var stream = zip.CreateEntry(name).Open();
+                stream.Write(Encoding.UTF8.GetBytes(value));
+            }
+        }
+        var before = File.ReadAllBytes(archive);
+        var parent = Directory.CreateDirectory(Path.Combine(_workDir, "output")).FullName;
+        var mode = kind == ExtractModeKind.ToCustom
+            ? ExtractMode.ToCustom(Directory.CreateDirectory(Path.Combine(parent, prefix)).FullName)
+            : new ExtractMode(kind);
+        await SmartExtractService.Shared.ExtractAsync(archive, mode, parent);
+        Assert.Equal(files.Count, Directory.GetFiles(parent, "*", SearchOption.AllDirectories).Length);
+        foreach (var (name, value) in files)
+        {
+            var path = Path.Combine(parent, prefix, single ? "a.txt" : name);
+            Assert.Equal(Encoding.UTF8.GetBytes(value), File.ReadAllBytes(path));
+        }
+        Assert.Equal(before, File.ReadAllBytes(archive));
+    }
+
     [Fact]
     public void Localization_LoadsAll8Languages_AndFormatsPrintf()
     {
