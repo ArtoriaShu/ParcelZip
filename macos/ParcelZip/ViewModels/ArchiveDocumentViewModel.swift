@@ -179,7 +179,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     private var nestedPasswords: [[Data]: String] = [:]
 
     private var openGeneration: UInt64 = 0
-    private var archiveListingID = UUID()
+    private(set) var archiveListingID = UUID()
     @Published private var confirmedSingleNestedListingID: UUID?
     private var isResettingSearch = false
     private var skipMacJunkForDisplay = AppSettings.shared.skipMacJunkOnExtract

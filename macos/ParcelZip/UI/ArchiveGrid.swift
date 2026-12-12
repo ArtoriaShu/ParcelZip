@@ -88,6 +88,45 @@ final class ArchiveTile: NSCollectionViewItem {
         let type = entry.isDirectory ? UTType.folder : UTType(filenameExtension: entry.fileExtension) ?? .data
         imageView?.image = NSWorkspace.shared.icon(for: type)
         paintSelection()
+        guard !entry.isDirectory, let url = model.archiveURL,
+              let bytes = entry.uncompressedSize, bytes <= 50 * 1024 * 1024,
+              !entry.isEncrypted || model.sessionPassword != nil else { return }
+        let key = model.archiveListingID.uuidString + ":" + entry.id
+        if !entry.isEncrypted, let hit = FilmstripThumbnailCache.shared.cachedImage(for: key) {
+            imageView?.image = hit
+            return
+        }
+        let password = model.sessionPassword, cp = model.codePage, typeHint = model.explicitArchiveType
+        loading = Task { [weak self] in
+            // Let scroll bursts settle. Never ask for passwords during automatic loads.
+            do {
+                try await Task.sleep(for: .milliseconds(65))
+                try await ThumbnailExtractionLimiter.shared.acquire()
+            } catch { return }
+            defer { Task { await ThumbnailExtractionLimiter.shared.release() } }
+            guard !Task.isCancelled, let cached = try? await PreviewCacheManager.shared.cachedFileURL(
+                for: url, entry: entry, password: password, codePage: cp, explicitType: typeHint
+            ), !Task.isCancelled else { return }
+            let image: NSImage?
+            if entry.isImageFile {
+                let result = await Task.detached(priority: .utility) {
+                    DecodedThumbnailBox(image: FilmstripThumbnailCache.decodeThumbnail(at: cached, maxPixelSize: 512))
+                }.value
+                image = result.image
+            } else if entry.isTextLikeFile {
+                let snapshot = await Task.detached(priority: .utility) { () -> TextThumbnailSnapshot? in
+                    let read = PreviewInspectorView.readTextPreview(at: cached, maxBytes: 4096, preferredCodePage: cp)
+                    guard !read.isBinary, let text = read.text else { return nil }
+                    return CodeHighlighter.thumbnails?.thumbnailSnapshot(text: text, fileName: entry.name, side: Double(side))
+                }.value
+                image = snapshot.flatMap { FilmstripTextSnapshotRenderer.image(for: $0, side: side, scale: 2) }
+            } else {
+                image = await FilmstripThumbnailCache.systemThumbnail(at: cached, maxPixelSize: 512).image
+            }
+            guard !Task.isCancelled, let image, let self else { return }
+            if !entry.isEncrypted && !entry.isTextLikeFile { FilmstripThumbnailCache.shared.store(image, for: key) }
+            self.imageView?.image = image
+        }
     }
 }
 
@@ -154,6 +193,9 @@ extension ArchiveFileListView.Coordinator: NSCollectionViewDelegate, NSCollectio
         let tile = collectionView.makeItem(withIdentifier: ArchiveTile.reuse, for: path) as! ArchiveTile
         tile.configure(entries[path.item], model: viewModel, side: gridSide)
         return tile
+    }
+    public func collectionView(_ collectionView: NSCollectionView, didEndDisplaying item: NSCollectionViewItem, forRepresentedObjectAt path: IndexPath) {
+        (item as? ArchiveTile)?.loading?.cancel()
     }
     public func collectionView(_ collectionView: NSCollectionView, didSelectItemsAt paths: Set<IndexPath>) { syncGrid(collectionView) }
     public func collectionView(_ collectionView: NSCollectionView, didDeselectItemsAt paths: Set<IndexPath>) { syncGrid(collectionView) }

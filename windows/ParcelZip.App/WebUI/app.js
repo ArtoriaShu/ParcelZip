@@ -556,6 +556,8 @@
 
     if (appState.previewVisible && appState.archive.isOpen) {
       scheduleFilmstripRender(false);
+    } else if (browserView.mode === 'grid') {
+      scheduleVisibleThumbnailLoad();
     } else if (!appState.previewVisible && !appState.lightboxOpen) {
       cancelPendingThumbnails();
     }
@@ -1268,6 +1270,10 @@
       saveViewPref('last', mode);
     }
     if (browserView.mode === 'list') browserView.listPreview = appState.previewVisible;
+    if (mode === 'grid' && browserView.mode !== mode) {
+      cancelPendingThumbnails();
+      appState.thumbCache.clear();
+    }
     browserView.mode = mode;
     appState.previewVisible = mode === 'list' ? browserView.listPreview : viewPref('preview', 'false') === 'true';
     dom.filelistBody.classList.toggle('icon-grid', mode === 'grid');
@@ -1442,6 +1448,8 @@
         <div class="file-cell file-cell-meta cell-modified">${escapeHtml(entry.formattedModified || '—')}</div>
       `;
 
+      const content = grid && appState.thumbCache.get(entry.id);
+      if (content) fillFilmstripTile(row.querySelector('.tile-face'), entry, content);
       row.addEventListener('click', (e) => handleRowClick(e, entry, index));
       row.addEventListener('dblclick', (e) => {
         e.preventDefault();
@@ -1467,6 +1475,7 @@
 
     addSpacer(entries.length - end);
     body.replaceChildren(frag);
+    if (grid) scheduleVisibleThumbnailLoad();
   }
 
   function scheduleFileListUpdate() {
@@ -3205,7 +3214,7 @@
     const isSnippet = !!(content && typeof content === 'object' && P);
     btn.classList.toggle('film-thumb-text', isSnippet);
     if (isSnippet) {
-      const metrics = P.thumbnailMetrics(FILMSTRIP_THUMB_SIZE);
+      const metrics = P.thumbnailMetrics(btn.classList.contains('tile-face') ? browserView.side : FILMSTRIP_THUMB_SIZE);
       const layout = P.thumbnailLayout(content.snippet, metrics.width, metrics.height);
       const joined = layout.lines.join('\n');
       const highlighted = joined ? P.highlight(joined, entry.name) : null;
@@ -3419,11 +3428,7 @@
     const run = () => {
       thumbLoadTimer = null;
       const { images } = syncFilmstripModel();
-      if (images.length < 2) {
-        cancelPendingThumbnails();
-        return;
-      }
-
+      const grid = browserView.mode === 'grid' && !appState.lightboxOpen;
       let activeTrack = null;
       if (appState.lightboxOpen && dom.lightboxFilmstripTrack && !dom.lightboxFilmstripBar?.classList.contains('hidden')) {
         activeTrack = dom.lightboxFilmstripTrack;
@@ -3431,12 +3436,19 @@
         activeTrack = dom.filmstripTrack;
       }
 
-      if (!activeTrack) {
+      if (!activeTrack && !grid) {
         cancelPendingThumbnails();
         return;
       }
 
-      const orderedIds = collectVisibleUncachedThumbIds(activeTrack, images);
+      const wanted = new Set(activeTrack ? collectVisibleUncachedThumbIds(activeTrack, images) : []);
+      if (grid) {
+        for (const row of dom.filelistBody.querySelectorAll('.file-row:not(.is-dir)')) {
+          const id = row.dataset.id;
+          if (!appState.thumbCache.has(id) && !appState.thumbFailed.has(id) && !appState.thumbLocked.has(id)) wanted.add(id);
+        }
+      }
+      const orderedIds = [...wanted];
       if (orderedIds.length === 0) {
         lastThumbRequestSig = '';
         return;
@@ -3457,6 +3469,8 @@
   function applyLoadedThumbnail(entryId, content) {
     const entry = findArchiveEntry(entryId);
     if (!entry) return;
+    const face = dom.filelistBody.querySelector(`.file-row[data-id="${CSS.escape(entryId)}"] .tile-face`);
+    if (face) fillFilmstripTile(face, entry, content);
     [dom.filmstripTrack, dom.lightboxFilmstripTrack].forEach((trk) => {
       const thumbBtn = trk?.querySelector(`.film-thumb[data-id="${CSS.escape(entryId)}"]`);
       if (!thumbBtn) return;
@@ -3473,8 +3487,8 @@
         const chunk = ids.slice(i, i + FILMSTRIP_THUMB_BATCH_SIZE);
         const res = await invokeHost('preloadThumbnails', {
           entryIds: chunk,
-          maxSize: FILMSTRIP_THUMB_MAX_PX,
-          allFiles: filmstripShowsAllFiles()
+          maxSize: browserView.mode === 'grid' ? 320 : FILMSTRIP_THUMB_MAX_PX,
+          allFiles: browserView.mode === 'grid' || filmstripShowsAllFiles()
         });
         if (gen !== appState.thumbGen) return;
         const items = (res && Array.isArray(res.items)) ? res.items : [];
@@ -3485,6 +3499,7 @@
           if (!content) continue;
           appState.thumbFailed.delete(item.entryId);
           appState.thumbCache.set(item.entryId, content);
+          if (appState.thumbCache.size > 512) appState.thumbCache.delete(appState.thumbCache.keys().next().value);
           applyLoadedThumbnail(item.entryId, content);
         }
         const skippedIds = (res && Array.isArray(res.skippedIds)) ? res.skippedIds : [];
@@ -3517,6 +3532,7 @@
 
   function renderFilmstrip() {
     const shown = renderVirtualFilmstripTrack(dom.filmstripBar, dom.filmstripTrack, mainFilmstripState, false);
+    if (browserView.mode === 'grid') { scheduleVisibleThumbnailLoad(); return; }
     if (!shown) {
       cancelPendingThumbnails();
       return;

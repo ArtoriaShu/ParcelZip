@@ -20,7 +20,7 @@ extension ArchiveDocumentViewModel {
 }
 
 /// Freshly decoded thumbnail handed from a detached decode task to the main actor (not mutated after creation).
-private struct DecodedThumbnailBox: @unchecked Sendable {
+struct DecodedThumbnailBox: @unchecked Sendable {
     let image: NSImage?
 }
 
@@ -30,6 +30,7 @@ final class FilmstripThumbnailCache: @unchecked Sendable {
     private let cache: NSCache<NSString, NSImage> = {
         let c = NSCache<NSString, NSImage>()
         c.countLimit = 300
+        c.totalCostLimit = 64 * 1024 * 1024
         return c
     }()
 
@@ -38,7 +39,7 @@ final class FilmstripThumbnailCache: @unchecked Sendable {
     }
 
     func store(_ image: NSImage, for key: String) {
-        cache.setObject(image, forKey: key as NSString)
+        cache.setObject(image, forKey: key as NSString, cost: Int(image.size.width * image.size.height * 4))
     }
 
     func clear() {
@@ -67,7 +68,7 @@ final class FilmstripThumbnailCache: @unchecked Sendable {
     }
 
     /// Quick Look's thumbnail for any file type (only real previews, not the generic icon).
-    fileprivate nonisolated static func systemThumbnail(at url: URL, maxPixelSize: Int = 140) async -> DecodedThumbnailBox {
+    nonisolated static func systemThumbnail(at url: URL, maxPixelSize: Int = 140) async -> DecodedThumbnailBox {
         await withCheckedContinuation { continuation in
             let side = CGFloat(maxPixelSize) / 2
             let request = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: side, height: side),
@@ -80,8 +81,13 @@ final class FilmstripThumbnailCache: @unchecked Sendable {
 
     nonisolated static func decodeThumbnail(at url: URL, maxPixelSize: Int = 140) -> NSImage? {
         guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        if let properties = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+           let width = properties[kCGImagePropertyPixelWidth] as? Int,
+           let height = properties[kCGImagePropertyPixelHeight] as? Int,
+           width <= 0 || height <= 0 || width > 180_000_000 / max(1, height) { return nil }
+        let raw = UTType(filenameExtension: url.pathExtension)?.conforms(to: .rawImage) == true
         let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            raw ? kCGImageSourceCreateThumbnailFromImageIfAbsent : kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceShouldCacheImmediately: true
@@ -124,7 +130,7 @@ public struct ImageFilmstripBar: View {
     }
 }
 
-private actor ThumbnailExtractionLimiter {
+actor ThumbnailExtractionLimiter {
     static let shared = ThumbnailExtractionLimiter(maxConcurrent: 3)
     private let maxConcurrent: Int
     private var running = 0
@@ -189,7 +195,7 @@ private final class FlippedFilmstripDocumentView: NSView {
 /// Draws a text thumbnail: page background, then the first lines in the preview's monospace font
 /// and colours, inside the same insets the Windows WebUI uses (4 pt; the badge row below).
 @MainActor
-private enum FilmstripTextSnapshotRenderer {
+enum FilmstripTextSnapshotRenderer {
     static func image(for snapshot: TextThumbnailSnapshot, side: CGFloat, scale: CGFloat) -> NSImage? {
         let pixels = Int((side * scale).rounded())
         guard pixels > 0, let rep = NSBitmapImageRep(
