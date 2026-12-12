@@ -264,6 +264,19 @@
         </button>
             <nav id="breadcrumbs" class="breadcrumbs" aria-label="Breadcrumb"></nav>
             <div class="pathbar-spacer"></div>
+            <div id="view-controls">
+              <button id="view-toggle" type="button" class="tool-btn icon-only" data-i18n-title="视图" aria-haspopup="true" aria-expanded="false">
+                <svg width="17" height="17" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1" y="1" width="6" height="6" rx="1"/><rect x="11" y="1" width="6" height="6" rx="1"/><rect x="1" y="11" width="6" height="6" rx="1"/><rect x="11" y="11" width="6" height="6" rx="1"/></svg>
+              </button>
+              <div id="view-panel" popover>
+                <div class="view-line"><button data-view="list" data-i18n="详细列表"></button><button data-view="grid" data-i18n="大图标"></button></div>
+                <label for="tile-scale" data-i18n="图标大小"></label>
+                <input type="range" id="tile-scale" min="64" max="256" step="1">
+                <div class="view-line"><button data-px="64" data-i18n="小"></button><button data-px="128" data-i18n="中"></button><button data-px="192" data-i18n="大"></button><button data-px="256" data-i18n="超大"></button></div>
+                <label for="layout-policy" data-i18n="默认视图"></label>
+                <select id="layout-policy"><option value="auto" data-i18n="智能选择"></option><option value="list" data-i18n="详细列表"></option><option value="grid" data-i18n="大图标"></option><option value="last" data-i18n="记住上次视图"></option></select>
+              </div>
+            </div>
             <div class="search-box">
           <svg class="search-icon icon-xs" viewBox="0 0 16 16" fill="none">
             <circle cx="7.2" cy="7.2" r="4.6" stroke="currentColor" stroke-width="1.4"/>

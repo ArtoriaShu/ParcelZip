@@ -415,8 +415,12 @@ public struct MainWindowView: View {
                         .transition(PZMotion.bannerTransition)
                     }
 
-                    ArchiveFileListView(viewModel: viewModel)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    if viewModel.layout == .grid {
+                        ArchiveGrid(viewModel: viewModel, side: iconSide)
+                    } else {
+                        ArchiveFileListView(viewModel: viewModel)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
                 }
                 .animation(PZMotion.smooth, value: viewModel.singleNestedCandidate?.id)
                 // Toast + task card centred on this column, 40pt above the window bottom
@@ -489,6 +493,58 @@ public struct MainWindowView: View {
     }
 
     /// Unified Top Breadcrumb Bar: Nesting Layer Capsules + Folder Segments + Layer Export/Repair Menu + Search
+    @AppStorage("iconSide") private var iconSide = 128.0
+    @AppStorage("layoutPolicy") private var layoutPolicy = "auto"
+
+    private var browserControls: some View {
+        HStack(spacing: 6) {
+            if viewModel.layout == .grid {
+                Slider(value: $iconSide, in: 64...256, step: 1)
+                    .frame(width: 84).accessibilityLabel(L10n.s("图标大小"))
+            }
+            Menu {
+                Picker(L10n.s("视图"), selection: Binding(get: { viewModel.layout }, set: { viewModel.chooseLayout($0) })) {
+                    Label(L10n.s("详细列表"), systemImage: "list.bullet").tag(ArchiveDocumentViewModel.Layout.list)
+                    Label(L10n.s("大图标"), systemImage: "square.grid.2x2").tag(ArchiveDocumentViewModel.Layout.grid)
+                }
+                .pickerStyle(.inline)
+                Menu(L10n.s("图标大小")) {
+                    ForEach([64, 128, 192, 256], id: \.self) { side in
+                        Button([L10n.s("小"), L10n.s("中"), L10n.s("大"), L10n.s("超大")][side / 64 - 1]) {
+                            iconSide = Double(side)
+                            viewModel.chooseLayout(.grid)
+                        }
+                    }
+                }
+                Menu(L10n.s("排序")) {
+                    Button(L10n.s("名称")) { sortBy(.name) }
+                    Button(L10n.s("原始大小")) { sortBy(.size) }
+                    Button(L10n.s("修改时间")) { sortBy(.modifiedDate) }
+                    Button(L10n.s("压缩率")) { sortBy(.ratio) }
+                }
+                Picker(L10n.s("默认视图"), selection: $layoutPolicy) {
+                    Text(L10n.s("智能选择")).tag("auto")
+                    Text(L10n.s("详细列表")).tag("list")
+                    Text(L10n.s("大图标")).tag("grid")
+                    Text(L10n.s("记住上次视图")).tag("last")
+                }
+            } label: {
+                Label(L10n.s("视图"), systemImage: viewModel.layout == .list ? "list.bullet" : "square.grid.2x2")
+                    .labelStyle(.iconOnly)
+            }
+            .fixedSize().help(L10n.s("视图"))
+            .onChange(of: layoutPolicy) { _, _ in
+                viewModel.restoreLayout(reset: true)
+                viewModel.refreshPreviewForSelection()
+            }
+        }
+    }
+
+    private func sortBy(_ column: ArchiveSortColumn) {
+        viewModel.sortAscending = viewModel.sortColumn == column ? !viewModel.sortAscending : true
+        viewModel.sortColumn = column
+    }
+
     private var unifiedBreadcrumbAndFilterBar: some View {
         let searchWidth: CGFloat = isSearchFocused || !viewModel.searchQuery.isEmpty ? 190 : 150
 
@@ -509,6 +565,8 @@ public struct MainWindowView: View {
 
             breadcrumbPath
                 .frame(maxWidth: .infinity, alignment: .leading)
+
+            browserControls
 
             HStack(spacing: 5) {
                 Image(systemName: "magnifyingglass")

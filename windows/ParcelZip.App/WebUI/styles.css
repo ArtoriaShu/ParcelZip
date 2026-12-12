@@ -4874,3 +4874,27 @@ body.is-file-dragover .welcome-emblem .welcome-drop-badge svg { animation: none;
 .subtitle-viewer .sub-text {
   font-size: 14px;
 }
+
+/* Browser controls live above the split panes, including in a narrow window. */
+#view-panel {
+  position: fixed; inset: auto; margin: 0; width: min(300px, 94vw); padding: 14px;
+  border: 1px solid var(--border); border-radius: 14px; color: var(--text-primary);
+  background: var(--bg-primary, Canvas); box-shadow: 0 8px 32px #0002;
+}
+#view-panel label { display: block; margin: 14px 0 6px; color: var(--text-secondary); font-size: 12px; }
+#view-panel select, #view-panel input { width: 100%; accent-color: var(--accent); }
+.view-line { display: flex; gap: 4px; }
+.view-line button, #view-panel select { border: 0; padding: 6px; border-radius: 6px; font: inherit; color: inherit; background: var(--bg-hover); flex: 1; }
+.view-line button:hover { outline: 1px solid var(--accent); }
+.view-line button[aria-pressed=true] { background: var(--accent); color: white; }
+.filelist-body.icon-grid { display: grid; grid-template-columns: repeat(var(--cols), minmax(0,1fr)); align-content: start; overflow-y: scroll; }
+.icon-grid .file-row { display: flex; flex-direction: column; position: relative; justify-content: start; margin: 4px;
+  height: calc(var(--tile) + 46px); padding: 5px; gap: 4px; min-width: 0; }
+.icon-grid .tile-face { position:relative; width: 100%; height: var(--tile); display: grid; place-items: center; overflow: hidden; border-radius: 5px; pointer-events: none; }
+.tile-face .file-icon { width: 62%; height: 62%; }
+.tile-face img { position: absolute; width:100%; height:100%; object-fit:contain; }
+.tile-face .film-snippet { inset: 4px; }
+.tile-face .film-badge { display:none; }
+.tile-name { text-align:center; overflow:hidden; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; line-height:16px; overflow-wrap:anywhere; max-width:100%; }
+.tile-name .file-badge-lock { vertical-align:middle; }
+.grid-marquee { position:fixed; pointer-events:none; z-index: 50; background:color-mix(in srgb,var(--accent) 15%, transparent); border:1px solid var(--accent); }

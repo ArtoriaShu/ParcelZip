@@ -70,6 +70,7 @@
 "不支持" = "Not supported";
 "专辑" = "Album";
 "两次输入的密码不一致" = "Passwords do not match";
+"中" = "Medium";
 "中央目录偏移" = "Central Directory Offset";
 "临时盘可用：%@" = "Temp Volume Free: %@";
 "为当前 ZIP 添加注释" = "Add a comment to this ZIP";
@@ -185,6 +186,7 @@
 "启用访达右键菜单" = "Enable the Finder context menu";
 "启用访达扩展" = "Enable Finder Extension";
 "启用资源管理器右键菜单" = "Enable the File Explorer context menu";
+"图标大小" = "Icon size";
 "在 Windows 11 中，经典右键菜单位于「显示更多选项」中（或按住 Shift 右键）。" = "On Windows 11 the classic context menu is under “Show more options” (or Shift + right-click).";
 "在右键菜单中识别伪装成视频或图片的压缩包" = "Detect archives disguised as video or image files in the context menu";
 "在文件上点右键即可解压或压缩。勾选并点击「启用并继续」后才会启用，可随时在设置中关闭。" = "Right-click a file to extract or compress it. Nothing is enabled until you check it and click “Enable and Continue”; turn it off anytime in Settings.";
@@ -202,6 +204,8 @@
 "复制注释" = "Copy Comment";
 "外观与语言" = "Appearance & Language";
 "多层嵌套一次解压，自动清理临时文件" = "Extract every layer at once, temporary files cleaned up";
+"大" = "Large";
+"大图标" = "Icons";
 "大型压缩包内的图片也能即时预览" = "Instant image previews, even in large archives";
 "失败" = "Failed";
 "好" = "OK";
@@ -224,6 +228,7 @@
 "导出此层" = "Export Layer";
 "将 .zip / .7z / .rar / .tar / .gz / .bz2 / .xz 的默认打开方式设为 ParcelZip" = "Set ParcelZip as the default app for .zip, .7z, .rar, .tar, .gz, .bz2, and .xz";
 "将此层导出到原目录…" = "Export This Layer to Original Folder…";
+"小" = "Small";
 "尚未成为默认：%@（可在访达「显示简介」中设置）" = "Not default yet: %@ (set it in Finder’s Get Info)";
 "尚未注册" = "Not registered";
 "尚未注册 Finder 扩展。" = "Finder extension is not registered yet.";
@@ -349,6 +354,7 @@
 "损坏/跳过条目" = "Damaged / Skipped";
 "损坏条目报告" = "Damaged Entries Report";
 "损坏条目（%d）：" = "Damaged Entries (%d):";
+"排序" = "Sort";
 "排除 macOS 元数据文件（.DS_Store / __MACOSX）" = "Exclude macOS metadata files (.DS_Store / __MACOSX)";
 "接收方无需安装解压软件，双击即可选择位置解压。自解压包不支持分卷，且未签名的 .exe 可能触发 Windows SmartScreen 提示。" = "Recipients need no archiver: they double-click the file and choose where to extract. Self-extracting archives cannot be split, and unsigned .exe files may trigger a Windows SmartScreen warning.";
 "控制从访达双击压缩包时的默认行为；右键菜单中的「浏览与预览」始终会打开软件界面。" = "Controls the default action when double-clicking an archive in Finder. “Browse & Preview” in the context menu always opens the app window.";
@@ -405,6 +411,7 @@
 "智能解压（→ %@）" = "Smart Extract (→ %@)";
 "智能解压（下拉查看精确目标路径与更多模式）" = "Smart Extract (click arrow for exact destination & more modes)";
 "智能解压（隐藏压缩包）" = "Smart Extract (Hidden Archive)";
+"智能选择" = "Automatic";
 "更多" = "More";
 "更多 ParcelZip 操作" = "More ParcelZip Actions";
 "更改…" = "Change…";
@@ -536,6 +543,7 @@
 "用 ParcelZip 打开" = "Open in ParcelZip";
 "用当前程序路径重新写入 ParcelZip 的注册信息，不会更改默认应用" = "Rewrites ParcelZip’s registration with the current program path. Default apps are not changed";
 "用默认应用打开" = "Open with Default App";
+"画廊" = "Gallery";
 "界面语言" = "Interface Language";
 "目录" = "Folders";
 "直接智能解压" = "Smart Extract Directly";
@@ -581,6 +589,7 @@
 "自动解压到独立文件夹；压缩包里只有一个顶层文件夹时不会再多套一层" = "Extracts into its own folder; if the archive already has a single top-level folder, no extra folder is added";
 "自解压包不支持分卷压缩。" = "Self-extracting archives cannot be split into volumes.";
 "艺术家" = "Artist";
+"视图" = "View";
 "解压" = "Extract";
 "解压与浏览体验" = "Extraction & Browsing";
 "解压到…" = "Extract To…";
@@ -599,6 +608,7 @@
 "解压时自动跳过 __MACOSX 和 .DS_Store" = "Skip __MACOSX and .DS_Store files when extracting";
 "解压结果" = "Extraction Results";
 "让 ParcelZip 打开压缩文件" = "Let ParcelZip Open Your Archives";
+"记住上次视图" = "Remember last view";
 "设为默认应用" = "Set as Default";
 "设置" = "Settings";
 "设置密码加密（AES-256）" = "Encrypt with Password (AES-256)";
@@ -614,6 +624,7 @@
 "访达扩展已注册，请在系统设置中确认已启用。" = "The Finder extension is registered. Please make sure it’s turned on in System Settings.";
 "访达扩展未启用" = "Finder Extension Not Enabled";
 "识别伪装压缩包" = "Disguised Archive Detection";
+"详细列表" = "Details";
 "语言" = "Language";
 "请输入密码" = "Enter password";
 "请选择不同于原压缩包的临时文件位置。" = "Choose a temporary destination different from the source archive.";
@@ -627,6 +638,7 @@
 "资源管理器右键菜单未启用" = "File Explorer context menu not enabled";
 "资源管理器右键菜单（之前已启用）" = "File Explorer context menu (already enabled)";
 "资源管理器右键菜单：%@" = "File Explorer context menu: %@";
+"超大" = "Extra large";
 "跟随系统" = "Follow System";
 "跟随系统外观" = "Follow System Appearance";
 "跳过" = "Skip";
@@ -705,5 +717,6 @@
 "默认右侧预览宽度" = "Default Quick Preview width";
 "默认打开方式与临时缓存" = "Default App & Temporary Cache";
 "默认用 ParcelZip 打开：%@" = "Open with ParcelZip by default: %@";
+"默认视图" = "Default view";
 "（仅展示前 300 行）" = "(Showing first 300 rows)";
 "（空文件）" = "(Empty file)";

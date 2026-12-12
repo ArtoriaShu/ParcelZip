@@ -136,6 +136,8 @@ public struct ArchiveFileListView: NSViewRepresentable {
         public var entries: [ArchiveEntry] = []
         var entriesRevision: UUID?
         public weak var tableView: NSTableView?
+        var gridSide: CGFloat = 0
+        var gridPassword: String?
         public var isUpdatingSelectionFromTable = false
         public var isSyncingSelectionFromSwiftUI = false
         public var lastLanguage: AppLanguage = AppSettings.shared.appLanguage
@@ -175,7 +177,10 @@ public struct ArchiveFileListView: NSViewRepresentable {
         /// Native drag-out single-file / folder extraction via NSFilePromiseProvider with immutable DragPromiseSnapshot!
         public func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> (any NSPasteboardWriting)? {
             guard row >= 0 && row < entries.count else { return nil }
-            let entry = entries[row]
+            return promise(for: entries[row])
+        }
+
+        func promise(for entry: ArchiveEntry) -> NSPasteboardWriting? {
             guard let snapshot = viewModel.makeDragSnapshot(for: entry) else { return nil }
             let fileType: String
             if entry.isDirectory {
@@ -359,10 +364,11 @@ public struct ArchiveFileListView: NSViewRepresentable {
 
         public func menuNeedsUpdate(_ menu: NSMenu) {
             menu.removeAllItems()
-            guard let tableView else { return }
-            let clicked = tableView.clickedRow
-            if clicked >= 0 && clicked < entries.count && !tableView.selectedRowIndexes.contains(clicked) {
-                tableView.selectRowIndexes(IndexSet(integer: clicked), byExtendingSelection: false)
+            if let tableView {
+                let clicked = tableView.clickedRow
+                if clicked >= 0 && clicked < entries.count && !tableView.selectedRowIndexes.contains(clicked) {
+                    tableView.selectRowIndexes(IndexSet(integer: clicked), byExtendingSelection: false)
+                }
             }
 
             let selected = viewModel.selectedEntries

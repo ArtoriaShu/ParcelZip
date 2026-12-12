@@ -5124,6 +5124,22 @@ TRANSLATIONS.update({
 
 # First-run onboarding, file associations and system integration live in their own module.
 # Existing keys win, so this module never changes strings that are already shipped.
+TRANSLATIONS.update({
+    '视图': ('View', '檢視', '表示', '보기', 'Ansicht', 'Affichage', 'Vista'),
+    '详细列表': ('Details', '詳細列表', '詳細リスト', '자세히', 'Details', 'Détails', 'Detalles'),
+    '大图标': ('Icons', '大圖示', 'アイコン', '큰 아이콘', 'Symbole', 'Icônes', 'Iconos'),
+    '画廊': ('Gallery', '圖庫', 'ギャラリー', '갤러리', 'Galerie', 'Galerie', 'Galería'),
+    '图标大小': ('Icon size', '圖示大小', 'アイコンサイズ', '아이콘 크기', 'Symbolgröße', 'Taille des icônes', 'Tamaño de iconos'),
+    '小': ('Small', '小', '小', '작게', 'Klein', 'Petites', 'Pequeños'),
+    '中': ('Medium', '中', '中', '보통', 'Mittel', 'Moyennes', 'Medianos'),
+    '大': ('Large', '大', '大', '크게', 'Groß', 'Grandes', 'Grandes'),
+    '超大': ('Extra large', '超大', '特大', '아주 크게', 'Sehr groß', 'Très grandes', 'Muy grandes'),
+    '智能选择': ('Automatic', '智慧選擇', '自動選択', '자동 선택', 'Automatisch', 'Automatique', 'Automático'),
+    '记住上次视图': ('Remember last view', '記住上次檢視', '前回の表示を記憶', '마지막 보기 기억', 'Letzte Ansicht merken', 'Mémoriser la dernière vue', 'Recordar última vista'),
+    '默认视图': ('Default view', '預設檢視', 'デフォルト表示', '기본 보기', 'Standardansicht', 'Vue par défaut', 'Vista predeterminada'),
+    '排序': ('Sort', '排序', '並べ替え', '정렬', 'Sortieren', 'Trier', 'Ordenar'),
+})
+
 def _merge_onboarding_translations() -> None:
     import importlib.util
 

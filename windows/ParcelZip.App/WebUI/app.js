@@ -795,6 +795,8 @@
     const dirKey = `${st.archivePath || ''}|${crumbSig}|${st.currentDirectoryPath || ''}`;
     if (dirKey !== lastDirKey) {
       lastDirKey = dirKey;
+      if (!prevOpen || (archiveChanged && (st.breadcrumbs || []).filter(c => c.isArchiveFrame).length <= 1 && !st.restoredEntryId)) browserView.overrides.clear();
+      switchView(preferredLayout(dirKey, st.entries || []), false);
       appState.thumbCache.clear();
       appState.thumbFailed.clear();
       appState.thumbLocked.clear();
@@ -1254,15 +1256,133 @@
     anims[0].finished.then(() => { if (treeCollapseAnims === anims) finish(); }).catch(() => {});
   }
 
+  function gridMetrics() {
+    const grid = browserView.mode === 'grid';
+    const columns = grid ? Math.max(1, Math.floor((dom.filelistBody.clientWidth - 12) / (browserView.side + 22))) : 1;
+    return { grid, columns, height: grid ? browserView.side + 54 : fileRowHeight };
+  }
+
+  function switchView(mode, manual) {
+    if (manual) {
+      browserView.overrides.set(lastDirKey, mode);
+      saveViewPref('last', mode);
+    }
+    if (browserView.mode === 'list') browserView.listPreview = appState.previewVisible;
+    browserView.mode = mode;
+    appState.previewVisible = mode === 'list' ? browserView.listPreview : viewPref('preview', 'false') === 'true';
+    dom.filelistBody.classList.toggle('icon-grid', mode === 'grid');
+    document.querySelectorAll('[data-view]').forEach(b => b.setAttribute('aria-pressed', b.dataset.view === mode));
+    document.querySelectorAll('[data-px]').forEach(b => b.setAttribute('aria-pressed', Number(b.dataset.px) === browserView.side));
+    renderedRows.entries = null;
+    updatePaneVisibility();
+    if (manual) {
+      renderFileList();
+      scrollEntryRowIntoView(appState.primarySelectedId);
+      if (appState.previewVisible && appState.primarySelectedId) loadEntryPreview(appState.primarySelectedId);
+    }
+  }
+
+  function bindViewControls() {
+    const toggle = document.getElementById('view-toggle');
+    const panel = document.getElementById('view-panel');
+    toggle.onclick = () => {
+      const rect = toggle.getBoundingClientRect();
+      panel.style.top = rect.bottom + 5 + 'px';
+      panel.style.left = Math.max(4, Math.min(innerWidth - 306, rect.right - 150)) + 'px';
+      panel.togglePopover();
+    };
+    panel.ontoggle = event => toggle.setAttribute('aria-expanded', event.newState === 'open');
+    panel.addEventListener('keydown', e => e.stopPropagation());
+    const policy = document.getElementById('layout-policy');
+    policy.value = viewPref('policy', 'auto');
+    policy.onchange = () => {
+      saveViewPref('policy', policy.value);
+      browserView.overrides.clear();
+      switchView(preferredLayout(lastDirKey, appState.archive.entries || []), true);
+    };
+    const scale = document.getElementById('tile-scale');
+    scale.value = viewPref('side', '128');
+    browserView.side = scale.valueAsNumber;
+    scale.oninput = () => {
+      browserView.side = scale.valueAsNumber;
+      saveViewPref('side', browserView.side);
+      switchView('grid', true);
+    };
+    panel.querySelectorAll('[data-px]').forEach(b => b.onclick = () => {
+      scale.value = b.dataset.px;
+      scale.oninput();
+    });
+    panel.querySelectorAll('[data-view]').forEach(b => b.onclick = () => {
+      switchView(b.dataset.view, true);
+      panel.hidePopover();
+      dom.filelistBody.focus();
+    });
+    dom.filelistBody.addEventListener('pointerdown', beginGridSelection);
+  }
+
+  function beginGridSelection(event) {
+    if (browserView.mode !== 'grid' || event.button || event.target.closest('.file-row')) return;
+    const body = dom.filelistBody, bounds = body.getBoundingClientRect();
+    if (event.clientX >= bounds.left + body.clientWidth) return;
+    const initial = new Set(event.ctrlKey ? appState.selectedIds : []);
+    const entries = appState.archive.entries;
+    const box = document.createElement('div');
+    box.className = 'grid-marquee';
+    document.body.append(box);
+    body.setPointerCapture(event.pointerId);
+    const start = event.clientY + body.scrollTop;
+    let raf = 0;
+    function move(e) {
+      cancelAnimationFrame(raf);
+      if (appState.archive.entries !== entries) return;
+      const { columns, height } = gridMetrics();
+      const x = Math.max(bounds.left, Math.min(bounds.right, e.clientX));
+      const y = Math.max(bounds.top, Math.min(bounds.bottom, e.clientY));
+      const dir = y < bounds.top + 16 ? -1 : y > bounds.bottom - 16 ? 1 : 0;
+      if (dir) { body.scrollTop += 10 * dir; raf = requestAnimationFrame(() => move(e)); }
+      const left = Math.min(event.clientX, x), right = Math.max(event.clientX, x);
+      const top = Math.min(start - body.scrollTop, y), bottom = Math.max(start - body.scrollTop, y);
+      Object.assign(box.style, { left:left+'px', top:Math.max(top,bounds.top)+'px', width:(right-left)+'px',
+        height:(Math.min(bounds.bottom,bottom)-Math.max(top,bounds.top))+'px' });
+      const width = (body.clientWidth - 12) / columns;
+      const rowAt = v => Math.max(0, Math.floor((v - bounds.top + body.scrollTop - 4) / height));
+      const ids = new Set(initial);
+      for (let r = rowAt(top); r <= rowAt(bottom); r++) {
+        for (let c = 0; c < columns; c++) {
+          const entry = entries[r * columns + c], edge = bounds.left + 6 + c * width;
+          if (entry && edge + 4 < right && edge + width - 4 > left) ids.add(entry.id);
+        }
+      }
+      appState.selectedIds = ids;
+      appState.primarySelectedId = ids.values().next().value || null;
+      appState.lastClickedIndex = entryPositions.get(appState.primarySelectedId) ?? -1;
+      updateSelectionUI();
+    }
+    body.addEventListener('pointermove', move);
+    body.addEventListener('lostpointercapture', () => {
+      cancelAnimationFrame(raf);
+      body.removeEventListener('pointermove', move);
+      box.remove();
+      if (appState.primarySelectedId) loadEntryPreview(appState.primarySelectedId);
+      else clearPreview();
+    }, {once:true});
+  }
+
   function renderFileList() {
     const entries = appState.archive.entries || [];
     const body = dom.filelistBody;
-    const visible = Math.ceil(body.clientHeight / fileRowHeight);
-    const top = Math.min(Math.floor(body.scrollTop / fileRowHeight), Math.max(0, entries.length - visible));
-    const first = Math.max(0, top - fileRowOverscan);
-    const end = Math.min(entries.length, top + visible + fileRowOverscan);
-    if (renderedRows.entries === entries && renderedRows.first === first && renderedRows.end === end) return;
-    renderedRows = { entries, first, end };
+    const { grid, columns, height } = gridMetrics();
+    const visible = Math.ceil(body.clientHeight / height);
+    const top = Math.min(Math.floor(body.scrollTop / height), Math.max(0, Math.ceil(entries.length / columns) - visible));
+    const margin = grid ? 1 : fileRowOverscan;
+    const first = Math.max(0, top - margin) * columns;
+    const end = Math.min(entries.length, (top + visible + margin + 1) * columns);
+    if (renderedRows.entries === entries && renderedRows.first === first && renderedRows.end === end && renderedRows.columns === columns) return;
+    renderedRows = { entries, first, end, columns };
+    if (grid) {
+      body.style.setProperty('--cols', columns);
+      body.style.setProperty('--tile', browserView.side + 'px');
+    }
 
     if (!entries.length) {
       body.replaceChildren();
@@ -1279,7 +1399,9 @@
     function addSpacer(rows) {
       const spacer = document.createElement('div');
       spacer.setAttribute('aria-hidden', 'true');
-      spacer.style.height = `${rows * fileRowHeight}px`;
+      if (!rows) return;
+      spacer.style.gridColumn = '1 / -1';
+      spacer.style.height = `${Math.ceil(rows / columns) * height}px`;
       frag.appendChild(spacer);
     }
     addSpacer(first);
@@ -1304,7 +1426,10 @@
         ? `<span class="file-badge-nested">${escapeHtml(t('归档'))}</span>`
         : '';
 
-      row.innerHTML = `
+      row.title = entry.normalizedPath || entry.name;
+      row.innerHTML = grid ? `
+        <div class="tile-face">${getEntryIconSvg(entry)}</div>
+        <div class="tile-name">${lockBadge}${escapeHtml(entry.name)} ${nestedBadge}</div>` : `
         <div class="file-cell file-cell-name">
           ${getEntryIconSvg(entry)}
           <span class="file-name-text" title="${escapeHtml(entry.name)}">${escapeHtml(entry.name)}</span>
@@ -3406,9 +3531,10 @@
     if (index === undefined) return;
     const body = dom.filelistBody;
     const total = (appState.archive.entries || []).length;
-    const rowTop = index * fileRowHeight + 4;
+    const { columns, height } = gridMetrics();
+    const rowTop = Math.floor(index / columns) * height + 4;
     const targetTop = index === 0 ? 0 : rowTop;
-    const targetBottom = index === total - 1 ? rowTop + fileRowHeight + 4 : rowTop + fileRowHeight;
+    const targetBottom = index === total - 1 ? rowTop + height + 4 : rowTop + height;
     if (targetTop < body.scrollTop) body.scrollTop = targetTop;
     else if (targetBottom > body.scrollTop + body.clientHeight)
       body.scrollTop = targetBottom - body.clientHeight;
@@ -5026,6 +5152,7 @@
   }, 120);
 
   function bindEvents() {
+    bindViewControls();
     dom.filelistBody.addEventListener('scroll', scheduleFileListUpdate, { passive: true });
     if (typeof ResizeObserver !== 'undefined') new ResizeObserver(scheduleFileListUpdate).observe(dom.filelistBody);
     dom.filmstripTrack?.addEventListener('scroll', () => scheduleFilmstripRender(false), { passive: true });
@@ -5083,6 +5210,8 @@
     });
     dom.btnTogglePreview.addEventListener('click', () => {
       appState.previewVisible = !appState.previewVisible;
+      if (browserView.mode === 'grid') saveViewPref('preview', appState.previewVisible);
+      if (appState.previewVisible && appState.primarySelectedId) loadEntryPreview(appState.primarySelectedId);
       updatePaneVisibility({ animate: true });
     });
     dom.btnNavUp.addEventListener('click', () => invokeHost('navigateUp').catch(handleHostError));
@@ -5340,6 +5469,8 @@
           e.preventDefault();
           if (appState.archive.isOpen) {
             appState.previewVisible = !appState.previewVisible;
+      if (browserView.mode === 'grid') saveViewPref('preview', appState.previewVisible);
+      if (appState.previewVisible && appState.primarySelectedId) loadEntryPreview(appState.primarySelectedId);
             updatePaneVisibility({ animate: true });
           }
           return;
@@ -5394,7 +5525,7 @@
       }
 
       // ArrowUp / ArrowDown: file list navigation + instant image flip
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || (browserView.mode === 'grid' && ['ArrowLeft','ArrowRight'].includes(e.key))) {
         e.preventDefault();
         const entries = appState.archive.entries || [];
         if (!entries.length) return;
@@ -5402,10 +5533,10 @@
         if (idx < 0) {
           idx = e.key === 'ArrowDown' ? 0 : entries.length - 1;
         } else {
-          idx = Math.max(0, Math.min(entries.length - 1, idx + (e.key === 'ArrowDown' ? 1 : -1)));
+          idx = Math.max(0, Math.min(entries.length - 1, idx + ({ArrowDown: gridMetrics().columns, ArrowUp: -gridMetrics().columns, ArrowRight: 1, ArrowLeft: -1})[e.key]));
         }
         const target = entries[idx];
-        selectSingleEntry(target.id, idx, true);
+        handleRowClick(e, target, idx);
         scrollEntryRowIntoView(target.id);
         return;
       }

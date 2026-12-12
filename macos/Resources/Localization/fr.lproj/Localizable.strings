@@ -70,6 +70,7 @@
 "不支持" = "Non pris en charge";
 "专辑" = "Album";
 "两次输入的密码不一致" = "Les mots de passe ne correspondent pas";
+"中" = "Moyennes";
 "中央目录偏移" = "Décalage du répertoire central";
 "临时盘可用：%@" = "Espace temporaire libre : %@";
 "为当前 ZIP 添加注释" = "Ajouter un commentaire à ce ZIP";
@@ -185,6 +186,7 @@
 "启用访达右键菜单" = "Activer le menu contextuel du Finder";
 "启用访达扩展" = "Activer l’extension Finder";
 "启用资源管理器右键菜单" = "Activer le menu contextuel de l’Explorateur";
+"图标大小" = "Taille des icônes";
 "在 Windows 11 中，经典右键菜单位于「显示更多选项」中（或按住 Shift 右键）。" = "Sous Windows 11, le menu classique se trouve sous « Afficher d’autres options » (ou Maj + clic droit).";
 "在右键菜单中识别伪装成视频或图片的压缩包" = "Détecter dans le menu contextuel les archives déguisées en vidéo ou image";
 "在文件上点右键即可解压或压缩。勾选并点击「启用并继续」后才会启用，可随时在设置中关闭。" = "Clic droit sur un fichier pour l’extraire ou le compresser. Rien n’est activé avant de cocher et de cliquer sur « Activer et continuer » ; désactivable à tout moment dans les Réglages.";
@@ -202,6 +204,8 @@
 "复制注释" = "Copier le commentaire";
 "外观与语言" = "Apparence et langue";
 "多层嵌套一次解压，自动清理临时文件" = "Tous les niveaux extraits d’un coup, fichiers temporaires nettoyés";
+"大" = "Grandes";
+"大图标" = "Icônes";
 "大型压缩包内的图片也能即时预览" = "Aperçu instantané des images, même dans les grandes archives";
 "失败" = "Échec";
 "好" = "OK";
@@ -224,6 +228,7 @@
 "导出此层" = "Exporter ce niveau";
 "将 .zip / .7z / .rar / .tar / .gz / .bz2 / .xz 的默认打开方式设为 ParcelZip" = "Définir ParcelZip par défaut pour .zip, .7z, .rar, .tar, .gz, .bz2 et .xz";
 "将此层导出到原目录…" = "Exporter ce niveau vers le dossier d’origine…";
+"小" = "Petites";
 "尚未成为默认：%@（可在访达「显示简介」中设置）" = "Pas encore par défaut : %@ (à régler dans « Lire les informations » du Finder)";
 "尚未注册" = "Non enregistré";
 "尚未注册 Finder 扩展。" = "L’extension Finder n’est pas encore enregistrée.";
@@ -349,6 +354,7 @@
 "损坏/跳过条目" = "Endommagés / Ignorés";
 "损坏条目报告" = "Rapport des éléments endommagés";
 "损坏条目（%d）：" = "Éléments endommagés (%d) :";
+"排序" = "Trier";
 "排除 macOS 元数据文件（.DS_Store / __MACOSX）" = "Exclure les fichiers de métadonnées macOS (.DS_Store / __MACOSX)";
 "接收方无需安装解压软件，双击即可选择位置解压。自解压包不支持分卷，且未签名的 .exe 可能触发 Windows SmartScreen 提示。" = "Le destinataire n’a besoin d’aucun logiciel : un double-clic suffit pour choisir où extraire. Les archives auto-extractibles ne peuvent pas être fractionnées et un .exe non signé peut déclencher un avertissement Windows SmartScreen.";
 "控制从访达双击压缩包时的默认行为；右键菜单中的「浏览与预览」始终会打开软件界面。" = "Définit l’action par défaut au double-clic dans le Finder. « Parcourir et prévisualiser » dans le menu contextuel ouvre toujours la fenêtre.";
@@ -405,6 +411,7 @@
 "智能解压（→ %@）" = "Extraction intelligente (→ %@)";
 "智能解压（下拉查看精确目标路径与更多模式）" = "Extraction intelligente (menu pour la destination exacte et plus d’options)";
 "智能解压（隐藏压缩包）" = "Extraction intelligente (Archive cachée)";
+"智能选择" = "Automatique";
 "更多" = "Plus";
 "更多 ParcelZip 操作" = "Plus d’actions ParcelZip";
 "更改…" = "Modifier…";
@@ -536,6 +543,7 @@
 "用 ParcelZip 打开" = "Ouvrir dans ParcelZip";
 "用当前程序路径重新写入 ParcelZip 的注册信息，不会更改默认应用" = "Réécrit l’enregistrement de ParcelZip avec l’emplacement actuel du programme. Les apps par défaut ne changent pas";
 "用默认应用打开" = "Ouvrir avec l’app par défaut";
+"画廊" = "Galerie";
 "界面语言" = "Langue de l’interface";
 "目录" = "Dossiers";
 "直接智能解压" = "Extraction intelligente directe";
@@ -581,6 +589,7 @@
 "自动解压到独立文件夹；压缩包里只有一个顶层文件夹时不会再多套一层" = "Extrait dans un dossier dédié ; si l’archive contient déjà un seul dossier racine, aucun dossier supplémentaire n’est créé";
 "自解压包不支持分卷压缩。" = "Les archives auto-extractibles ne peuvent pas être fractionnées.";
 "艺术家" = "Artiste";
+"视图" = "Affichage";
 "解压" = "Extraire";
 "解压与浏览体验" = "Extraction et navigation";
 "解压到…" = "Extraire vers…";
@@ -599,6 +608,7 @@
 "解压时自动跳过 __MACOSX 和 .DS_Store" = "Ignorer __MACOSX et .DS_Store lors de l’extraction";
 "解压结果" = "Résultats de l’extraction";
 "让 ParcelZip 打开压缩文件" = "Ouvrir vos archives avec ParcelZip";
+"记住上次视图" = "Mémoriser la dernière vue";
 "设为默认应用" = "Définir par défaut";
 "设置" = "Réglages";
 "设置密码加密（AES-256）" = "Chiffrer par mot de passe (AES-256)";
@@ -614,6 +624,7 @@
 "访达扩展已注册，请在系统设置中确认已启用。" = "L’extension Finder est enregistrée. Vérifiez qu’elle est activée dans les Réglages Système.";
 "访达扩展未启用" = "Extension Finder désactivée";
 "识别伪装压缩包" = "Détection des archives déguisées";
+"详细列表" = "Détails";
 "语言" = "Langue";
 "请输入密码" = "Saisir le mot de passe";
 "请选择不同于原压缩包的临时文件位置。" = "Choisissez un emplacement temporaire différent de l’archive source.";
@@ -627,6 +638,7 @@
 "资源管理器右键菜单未启用" = "Menu contextuel de l’Explorateur non activé";
 "资源管理器右键菜单（之前已启用）" = "Menu contextuel de l’Explorateur (déjà activé)";
 "资源管理器右键菜单：%@" = "Menu contextuel de l’Explorateur : %@";
+"超大" = "Très grandes";
 "跟随系统" = "Selon le système";
 "跟随系统外观" = "Selon l’apparence du système";
 "跳过" = "Ignorer";
@@ -705,5 +717,6 @@
 "默认右侧预览宽度" = "Largeur par défaut de l’aperçu rapide";
 "默认打开方式与临时缓存" = "App par défaut et cache temporaire";
 "默认用 ParcelZip 打开：%@" = "Ouverts par défaut avec ParcelZip : %@";
+"默认视图" = "Vue par défaut";
 "（仅展示前 300 行）" = "(300 premières lignes affichées)";
 "（空文件）" = "(Fichier vide)";
