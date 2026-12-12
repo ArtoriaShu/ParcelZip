@@ -85,6 +85,22 @@ public sealed class DocumentFlowTests : IDisposable
         Assert.Equal(0, _prompts);
     }
 
+    [Fact]
+    public async Task WriterCancelsQueuedTasksAndReleasesTheLane()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using (await ParcelZip.App.ArchiveWriter.AcquireAsync(token: timeout.Token))
+        {
+            var handle = new ArchiveTaskHandle();
+            var queued = ParcelZip.App.ArchiveWriter.AcquireAsync(handle, timeout.Token);
+            Assert.False(queued.IsCompleted);
+            handle.Cancel();
+            var error = await Assert.ThrowsAsync<ArchiveEngineException>(() => queued);
+            Assert.Equal(ArchiveEngineErrorKind.Cancelled, error.Kind);
+        }
+        using var next = await ParcelZip.App.ArchiveWriter.AcquireAsync(token: timeout.Token);
+    }
+
     private async Task<string> OpenAsync(string childPassword)
     {
         var photo = Path.Combine(_root, Photo);

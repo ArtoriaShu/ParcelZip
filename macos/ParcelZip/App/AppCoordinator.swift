@@ -478,6 +478,8 @@ public final class AppCoordinator: ObservableObject {
             }
         case .compressZip, .compress7z, .compressStoreZip:
             let format: OutputArchiveFormat = payload.action == .compress7z ? .sevenZip : .zip
+            try await ArchiveWriter.shared.acquire(first.lastPathComponent, handle: handle)
+            defer { ArchiveWriter.shared.release(handle) }
             let destination = compressionDestination(for: urls, first: first, format: format)
             let options = CompressionOptions(outputURL: destination, format: format,
                                              level: payload.action == .compressStoreZip ? .store : .normal,
@@ -485,6 +487,7 @@ public final class AppCoordinator: ObservableObject {
             let output = try await SevenZipEngine.shared.createArchive(
                 sources: urls, options: options, taskHandle: handle,
                 onProgress: beginProgress(title: L10n.s("正在创建压缩包"), url: destination))
+            BrowserTasks.shared.record(output.lastPathComponent, output: output)
             NSWorkspace.shared.activateFileViewerSelecting([output])
             showToast(L10n.f("已创建「%@」。", output.lastPathComponent))
             return
@@ -520,6 +523,8 @@ public final class AppCoordinator: ObservableObject {
                         var rememberedPassword: String? { lock.withLock { _rememberedPassword } }
                     }
 
+                    try await ArchiveWriter.shared.acquire(url.lastPathComponent, handle: handle)
+                    defer { ArchiveWriter.shared.release(handle) }
                     let progress = self.beginProgress(title: L10n.s("正在解压"), url: url)
                     let settings = AppSettings.shared
                     let remaining = urls.count - index

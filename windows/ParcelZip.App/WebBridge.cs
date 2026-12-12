@@ -89,6 +89,7 @@ public sealed partial class WebBridge : IDisposable
 
         _vm.PropertyChanged += OnViewModelPropertyChanged;
         _vm.ArchiveStateChanged += OnArchiveStateChanged;
+        OpenBridges.Add(this);
         L10n.LanguageChanged += OnLanguageChanged;
     }
 
@@ -494,22 +495,24 @@ public sealed partial class WebBridge : IDisposable
             case "spaceSummary": return await SpaceSummaryAsync();
             case "browserJobs": return BrowserJobs();
             case "clearJobs":
-                _jobs.RemoveAll(j => j.State is not ("queued" or "running"));
+                foreach (var owner in OpenBridges) owner._jobs.RemoveAll(j => j.State is not ("queued" or "running"));
                 return null;
             case "stopJob":
             case "retryJob":
             {
-                var job = _jobs.Find(j => j.Id.ToString() == GetString(p, "id"));
-                if (job == null) return null;
+                var id = GetString(p, "id");
+                var owner = OpenBridges.FirstOrDefault(b => b._jobs.Exists(j => j.Id.ToString() == id));
+                var job = owner?._jobs.Find(j => j.Id.ToString() == id);
+                if (owner == null || job == null) return null;
                 if (method == "stopJob" && job.State is ("queued" or "running"))
                 {
                     job.Stop.Cancel();
-                    if (job.State == "running") _vm.CancelActiveTask();
+                    if (job.State == "running") owner._vm.CancelActiveTask();
                 }
                 if (method == "retryJob" && job.State == "failed")
                 {
-                    _jobs.Remove(job);
-                    await RunQueuedJobAsync(new ExtractionJob { Name = job.Name, Run = job.Run });
+                    owner._jobs.Remove(job);
+                    await owner.RunQueuedJobAsync(new ExtractionJob { Name = job.Name, Run = job.Run });
                 }
                 return null;
             }
@@ -1378,6 +1381,8 @@ public sealed partial class WebBridge : IDisposable
         _modalTaskHandle = new ArchiveTaskHandle();
         try
         {
+            PushProgress(new ArchiveTaskProgress(L10n.S("排队中"), -1, fileName));
+            using var writer = await ArchiveWriter.AcquireAsync(_modalTaskHandle, _windowClosing.Token);
             var created = await SevenZipEngine.Shared.CreateArchiveAsync(
                 sources,
                 new CompressionOptions
@@ -1416,6 +1421,7 @@ public sealed partial class WebBridge : IDisposable
         _modalTaskHandle = new ArchiveTaskHandle();
         try
         {
+            using var writer = await ArchiveWriter.AcquireAsync(_modalTaskHandle, _windowClosing.Token);
             RepairReport rep;
             if (mode == "salvage")
             {
@@ -1983,6 +1989,7 @@ public sealed partial class WebBridge : IDisposable
     public void Dispose()
     {
         _windowClosing.Cancel();
+        OpenBridges.Remove(this);
         _pendingDrop?.Reply.TrySetResult(DropAction.Cancel);
         CancelManagedCts(ref _searchCts);
         _modalTaskHandle?.Cancel();

@@ -37,6 +37,19 @@ struct DocumentFlowVerifier {
                   StableRelease.components("1.10.0-rc") == nil, StableRelease.components("1..3") == nil else {
                 throw Failure("Release version ordering")
             }
+            let writer = ArchiveWriter.shared
+            let first = ArchiveTaskHandle(), second = ArchiveTaskHandle()
+            try await writer.acquire("first", handle: first)
+            let queued = Task { try await writer.acquire("second", handle: second) }
+            await Task.yield()
+            second.cancel()
+            do {
+                try await queued.value
+                throw Failure("Writer admitted concurrent task")
+            } catch ArchiveEngineError.cancelled {}
+            writer.release(first)
+            guard writer.pending.isEmpty, writer.active == nil else { throw Failure("Writer cancellation") }
+            print("PASS Queued writer cancellation and release")
             try await verifier.checkBrowser()
             try await verifier.runPasswordFlows()
             if !CommandLine.arguments.contains("--password-flow-only") {

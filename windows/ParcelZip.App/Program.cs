@@ -474,6 +474,7 @@ public sealed class ParcelZipAppContext : ApplicationContext
 
                 try
                 {
+                    using var writer = await ArchiveWriter.AcquireAsync(taskHandle);
                     var report = await NestedWorkspaceManager.Shared.RecursiveExtractAsync(
                         archivePath,
                         destinationParent,
@@ -584,6 +585,7 @@ public sealed class ParcelZipAppContext : ApplicationContext
 
                 try
                 {
+                    using var writer = await ArchiveWriter.AcquireAsync(batchHandle);
                     var report = await NestedWorkspaceManager.Shared.RecursiveExtractAsync(
                         archivePath,
                         destinationParent,
@@ -734,22 +736,34 @@ public sealed class ParcelZipAppContext : ApplicationContext
             : (Path.GetFileName(parent) is { Length: > 0 } pName ? pName : "Archive");
         if (string.IsNullOrWhiteSpace(stem)) stem = "Archive";
         var outPath = Path.Combine(parent, $"{WindowsPathSanitizer.SanitizeSegment(stem)}.{fmt.FileExtension()}");
-        int n = 2;
-        while (File.Exists(outPath) || Directory.Exists(outPath))
-            outPath = Path.Combine(parent, $"{WindowsPathSanitizer.SanitizeSegment(stem)} ({n++}).{fmt.FileExtension()}");
-
+        var handle = new ArchiveTaskHandle();
+        host.Bridge.RegisterExternalTaskHandle(handle);
         try
         {
+            host.Bridge.PushProgress(new ArchiveTaskProgress(L10n.S("排队中"), -1, stem));
+            using var writer = await ArchiveWriter.AcquireAsync(handle);
+            int n = 2;
+            while (File.Exists(outPath) || Directory.Exists(outPath))
+                outPath = Path.Combine(parent, $"{WindowsPathSanitizer.SanitizeSegment(stem)} ({n++}).{fmt.FileExtension()}");
             var created = await SevenZipEngine.Shared.CreateArchiveAsync(paths, new CompressionOptions
             {
                 OutputPath = outPath, Format = fmt, Level = level, ExcludeMacJunk = AppSettingsStore.Shared.SkipMacJunkOnExtract
-            });
-            if (!host.IsDisposed) host.Bridge.PushToast(L10n.F("已创建压缩包：%@", Path.GetFileName(created)));
+            }, taskHandle: handle, onProgress: host.Bridge.PushProgress);
+            if (!host.IsDisposed)
+            {
+                host.Bridge.PushEvent("createdArchive", created);
+                host.Bridge.PushToast(L10n.F("已创建压缩包：%@", Path.GetFileName(created)));
+            }
             if (AppSettingsStore.Shared.RevealInExplorerAfterExtract) ShellIntegrationService.RevealInExplorer(created);
         }
         catch (Exception ex)
         {
             if (!host.IsDisposed) host.Bridge.PushToast(ex.Message);
+        }
+        finally
+        {
+            host.Bridge.UnregisterExternalTaskHandle(handle);
+            if (!host.IsDisposed) host.Bridge.PushProgress(null);
         }
     }
 }

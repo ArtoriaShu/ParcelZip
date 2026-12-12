@@ -6,8 +6,8 @@ namespace ParcelZip.App;
 
 public sealed partial class WebBridge
 {
-    // Only one queued extraction writes at a time across windows of this process.
-    private static readonly SemaphoreSlim ExtractionLane = new(1, 1);
+    // Host windows share the same WinForms UI thread. Remove closed windows immediately.
+    private static readonly HashSet<WebBridge> OpenBridges = [];
     private readonly List<ExtractionJob> _jobs = [];
     private readonly CancellationTokenSource _windowClosing = new();
 
@@ -51,8 +51,7 @@ public sealed partial class WebBridge
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(_windowClosing.Token, job.Stop.Token);
         try
         {
-            await ExtractionLane.WaitAsync(linked.Token);
-            try
+            using (await ArchiveWriter.AcquireAsync(token: linked.Token))
             {
                 linked.Token.ThrowIfCancellationRequested();
                 job.State = "running";
@@ -61,7 +60,6 @@ public sealed partial class WebBridge
                 job.State = job.Output != null ? "done" :
                     _vm.LastExtractionCancelled || linked.IsCancellationRequested ? "cancelled" : "failed";
             }
-            finally { ExtractionLane.Release(); }
         }
         catch (OperationCanceledException) { job.State = "cancelled"; }
         catch (Exception ex) { job.Error = ex.Message; job.State = "failed"; _vm.ShowToast(ex.Message); }
@@ -73,7 +71,12 @@ public sealed partial class WebBridge
         }
     }
 
-    private object BrowserJobs() => _jobs.Select(j => new { j.Id, j.Name, j.State, j.Error, j.Output }).ToArray();
+    private object BrowserJobs() => OpenBridges.SelectMany(bridge => bridge._jobs.Select(job => new
+    {
+        job.Id, job.Name, job.Output, job.Error,
+        State = job.State == "running" && !bridge._pendingPasswords.IsEmpty ? "password" : job.State,
+        Fraction = job.State == "running" ? bridge._vm.ActiveTask?.FractionCompleted : null
+    })).ToArray();
 
     private async Task<object> SpaceSummaryAsync()
     {

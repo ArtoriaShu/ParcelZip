@@ -1,6 +1,52 @@
 import SwiftUI
 
-/// A single writer lane for extractions requested by document windows.
+/// A per-user file lock also serializes writes from a second ParcelZip process.
+/// A descriptor is held only by the writer. Closing it (including on exit) releases the lock.
+@MainActor
+final class ArchiveWriter: ObservableObject {
+    static let shared = ArchiveWriter()
+    struct Request: Identifiable {
+        let id = UUID()
+        let name: String
+        let handle: ArchiveTaskHandle
+        let document: Bool
+    }
+    @Published private(set) var pending: [Request] = []
+    @Published private(set) var active: Request?
+    private var descriptor: Int32 = -1
+
+    func acquire(_ name: String, handle: ArchiveTaskHandle, document: Bool = false) async throws {
+        let request = Request(name: name, handle: handle, document: document)
+        pending.append(request)
+        defer { pending.removeAll { $0.id == request.id } }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("ParcelZip.writer.lock")
+        while true {
+            try handle.checkCancellation()
+            try Task.checkCancellation()
+            if active == nil, pending.first?.id == request.id {
+                let fd = open(url.path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
+                guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+                if flock(fd, LOCK_EX | LOCK_NB) == 0 {
+                    descriptor = fd
+                    active = request
+                    return
+                }
+                let code = errno
+                close(fd)
+                if code != EWOULDBLOCK { throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO) }
+            }
+            try await Task.sleep(for: .milliseconds(80))
+        }
+    }
+
+    func release(_ handle: ArchiveTaskHandle) {
+        guard active?.handle === handle else { return }
+        close(descriptor)
+        descriptor = -1
+        active = nil
+    }
+}
+
 @MainActor
 final class BrowserTasks: ObservableObject {
     static let shared = BrowserTasks()
@@ -51,7 +97,15 @@ final class BrowserTasks: ObservableObject {
         let job = waiting.removeFirst()
         running = job
         worker = Task {
-            let result = Task.isCancelled ? Result.cancelled : await job.run()
+            let result: Result
+            let handle = ArchiveTaskHandle()
+            do {
+                try await ArchiveWriter.shared.acquire(job.name, handle: handle, document: true)
+                defer { ArchiveWriter.shared.release(handle) }
+                result = Task.isCancelled ? .cancelled : await job.run()
+            } catch {
+                result = Task.isCancelled ? .cancelled : .failed(error.localizedDescription)
+            }
             switch result {
             case .completed(let url): record(job.name, output: url)
             case .failed(let message): record(job.name, state: message, retry: job)
@@ -67,6 +121,7 @@ final class BrowserTasks: ObservableObject {
 struct BrowserTasksPanel: View {
     @ObservedObject var model: ArchiveDocumentViewModel
     @ObservedObject private var tasks = BrowserTasks.shared
+    @ObservedObject private var writer = ArchiveWriter.shared
     @ObservedObject private var coordinator = AppCoordinator.shared
     @State private var available = "—"
     @State private var temporary = "—"
@@ -98,7 +153,26 @@ struct BrowserTasksPanel: View {
                     temporary = formatByteCount(capacities.1)
                 }
             }
-            if let job = tasks.running, let owner = job.owner { RunningExtraction(model: owner, job: job) }
+            if let job = tasks.running, let owner = job.owner {
+                if writer.active?.document == true {
+                    RunningExtraction(model: owner, job: job)
+                } else {
+                    HStack {
+                        Text(job.name).lineLimit(1)
+                        Spacer()
+                        Text(L10n.s("排队中"))
+                        Button(L10n.s("取消")) { tasks.cancel(job) }
+                    }
+                }
+            }
+            if let request = writer.active, !request.document, coordinator.activeBackgroundTask == nil {
+                HStack {
+                    Text(request.name).lineLimit(1)
+                    Spacer()
+                    Text(L10n.s("处理中"))
+                    Button(L10n.s("取消")) { request.handle.cancel() }
+                }
+            }
             if let progress = coordinator.activeBackgroundTask {
                 HStack {
                     Text(progress.title + " · " + progress.currentItem).lineLimit(1)
@@ -107,6 +181,14 @@ struct BrowserTasksPanel: View {
                 }
             }
             List {
+                ForEach(writer.pending.filter { !$0.document }) { request in
+                    HStack {
+                        Text(request.name).lineLimit(1)
+                        Spacer()
+                        Text(L10n.s("排队中"))
+                        Button(L10n.s("取消")) { request.handle.cancel() }
+                    }
+                }
                 ForEach(tasks.waiting) { job in
                     HStack {
                         Text(job.name).lineLimit(1)

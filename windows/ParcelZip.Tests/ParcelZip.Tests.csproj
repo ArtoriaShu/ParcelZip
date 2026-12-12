@@ -15,6 +15,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="../ParcelZip.App/ArchiveWriter.cs" Link="ArchiveWriter.cs" />
     <Compile Include="../ParcelZip.App/ViewModels/ArchiveSearch.cs" Link="ViewModels/ArchiveSearch.cs" />
     <Compile Include="../ParcelZip.App/ViewModels/ArchiveDocumentViewModel.cs" Link="ViewModels/ArchiveDocumentViewModel.cs" />
     <ProjectReference Include="..\ParcelZip.Core\ParcelZip.Core.csproj" />

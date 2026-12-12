@@ -452,6 +452,8 @@ public struct CreateArchiveSheet: View {
                 }
             }
             do {
+                try await ArchiveWriter.shared.acquire(outputURL.lastPathComponent, handle: handle)
+                defer { ArchiveWriter.shared.release(handle) }
                 let finalURL = try await SevenZipEngine.shared.createArchive(
                     sources: selectedSources,
                     options: options,
@@ -467,9 +469,11 @@ public struct CreateArchiveSheet: View {
                 onCreated(finalURL)
             } catch ArchiveEngineError.cancelled {
                 guard taskHandle === handle else { return }
+                BrowserTasks.shared.record(outputURL.lastPathComponent, state: L10n.s("已取消"))
                 errorMessage = L10n.s("已取消压缩")
             } catch {
                 guard taskHandle === handle else { return }
+                BrowserTasks.shared.record(outputURL.lastPathComponent, state: error.localizedDescription)
                 errorMessage = error.localizedDescription
             }
         }

@@ -1471,7 +1471,7 @@
     const panel = document.getElementById('job-panel');
     const list = document.getElementById('job-list');
     let poll;
-    const states = { queued:'排队中', running:'处理中', failed:'失败', cancelled:'已取消', done:'完成' };
+    const states = { password:'等待密码', queued:'排队中', running:'处理中', failed:'失败', cancelled:'已取消', done:'完成' };
     const refresh = async () => {
       clearTimeout(poll);
       if (!panel.matches(':popover-open')) return;
@@ -1485,8 +1485,9 @@
           line.className = 'view-line';
           const text = document.createElement('span');
           let state = row.error || t(states[row.state]);
-          if (row.state === 'running' && liveProgress?.fraction >= 0) {
-            state = liveProgress.fraction >= 1 ? t('正在完成写入…') : Math.round(liveProgress.fraction * 100)+'%';
+          const fraction = row.id ? row.fraction : liveProgress?.fraction;
+          if (row.state === 'running' && fraction != null && fraction >= 0) {
+            state = fraction >= 1 ? t('正在完成写入…') : Math.round(fraction * 100)+'%';
           }
           text.textContent = row.name + ' · ' + state;
           line.append(text);
@@ -1501,7 +1502,7 @@
           };
           if (row.output) button('定位','revealInExplorer',{path:row.output});
           if (row.state === 'failed' && row.id) button('重试','retryJob',{id:row.id});
-          if (['running','queued'].includes(row.state)) button('取消',row.id?'stopJob':'cancelTask',{id:row.id});
+          if (['running','queued','password'].includes(row.state)) button('取消',row.id?'stopJob':'cancelTask',{id:row.id});
           frag.append(line);
         });
         if (!list.contains(document.activeElement)) list.replaceChildren(frag);
@@ -5986,6 +5987,9 @@
 
       if (msg.type === 'event') {
         switch (msg.event) {
+          case 'createdArchive':
+            addOutput(fileBaseName(msg.data), 'done', msg.data);
+            break;
           case 'listingChunk':
             receiveListingChunk(msg.data);
             break;
