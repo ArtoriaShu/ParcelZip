@@ -1015,7 +1015,8 @@ body.is-file-dragover::after {
   grid-template-columns: minmax(140px, 1fr) 82px 62px 72px 128px;
   align-items: center;
   height: 32px;
-  padding: 0 10px;
+  /* Match 6px list padding, 1px row border and 4px row padding. */
+  padding: 0 calc(11px + var(--list-gutter, 0px)) 0 11px;
   background: var(--bg-main);
   border-bottom: 1px solid var(--border-hairline);
   flex-shrink: 0;

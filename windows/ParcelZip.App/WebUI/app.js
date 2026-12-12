@@ -242,6 +242,7 @@
     primarySelectedId: null,
     lastClickedIndex: -1,
     previewData: null,
+    previewGeneration: null,
     previewImageSize: null,
     previewRawMode: false,
     previewReqSeq: 0,
@@ -510,7 +511,9 @@
       { duration: PANE_MS, easing: PANE_EASE, fill: 'forwards' });
     pane._pzAnim = anim;
     anim.onfinish = () => {
-      if (pane._pzAnim === anim) setPaneShown(pane, splitter, visible);
+      if (pane._pzAnim !== anim) return;
+      setPaneShown(pane, splitter, visible);
+      if (pane === dom.previewPane && !visible) pauseHiddenPreview();
     };
   }
 
@@ -524,6 +527,24 @@
     const room = ws - sidebar - FILE_LIST_MIN_WIDTH - SPLITTER_WIDTH;
     const frac = Math.min(appState.previewFraction, Math.max(0.20, room / Math.max(1, ws)));
     return Math.round(frac * 1000) / 10;
+  }
+
+  function pauseHiddenPreview() {
+    dom.previewStage.querySelectorAll('video, audio').forEach(media => media.pause());
+  }
+
+  function togglePreviewPane() {
+    if (browserView.mode === 'gallery') { switchView('grid', true); return; }
+    appState.previewVisible = !appState.previewVisible;
+    if (browserView.mode === 'grid') saveViewPref('preview', appState.previewVisible);
+    // Reversing the transition must not replace the current decoder or reset playback.
+    const sameMedia = appState.previewData?.entryId === appState.primarySelectedId &&
+      appState.previewGeneration === appState.archive.listingGeneration &&
+      dom.previewStage.querySelector('video, audio');
+    if (appState.previewVisible && appState.primarySelectedId && !sameMedia) {
+      loadEntryPreview(appState.primarySelectedId);
+    }
+    updatePaneVisibility({ animate: true });
   }
 
   function updatePaneVisibility(opts = {}) {
@@ -550,6 +571,7 @@
       panes.forEach(([pane, splitter, visible], i) => animatePane(pane, splitter, visible, from[i], widths[i]));
     }
 
+    if (!appState.previewVisible && !dom.previewPane._pzAnim) pauseHiddenPreview();
     dom.layoutPresets.querySelectorAll('.seg-btn').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.preset === appState.activePreset);
     });
@@ -2595,7 +2617,10 @@
   }
 
   async function loadEntryPreview(entryId, force = false, unlock = false) {
-    if (!appState.previewVisible && !appState.lightboxOpen && !force && !unlock) return;
+    if (!appState.previewVisible && !appState.lightboxOpen && !force && !unlock) {
+      if (appState.previewData?.entryId !== entryId || appState.previewGeneration !== appState.archive.listingGeneration) clearPreview();
+      return;
+    }
     const entry = findArchiveEntry(entryId);
     if (!entry) {
       clearPreview();
@@ -2642,6 +2667,7 @@
       return;
     }
 
+    const generation = appState.archive.listingGeneration;
     const reqSeq = ++appState.previewReqSeq;
     appState.previewRawMode = false;
     const hadPreviousPreview = !!appState.previewData;
@@ -2705,6 +2731,7 @@
       if (inlineZoomCtrl) { inlineZoomCtrl.destroy(); inlineZoomCtrl = null; }
       releaseMediaElements(dom.previewStage);
       appState.previewData = data;
+      appState.previewGeneration = generation;
       // A password just became known (encrypted entry previewed): thumbnails that were
       // waiting for it load now, like the macOS filmstrip reloading on a new session password.
       if (data.kind !== 'locked' && entry.isEncrypted && appState.thumbLocked.size > 0) {
@@ -5552,6 +5579,10 @@
     bindViewControls();
     dom.filelistBody.addEventListener('scroll', scheduleFileListUpdate, { passive: true });
     if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => {
+      // The header sits outside the scrolling rows. Match their usable width even
+      // when filtering removes the scrollbar or Windows uses overlay scrollbars.
+      const gutter = dom.filelistBody.offsetWidth - dom.filelistBody.clientWidth;
+      dom.filelistHeader.style.setProperty('--list-gutter', gutter + 'px');
       scheduleFileListUpdate();
       if (browserView.mode === 'grid' && renderedRows.columns !== gridMetrics().columns) {
         const i = entryPositions.get(appState.primarySelectedId);
@@ -5613,13 +5644,7 @@
       if (appState.sidebarVisible && appState.activePreset === 'focus') appState.activePreset = '';
       updatePaneVisibility({ animate: true });
     });
-    dom.btnTogglePreview.addEventListener('click', () => {
-      if (browserView.mode === 'gallery') { switchView('grid', true); return; }
-      appState.previewVisible = !appState.previewVisible;
-      if (browserView.mode === 'grid') saveViewPref('preview', appState.previewVisible);
-      if (appState.previewVisible && appState.primarySelectedId) loadEntryPreview(appState.primarySelectedId);
-      updatePaneVisibility({ animate: true });
-    });
+    dom.btnTogglePreview.addEventListener('click', togglePreviewPane);
     dom.btnNavUp.addEventListener('click', () => invokeHost('navigateUp').catch(handleHostError));
     dom.btnOpen.addEventListener('click', (e) => {
       invokeHost('openArchivePicker', { newWindow: e.shiftKey }).catch(handleHostError);
@@ -5880,13 +5905,7 @@
         }
         if (e.altKey && k === 'p') {
           e.preventDefault();
-          if (appState.archive.isOpen) {
-            if (browserView.mode === 'gallery') { switchView('grid', true); return; }
-            appState.previewVisible = !appState.previewVisible;
-            if (browserView.mode === 'grid') saveViewPref('preview', appState.previewVisible);
-            if (appState.previewVisible && appState.primarySelectedId) loadEntryPreview(appState.primarySelectedId);
-            updatePaneVisibility({ animate: true });
-          }
+          if (appState.archive.isOpen) togglePreviewPane();
           return;
         }
         if (k === 'a' && !isTyping && appState.archive.isOpen && !appState.activeModal) {

@@ -47,7 +47,9 @@ struct DocumentFlowVerifier {
                       .match(current: "1.0.0")) == nil else { throw Failure("Release asset filtering") }
             print("PASS Release ordering, matching, missing package and prerelease")
             let margin: UInt64 = 100 * 1024 * 1024
-            guard !DiskSpaceInfo(requiredBytes: .max, availableBytes: .max, targetVolumePath: "/").isSufficient,
+            let warning = ArchiveEngineError.insufficientDiskSpace(required: 9, available: 87 << 20).localizedDescription
+            guard [9, margin, 87 << 20].allSatisfy({ warning.contains(formatByteCount($0)) }),
+                  !DiskSpaceInfo(requiredBytes: .max, availableBytes: .max, targetVolumePath: "/").isSufficient,
                   DiskSpaceInfo(requiredBytes: 1, availableBytes: margin + 1, targetVolumePath: "/").isSufficient,
                   !DiskSpaceInfo(requiredBytes: 1, availableBytes: margin, targetVolumePath: "/").isSufficient,
                   formatByteCount(1023) == "1023 B", formatByteCount(1024).hasSuffix(" KB"),

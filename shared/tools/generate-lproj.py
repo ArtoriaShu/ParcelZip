@@ -2949,14 +2949,14 @@ TRANSLATIONS.update({
         "Confirmer le mot de passe",
         "Confirmar contraseña",
     ),
-    "磁盘可用空间不足：需要约 %@，当前仅剩余 %@。": (
-        "Not enough free disk space: %@ needed, only %@ available.",
-        "磁碟可用空間不足：需要約 %@，目前僅剩餘 %@。",
-        "ディスクの空き容量が不足しています：約 %@ 必要ですが、残り %@ です。",
-        "디스크 여유 공간이 부족합니다: 약 %@ 필요, 현재 %@ 남음.",
-        "Nicht genügend freier Speicherplatz: ca. %@ benötigt, nur %@ verfügbar.",
-        "Espace disque insuffisant : environ %@ requis, seulement %@ disponibles.",
-        "Espacio en disco insuficiente: se necesitan aprox. %@, solo quedan %@.",
+    "磁盘空间不足。需要约 %@，另需预留 %@，当前可用 %@。": (
+        "Not enough disk space. You need about %@ plus a %@ reserve. %@ is available.",
+        "磁碟空間不足。需要約 %@，另需預留 %@，目前可用 %@。",
+        "ディスクの空き容量が不足しています。約 %@ に加えて予備の %@ が必要です。空き容量は %@ です。",
+        "디스크 공간이 부족합니다. 약 %@ 외에 여유 공간 %@이(가) 더 필요합니다. 현재 사용 가능한 공간은 %@입니다.",
+        "Nicht genügend Speicherplatz. Benötigt werden ca. %@ und zusätzlich %@ Reserve. Verfügbar sind %@.",
+        "Espace disque insuffisant. Il faut environ %@ et une réserve de %@. Espace disponible : %@.",
+        "Espacio insuficiente. Se necesitan unos %@ más una reserva de %@. Hay %@ disponibles.",
     ),
     "立即清理": (
         "Clear Now",

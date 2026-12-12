@@ -110,6 +110,9 @@ public sealed class DocumentFlowTests : IDisposable
     public void DiskHeadroomAndUnitBoundaries()
     {
         const ulong margin = 100UL * 1024 * 1024;
+        var warning = ArchiveEngineException.InsufficientDiskSpace(9, 87UL << 20).Message;
+        foreach (var bytes in new[] { 9UL, margin, 87UL << 20 })
+            Assert.Contains(ByteCountFormatter.Format(bytes), warning);
         Assert.False(new DiskSpaceInfo(ulong.MaxValue, ulong.MaxValue, _root).IsSufficient);
         Assert.True(new DiskSpaceInfo(1, margin + 1, _root).IsSufficient);
         Assert.False(new DiskSpaceInfo(1, margin, _root).IsSufficient);

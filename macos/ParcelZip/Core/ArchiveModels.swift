@@ -662,9 +662,10 @@ public struct DiskSpaceInfo: Sendable {
     public let availableBytes: UInt64
     public let targetVolumePath: String
 
+    static let safetyBuffer: UInt64 = 100 * 1024 * 1024
+
     public var isSufficient: Bool {
-        // Require 100 MB safety buffer on top of requiredBytes
-        let (needed, ov) = requiredBytes.addingReportingOverflow(100 * 1024 * 1024)
+        let (needed, ov) = requiredBytes.addingReportingOverflow(Self.safetyBuffer)
         return !ov && availableBytes >= needed
     }
 
@@ -871,7 +872,7 @@ public enum ArchiveEngineError: LocalizedError, Sendable {
         case .insufficientDiskSpace(let required, let available):
             let req = formatByteCount(required)
             let avail = formatByteCount(available)
-            return L10n.f("磁盘可用空间不足：需要约 %@，当前仅剩余 %@。", req, avail)
+            return L10n.f("磁盘空间不足。需要约 %@，另需预留 %@，当前可用 %@。", req, formatByteCount(DiskSpaceInfo.safetyBuffer), avail)
         }
     }
 }

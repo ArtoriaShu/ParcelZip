@@ -667,7 +667,7 @@ public sealed record ExtractMode(ExtractModeKind Kind, string? CustomDirectory =
 
 public sealed record DiskSpaceInfo(ulong RequiredBytes, ulong AvailableBytes, string TargetVolumePath)
 {
-    private const ulong SafetyBuffer = 100UL * 1024 * 1024;
+    internal const ulong SafetyBuffer = 100UL * 1024 * 1024;
     public bool IsSufficient =>
         ulong.MaxValue - RequiredBytes >= SafetyBuffer && AvailableBytes >= RequiredBytes + SafetyBuffer;
 }
@@ -799,7 +799,8 @@ public sealed class ArchiveEngineException : Exception
 
     public static ArchiveEngineException InsufficientDiskSpace(ulong required, ulong available) =>
         new(ArchiveEngineErrorKind.InsufficientDiskSpace,
-            L10n.F("磁盘可用空间不足：需要约 %@，当前仅剩余 %@。", ByteCountFormatter.Format(required), ByteCountFormatter.Format(available)),
+            L10n.F("磁盘空间不足。需要约 %@，另需预留 %@，当前可用 %@。",
+                ByteCountFormatter.Format(required), ByteCountFormatter.Format(DiskSpaceInfo.SafetyBuffer), ByteCountFormatter.Format(available)),
             requiredBytes: required,
             availableBytes: available);
 }

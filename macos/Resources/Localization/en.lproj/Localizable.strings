@@ -590,8 +590,8 @@
 "确定" = "OK";
 "确定从压缩包中删除选中的 %d 个项目？" = "Delete %d selected items from the archive?";
 "确认密码" = "Confirm Password";
-"磁盘可用空间不足：需要约 %@，当前仅剩余 %@。" = "Not enough free disk space: %@ needed, only %@ available.";
 "磁盘映像" = "Disk image";
+"磁盘空间不足。需要约 %@，另需预留 %@，当前可用 %@。" = "Not enough disk space. You need about %@ plus a %@ reserve. %@ is available.";
 "移除前置数据并修复…" = "Remove Prepended Data & Repair…";
 "移除前置数据并另存到原目录…" = "Remove Prepended Data & Save to Original Folder…";
 "移除压缩包前附加的视频或图片数据及尾部多余字节，校正 ZIP 中央目录，另存为标准压缩包" = "Remove prepended video or image data and trailing bytes, correct the ZIP central directory, and save a standard archive";

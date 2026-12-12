@@ -590,8 +590,8 @@
 "确定" = "Aceptar";
 "确定从压缩包中删除选中的 %d 个项目？" = "¿Eliminar los %d elementos seleccionados del archivo?";
 "确认密码" = "Confirmar contraseña";
-"磁盘可用空间不足：需要约 %@，当前仅剩余 %@。" = "Espacio en disco insuficiente: se necesitan aprox. %@, solo quedan %@.";
 "磁盘映像" = "Imagen de disco";
+"磁盘空间不足。需要约 %@，另需预留 %@，当前可用 %@。" = "Espacio insuficiente. Se necesitan unos %@ más una reserva de %@. Hay %@ disponibles.";
 "移除前置数据并修复…" = "Quitar datos antepuestos y reparar…";
 "移除前置数据并另存到原目录…" = "Quitar datos antepuestos y guardar en la carpeta original…";
 "移除压缩包前附加的视频或图片数据及尾部多余字节，校正 ZIP 中央目录，另存为标准压缩包" = "Quita los datos de vídeo o imagen antepuestos y los bytes sobrantes del final, corrige el directorio central ZIP y guarda un archivo estándar";
