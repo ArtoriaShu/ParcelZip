@@ -1711,6 +1711,8 @@ body.is-file-dragover::after {
 /* Info / Binary / Archive Card in Preview Stage */
 .preview-card {
   width: min(360px, calc(100% - 32px));
+  max-height: 100%;
+  overflow: auto;
   padding: 26px 22px;
   border-radius: 14px;
   background: var(--bg-surface);
@@ -1754,6 +1756,27 @@ body.is-file-dragover::after {
   justify-content: center;
   gap: 8px;
   margin-top: 6px;
+}
+
+/* Keep actions reachable when the filmstrip and metadata leave a short preview. */
+.preview-card > * { flex-shrink: 0; max-width: 100%; }
+.preview-card-actions .btn {
+  min-height: 28px;
+  height: auto;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.preview-stage:has(> .preview-card) { container-type: size; }
+@container (max-height: 320px) {
+  .preview-stage > .preview-card {
+    width: calc(100% - 12px);
+    max-width: 360px;
+    padding: 8px;
+    gap: 5px;
+  }
+  .preview-stage > .preview-card .preview-card-icon { display: none; }
+  .preview-stage > .preview-card .preview-card-actions { margin-top: 0; gap: 5px; }
 }
 
 /* Bottom Image Filmstrip */
