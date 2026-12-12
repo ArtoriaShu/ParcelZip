@@ -74,8 +74,10 @@
 "中央目录偏移" = "Central Directory Offset";
 "临时盘可用" = "Temporary space available";
 "临时盘可用：%@" = "Temp Volume Free: %@";
+"临时空间估算" = "Temporary space estimate";
 "为当前 ZIP 添加注释" = "Add a comment to this ZIP";
 "主题模式" = "Appearance";
+"仅含一个内层包时会逐层展开，最终大小未知" = "A single nested archive expands recursively. Final size is unknown.";
 "仅图片" = "Images only";
 "仅存储（不压缩，适合图片和视频）" = "Store Only (No Compression · Best for Photos/Videos)";
 "仅提取选中项到…" = "Extract Selected Items To…";
@@ -595,6 +597,7 @@
 "移除记录" = "Remove from history";
 "稍后继续" = "Continue Later";
 "稍后设置" = "Set Up Later";
+"空间可能不足" = "Space may be insufficient";
 "立即清理" = "Clear Now";
 "第 %d / %d 步" = "Step %d of %d";
 "第 %d 层" = "Layer %d";
@@ -633,6 +636,7 @@
 "解压到同名文件夹" = "Extract to Named Folder";
 "解压到同名文件夹（自动展开单一内层包）" = "Extract to Named Folder (Unpack a Single Inner Archive)";
 "解压到当前文件夹" = "Extract Here";
+"解压到所选目录" = "Extract to chosen folder";
 "解压到指定目录…" = "Extract to Folder…";
 "解压到此处" = "Extract Here";
 "解压失败" = "Extraction Failed";

@@ -78,18 +78,25 @@ public sealed partial class WebBridge
         Fraction = job.State == "running" ? bridge._vm.ActiveTask?.FractionCompleted : null
     })).ToArray();
 
+    private string? _chosenDirectory;
+
     private async Task<object> SpaceSummaryAsync()
     {
-        var directory = Path.GetDirectoryName(_vm.ArchiveStack.FirstOrDefault()?.ArchivePath) ?? "";
-        var size = _vm.LogicalSize;
+        var directory = _chosenDirectory ?? Path.GetDirectoryName(_vm.ArchiveStack.FirstOrDefault()?.ArchivePath) ?? "";
+        var size = _vm.IncludedSize;
+        var recursive = _vm.CanQuickRecursiveUnpack;
         return await Task.Run(() =>
         {
             var workspace = NestedWorkspaceManager.Shared;
+            var destination = workspace.CheckDiskSpace(size ?? 0, directory);
+            var scratch = workspace.CheckDiskSpace(recursive ? size ?? 0 : 0);
             return (object)new {
-                directory,
+                directory, recursive,
+                insufficient = size > 0 && !(recursive ? scratch : destination).IsSufficient,
+                temporaryEstimate = recursive ? size.HasValue ? "≥ " + ByteCountFormatter.Format(size.Value) : "—" : "0 B",
                 size = size.HasValue ? ByteCountFormatter.Format(size.Value) : "—",
-                available = directory.Length == 0 ? "—" : ByteCountFormatter.Format(workspace.CheckDiskSpace(0, directory).AvailableBytes),
-                temporary = ByteCountFormatter.Format(workspace.CheckDiskSpace(0).AvailableBytes)
+                available = directory.Length == 0 ? "—" : ByteCountFormatter.Format(destination.AvailableBytes),
+                temporary = ByteCountFormatter.Format(scratch.AvailableBytes)
             };
         });
     }

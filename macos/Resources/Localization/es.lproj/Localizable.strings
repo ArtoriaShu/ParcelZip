@@ -74,8 +74,10 @@
 "中央目录偏移" = "Desplazamiento del directorio central";
 "临时盘可用" = "Espacio temporal disponible";
 "临时盘可用：%@" = "Espacio libre temporal: %@";
+"临时空间估算" = "Espacio temporal estimado";
 "为当前 ZIP 添加注释" = "Añadir un comentario a este ZIP";
 "主题模式" = "Apariencia";
+"仅含一个内层包时会逐层展开，最终大小未知" = "Si solo hay un archivo comprimido interno, se extrae de forma recursiva. Se desconoce el tamaño final.";
 "仅图片" = "Solo imágenes";
 "仅存储（不压缩，适合图片和视频）" = "Solo almacenar (sin compresión · ideal para fotos/vídeos)";
 "仅提取选中项到…" = "Extraer selección en…";
@@ -595,6 +597,7 @@
 "移除记录" = "Quitar del historial";
 "稍后继续" = "Continuar más tarde";
 "稍后设置" = "Configurar más tarde";
+"空间可能不足" = "Es posible que falte espacio";
 "立即清理" = "Vaciar ahora";
 "第 %d / %d 步" = "Paso %d de %d";
 "第 %d 层" = "Nivel %d";
@@ -633,6 +636,7 @@
 "解压到同名文件夹" = "Extraer en carpeta con el mismo nombre";
 "解压到同名文件夹（自动展开单一内层包）" = "Extraer en carpeta con el mismo nombre (descomprimir el único archivo interno)";
 "解压到当前文件夹" = "Extraer aquí";
+"解压到所选目录" = "Extraer en la carpeta elegida";
 "解压到指定目录…" = "Extraer en carpeta…";
 "解压到此处" = "Extraer aquí";
 "解压失败" = "Error al extraer";

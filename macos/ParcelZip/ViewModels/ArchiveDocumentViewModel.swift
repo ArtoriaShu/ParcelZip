@@ -1708,9 +1708,16 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         panel.canCreateDirectories = true
         panel.prompt = selectedOnly ? L10n.s("提取选中项到此处") : L10n.s("解压到此处")
         panel.directoryURL = outermostArchiveParentDirectory ?? archiveURL.deletingLastPathComponent()
-        guard panel.runModal() == .OK, let dest = panel.url else { return }
+        let revision = archiveListingID
+        guard panel.runModal() == .OK, let dest = panel.url, revision == archiveListingID else { return }
+        extract(to: dest, selectedOnly: selectedOnly)
+    }
 
+    func extract(to dest: URL, selectedOnly: Bool) {
+        guard let archiveURL else { return }
         if selectedOnly {
+            let selection = selectedEntries
+            guard !selection.isEmpty else { return }
             let entriesToExtract = expandSelectedEntriesForExtraction(selection)
             enqueueExtraction(archiveURL) { await $0.runExtractSelected(archiveURL: archiveURL, entries: entriesToExtract, destination: dest) }
         } else {

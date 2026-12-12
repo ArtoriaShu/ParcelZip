@@ -764,6 +764,7 @@
     const st = appState.archive;
     document.getElementById('solid-control').classList.toggle('hidden', !st.isSolid);
     if (changedListing) {
+      browserView.customDirectory = false;
       document.getElementById('solid-thumbs').checked = false;
       cancelPendingThumbnails();
       appState.thumbCache.clear();
@@ -1513,10 +1514,13 @@
       sessionOutputs.length = 0;
       invokeHost('clearJobs').then(refresh).catch(handleHostError);
     };
-    panel.ontoggle = async () => {
-      clearTimeout(poll);
-      if (!panel.matches(':popover-open')) return;
-      refresh();
+    const all = document.getElementById('job-extract');
+    const picked = document.getElementById('job-picked');
+    let summaryRevision = 0;
+    const showSpace = async () => {
+      const revision = ++summaryRevision;
+      all.classList.add('hidden');
+      picked.classList.add('hidden');
       try {
         const s = await invokeHost('spaceSummary');
         const lines = [s.directory, t('本层预计大小')+' '+s.size];
@@ -1524,9 +1528,35 @@
           const size = await invokeHost('selectedSize', {entryIds: [...appState.selectedIds]});
           lines.push(t('所选预计大小') + ' ' + size);
         }
-        lines.push(t('目标盘可用')+' '+s.available,t('临时盘可用')+' '+s.temporary);
+        if (revision !== summaryRevision) return;
+        lines.push(t('目标盘可用')+' '+s.available,t('临时空间估算')+' '+s.temporaryEstimate,t('临时盘可用')+' '+s.temporary);
+        if (s.recursive) lines.push(t('仅含一个内层包时会逐层展开，最终大小未知'));
+        if (s.insufficient) lines.push(t('空间可能不足'));
+        all.classList.toggle('hidden', !browserView.customDirectory);
+        picked.classList.toggle('hidden', !browserView.customDirectory || !appState.selectedIds.size);
+        picked.textContent = t('提取所选（%d）', appState.selectedIds.size);
         document.getElementById('job-space').textContent = lines.join('\n');
       } catch(e) { handleHostError(e); }
+    };
+    document.getElementById('choose-job-dir').onclick = async () => {
+      try {
+        if (await invokeHost('chooseTaskFolder')) {
+          browserView.customDirectory = true;
+          await showSpace();
+        }
+      } catch (err) { handleHostError(err); }
+    };
+    const extract = selected => {
+      panel.hidePopover();
+      invokeHost('extractToTaskFolder', {selected, entryIds: selected ? [...appState.selectedIds] : []}).catch(handleHostError);
+    };
+    all.onclick = () => extract(false);
+    picked.onclick = () => extract(true);
+    panel.ontoggle = () => {
+      clearTimeout(poll);
+      if (!panel.matches(':popover-open')) return;
+      refresh();
+      showSpace();
     };
   }
 
@@ -5684,6 +5714,9 @@
       closeContextMenu();
       dom.extractDropdown.classList.toggle('hidden', !willOpen);
       dom.btnExtractMenu.setAttribute('aria-expanded', String(willOpen));
+      const st = appState.archive;
+      document.getElementById('extract-destination').textContent = [st.archiveDirectory,
+        st.canQuickRecursiveUnpack && t('仅含一个内层包时会逐层展开，最终大小未知')].filter(Boolean).join('\n');
     });
     dom.extractDropdown.querySelectorAll('[data-extract]').forEach((item) => {
       item.addEventListener('click', () => {

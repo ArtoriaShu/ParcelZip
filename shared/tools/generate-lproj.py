@@ -5208,6 +5208,13 @@ TRANSLATIONS.update({
     '固实压缩包缩略图（可能较慢）': ('Solid archive thumbnails (may be slow)', '固實壓縮檔縮圖（可能較慢）', 'ソリッド書庫のサムネイル（時間がかかる場合があります）', '솔리드 압축 파일의 축소판(느릴 수 있음)', 'Vorschaubilder für solide Archive (evtl. langsam)', 'Miniatures des archives solides (parfois lent)', 'Miniaturas de archivos sólidos (puede tardar)'),
 })
 
+TRANSLATIONS.update({
+    '仅含一个内层包时会逐层展开，最终大小未知': ('A single nested archive expands recursively. Final size is unknown.', '僅有一個內層壓縮檔時會逐層解壓，最終大小未知', '内側の書庫が 1 件の場合は再帰的に展開します。最終サイズは不明です。', '내부 압축 파일이 하나면 재귀적으로 풉니다. 최종 크기는 알 수 없습니다.', 'Ein einzelnes Unterarchiv wird rekursiv entpackt. Die endgültige Größe ist unbekannt.', 'Une archive unique imbriquée sera décompressée récursivement. Taille finale inconnue.', 'Si solo hay un archivo comprimido interno, se extrae de forma recursiva. Se desconoce el tamaño final.'),
+    '临时空间估算': ('Temporary space estimate', '暫存空間估算', '一時領域の見積もり', '예상 임시 공간', 'Geschätzter temporärer Platz', 'Espace temporaire estimé', 'Espacio temporal estimado'),
+    '解压到所选目录': ('Extract to chosen folder', '解壓至所選目錄', '選択したフォルダに展開', '선택한 폴더에 풀기', 'In gewählten Ordner entpacken', 'Extraire dans le dossier choisi', 'Extraer en la carpeta elegida'),
+    '空间可能不足': ('Space may be insufficient', '空間可能不足', '空き容量が不足する可能性があります', '공간이 부족할 수 있습니다', 'Möglicherweise zu wenig Speicherplatz', 'Espace potentiellement insuffisant', 'Es posible que falte espacio'),
+})
+
 def _merge_onboarding_translations() -> None:
     import importlib.util
 

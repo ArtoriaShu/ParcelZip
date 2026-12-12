@@ -40,6 +40,8 @@ public sealed partial class ArchiveDocumentViewModel : INotifyPropertyChanged, I
     private int _fileCount;
     private ulong? _totalFileSize;
     public ulong? LogicalSize => _totalFileSize;
+    private ulong? _includedSize;
+    public ulong? IncludedSize => _settings.SkipMacJunkOnExtract ? _includedSize : _totalFileSize;
     public bool LastExtractionCancelled { get; set; }
     private bool _recursiveCandidateWithJunk;
     private bool _recursiveCandidateWithoutJunk;
@@ -1093,6 +1095,14 @@ public sealed partial class ArchiveDocumentViewModel : INotifyPropertyChanged, I
         }
         _recursiveCandidateWithJunk = _fileCount == 1 && entries.First(e => !e.IsDirectory).IsPotentiallyNestedArchive;
         var included = SmartExtractService.IncludedEntries(entries, skipMacJunk: true);
+        _includedSize = 0;
+        foreach (var item in included)
+        {
+            if (item.IsDirectory) continue;
+            if (item.UncompressedSize is not { } size) { _includedSize = null; break; }
+            var sum = _includedSize.Value;
+            _includedSize = ulong.MaxValue - sum < size ? ulong.MaxValue : sum + size;
+        }
         var includedFiles = included.Where(e => !e.IsDirectory).Take(2).ToArray();
         _recursiveCandidateWithoutJunk = includedFiles.Length == 1 && includedFiles[0].IsPotentiallyNestedArchive;
         _rootDirectory = ArchiveDirectoryNode.BuildTree(entries, CurrentFrame?.DisplayName ?? Path.GetFileName(meta.FilePath));

@@ -1244,6 +1244,12 @@ public struct MainWindowView: View {
         if viewModel.isArchiveOpen {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
+                    if let parent = viewModel.outermostArchiveParentDirectory {
+                        Text(parent.path)
+                    }
+                    if viewModel.singleNestedCandidate != nil {
+                        Text(L10n.s("仅含一个内层包时会逐层展开，最终大小未知"))
+                    }
                     Button(viewModel.smartExtractMenuTitle) { viewModel.smartExtractCurrentArchive() }
                     Button(L10n.s("解压到原目录")) { viewModel.extractHereCurrentArchive() }
                     Button(L10n.s("解压到同名文件夹（自动展开单一内层包）")) { viewModel.extractToNamedFolderCurrentArchive() }
@@ -1363,14 +1369,9 @@ public struct MainWindowView: View {
 
     private func loadFileURL(from provider: NSItemProvider) async -> URL? {
         await withCheckedContinuation { continuation in
-            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-                if let data = item as? Data, let url = URL(dataRepresentation: data, relativeTo: nil) {
-                    continuation.resume(returning: url)
-                } else if let url = item as? URL {
-                    continuation.resume(returning: url)
-                } else {
-                    continuation.resume(returning: nil)
-                }
+            provider.loadDataRepresentation(forTypeIdentifier: UTType.fileURL.identifier) { data, _ in
+                let url = data.flatMap { URL(dataRepresentation: $0, relativeTo: nil) }
+                continuation.resume(returning: url?.isFileURL == true ? url : nil)
             }
         }
     }

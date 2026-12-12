@@ -125,6 +125,21 @@ struct BrowserTasksPanel: View {
     @ObservedObject private var coordinator = AppCoordinator.shared
     @State private var available = "—"
     @State private var temporary = "—"
+    @State private var destination: URL?
+    @State private var capacity: DiskSpaceInfo?
+    @State private var scratch: DiskSpaceInfo?
+
+    private var recursive: Bool { model.singleNestedCandidate != nil }
+    private var temporaryEstimate: String {
+        guard recursive else { return formatByteCount(0) }
+        return model.totalUncompressedSize.map { "≥ " + formatByteCount($0) } ?? "—"
+    }
+
+    private func insufficient(_ size: UInt64?, on disk: DiskSpaceInfo?) -> Bool {
+        guard let disk, let size, size > 0 else { return false }
+        return !DiskSpaceInfo(requiredBytes: size, availableBytes: disk.availableBytes,
+                              targetVolumePath: disk.targetVolumePath).isSufficient
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -133,24 +148,56 @@ struct BrowserTasksPanel: View {
                 Spacer()
                 Button(L10n.s("清空记录")) { tasks.clear() }.disabled(tasks.history.isEmpty)
             }
-            if let parent = model.outermostArchiveParentDirectory {
-                Text(parent.path).font(.caption).lineLimit(1).truncationMode(.middle)
+            if let parent = destination ?? model.outermostArchiveParentDirectory {
+                HStack {
+                    Text(parent.path).font(.caption).lineLimit(1).truncationMode(.middle).help(parent.path)
+                    Spacer()
+                    Button(L10n.s("选择目录…")) {
+                        let picker = NSOpenPanel()
+                        picker.canChooseFiles = false
+                        picker.canChooseDirectories = true
+                        picker.canCreateDirectories = true
+                        picker.directoryURL = parent
+                        if picker.runModal() == .OK { destination = picker.url }
+                    }
+                }
                 Grid(alignment: .leading) {
                     GridRow { Text(L10n.s("本层预计大小")); Text(model.totalUncompressedSize.map(formatByteCount) ?? "—") }
                     if !model.selectedEntryIDs.isEmpty {
                         GridRow { Text(L10n.s("所选预计大小")); Text(model.selectedTotalSize.map(formatByteCount) ?? "—") }
                     }
                     GridRow { Text(L10n.s("目标盘可用")); Text(available) }
+                    GridRow { Text(L10n.s("临时空间估算")); Text(temporaryEstimate) }
                     GridRow { Text(L10n.s("临时盘可用")); Text(temporary) }
                 }.font(.callout.monospacedDigit())
                 .task(id: parent) {
                     let capacities = await Task.detached {
                         let manager = NestedWorkspaceManager.shared
-                        return (manager.checkDiskSpace(requiredBytes: 0, at: parent).availableBytes,
-                                manager.checkDiskSpace(requiredBytes: 0).availableBytes)
+                        return (manager.checkDiskSpace(requiredBytes: 0, at: parent),
+                                manager.checkDiskSpace(requiredBytes: 0))
                     }.value
-                    available = formatByteCount(capacities.0)
-                    temporary = formatByteCount(capacities.1)
+                    guard !Task.isCancelled else { return }
+                    capacity = capacities.0
+                    scratch = capacities.1
+                    available = formatByteCount(capacities.0.availableBytes)
+                    temporary = formatByteCount(capacities.1.availableBytes)
+                }
+                if recursive {
+                    Text(L10n.s("仅含一个内层包时会逐层展开，最终大小未知")).font(.caption)
+                }
+                if insufficient(model.totalUncompressedSize, on: recursive ? scratch : capacity) ||
+                   insufficient(model.selectedTotalSize, on: capacity) {
+                    Text(L10n.s("空间可能不足")).foregroundStyle(.orange)
+                }
+                if let destination {
+                    HStack {
+                        Button(L10n.s("解压到所选目录")) { model.extract(to: destination, selectedOnly: false) }
+                        if !model.selectedEntryIDs.isEmpty {
+                            Button(L10n.f("提取所选（%d）", model.selectedEntryIDs.count)) {
+                                model.extract(to: destination, selectedOnly: true)
+                            }
+                        }
+                    }
                 }
             }
             if let job = tasks.running, let owner = job.owner {
@@ -209,7 +256,7 @@ struct BrowserTasksPanel: View {
                     }
                 }
             }.listStyle(.plain)
-        }.padding().frame(width: 430, height: 380)
+        }.padding().frame(width: 460, height: 490)
     }
 }
 

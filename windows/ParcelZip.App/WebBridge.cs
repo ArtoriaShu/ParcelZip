@@ -492,6 +492,25 @@ public sealed partial class WebBridge : IDisposable
                 var size = await _vm.EstimateSelectedSizeAsync(selected);
                 return size.HasValue ? ByteCountFormatter.Format(size.Value) : "—";
             }
+            case "chooseTaskFolder":
+            {
+                var generation = _listingGeneration;
+                var dir = await RunOnUiAsync(() => Win32InteropHelper.PickFolder(_window));
+                if (generation != _listingGeneration || string.IsNullOrEmpty(dir)) return false;
+                _chosenDirectory = dir;
+                return true;
+            }
+            case "extractToTaskFolder":
+            {
+                if (_chosenDirectory is not { } target) return null;
+                if (GetBool(p, "selected"))
+                {
+                    var entries = FindVisibleEntries(GetStringArray(p, "entryIds"));
+                    if (entries.Count > 0) await EnqueueExtractionAsync(() => _vm.ExtractSelectedEntriesAsync(entries, target));
+                }
+                else await EnqueueExtractionAsync(() => _vm.ExtractCurrentArchiveAsync(ExtractMode.ToCustom(target)));
+                return null;
+            }
             case "spaceSummary": return await SpaceSummaryAsync();
             case "browserJobs": return BrowserJobs();
             case "clearJobs":
@@ -538,11 +557,12 @@ public sealed partial class WebBridge : IDisposable
 
             case "extractEntries":
             {
+                var generation = _listingGeneration;
                 var entries = FindVisibleEntries(GetStringArray(p, "entryIds"));
                 if (entries.Count > 0)
                 {
                     var dir = await RunOnUiAsync(() => Win32InteropHelper.PickFolder(_window));
-                    if (!string.IsNullOrEmpty(dir)) await EnqueueExtractionAsync(() => _vm.ExtractSelectedEntriesAsync(entries, dir));
+                    if (generation == _listingGeneration && !string.IsNullOrEmpty(dir)) await EnqueueExtractionAsync(() => _vm.ExtractSelectedEntriesAsync(entries, dir));
                 }
                 return null;
             }
@@ -1596,6 +1616,7 @@ public sealed partial class WebBridge : IDisposable
             ["isSolid"] = _vm.Metadata?.IsSolid == true,
             ["listingGeneration"] = _listingGeneration,
             ["imageScope"] = _vm.ImageScope,
+            ["archiveDirectory"] = Path.GetDirectoryName(_vm.ArchiveStack.FirstOrDefault()?.ArchivePath),
             ["searchQuery"] = _vm.SearchQuery,
             ["polyglotBadge"] = _vm.PolyglotBadgeText,
             ["archiveComment"] = _vm.ArchiveComment,
@@ -1757,6 +1778,7 @@ public sealed partial class WebBridge : IDisposable
     {
         _solidThumbnails = false;
         _listingGeneration++;
+        _chosenDirectory = null;
         CancelManagedCts(ref _foregroundPreviewCts);
         CancelManagedCts(ref _officeSheetCts);
         CancelManagedCts(ref _adjacentPrefetchCts);
