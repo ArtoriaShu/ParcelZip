@@ -704,6 +704,15 @@ public sealed partial class WebBridge : IDisposable
                 return null;
             }
 
+            case "checkUpdates": return await CheckReleaseAsync();
+            case "releaseLink":
+            {
+                int index = GetInt(p, "index", -1);
+                if (index >= 0 && index < _releaseLinks.Count)
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(_releaseLinks[index]) { UseShellExecute = true });
+                return null;
+            }
+
             case "getSettings":
             {
                 var shellStatus = await ShellIntegrationService.GetStatusAsync();
@@ -1490,6 +1499,42 @@ public sealed partial class WebBridge : IDisposable
             defaultPreviewWidthFraction = s.DefaultPreviewWidthFraction,
             filmstripContent = s.FilmstripContent
         };
+    }
+
+    private readonly List<string> _releaseLinks = [];
+    private static readonly HttpClient Releases = new() { Timeout = TimeSpan.FromSeconds(12) };
+
+    private async Task<object> CheckReleaseAsync()
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, "https://api.github.com/repos/ArtoriaShu/ParcelZip/releases/latest");
+        request.Headers.UserAgent.ParseAdd("ParcelZip");
+        using var response = await Releases.SendAsync(request);
+        response.EnsureSuccessStatusCode();
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStreamAsync());
+        var data = document.RootElement;
+        var tag = data.GetProperty("tag_name").GetString();
+        if (data.GetProperty("draft").GetBoolean() || data.GetProperty("prerelease").GetBoolean() ||
+            tag == null || !tag.StartsWith('v') || !Version.TryParse(tag[1..], out var version) ||
+            version.Build < 0 || version.Revision >= 0 || tag != "v" + version)
+            throw new InvalidDataException();
+        var current = typeof(WebBridge).Assembly.GetName().Version!;
+        var newer = version > new Version(current.ToString(3));
+        const string root = "https://github.com/ArtoriaShu/ParcelZip/releases/";
+        var assets = data.GetProperty("assets").EnumerateArray().Select(a => a.GetProperty("name").GetString()).ToHashSet();
+        _releaseLinks.Clear();
+        _releaseLinks.Add(root + "tag/" + tag);
+        var names = new List<string> { L10n.S("发布说明") };
+        if (newer)
+        {
+            foreach (var suffix in new[] { "setup.exe", "portable.zip", "lightweight.zip" })
+            {
+                string file = $"ParcelZip-{version}-windows-x64-{suffix}";
+                if (!assets.Contains(file)) continue;
+                _releaseLinks.Add(root + "download/" + tag + "/" + file);
+                names.Add(file);
+            }
+        }
+        return new { current = current.ToString(3), tag, newer, names };
     }
 
     private object BuildArchiveState(bool fullSnapshot = false)

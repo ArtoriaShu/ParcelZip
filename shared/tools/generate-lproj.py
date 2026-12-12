@@ -5183,6 +5183,14 @@ TRANSLATIONS.update({
     '文件已改变，请重新打开': ('File changed. Reopen the archive.', '檔案已變更，請重新開啟', 'ファイルが変更されました。開き直してください', '파일이 변경되었습니다. 다시 열어 주세요', 'Datei geändert. Archiv erneut öffnen.', 'Fichier modifié. Rouvrez l’archive.', 'Archivo modificado. Vuelva a abrirlo.'),
 })
 
+TRANSLATIONS.update({
+    '检查更新': ('Check for updates', '檢查更新', 'アップデートを確認', '업데이트 확인', 'Nach Updates suchen', 'Rechercher des mises à jour', 'Buscar actualizaciones'),
+    '已是最新版本': ('Up to date', '已是最新版本', '最新バージョンです', '최신 버전입니다', 'Aktuell', 'À jour', 'Versión actualizada'),
+    '发现新版本': ('Update available', '發現新版本', '新しいバージョンがあります', '새 버전 사용 가능', 'Update verfügbar', 'Mise à jour disponible', 'Actualización disponible'),
+    '检查更新失败，请稍后重试': ('Could not check for updates. Try again later.', '檢查更新失敗，請稍後重試', '更新を確認できません。後で再試行してください', '업데이트 확인 실패. 나중에 다시 시도하세요', 'Updatesuche fehlgeschlagen. Später erneut versuchen.', 'Échec de la vérification. Réessayez plus tard.', 'Error al buscar actualizaciones. Inténtalo más tarde.'),
+    '发布说明': ('Release notes', '版本說明', 'リリースノート', '릴리스 노트', 'Versionshinweise', 'Notes de version', 'Notas de versión'),
+})
+
 def _merge_onboarding_translations() -> None:
     import importlib.util
 

@@ -171,6 +171,8 @@ public struct SettingsView: View {
                 .padding(.vertical, 2)
             }
 
+            Section("ParcelZip") { ReleaseCheckView() }
+
             Section(L10n.s("首次启动引导")) {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
@@ -211,5 +213,69 @@ public struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+struct StableRelease: Decodable, Sendable {
+    let tag_name: String
+    let draft: Bool
+    let prerelease: Bool
+    struct Asset: Decodable, Sendable { let name: String }
+    let assets: [Asset]
+
+    static func components(_ version: String) -> [Int]? {
+        let parts = version.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy { $0.isASCII && $0.isNumber } }) else { return nil }
+        let values = parts.compactMap { Int($0) }
+        return values.count == 3 ? values : nil
+    }
+}
+
+private struct ReleaseCheckView: View {
+    @State private var checking = false
+    @State private var status = ""
+    @State private var notes: URL?
+    @State private var package: URL?
+    private let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+
+    var body: some View {
+        VStack(alignment: .leading) {
+            HStack {
+                Text("v" + current)
+                Spacer()
+                if checking { ProgressView().controlSize(.small) }
+                Button(L10n.s("检查更新")) { Task { await check() } }.disabled(checking)
+            }
+            if !status.isEmpty { Text(status).font(.callout) }
+            if let notes { Link(L10n.s("发布说明"), destination: notes) }
+            if let package { Link("macOS · DMG", destination: package) }
+        }
+    }
+
+    private func check() async {
+        checking = true
+        defer { checking = false }
+        notes = nil
+        package = nil
+        status = ""
+        do {
+            var request = URLRequest(url: URL(string: "https://api.github.com/repos/ArtoriaShu/ParcelZip/releases/latest")!)
+            request.timeoutInterval = 12
+            request.setValue("ParcelZip", forHTTPHeaderField: "User-Agent")
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let release = try JSONDecoder().decode(StableRelease.self, from: data)
+            guard (response as? HTTPURLResponse)?.statusCode == 200, !release.draft, !release.prerelease,
+                  release.tag_name.first == "v",
+                  let latest = StableRelease.components(String(release.tag_name.dropFirst())),
+                  let installed = StableRelease.components(current) else { throw URLError(.badServerResponse) }
+            let newer = installed.lexicographicallyPrecedes(latest)
+            status = (newer ? L10n.s("发现新版本") : L10n.s("已是最新版本")) + " · " + release.tag_name
+            let root = "https://github.com/ArtoriaShu/ParcelZip/releases/"
+            notes = URL(string: root + "tag/" + release.tag_name)
+            let file = "ParcelZip-" + String(release.tag_name.dropFirst()) + "-arm64.dmg"
+            if newer && release.assets.contains(where: { $0.name == file }) {
+                package = URL(string: root + "download/" + release.tag_name + "/" + file)
+            }
+        } catch { status = L10n.s("检查更新失败，请稍后重试") }
     }
 }

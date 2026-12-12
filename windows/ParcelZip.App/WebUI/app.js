@@ -4889,6 +4889,10 @@
             </div>
           </div>
         ` : `
+          <div class="form-group">
+            <button id="check-release" class="btn btn-secondary btn-sm">${escapeHtml(t('检查更新'))}</button>
+            <div id="release-info" aria-live="polite"></div>
+          </div>
           <div class="form-row">
             <div class="form-group">
               <span class="form-label">${escapeHtml(t('主题模式'))}</span>
@@ -5036,6 +5040,24 @@
           patchSettings({ detectDisguisedInExplorerMenu: e.target.checked });
         });
       } else {
+        document.getElementById('check-release')?.addEventListener('click', async event => {
+          const button = event.currentTarget;
+          const info = document.getElementById('release-info');
+          button.disabled = true;
+          info.textContent = t('正在处理数据…');
+          try {
+            const release = await invokeHost('checkUpdates');
+            info.textContent = 'v' + release.current + ' · ' + t(release.newer ? '发现新版本' : '已是最新版本') + ' · ' + release.tag;
+            release.names.forEach((name,index) => {
+              const link = document.createElement('button');
+              link.className = 'path-result';
+              link.textContent = name;
+              link.onclick = () => invokeHost('releaseLink',{index}).catch(handleHostError);
+              info.append(link);
+            });
+          } catch { info.textContent = t('检查更新失败，请稍后重试'); }
+          finally { button.disabled = false; }
+        });
         document.getElementById('set-theme-seg')?.querySelectorAll('[data-theme-val]').forEach((b) => {
           b.addEventListener('click', () => {
             patchSettings({ theme: b.dataset.themeVal });

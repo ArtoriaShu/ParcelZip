@@ -176,6 +176,8 @@
 "原路径：%@" = "Original Path: %@";
 "双击压缩包时" = "When Double-Clicking an Archive";
 "发布失败，已保留暂存目录以便恢复。\n%@" = "Failed to finalize extraction; staging folder was kept for recovery.\n%@";
+"发布说明" = "Release notes";
+"发现新版本" = "Update available";
 "取消" = "Cancel";
 "取消全部" = "Cancel All";
 "另存为标准压缩包" = "Save As Standard Archive";
@@ -288,6 +290,7 @@
 "已抢救 %d 个完好文件，记录 %d 项损坏。" = "Salvaged %d intact files; recorded %d damaged items.";
 "已拖出提取：%@" = "Extracted via drag: %@";
 "已提取选中项到 %@" = "Extracted selection to %@";
+"已是最新版本" = "Up to date";
 "已暂停首次设置，下次启动时可继续。" = "Setup paused so your file could open. You can continue next time.";
 "已注册" = "Registered";
 "已添加 %d 个项目" = "Added %d items";
@@ -467,6 +470,8 @@
 "格式" = "Format";
 "格式：%@" = "Format: %@";
 "检查 .mp4、.jpg、.png 等文件末尾的数据，发现隐藏的压缩包时在右键菜单中显示解压和浏览选项。" = "Checks the end of .mp4, .jpg, .png and similar files and shows extract and browse options when a hidden archive is found.";
+"检查更新" = "Check for updates";
+"检查更新失败，请稍后重试" = "Could not check for updates. Try again later.";
 "检测到伪装 %@ · 偏移 %@" = "Disguised %@ detected · Offset %@";
 "检测到伪装 %@（%@）· 偏移 %@" = "Disguised %@ (%@) detected · Offset %@";
 "检测到伪装 / 偏移结构" = "Disguised / Offset Archive Detected";

@@ -176,6 +176,8 @@
 "原路径：%@" = "Ursprünglicher Pfad: %@";
 "双击压缩包时" = "Beim Doppelklick auf ein Archiv";
 "发布失败，已保留暂存目录以便恢复。\n%@" = "Abschließen fehlgeschlagen; der Staging-Ordner wurde zur Wiederherstellung behalten.\n%@";
+"发布说明" = "Versionshinweise";
+"发现新版本" = "Update verfügbar";
 "取消" = "Abbrechen";
 "取消全部" = "Alle abbrechen";
 "另存为标准压缩包" = "Als Standardarchiv sichern";
@@ -288,6 +290,7 @@
 "已抢救 %d 个完好文件，记录 %d 项损坏。" = "%d intakte Dateien gerettet, %d beschädigte Einträge protokolliert.";
 "已拖出提取：%@" = "Per Drag & Drop entpackt: %@";
 "已提取选中项到 %@" = "Auswahl nach %@ entpackt";
+"已是最新版本" = "Aktuell";
 "已暂停首次设置，下次启动时可继续。" = "Einrichtung angehalten, damit Ihre Datei geöffnet wird. Beim nächsten Mal fortsetzen.";
 "已注册" = "Registriert";
 "已添加 %d 个项目" = "%d Objekte hinzugefügt";
@@ -467,6 +470,8 @@
 "格式" = "Format";
 "格式：%@" = "Format: %@";
 "检查 .mp4、.jpg、.png 等文件末尾的数据，发现隐藏的压缩包时在右键菜单中显示解压和浏览选项。" = "Prüft das Ende von .mp4-, .jpg-, .png- und ähnlichen Dateien und zeigt Optionen zum Extrahieren und Durchsuchen an, wenn ein verstecktes Archiv gefunden wird.";
+"检查更新" = "Nach Updates suchen";
+"检查更新失败，请稍后重试" = "Updatesuche fehlgeschlagen. Später erneut versuchen.";
 "检测到伪装 %@ · 偏移 %@" = "Getarntes %@ erkannt · Offset %@";
 "检测到伪装 %@（%@）· 偏移 %@" = "Getarntes %@ (%@) erkannt · Offset %@";
 "检测到伪装 / 偏移结构" = "Getarnte / versetzte Struktur erkannt";
