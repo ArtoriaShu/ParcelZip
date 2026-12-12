@@ -1506,6 +1506,7 @@ public sealed partial class WebBridge : IDisposable
             name = e.Name,
             isDirectory = e.IsDirectory,
             size = e.UncompressedSize,
+            exactBytes = e.UncompressedSize?.ToString(System.Globalization.CultureInfo.InvariantCulture),
             packedSize = e.PackedSize,
             formattedSize = e.FormattedSize,
             formattedPackedSize = e.FormattedPackedSize,

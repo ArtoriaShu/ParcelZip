@@ -949,7 +949,7 @@ public struct PreviewInspectorView: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 metadataRow(label: firstRowLabel, value: firstRowValue, muted: firstRowMuted)
-                metadataRow(label: L10n.s("原始大小"), value: entry.formattedSize, muted: entry.isDirectory || entry.uncompressedSize == nil)
+                metadataRow(label: L10n.s("原始大小"), value: entry.formattedSize + (entry.uncompressedSize.map { $0 >= 1024 ? " (\($0) B)" : "" } ?? ""), muted: entry.isDirectory || entry.uncompressedSize == nil)
                 metadataRow(label: L10n.s("压缩后"), value: packedValue, secondaryValue: ratioText, muted: packedSize == nil)
                 metadataRow(label: L10n.s("方式"), value: methodValue, muted: entry.method?.isEmpty != false)
                 metadataRow(label: "CRC32", value: crcValue, monospaced: true, muted: entry.crc?.isEmpty != false)

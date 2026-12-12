@@ -84,7 +84,7 @@
     const n = Number(bytes);
     if (!Number.isFinite(n) || n < 0) return '0 B';
     if (n < 1024) return `${Math.round(n)} B`;
-    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
     let v = n;
     let u = 0;
     while (v >= 1024 && u < units.length - 1) {
@@ -1103,6 +1103,10 @@
     dom.recursiveBanner.classList.toggle('hidden', !st.canQuickRecursiveUnpack || !!nested);
     dom.menuExtractRecursive.classList.toggle('hidden', !st.canQuickRecursiveUnpack);
     dom.menuExtractSelected.disabled = appState.selectedIds.size === 0;
+    const picked = document.getElementById('extract-picked');
+    picked.classList.toggle('hidden', !appState.selectedIds.size);
+    picked.textContent = t('提取所选（%d）', appState.selectedIds.size);
+
 
     // Sort indicators
     dom.filelistHeader.querySelectorAll('.col-header').forEach((btn) => {
@@ -1885,13 +1889,21 @@
       const numbers = count === 1 ? i + 1 : Array.from({ length: count }, (_, j) => i + j + 1).join('\n');
       const body = count === 1 ? lines[i] : lines.slice(i, i + count).join('\n');
       const trailingBlank = !lines[i + count - 1] ? '&nbsp;' : '';
+      if (blockSize > 1) {
+        rows.push(`<div class="code-slice" style="--slice-h:${count * 21}px"><div class="code-line-num">${numbers}</div><div class="code-line-text">${body}${trailingBlank}</div></div>`);
+        continue;
+      }
       rows.push(`<tr><td class="code-line-num">${numbers}</td><td class="code-line-text">${body}${trailingBlank}</td></tr>`);
     }
     const lang = highlighted ? ` data-language="${escapeHtml(highlighted.language)}"` : '';
     // Fixed gutter width from the digit count, so the viewer's background can paint the gutter down
     // to the bottom of the pane (as on macOS) instead of stopping after the last line.
     const gutter = Math.max(44, Math.ceil(String(lines.length).length * 7.5 + 22));
-    const tableClass = blockSize > 1 ? 'code-table code-blocks' : 'code-table';
+    if (blockSize > 1) {
+      const width = lines.reduce((n, line) => Math.max(n, line.length), 0);
+      return `<div class="text-viewer${highlighted ? ' is-highlighted' : ''}"${lang} style="--gutter-w:${gutter}px"><div class="code-table code-blocks" style="min-width:calc(${width}ch + var(--gutter-w) + 28px)">${rows.join('')}</div></div>`;
+    }
+    const tableClass = 'code-table';
     return `<div class="text-viewer${highlighted ? ' is-highlighted' : ''}"${lang} style="--gutter-w:${gutter}px"><table class="${tableClass}"><tbody>${rows.join('')}</tbody></table></div>`;
   }
 
@@ -2217,7 +2229,7 @@
       const sizeText = entry.formattedSize || (typeof entry.size === 'number' ? formatBytes(entry.size) : '—');
       rows.push({
         label: t('原始大小'),
-        valueHtml: sizeText === '—' ? '<span class="meta-footer-muted">—</span>' : escapeHtml(sizeText)
+        valueHtml: sizeText === '—' ? '<span class="meta-footer-muted">—</span>' : escapeHtml(sizeText + (entry.size >= 1024 ? ' (' + (entry.exactBytes ?? entry.size) + ' B)' : ''))
       });
       const packedText = entry.formattedPackedSize || (typeof entry.packedSize === 'number' ? formatBytes(entry.packedSize) : '—');
       const ratioHtml = (entry.compressionRatio !== null && entry.compressionRatio !== undefined)
@@ -5289,6 +5301,10 @@
     });
 
     // Extract split button
+    document.getElementById('extract-picked').onclick = () => {
+      const entryIds = [...appState.selectedIds];
+      if (entryIds.length) invokeHost('extractEntries', {entryIds}).catch(handleHostError);
+    };
     dom.btnExtractPrimary.addEventListener('click', () => {
       closeDropdowns();
       invokeHost('extractArchive', { mode: 'smart' }).catch(handleHostError);

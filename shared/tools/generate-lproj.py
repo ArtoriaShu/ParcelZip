@@ -5147,6 +5147,11 @@ TRANSLATIONS.update({
     '显示详情': ('Show details', '顯示詳細資訊', '詳細を表示', '정보 표시', 'Details anzeigen', 'Afficher les détails', 'Mostrar detalles'),
 })
 
+TRANSLATIONS.update({
+    '全部解压': ('Extract all', '全部解壓縮', 'すべて展開', '모두 풀기', 'Alle entpacken', 'Tout extraire', 'Extraer todo'),
+    '提取所选（%d）': ('Extract selected (%d)', '提取所選（%d）', '選択項目を展開（%d）', '선택 항목 풀기(%d)', 'Auswahl entpacken (%d)', 'Extraire la sélection (%d)', 'Extraer selección (%d)'),
+})
+
 def _merge_onboarding_translations() -> None:
     import importlib.util
 

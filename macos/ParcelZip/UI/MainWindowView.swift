@@ -928,6 +928,9 @@ public struct MainWindowView: View {
                         .font(.system(size: 11.5).monospacedDigit())
                         .foregroundStyle(.primary)
                         .contentTransition(.numericText())
+                    Button(L10n.f("提取所选（%d）", viewModel.selectedEntries.count)) {
+                        viewModel.extractToChosenFolder(selectedOnly: true)
+                    }.buttonStyle(.link).lineLimit(1)
                 }
                 .transition(.opacity.combined(with: .move(edge: .leading)))
             }
@@ -1215,7 +1218,7 @@ public struct MainWindowView: View {
                         Button(L10n.s("仅提取选中项到…")) { viewModel.extractToChosenFolder(selectedOnly: true) }
                     }
                 } label: {
-                    Label(L10n.s("解压"), systemImage: "arrow.down.circle")
+                    Label(L10n.s("全部解压"), systemImage: "arrow.down.circle")
                         .labelStyle(.titleAndIcon)
                 } primaryAction: {
                     viewModel.smartExtractCurrentArchive()

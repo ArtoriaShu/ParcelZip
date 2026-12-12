@@ -866,8 +866,8 @@ public enum ArchiveEngineError: LocalizedError, Sendable {
         case .repairFailed(let reason):
             return L10n.f("修复失败：%@", reason)
         case .insufficientDiskSpace(let required, let available):
-            let req = ByteCountFormatter.string(fromByteCount: Int64(min(required, UInt64(Int64.max))), countStyle: .file)
-            let avail = ByteCountFormatter.string(fromByteCount: Int64(min(available, UInt64(Int64.max))), countStyle: .file)
+            let req = formatByteCount(required)
+            let avail = formatByteCount(available)
             return L10n.f("磁盘可用空间不足：需要约 %@，当前仅剩余 %@。", req, avail)
         }
     }
@@ -917,5 +917,13 @@ public struct NestedArchiveFrame: Identifiable, Sendable {
 
 /// Safe ByteCount formatting that never traps on UInt64 > Int64.max.
 public func formatByteCount(_ bytes: UInt64) -> String {
-    ByteCountFormatter.string(fromByteCount: Int64(min(bytes, UInt64(Int64.max))), countStyle: .file)
+    guard bytes >= 1024 else { return "\(bytes) B" }
+    let units = ["B", "KB", "MB", "GB", "TB", "PB"]
+    var value = Double(bytes)
+    var unit = 0
+    while value >= 1024 && unit < units.count - 1 {
+        value /= 1024
+        unit += 1
+    }
+    return String(format: "%.*f %@", locale: Locale.current, value >= 100 ? 0 : value >= 10 ? 1 : 2, value, units[unit])
 }

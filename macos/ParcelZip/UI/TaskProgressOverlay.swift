@@ -80,7 +80,7 @@ public struct TaskProgressOverlay: View {
     private func formatSpeed(_ bytesPerSec: Double) -> String {
         guard bytesPerSec.isFinite && bytesPerSec > 0 else { return "0 B/s" }
         let clamped = Int64(min(bytesPerSec, Double(Int64.max / 2)))
-        let str = ByteCountFormatter.string(fromByteCount: clamped, countStyle: .file)
+        let str = formatByteCount(UInt64(clamped))
         return "\(str)/s"
     }
 

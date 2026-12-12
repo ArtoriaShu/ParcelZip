@@ -4903,3 +4903,7 @@ body.is-file-dragover .welcome-emblem .welcome-drop-badge svg { animation: none;
 .workspace:not(.gallery) :is(#gallery-rotate,#gallery-details),
 .workspace.gallery.hide-gallery-details #preview-metadata-footer { display:none !important; }
 .workspace.gallery #preview-pane { flex: 1 1 0; width: 100% !important; min-height:0; max-width:none; }
+
+.code-slice { display: flex; content-visibility: auto; contain-intrinsic-block-size: var(--slice-h); }
+.code-slice > div { white-space: pre; line-height: 21px; flex-shrink: 0; }
+#extract-picked { width: auto; flex-shrink: 0; color: var(--accent); white-space: nowrap; }
