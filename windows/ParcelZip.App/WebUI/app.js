@@ -735,8 +735,22 @@
     return appState.archive.entries?.[entryPositions.get(id)];
   }
 
+  let pendingListing = null;
+
+  function receiveListingChunk({id, offset, entries}) {
+    if (offset === 0) pendingListing = {id, entries: []};
+    if (pendingListing?.id !== id || pendingListing.entries.length !== offset) return;
+    pendingListing.entries.push(...entries);
+  }
+
   function handleStateUpdate(newState) {
     if (!newState) return;
+    if (newState.listingId) {
+      const {listingId, listingCount, ...state} = newState;
+      if (pendingListing?.id !== listingId || pendingListing.entries.length !== listingCount) return;
+      newState = {...state, entries: pendingListing.entries};
+      pendingListing = null;
+    }
     const oldScope = appState.archive.imageScope || 0;
     const changedListing = Object.hasOwn(newState, 'listingGeneration') &&
       appState.archive.listingGeneration !== newState.listingGeneration;
@@ -5972,6 +5986,9 @@
 
       if (msg.type === 'event') {
         switch (msg.event) {
+          case 'listingChunk':
+            receiveListingChunk(msg.data);
+            break;
           case 'state':
             handleStateUpdate(msg.data);
             break;

@@ -1616,7 +1616,22 @@ public sealed partial class WebBridge : IDisposable
         }
         if (fullSnapshot || _sentEntriesRevision != _vm.VisibleEntriesRevision)
         {
-            state["entries"] = _vm.VisibleEntries.Select(BuildEntryDto).ToArray();
+            // Avoid simultaneously allocating the DTOs and several complete UTF-16 JSON
+            // copies for very large listings. WebView2 delivers these messages in order.
+            var entries = _vm.VisibleEntries;
+            if (entries.Count <= 4096) state["entries"] = entries.Select(BuildEntryDto).ToArray();
+            else
+            {
+                var id = Guid.NewGuid().ToString("N");
+                int offset = 0;
+                foreach (var batch in entries.Chunk(2048))
+                {
+                    PushEvent("listingChunk", new { id, offset, entries = batch.Select(BuildEntryDto) });
+                    offset += batch.Length;
+                }
+                state["listingId"] = id;
+                state["listingCount"] = offset;
+            }
             state["restoredEntryId"] = _vm.RestoredEntryId;
             _sentEntriesRevision = _vm.VisibleEntriesRevision;
         }

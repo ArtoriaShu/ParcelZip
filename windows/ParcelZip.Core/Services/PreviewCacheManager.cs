@@ -189,7 +189,8 @@ public sealed class PreviewCacheManager
                 var newJob = new PendingJob(priority, waiterId);
                 _pending[key] = newJob;
                 newJob.Task = Task.Run(() => RunExtractionJobAsync(
-                    newJob, gen, key, filename, destination, fullArchive, entry.Path, password, codePage, explicitType));
+                    newJob, gen, key, filename, destination, fullArchive, entry.Path, password, codePage, explicitType,
+                    Math.Min(entry.UncompressedSize ?? _sizeLimitBytes, _sizeLimitBytes)));
                 job = newJob;
             }
         }
@@ -347,7 +348,8 @@ public sealed class PreviewCacheManager
         string entryPath,
         string? password,
         CodePageOption codePage,
-        DetectedArchiveType? explicitType)
+        DetectedArchiveType? explicitType,
+        ulong maxBytes)
     {
         string? staging = null;
         var jobToken = job.Cts.Token;
@@ -365,7 +367,7 @@ public sealed class PreviewCacheManager
                 password,
                 codePage,
                 explicitType,
-                _sizeLimitBytes,
+                maxBytes,
                 jobToken).ConfigureAwait(false);
 
             jobToken.ThrowIfCancellationRequested();
