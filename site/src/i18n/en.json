@@ -189,6 +189,7 @@
   "pvx.csvinfo": "3 columns · 6 rows",
   "pvx.res": "Resolution",
   "d.dec11": "Dec 11",
+  "d.dec12": "Dec 12",
   "film.eb": "Product film",
   "film.h": "Two archives, hidden in one photo.",
   "film.hint": "Scroll to watch the film",
@@ -904,15 +905,30 @@
     "Finder brings the requested archive forward"
    ],
    "a": [
-    "Repeat a password attempt in the same dialog",
-    "Finder brings the requested archive forward"
+    "Open ZIP archives after large video prefixes",
+    "Repeat a password attempt in the same dialog"
+   ]
+  },
+  {
+   "t": "Passwords in nested archives",
+   "s": "After extraction, the selected image appears automatically. Reopen the same inner archive without entering its password again.",
+   "b": [
+    "Previews could stay locked after extraction"
+   ],
+   "c": [
+    "Reuse verified passwords in the open document",
+    "Read Japanese filenames in ZIP archives",
+    "Bring the requested window to the front in Explorer"
+   ],
+   "a": [
+    "The selected image refreshes as soon as it unlocks"
    ]
   },
   {
    "t": "Next",
    "s": "In the works: this website and package managers. Homebrew and Scoop are live; winget is under review.",
    "b": [
-    "1.5.5"
+    "1.5.6"
    ],
    "c": [
     "Website",

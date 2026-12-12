@@ -6,103 +6,80 @@
   <img src="docs/images/parcelzip_banner_zh_light.svg" width="100%" alt="ParcelZip — 不止于解压。" />
 </picture>
 
-<br />
-
-### 专为 macOS 与 Windows 打造的免费原生压缩解压工具
-
-伪装成视频或图片的压缩包**免改后缀直开**，多层套娃包**一键解到底**，大包里的图片、RAW、Office 与字幕**不解压直接看**。
+**直接打开多层压缩包，预览内容，只拖出需要的文件。**
 
 <p>
-  <a href="https://artoriashu.github.io/ParcelZip/"><strong>官网</strong></a>
-  &nbsp;·&nbsp;
-  <a href="https://github.com/ArtoriaShu/ParcelZip/releases/latest"><strong>下载</strong></a>
-  &nbsp;·&nbsp;
-  <strong>简体中文</strong>
-  &nbsp;·&nbsp;
-  <a href="README.md">English</a>
+  <a href="https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.5.6/ParcelZip-1.5.6-arm64.dmg"><img src="docs/images/download-mac.svg" width="224" alt="下载 macOS 14+ · Apple silicon · DMG" /></a>
+  &nbsp;
+  <a href="https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.5.6/ParcelZip-1.5.6-windows-x64-setup.exe"><img src="docs/images/download-win.svg" width="224" alt="下载 Windows 10/11 · x64 · EXE" /></a>
 </p>
 
-<p>
-  <a href="https://github.com/ArtoriaShu/ParcelZip/releases/latest"><img src="https://img.shields.io/github/v/release/ArtoriaShu/ParcelZip?style=flat-square&color=F4713D&label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC" alt="最新版本" /></a>
-  <a href="https://github.com/ArtoriaShu/ParcelZip/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/ArtoriaShu/ParcelZip/ci.yml?branch=main&style=flat-square&label=CI" alt="CI 状态" /></a>
-  <img src="https://img.shields.io/badge/macOS-14.0%2B%20(arm64)-1E2022?style=flat-square&logo=apple" alt="macOS 14+" />
-  <img src="https://img.shields.io/badge/Windows-10%2F11%20(x64)-0078D4?style=flat-square&logo=windows" alt="Windows 10/11" />
-  <img src="https://img.shields.io/badge/内核-7--Zip%2026.02-2563EB?style=flat-square&logoColor=white" alt="7-Zip 26.02" />
-  <img src="https://img.shields.io/badge/多语言-8%20种语言-7C3AED?style=flat-square" alt="8 种语言" />
-  <a href="LICENSE"><img src="https://img.shields.io/badge/协议-GPL--3.0-16A34A?style=flat-square" alt="GPL-3.0 License" /></a>
-</p>
+[官网](https://artoriashu.github.io/ParcelZip/)　·　[观看演示](https://artoriashu.github.io/ParcelZip/#film)　·　[更新日志](https://github.com/ArtoriaShu/ParcelZip/releases/tag/v1.5.6)　·　[English](README.md)
 
-<br />
-
-<img src="site/src/assets/workspace-zh.svg" width="100%" alt="ParcelZip 主窗口：目录树、文件列表与预览面板" />
-
-<sub>macOS（SwiftUI + AppKit）与 Windows（.NET 10 + WebView2 + C++20）双端原生体验，功能完全一致 · <a href="https://artoriashu.github.io/ParcelZip/">在官网查看交互式功能演示 →</a></sub>
+<sub>免费开源 · 8 种界面语言 · 7-Zip 26.02</sub>
 
 </div>
 
-<br />
+## 选择下载版本
 
-## 为什么选择 ParcelZip
+| 系统 | 推荐下载 | 免安装版 |
+| --- | --- | --- |
+| macOS 14+ · Apple 芯片 | [DMG 镜像](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.5.6/ParcelZip-1.5.6-arm64.dmg)，含访达扩展 | — |
+| Windows 10/11 · x64 | [安装程序](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.5.6/ParcelZip-1.5.6-windows-x64-setup.exe)，自带 .NET 运行库 | [完整便携版](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.5.6/ParcelZip-1.5.6-windows-x64-portable.zip) · [轻量便携版](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.5.6/ParcelZip-1.5.6-windows-x64-lightweight.zip) |
 
-| 常见场景 | ParcelZip 的做法 |
-| :--- | :--- |
-| **视频种 / 图种** | `.mp4`、`.jpg`、`.png` 等伪装包**免改后缀直接打开**，支持一键剥离还原。 |
-| **多层套娃包** | `.7z → 伪装 .mp4 → 加密 ZIP64` **一键解到底**，中间临时文件自动清理。 |
-| **大包找文件** | 无需整包解压，**秒级预览**图片、相机 RAW、Office、PDF、字幕与音视频。 |
-| **文件名乱码** | macOS 自动识别旧编码，双端工具栏可随时切换 `GBK` / `Shift-JIS` / `Big5` / `EUC-KR`。 |
-| **系统融入感** | 原生访达扩展与 Win11 顶层右键菜单，支持双击直解与 8 种界面语言。 |
+轻量版需要 .NET 10 桌面运行库。[查看所有版本与 SHA-256 校验值](https://github.com/ArtoriaShu/ParcelZip/releases)。
 
-<br />
+<details>
+<summary><strong>macOS 首次打开与访达右键设置</strong></summary>
 
-## 下载安装
-
-前往 [官网](https://artoriashu.github.io/ParcelZip/)（自动匹配系统并附 SHA-256 校验值）或 [GitHub Releases](https://github.com/ArtoriaShu/ParcelZip/releases/latest) 下载：
-
-| 平台 | 文件 | 说明 |
-| :--- | :--- | :--- |
-| **macOS** *(Apple Silicon)* | `ParcelZip-<version>-arm64.dmg` | macOS 14.0+ 原生应用 + 访达右键扩展 |
-| **Windows 10/11** *(推荐安装版)* | `ParcelZip-<version>-windows-x64-setup.exe` | 8 语言独立运行库安装包，**开箱即用** |
-| **Windows 10/11** *(绿色便携版)* | `ParcelZip-<version>-windows-x64-portable.zip` | 独立运行库免安装版，解压即用 |
-| **Windows 10/11** *(轻量便携版)* | `ParcelZip-<version>-windows-x64-lightweight.zip` | 约 8 MB，需已安装 .NET 10 Desktop Runtime |
-
-**macOS 首次打开提示**：社区默认 DMG 使用本地 ad-hoc 签名，若触发系统 Gatekeeper 拦截，运行一次即可：
+将 ParcelZip 拖入「应用程序」。社区版使用本地临时签名。如果系统阻止打开，请先核对发布页的 DMG 校验值，确认信任来源后再执行以下命令。
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/ParcelZip.app
 ```
 
-> [!TIP]
-> **首次启动引导**：初次打开提供「文件关联 → 右键菜单 → 外观与双击行为」引导，每步皆可跳过，确认前不改系统设置。macOS 访达扩展需在引导或 **设置 → 访达右键** 手动启用。
+可以在首次引导或「设置」中启用访达扩展。文件关联可跳过，稍后再设置。
 
----
+</details>
 
-## 核心功能
+## 从压缩包里找到一个文件
 
-### 1. 多层套娃穿透浏览 & 一键解压到底
+视频或图片里藏着 ZIP，直接打开即可。双击内层压缩包继续浏览，按 **空格** 查看选中的文件，再把它拖到访达或资源管理器。
 
-- **逐层直接进入**：双击包内压缩包即可无缝下钻，顶部胶囊面包屑随时跳回任意外层。
-- **一键穿透到底**：自动剥开所有中间层，把最里层文件直接释放到原目录并销毁临时文件。
-- **安全缓存管理**：进入大包前自动预检磁盘剩余空间，退出即回收临时目录。
+<img src="site/src/assets/workspace-zh.svg" width="100%" alt="目录树、文件列表和图片预览" />
 
-<p align="center">
-  <img src="docs/images/nested-unpack-zh.svg" width="100%" alt="藏有 payload.zip 与 inner.7z 的伪装 MP4，一键解压到最里层" />
-</p>
+**[v1.5.6 更新](https://github.com/ArtoriaShu/ParcelZip/releases/tag/v1.5.6)**　解压时解锁内层压缩包，当前选中的图片会自动显示。在同一文档中返回再进入这一层，无需重复输入密码。
 
-### 2. 视频种 / 图种免改后缀识别与修复
+## 浏览、解压与修复
 
-- **高速尾字节探测**：直接打开藏在 `.mp4`、`.jpg`、`.png`、`.gif`、`.webp`、`.bin` 或无后缀文件内的压缩包，自动跳过 iCloud / OneDrive 离线占位文件与 Office 文档。
-- **模式 1 · 剥离与修复**：流式剔除前置媒体与尾部冗余，重建并校正 ZIP/ZIP64 结构偏移，附一键 CRC 校验。
-- **模式 2 · 损坏包抢救**：从残缺下载或局部 CRC 损坏包中安全抢救完好文件，并生成逐条损坏清单。
+| 想做什么 | 操作方式 |
+| --- | --- |
+| 一次解开多层 | 如果每层只有一个内嵌压缩包，可以直接解到底，也可以逐层浏览。 |
+| 解决文件名乱码 | 在工具栏切换 GBK、Shift-JIS、Big5 或 EUC-KR 编码。 |
+| 修复下载的文件 | 剥离伪装 ZIP 的媒体前缀，或从损坏的压缩包中抢救可读取的文件。 |
+| 在桌面批量解压 | 选中多个压缩包，在访达或资源管理器的右键菜单中选择解压到同名文件夹。 |
+| 创建和编辑 | 创建 ZIP、7z 或 tar 压缩包，修改支持的条目和注释，也能生成 Windows 自解压程序。 |
 
-<p align="center">
-  <img src="docs/images/polyglot-repair-zh.svg" width="100%" alt="伪装 MP4 的结构：视频数据后面藏着 ZIP64 压缩包，可直接打开、剥离修复或测试完整性" />
-</p>
+<img src="docs/images/nested-unpack-zh.svg" width="100%" alt="多层解压示意图" />
+
+<details>
+<summary><strong>查看伪装 ZIP 的修复过程</strong></summary>
+
+<img src="docs/images/polyglot-repair-zh.svg" width="100%" alt="剥离媒体前缀" />
 
 <sub>本地 SSD 上 ZIP/ZIP64 尾字节探测通常为亚毫秒级；嵌入式 7z / RAR 前向扫描取决于前缀大小，详见 <a href="docs/BENCHMARKS.md">docs/BENCHMARKS.md</a>。</sub>
 
-### 3. 包内全格式极速预览与全窗灯箱
+</details>
 
-按需流式读取单文件，配备**右侧预览栏**、防跳动**底部胶片条**与**文件属性栏**（分辨率、EXIF 相机型号、压缩率、CRC32）。按 `空格` 即可在 macOS 呼出原生 **Quick Look**（或切全窗灯箱），在 Windows 打开支持翻图、缩放与渲染/源码切换的**全窗灯箱**。
+<details>
+<summary><strong>查看右键菜单布局</strong></summary>
+
+<img src="docs/images/context-menus-zh.svg" width="100%" alt="两种右键菜单布局" />
+
+</details>
+
+<details>
+<summary><strong>查看预览与压缩格式</strong></summary>
 
 | 预览类型 | 代表格式 |
 | :--- | :--- |
@@ -110,31 +87,19 @@ xattr -dr com.apple.quarantine /Applications/ParcelZip.app
 | **文档与字幕** | `PDF` `DOCX/XLSX/PPTX` `ODT/ODS/ODP` `CSV/TSV` `Markdown` 沙盒 `HTML` `.srt/.ass/.vtt/.lrc` |
 | **字体、代码与二进制** | `.ttf/.otf/.woff2` 字体样张、100+ 代码高亮（含 `.plist`）、音视频播放与 **Hex 十六进制检视器** |
 
-### 4. 原生系统右键扩展 & 智能解压
-
-- **零负担系统集成**：macOS 使用沙盒 `ParcelZipFinderSync`；Windows 使用纯 C++20 `IExplorerCommand` COM DLL + Win11 Sparse Package，不向资源管理器注入 `.NET`。
-- **两种菜单布局**：默认收进 1 行 `ParcelZip ▸` 子菜单，也可切换为顶层直出常用操作；右键自动预检伪装包并合并多选分卷。
-- **智能解压与双击直解**：单根目录直出当前目录，多文件自动建同名文件夹；双击直解全程无空窗闪烁。
-
-<p align="center">
-  <img src="docs/images/context-menus-zh.svg" width="100%" alt="两种右键菜单布局对比" />
-</p>
-
-### 5. 双引擎格式支持、编辑与安全隐私
-
-常规 `ZIP/ZIP64`（含 ZipCrypto 与 AES-256）走**原生多线程高速通道**，其余格式无缝衔接内置官方 **7-Zip 26.02** 引擎。
-
 | 分类 | 支持格式与能力 |
 | :--- | :--- |
 | **常见压缩包** | `ZIP` `ZIPX` `ZIP64` `7z` `RAR` `RAR5` `TAR` `GZ` `BZ2` `XZ` `ZST` `LZ4` `LZMA` `BR` 及各类分卷 |
 | **镜像与安装包** | `ISO` `IMG` `UDF` `DMG` `WIM/SWM/ESD` `CAB` `MSI` `PKG` `DEB` `RPM` `XAR` `CHM` `NSIS` |
 | **虚拟磁盘与电子书** | `VHD/VHDX` `VMDK` `VDI` `QCOW2` `CBZ/CBR/CB7/CBT` `APK` `IPA` `JAR` `EPUB` |
 | **打包与编辑** | 创建 `.zip/.7z/.tar.*`（支持 `-mx=0` 仅存储、AES-256、文件名加密、分卷）、原地增删改、注释读写、`.7z` 转 **Windows 自解压 `.exe`** |
-| **安全、隐私与语言** | 拦截 Zip Slip / 符号链接逃逸 / NTFS 数据流、512 MB 预览防炸弹、Windows 透传 MOTW、**绝不保存密码**、内置 **8 种语言**与深浅双主题 |
 
----
+密码仅在当前文档的内存中复用。解压出的文件保留原压缩包的下载来源标记。
 
-## 常用快捷键
+</details>
+
+<details>
+<summary><strong>常用快捷键</strong></summary>
 
 | 操作 | macOS | Windows |
 | :--- | :--- | :--- |
@@ -149,9 +114,12 @@ xattr -dr com.apple.quarantine /Applications/ParcelZip.app
 | 提取单个文件或文件夹 | 直接拖出到访达 / 桌面 | 直接拖出到资源管理器 / 桌面 |
 | 重命名 / 删除条目（可编辑包） | `回车` / `⌘ Delete` | `F2` / `Delete` |
 
----
+</details>
 
-## 系统要求与本地构建
+## 开发与测试
+
+<details>
+<summary><strong>从源码构建与打包</strong></summary>
 
 - **macOS**：macOS 14.0+（Apple Silicon `arm64`），源码编译需 Xcode。
 - **Windows**：Windows 10（2004+）/ Windows 11（`x64`）与 WebView2；源码编译需 **.NET 10 SDK**、**VS C++ Build Tools**、**Windows SDK** 与 **Inno Setup 6**。
@@ -181,16 +149,23 @@ CODE_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" DEVELOPMENT_TE
 ```powershell
 git clone https://github.com/ArtoriaShu/ParcelZip.git
 cd ParcelZip
-powershell -ExecutionPolicy Bypass -File windows\scripts\build-release.ps1 -Version 1.5.5 -IncludeFrameworkDependent
+powershell -ExecutionPolicy Bypass -File windows\scripts\build-release.ps1 -Version 1.5.6 -IncludeFrameworkDependent
 ```
 
-### 自动化测试与基准
+</details>
+
+<details>
+<summary><strong>自动化测试、验收与基准</strong></summary>
+
+[双平台全量验收指南](docs/ACCEPTANCE.md) 和 [逐项用例](docs/acceptance.tsv) 包含桌面操作、跨平台互解、证据记录及复验方法。
 
 macOS 端到端与共享语料测试：
 
 ```bash
 ./macos/scripts/run-tests.sh
 ```
+
+macOS 套件包含嵌套压缩包密码与 JPEG 预览回归测试。运行 `./macos/scripts/run-tests.sh --password-flow-only` 可单独执行这组测试，样本会在临时目录中自动生成。
 
 Windows xUnit 与共享语料测试：
 
@@ -200,9 +175,10 @@ pwsh -File windows/scripts/run-tests.ps1 -Configuration Release
 
 10k / 100k 大目录与压缩包性能基准详见 [docs/BENCHMARKS.md](docs/BENCHMARKS.md)。
 
----
+</details>
 
-## 项目目录结构
+<details>
+<summary><strong>项目目录结构</strong></summary>
 
 ```text
 ParcelZip/
@@ -225,17 +201,15 @@ ParcelZip/
 └── docs/                        # 基准文档（BENCHMARKS.md）与 README 配图脚本
 ```
 
----
+</details>
 
 ## 第三方组件与开源协议
 
 - **开源协议**：ParcelZip 基于 **GNU General Public License v3.0（GPL-3.0）** 开源，详见 [LICENSE](LICENSE)。
 - **7-Zip 26.02**（Igor Pavlov）：以独立 CLI 形式内置（`7zz` / `7z.exe` + `7z.dll`）。主体遵循 **GNU LGPL v2.1+**，unRAR 部分受 **unRAR 许可限制**。详见 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) 与 [7-zip.org/license.txt](https://www.7-zip.org/license.txt)。
 
----
-
 <p align="center">
-  <picture>
+<picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/ParcelZip_logo_zip_zh_dark.gif" />
     <source media="(prefers-color-scheme: light)" srcset="docs/images/ParcelZip_logo_zip_zh_light.gif" />
     <img src="docs/images/ParcelZip_logo_zip_zh_light.gif" width="440" alt="ParcelZip — 不止于解压。" />

@@ -189,6 +189,7 @@
   "pvx.csvinfo": "3 colonnes · 6 lignes",
   "pvx.res": "Résolution",
   "d.dec11": "11 déc.",
+  "d.dec12": "12 déc.",
   "film.eb": "Film de présentation",
   "film.h": "Deux archives, cachées dans une photo.",
   "film.hint": "Faites défiler pour voir le film",
@@ -904,15 +905,30 @@
     "Afficher l’archive ouverte par le Finder au premier plan"
    ],
    "a": [
-    "Ressaisir le mot de passe dans la même boîte de dialogue",
-    "Afficher l’archive ouverte par le Finder au premier plan"
+    "Ouvrir les ZIP derrière les vidéos volumineuses",
+    "Ressaisir le mot de passe dans la même boîte de dialogue"
+   ]
+  },
+  {
+   "t": "Mots de passe des archives imbriquées",
+   "s": "Après extraction, l’image sélectionnée apparaît automatiquement. Vous pouvez revenir à la même archive interne sans ressaisir son mot de passe.",
+   "b": [
+    "L’aperçu pouvait rester verrouillé après extraction"
+   ],
+   "c": [
+    "Réutiliser les mots de passe validés dans le document ouvert",
+    "Lire les noms de fichiers japonais dans les ZIP",
+    "Afficher au premier plan la fenêtre ouverte depuis l’Explorateur"
+   ],
+   "a": [
+    "L’image sélectionnée apparaît dès le déverrouillage"
    ]
   },
   {
    "t": "Prochaine version",
    "s": "En cours : ce site et les gestionnaires de paquets. Homebrew et Scoop sont en ligne, winget est en examen.",
    "b": [
-    "1.5.5"
+    "1.5.6"
    ],
    "c": [
     "Site web",

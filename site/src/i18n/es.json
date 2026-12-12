@@ -189,6 +189,7 @@
   "pvx.csvinfo": "3 columnas · 6 filas",
   "pvx.res": "Resolución",
   "d.dec11": "11 dic.",
+  "d.dec12": "12 dic.",
   "film.eb": "Vídeo de presentación",
   "film.h": "Dos archivos comprimidos, ocultos en una foto.",
   "film.hint": "Desplázate para ver el vídeo",
@@ -904,15 +905,30 @@
     "Mostrar en primer plano el archivo abierto desde Finder"
    ],
    "a": [
-    "Volver a introducir la contraseña en el mismo cuadro",
-    "Mostrar en primer plano el archivo abierto desde Finder"
+    "Abrir ZIP incrustados tras vídeos grandes",
+    "Volver a introducir la contraseña en el mismo cuadro"
+   ]
+  },
+  {
+   "t": "Contraseñas de archivos anidados",
+   "s": "La imagen seleccionada aparece al terminar la extracción. Al volver al mismo archivo interno ya no tienes que introducir la contraseña otra vez.",
+   "b": [
+    "La vista previa podía seguir bloqueada tras la extracción"
+   ],
+   "c": [
+    "Reutilizar las contraseñas verificadas en el documento abierto",
+    "Leer nombres de archivo en japonés dentro de un ZIP",
+    "Traer al frente la ventana abierta desde el Explorador"
+   ],
+   "a": [
+    "La imagen seleccionada aparece al desbloquearse"
    ]
   },
   {
    "t": "Próxima versión",
    "s": "En curso: este sitio y los gestores de paquetes. Homebrew y Scoop ya están disponibles; winget está en revisión.",
    "b": [
-    "1.5.5"
+    "1.5.6"
    ],
    "c": [
     "Sitio web",

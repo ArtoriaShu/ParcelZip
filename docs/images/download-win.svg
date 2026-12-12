@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="244" height="72" viewBox="0 0 244 72" role="img" aria-labelledby="title">
+  <title id="title">Windows 10 / 11 · x64 · EXE</title>
+  <defs>
+    <linearGradient id="surface" x2="1" y2="1">
+      <stop stop-color="#1465da"/><stop offset="1" stop-color="#1043aa"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="242" height="70" rx="15" fill="url(#surface)" stroke="#97b0d3" stroke-opacity=".55"/>
+  <circle cx="37" cy="36" r="20" fill="#fff" fill-opacity=".13"/>
+  <path d="M37 25v15m-7-7 7 7 7-7m-17 8v5h20v-5" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <g font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Arial, sans-serif">
+    <text x="72" y="33" font-size="18" font-weight="700" fill="white">Windows 10 / 11</text>
+    <text x="72" y="52" font-size="13" fill="#e2edff">x64 · EXE</text>
+  </g>
+</svg>

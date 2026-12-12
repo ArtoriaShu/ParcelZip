@@ -189,6 +189,7 @@
   "pvx.csvinfo": "3 Spalten · 6 Zeilen",
   "pvx.res": "Auflösung",
   "d.dec11": "11. Dez.",
+  "d.dec12": "12. Dez.",
   "film.eb": "Produktfilm",
   "film.h": "Zwei Archive, versteckt in einem Foto.",
   "film.hint": "Scrollen, um den Film zu sehen",
@@ -904,15 +905,30 @@
     "Im Finder geöffnetes Archiv in den Vordergrund bringen"
    ],
    "a": [
-    "Passwort im selben Dialog erneut eingeben",
-    "Im Finder geöffnetes Archiv in den Vordergrund bringen"
+    "ZIP-Archive nach langem Videovorspann öffnen",
+    "Passwort im selben Dialog erneut eingeben"
+   ]
+  },
+  {
+   "t": "Passwörter für verschachtelte Archive",
+   "s": "Nach dem Entpacken erscheint das ausgewählte Bild automatisch. Beim erneuten Öffnen des inneren Archivs entfällt die Passworteingabe.",
+   "b": [
+    "Die Vorschau konnte nach dem Entpacken gesperrt bleiben"
+   ],
+   "c": [
+    "Bestätigte Passwörter im offenen Dokument wiederverwenden",
+    "Japanische Dateinamen in ZIP-Archiven lesen",
+    "Das im Explorer geöffnete Fenster in den Vordergrund holen"
+   ],
+   "a": [
+    "Das ausgewählte Bild erscheint nach dem Entsperren"
    ]
   },
   {
    "t": "Nächste Version",
    "s": "In Arbeit: diese Website und Paketmanager. Homebrew und Scoop sind live, winget ist in Prüfung.",
    "b": [
-    "1.5.5"
+    "1.5.6"
    ],
    "c": [
     "Website",
