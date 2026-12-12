@@ -19,12 +19,19 @@ public final class NestedWorkspaceManager: @unchecked Sendable {
         let values = try? target.resourceValues(forKeys: [
             .volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey, .volumeURLKey
         ])
-        let available = values?.volumeAvailableCapacityForImportantUsage.flatMap(UInt64.init(exactly:))
-            ?? values?.volumeAvailableCapacity.flatMap(UInt64.init(exactly:))
-            ?? 0
+        let available = Self.availableBytes(
+            important: values?.volumeAvailableCapacityForImportantUsage,
+            regular: values?.volumeAvailableCapacity
+        )
         return DiskSpaceInfo(
             requiredBytes: requiredBytes, availableBytes: available, targetVolumePath: values?.volume?.path ?? target.path
         )
+    }
+
+    static func availableBytes(important: Int64?, regular: Int?) -> UInt64 {
+        // APFS disk images can report zero for important usage even when writable space is available.
+        if let important, important > 0 { return UInt64(important) }
+        return regular.flatMap(UInt64.init(exactly:)) ?? 0
     }
 
     public func allocateScratchDirectory(requiredBytes: UInt64 = 0) throws -> URL {

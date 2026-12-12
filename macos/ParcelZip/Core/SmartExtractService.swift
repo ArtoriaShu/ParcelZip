@@ -226,6 +226,9 @@ public final class SmartExtractService: @unchecked Sendable {
         defer { try? fileManager.removeItem(at: staging) }
         let copy = staging.appendingPathComponent("payload")
         try fileManager.copyItem(at: source, to: copy)
+        // A cross-volume copy may replace the download timestamp and agent with a generic quarantine.
+        // Restore the staged item's original provenance before exposing the destination.
+        try DownloadProvenance.propagate(from: source, to: [copy], taskHandle: taskHandle)
         try checkCancellation(taskHandle)
         if rename(copy.path, destination.path) == 0 { return }
         let error = errno

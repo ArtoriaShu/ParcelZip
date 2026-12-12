@@ -123,6 +123,37 @@ struct DocumentFlowVerifier {
         guard browser.nestedStack.count == 2, browser.primarySelectedEntry?.name == "needle.txt",
               browser.selectedDirectoryPath == "images" else { throw Failure("Nested location") }
         print("PASS Browser image scopes and nested search locate the expected file")
+
+        let dragArchive = directory.appendingPathComponent("drag.zip")
+        let flag = "0083;675e1c00;ParcelZipTest;"
+        try dragArchive.withUnsafeFileSystemRepresentation { path in
+            guard let path, setxattr(path, DownloadProvenance.quarantineAttribute, flag, flag.utf8.count, 0, 0) == 0 else {
+                throw Failure("Could not mark drag archive as downloaded")
+            }
+        }
+        await browser.openArchive(url: dragArchive)
+        browser.imageScope = 2
+        browser.updateSelection(Set(browser.displayedEntries.map(\.id)))
+        let promises = browser.selectedEntries.compactMap { browser.makeDragSnapshot(for: $0) }
+        guard promises.count == 4, Set(promises.map { $0.suggestedName.lowercased() }).count == 4,
+              promises.first(where: { $0.entry.path == "d/photo (2).png" })?.suggestedName == "photo (2).png",
+              let renamed = promises.first(where: { $0.suggestedName != $0.entry.name })
+        else { throw Failure("Duplicate names in the promised files") }
+        browser.updateSelection([renamed.entry.id])
+        guard browser.makeDragSnapshot(for: renamed.entry)?.suggestedName == renamed.entry.name else {
+            throw Failure("Single-file drag reused an old selection's name")
+        }
+        for promise in promises {
+            let output = destination.appendingPathComponent(promise.suggestedName)
+            try await browser.fulfillDragPromise(snapshot: promise, to: output)
+            guard try Data(contentsOf: output) == Data(promise.entry.path.utf8) else {
+                throw Failure("Drag-out bytes did not match the original path")
+            }
+            guard DownloadProvenance.quarantineValue(of: output) == Data(flag.utf8) else {
+                throw Failure("Drag-out changed the archive's quarantine attribute")
+            }
+        }
+        print("PASS Drag promises keep all same-named images from different folders")
     }
 
     private func checkDestinations() async throws {

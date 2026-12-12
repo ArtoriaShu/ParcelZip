@@ -252,7 +252,7 @@ public struct ArchiveFileListView: NSViewRepresentable {
 
         public nonisolated func filePromiseProvider(_ filePromiseProvider: NSFilePromiseProvider, fileNameForType fileType: String) -> String {
             if let snapshot = filePromiseProvider.userInfo as? DragPromiseSnapshot {
-                return snapshot.entry.name
+                return snapshot.suggestedName
             }
             return "ExtractedItem"
         }

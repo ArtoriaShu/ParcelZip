@@ -22,6 +22,10 @@ def main(output: Path) -> None:
 
     (output / "single.zip").write_bytes(build_zip([entry("root/a.txt", b"alpha")]))
     (output / "multi.zip").write_bytes(build_zip([entry("a.txt", b"alpha"), entry("sub/b.txt", b"beta")]))
+    (output / "drag.zip").write_bytes(build_zip([
+        entry(path, path.encode()) for path in
+        ("a/photo.png", "b/photo.png", "c/PHOTO.png", "d/photo (2).png")
+    ]))
 
     # Write the NFC path directly to ZIP records so filesystem normalization cannot change it.
     image = entry("画像サンプル.jpg", jpg.read_bytes(), encrypt=True)

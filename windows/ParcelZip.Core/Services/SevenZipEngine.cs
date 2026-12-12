@@ -498,7 +498,8 @@ public sealed class SevenZipEngine
         ulong totalExpectedBytes = 0,
         ArchiveTaskHandle? taskHandle = null,
         Action<ArchiveTaskProgress>? onProgress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool renameCollisions = false)
     {
         return RunAsync(taskHandle, cancellationToken, handle =>
         {
@@ -512,6 +513,7 @@ public sealed class SevenZipEngine
                 var result = ExtractSync(
                     archivePath, destinationDirectory, password, codePage, explicitType,
                     command: keepDirectoryStructure ? "x" : "e",
+                    renameCollisions: renameCollisions,
                     skipMacJunk: skipMacJunk,
                     listFile: listFile,
                     logEntries: false,
@@ -543,7 +545,8 @@ public sealed class SevenZipEngine
         string? listFile,
         bool logEntries,
         ArchiveTaskHandle handle,
-        ArchiveProgressReporter progress)
+        ArchiveProgressReporter progress,
+        bool renameCollisions = false)
     {
         var fullArchive = Path.GetFullPath(archivePath);
         var fullDest = Path.GetFullPath(destinationDirectory);
@@ -551,6 +554,7 @@ public sealed class SevenZipEngine
 
         var detection = DetectForRead(fullArchive, explicitType);
         var switches = new List<string> { command, "-y", "-mmt=on", "-bsp1", $"-o{fullDest}" };
+        if (renameCollisions) switches.Add("-aou");
         AddCodePage(switches, codePage);
         if (skipMacJunk)
         {

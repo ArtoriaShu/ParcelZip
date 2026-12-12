@@ -42,6 +42,7 @@ public struct RenamePromptState: Identifiable, Sendable {
 public struct DragPromiseSnapshot: Sendable {
     public let archiveURL: URL
     public let entry: ArchiveEntry
+    public let suggestedName: String
     public let descendantPaths: [String]
     public let password: String?
     public let codePage: CodePageOption
@@ -159,7 +160,10 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     }
     private var directoryIndex: [String: ArchiveDirectoryNode]?
     @Published public var selectedDirectoryPath: String = ""
-    @Published public var selectedEntryIDs: Set<String> = []
+    @Published public var selectedEntryIDs: Set<String> = [] {
+        didSet { dragNames = nil }
+    }
+    private var dragNames: (revision: UUID, byID: [String: String])?
     @Published public var searchQuery: String = "" {
         didSet {
             if !isResettingSearch, oldValue != searchQuery {
@@ -1819,6 +1823,37 @@ public final class ArchiveDocumentViewModel: ObservableObject {
 
     // MARK: - Safe Drag-Out Extraction (Immutable Snapshot + Staged Publish + Encrypted Password Prompt)
 
+    // Finder requests one promise per item. Reserve the original names before disambiguating
+    // repeated basenames from search results or the all-images view.
+    private func suggestedDragName(for entry: ArchiveEntry) -> String {
+        guard selectedEntryIDs.count > 1, selectedEntryIDs.contains(entry.id) else { return entry.name }
+        let revision = displayedEntriesRevision
+        if dragNames?.revision != revision {
+            let items = selectedEntries.sorted { $0.id < $1.id }
+            var reserved = Set(items.map { $0.name.lowercased() })
+            var next: [String: Int] = [:]
+            var names: [String: String] = [:]
+            for item in items {
+                let key = item.name.lowercased()
+                guard var number = next[key] else {
+                    next[key] = 2
+                    continue
+                }
+                let name = item.name as NSString
+                let suffix = name.pathExtension.isEmpty ? "" : "." + name.pathExtension
+                var candidate: String
+                repeat {
+                    candidate = "\(name.deletingPathExtension) (\(number))\(suffix)"
+                    number += 1
+                } while !reserved.insert(candidate.lowercased()).inserted
+                names[item.id] = candidate
+                next[key] = number
+            }
+            dragNames = (revision, names)
+        }
+        return dragNames?.byID[entry.id] ?? entry.name
+    }
+
     public func makeDragSnapshot(for entry: ArchiveEntry) -> DragPromiseSnapshot? {
         guard let archiveURL else { return nil }
         let safeName = entry.name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1826,6 +1861,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         return DragPromiseSnapshot(
             archiveURL: archiveURL,
             entry: entry,
+            suggestedName: suggestedDragName(for: entry),
             descendantPaths: entry.isDirectory ? expandSelectedPathsForExtraction([entry]) : [entry.path],
             password: sessionPassword,
             codePage: codePage,

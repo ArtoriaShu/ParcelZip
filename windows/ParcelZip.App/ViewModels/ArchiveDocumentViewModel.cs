@@ -676,10 +676,12 @@ public sealed partial class ArchiveDocumentViewModel : INotifyPropertyChanged, I
             {
                 if (!e.IsDirectory) totalBytes = totalBytes > ulong.MaxValue - e.Size ? ulong.MaxValue : totalBytes + e.Size;
             }
-            scratch = NestedWorkspaceManager.Shared.AllocateScratchDirectory(requiredBytes: totalBytes);
-
+            bool flatten = !selected.Any(e => e.IsDirectory);
             await ExecuteWithPasswordRetryAsync(displayName, async (pwd, token) =>
             {
+                // A failed password attempt may have written some files. Never drag those out as duplicates.
+                if (scratch is not null) NestedWorkspaceManager.Shared.ReleaseScratchDirectory(scratch);
+                scratch = NestedWorkspaceManager.Shared.AllocateScratchDirectory(requiredBytes: totalBytes);
                 await SevenZipEngine.Shared.ExtractEntriesAsync(
                     archivePath,
                     entries: paths,
@@ -687,9 +689,11 @@ public sealed partial class ArchiveDocumentViewModel : INotifyPropertyChanged, I
                     password: pwd,
                     codePage: _codePage,
                     skipMacJunk: _settings.SkipMacJunkOnExtract,
-                    keepDirectoryStructure: selected.Any(e => e.IsDirectory), cancellationToken: token);
+                    keepDirectoryStructure: !flatten, cancellationToken: token,
+                    renameCollisions: flatten && paths.Count > 1);
                 return true;
             });
+            ArgumentNullException.ThrowIfNull(scratch);
             SmartExtractService.ValidateStagedDirectory(scratch);
             return (scratch, Directory.GetFileSystemEntries(scratch).ToList());
         }

@@ -287,6 +287,13 @@ struct ParcelZipVerifier {
         print("\n===[3.5/7] NestedWorkspaceManager & Recursive Unpack ===")
         let spaceCheck = NestedWorkspaceManager.shared.checkDiskSpace(requiredBytes: 1024 * 1024)
         try assert(spaceCheck.isSufficient && spaceCheck.availableBytes > 0, "Disk space check should succeed for 1 MB")
+        try assert(NestedWorkspaceManager.availableBytes(important: 0, regular: 8 << 30) == 8 << 30,
+                   "A mounted volume reporting zero important capacity should use ordinary free space")
+        try assert(NestedWorkspaceManager.availableBytes(important: 42, regular: 99) == 42,
+                   "A positive important capacity should take precedence")
+        try assert(NestedWorkspaceManager.availableBytes(important: nil, regular: -1) == 0 &&
+                   NestedWorkspaceManager.availableBytes(important: 0, regular: 0) == 0,
+                   "Unknown or full volumes should not advertise free space")
         let fakeNestedJpg = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01]) + Data(repeating: 0xCC, count: 1024) + (try Data(contentsOf: looseZip))
         let innerDisguised = workDir.appendingPathComponent("hidden_layer.jpg")
         try fakeNestedJpg.write(to: innerDisguised)

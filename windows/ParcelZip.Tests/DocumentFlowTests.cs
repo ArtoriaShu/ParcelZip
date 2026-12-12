@@ -82,6 +82,36 @@ public sealed class DocumentFlowTests : IDisposable
     }
 
     [Fact]
+    public async Task DraggingImagesFromDifferentFoldersKeepsEveryDuplicateName()
+    {
+        var file = Path.Combine(_root, "photos.zip");
+        string[] paths = ["a/photo.png", "b/photo.png", "c/PHOTO.png", "d/photo_1.png"];
+        using (var zip = System.IO.Compression.ZipFile.Open(file, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            foreach (var path in paths)
+            {
+                using var writer = new StreamWriter(zip.CreateEntry(path).Open());
+                writer.Write(path);
+            }
+        }
+        Assert.True(await _document.OpenArchiveAsync(file));
+        _document.SetImageScope(2);
+        Assert.Equal(paths.Length, _document.VisibleEntries.Count);
+        var (scratch, staged) = await _document.StageEntriesForDragOutAsync(_document.VisibleEntries);
+        Assert.NotNull(scratch);
+        try
+        {
+            Assert.Equal(paths.Length, staged.Count);
+            Assert.All(staged, path => Assert.Equal(scratch, Path.GetDirectoryName(path)));
+            Assert.Equal(paths.Order(), staged.Select(File.ReadAllText).Order());
+        }
+        finally
+        {
+            NestedWorkspaceManager.Shared.ReleaseScratchDirectory(scratch);
+        }
+    }
+
+    [Fact]
     public async Task LockedNestedSearchDoesNotPrompt()
     {
         await OpenAsync(Inner);
