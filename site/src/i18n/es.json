@@ -222,7 +222,11 @@
   "film.c2": "Capa a capa",
   "film.c3": "Vista previa al instante",
   "film.c4": "macOS y Windows",
-  "film.chap": "Capítulos"
+  "film.chap": "Capítulos",
+  "hero.dl.all": "Ver todas las descargas",
+  "hero.note.intel": "Por ahora, la versión para Mac necesita un Mac con chip de Apple.",
+  "hero.note.mobile": "ParcelZip es una aplicación de escritorio. Descárgala en un Mac o un PC con Windows.",
+  "hero.note.other": "Este sistema aún no es compatible. ParcelZip funciona en macOS y Windows."
  },
  "lanes": {
   "engine": "Motor",

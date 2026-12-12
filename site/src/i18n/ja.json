@@ -222,7 +222,11 @@
   "film.c2": "一層ずつ開く",
   "film.c3": "すぐにプレビュー",
   "film.c4": "macOS と Windows",
-  "film.chap": "チャプター"
+  "film.chap": "チャプター",
+  "hero.dl.all": "すべてのダウンロード",
+  "hero.note.intel": "macOS 版は現在 Apple シリコン搭載の Mac のみ対応しています。",
+  "hero.note.mobile": "ParcelZip はデスクトップアプリです。Mac または Windows PC でダウンロードしてください。",
+  "hero.note.other": "このシステムには未対応です。ParcelZip は macOS と Windows で動作します。"
  },
  "lanes": {
   "engine": "エンジン",

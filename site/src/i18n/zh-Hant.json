@@ -222,7 +222,11 @@
   "film.c2": "層層解開",
   "film.c3": "即時預覽",
   "film.c4": "雙平台支援",
-  "film.chap": "章節"
+  "film.chap": "章節",
+  "hero.dl.all": "查看全部下載",
+  "hero.note.intel": "macOS 版目前僅支援 Apple 晶片的 Mac。",
+  "hero.note.mobile": "ParcelZip 是桌面應用程式，請在 Mac 或 Windows 電腦上下載。",
+  "hero.note.other": "暫不支援此系統，ParcelZip 支援 macOS 和 Windows。"
  },
  "lanes": {
   "engine": "解壓縮引擎",
