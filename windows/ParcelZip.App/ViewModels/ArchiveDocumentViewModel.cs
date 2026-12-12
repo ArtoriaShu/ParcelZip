@@ -97,6 +97,13 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
         }
     }
 
+    public int ImageScope { get; private set; }
+    public void SetImageScope(int scope)
+    {
+        ImageScope = Math.Clamp(scope, 0, 2);
+        RefreshVisibleEntries();
+    }
+
     public string SearchQuery
     {
         get => _searchQuery;
@@ -1034,6 +1041,7 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
         string? restorePath = null)
     {
         _metadata = meta;
+        ImageScope = 0;
         _allEntries = entries;
         _entriesByParent = entries.ToLookup(e => e.ParentPath, StringComparer.Ordinal);
         _fileCount = 0;
@@ -1074,7 +1082,7 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
         var query = _searchQuery.Trim();
         var items = new List<ArchiveEntry>();
 
-        if (!string.IsNullOrEmpty(query))
+        if (!string.IsNullOrEmpty(query) || ImageScope == 2)
         {
             foreach (var entry in _allEntries)
             {
@@ -1116,6 +1124,9 @@ public sealed class ArchiveDocumentViewModel : INotifyPropertyChanged, IDisposab
                 }
             }
         }
+
+        if (ImageScope != 0)
+            items.RemoveAll(e => e.IsDirectory || !e.IsImageFile || (ImageScope == 1 && e.ParentPath != _currentDirectoryPath));
 
         items.Sort((a, b) =>
         {

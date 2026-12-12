@@ -71,6 +71,8 @@ public struct PreviewInspectorView: View {
     public let onToggleExpandedLayout: () -> Void
     public let onSelectProportion: (CGFloat) -> Void
 
+    @State private var turns = 0
+    @State private var showDetails = true
     @State private var loadedImage: NSImage?
     @State private var animatedImageURL: URL?
     @State private var animatedFrameCount: Int = 0
@@ -146,13 +148,14 @@ public struct PreviewInspectorView: View {
             headerBar
             Divider()
             contentArea
+                .rotationEffect(.degrees(Double(turns) * 90))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .pzRevealOnChange(of: contentRevealKey)
             if viewModel.filmstripEntriesInCurrentView.count >= 2 && !viewModel.isLightboxPresented {
                 Divider()
                 ImageFilmstripBar(viewModel: viewModel, darkAppearance: false)
             }
-            if let entry = viewModel.primarySelectedEntry {
+            if let entry = viewModel.primarySelectedEntry, showDetails {
                 Divider()
                 metadataFooter(for: entry)
             }
@@ -169,6 +172,7 @@ public struct PreviewInspectorView: View {
             }
         }
         .onChange(of: previewToken) { _, _ in
+            turns = 0
             if viewModel.previewFileURL == nil {
                 loadedPreviewURL = nil
                 loadedPreviewEntryID = nil
@@ -248,6 +252,14 @@ public struct PreviewInspectorView: View {
                 .foregroundStyle(Color.accentColor)
             }
             Spacer(minLength: 4)
+            if viewModel.layout == .gallery {
+                if viewModel.primarySelectedEntry?.isImageFile == true {
+                    Button { turns = (turns + 1) % 4 } label: { Image(systemName: "rotate.right") }
+                        .help(L10n.s("旋转"))
+                }
+                Button { showDetails.toggle() } label: { Image(systemName: "info.circle") }
+                    .help(L10n.s("显示详情"))
+            }
 
             if let entry = viewModel.primarySelectedEntry,
                (entry.isMarkdownFile || entry.isSubtitleFile || entry.isHTMLFile || entry.isTabularFile || entry.isRTFFile) {
@@ -347,6 +359,7 @@ public struct PreviewInspectorView: View {
                     Label(L10n.s("缩略图栏"), systemImage: "photo.on.rectangle")
                 }
 
+                if viewModel.layout != .gallery {
                 Menu {
                     Button(L10n.s("紧凑预览（26% 宽）")) { onSelectProportion(0.26) }
                     Button(L10n.s("标准预览（40% 宽）")) { onSelectProportion(0.40) }
@@ -358,6 +371,7 @@ public struct PreviewInspectorView: View {
 
                 Button(isExpandedLayout ? L10n.s("恢复三栏布局") : L10n.s("隐藏侧边栏 · 专注看图")) {
                     onToggleExpandedLayout()
+                }
                 }
             } label: {
                 Image(systemName: "ellipsis.circle")

@@ -110,6 +110,7 @@
 "全窗口预览" = "Full-Window Preview";
 "全窗口预览 (空格)" = "Full-Window Preview (Space)";
 "全选" = "Select All";
+"全部文件" = "All files";
 "全部格式" = "All Formats";
 "全量 CRC 完整性校验通过：共 %d 个文件（%@），耗时 %.2f 秒" = "Full CRC integrity check passed: %d files (%@) in %.2f s";
 "共 %d 个文件 · %@" = "%d files · %@";
@@ -180,6 +181,7 @@
 "同一类型的多个扩展名会一起更改；系统不接受时，可以在访达的「显示简介」中手动设置。" = "Extensions that share a type change together. If the system declines, set it manually in Finder’s Get Info.";
 "同时加密文件名（-mhe=on）" = "Encrypt filenames as well (-mhe=on)";
 "名称" = "Name";
+"含子目录的图片" = "Images in all folders";
 "启用右键菜单" = "Enable Context Menu";
 "启用失败：%@" = "Couldn’t enable: %@";
 "启用并继续" = "Enable and Continue";
@@ -385,6 +387,7 @@
 "新建压缩包…" = "New Archive…";
 "新建文件夹「%@」" = "New Folder “%@”";
 "方式" = "Method";
+"旋转" = "Rotate";
 "无密码请留空" = "Leave empty if unencrypted";
 "无损仅存储打包 (.zip)" = "Pack Uncompressed (.zip Store)";
 "无效的压缩包目录「%@」。" = "Invalid archive folder path: “%@”.";
@@ -406,6 +409,7 @@
 "显示密码" = "Show Password";
 "显示或隐藏左侧目录树 (⌥⌘S)" = "Show or Hide Folder Sidebar (⌥⌘S)";
 "显示模式" = "Menu Layout";
+"显示详情" = "Show details";
 "智能解压" = "Smart Extract";
 "智能解压到此处" = "Smart Extract Here";
 "智能解压（→ %@）" = "Smart Extract (→ %@)";

@@ -61,6 +61,21 @@ public struct RepairTargetRequest: Identifiable, Sendable {
 public final class ArchiveDocumentViewModel: ObservableObject {
     enum Layout: String { case list, grid, gallery }
     @Published private(set) var layout: Layout = .list
+    @Published var imageScope = 0 {
+        didSet {
+            displayedSnapshot = nil
+            selectedEntryIDs = selectedEntryIDs.filter { displayedRow(for: $0) != nil }
+            selectGalleryDefault()
+            refreshPreviewForSelection()
+        }
+    }
+    private func selectGalleryDefault() {
+        if layout == .gallery, primarySelectedEntry?.isDirectory != false,
+           let entry = displayedEntries.first(where: { !$0.isDirectory }) {
+            selectedEntryIDs = [entry.id]
+        }
+    }
+
     private var directorySelections: [URL: [String: Set<String>]] = [:]
     private var rememberedLayouts: [URL: [String: Layout]] = [:]
     private var listPreview = AppSettings.shared.showPreviewInspectorByDefault
@@ -81,7 +96,8 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         }
         if layout == .list { listPreview = isPreviewVisible }
         layout = mode
-        isPreviewVisible = mode == .list ? listPreview : UserDefaults.standard.bool(forKey: "gridPreview")
+        selectGalleryDefault()
+        isPreviewVisible = mode == .list ? listPreview : mode == .grid && UserDefaults.standard.bool(forKey: "gridPreview")
         if manual { refreshPreviewForSelection() }
     }
 
@@ -412,10 +428,10 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     private func computeDisplayedEntries(query: String) -> [ArchiveEntry] {
         let base: [ArchiveEntry]
 
-        if !query.isEmpty {
+        if !query.isEmpty || imageScope == 2 {
             base = allEntries.filter { entry in
                 !isHiddenMacJunk(entry) &&
-                (entry.name.lowercased().contains(query) || entry.normalizedPath.lowercased().contains(query))
+                (query.isEmpty || entry.name.lowercased().contains(query) || entry.normalizedPath.lowercased().contains(query))
             }
         } else {
             var directFiles: [ArchiveEntry] = []
@@ -455,7 +471,8 @@ public final class ArchiveDocumentViewModel: ObservableObject {
             base = Array(folderMap.values) + directFiles
         }
 
-        return base.sorted { lhs, rhs in
+        let filtered = imageScope == 0 ? base : base.filter { !$0.isDirectory && $0.isImageFile && (imageScope == 2 || $0.parentPath == selectedDirectoryPath) }
+        return filtered.sorted { lhs, rhs in
             if lhs.isDirectory != rhs.isDirectory {
                 return lhs.isDirectory
             }
@@ -651,6 +668,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
 
     private func resetSearch() {
         isResettingSearch = true
+        if imageScope != 0 { imageScope = 0 }
         searchQuery = ""
         isResettingSearch = false
     }
@@ -790,6 +808,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         }
         restoreLayout()
         self.selectedEntryIDs = restoreSelection
+        selectGalleryDefault()
         refreshPreviewForSelection()
     }
 
@@ -844,6 +863,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         if let archiveURL, let ids = directorySelections[archiveURL]?[path] {
             updateSelection(ids.filter { displayedRow(for: $0) != nil })
         }
+        if layout == .gallery { selectGalleryDefault(); refreshPreviewForSelection() }
     }
 
     public func navigateUpDirectoryOrLayer() {
@@ -1184,7 +1204,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         previewLoadingSpinnerTask?.cancel()
         prefetchTask?.cancel()
         releasePreviewScratchDirectory()
-        guard (isPreviewVisible || isLightboxPresented),
+        guard (isPreviewVisible || isLightboxPresented || layout == .gallery),
               let archiveURL,
               let entry = primarySelectedEntry else {
             isLoadingPreview = false

@@ -413,6 +413,11 @@ public sealed partial class WebBridge : IDisposable
                 return new { entered = false, notArchive = false, name = string.Empty };
             }
 
+            case "setImageScope":
+                _vm.SetImageScope(GetInt(p, "scope", 0));
+                PushEvent("state", BuildArchiveState());
+                return null;
+
             case "setSearch":
                 _vm.SearchQuery = GetString(p, "query") ?? string.Empty;
                 PushEvent("state", BuildArchiveState());
@@ -1459,6 +1464,7 @@ public sealed partial class WebBridge : IDisposable
             ["sortColumn"] = _vm.SortColumn.ToString().ToLowerInvariant(),
             ["sortAscending"] = _vm.SortAscending,
             ["currentDirectoryPath"] = _vm.CurrentDirectoryPath,
+            ["imageScope"] = _vm.ImageScope,
             ["searchQuery"] = _vm.SearchQuery,
             ["polyglotBadge"] = _vm.PolyglotBadgeText,
             ["archiveComment"] = _vm.ArchiveComment,

@@ -417,6 +417,14 @@ public struct MainWindowView: View {
 
                     if viewModel.layout == .grid {
                         ArchiveGrid(viewModel: viewModel, side: iconSide)
+                    } else if viewModel.layout == .gallery {
+                        PreviewInspectorView(viewModel: viewModel)
+                            .focusable()
+                            .onMoveCommand { direction in
+                                if direction == .left || direction == .up { viewModel.selectPreviousPreviewItem() }
+                                else { viewModel.selectNextPreviewItem() }
+                            }
+                            .onKeyPress(.space) { viewModel.toggleLightboxForSelected(); return .handled }
                     } else {
                         ArchiveFileListView(viewModel: viewModel)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -502,10 +510,16 @@ public struct MainWindowView: View {
                 Slider(value: $iconSide, in: 64...256, step: 1)
                     .frame(width: 84).accessibilityLabel(L10n.s("图标大小"))
             }
+            if viewModel.imageScope > 0 {
+                Button { viewModel.imageScope = 0 } label: {
+                    Label(L10n.s("仅图片"), systemImage: "xmark.circle.fill")
+                }.controlSize(.small)
+            }
             Menu {
                 Picker(L10n.s("视图"), selection: Binding(get: { viewModel.layout }, set: { viewModel.chooseLayout($0) })) {
                     Label(L10n.s("详细列表"), systemImage: "list.bullet").tag(ArchiveDocumentViewModel.Layout.list)
                     Label(L10n.s("大图标"), systemImage: "square.grid.2x2").tag(ArchiveDocumentViewModel.Layout.grid)
+                    Label(L10n.s("画廊"), systemImage: "rectangle.stack").tag(ArchiveDocumentViewModel.Layout.gallery)
                 }
                 .pickerStyle(.inline)
                 Menu(L10n.s("图标大小")) {
@@ -515,6 +529,11 @@ public struct MainWindowView: View {
                             viewModel.chooseLayout(.grid)
                         }
                     }
+                }
+                Picker(L10n.s("仅图片"), selection: $viewModel.imageScope) {
+                    Text(L10n.s("全部文件")).tag(0)
+                    Text(L10n.s("仅图片")).tag(1)
+                    Text(L10n.s("含子目录的图片")).tag(2)
                 }
                 Menu(L10n.s("排序")) {
                     Button(L10n.s("名称")) { sortBy(.name) }
@@ -1259,6 +1278,7 @@ public struct MainWindowView: View {
                 .help(L10n.s("切换文件名编码以消除乱码"))
 
                 Button {
+                    if viewModel.layout == .gallery { viewModel.chooseLayout(.grid); return }
                     withAnimation(PZMotion.smooth) {
                         viewModel.isPreviewVisible.toggle()
                         if viewModel.layout == .grid {

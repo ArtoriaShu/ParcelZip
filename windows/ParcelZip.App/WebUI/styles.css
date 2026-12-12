@@ -4898,3 +4898,8 @@ body.is-file-dragover .welcome-emblem .welcome-drop-badge svg { animation: none;
 .tile-name { text-align:center; overflow:hidden; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; line-height:16px; overflow-wrap:anywhere; max-width:100%; }
 .tile-name .file-badge-lock { vertical-align:middle; }
 .grid-marquee { position:fixed; pointer-events:none; z-index: 50; background:color-mix(in srgb,var(--accent) 15%, transparent); border:1px solid var(--accent); }
+
+.workspace.gallery :is(#filelist-body, #filelist-header, #splitter-right),
+.workspace:not(.gallery) :is(#gallery-rotate,#gallery-details),
+.workspace.gallery.hide-gallery-details #preview-metadata-footer { display:none !important; }
+.workspace.gallery #preview-pane { flex: 1 1 0; width: 100% !important; min-height:0; max-width:none; }

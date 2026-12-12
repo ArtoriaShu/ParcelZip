@@ -5140,6 +5140,13 @@ TRANSLATIONS.update({
     '排序': ('Sort', '排序', '並べ替え', '정렬', 'Sortieren', 'Trier', 'Ordenar'),
 })
 
+TRANSLATIONS.update({
+    '全部文件': ('All files', '全部檔案', 'すべてのファイル', '모든 파일', 'Alle Dateien', 'Tous les fichiers', 'Todos los archivos'),
+    '含子目录的图片': ('Images in all folders', '含子目錄的圖片', '全フォルダの画像', '모든 폴더의 이미지', 'Bilder aller Ordner', 'Images de tous les dossiers', 'Imágenes de todas las carpetas'),
+    '旋转': ('Rotate', '旋轉', '回転', '회전', 'Drehen', 'Pivoter', 'Girar'),
+    '显示详情': ('Show details', '顯示詳細資訊', '詳細を表示', '정보 표시', 'Details anzeigen', 'Afficher les détails', 'Mostrar detalles'),
+})
+
 def _merge_onboarding_translations() -> None:
     import importlib.util
 

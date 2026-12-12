@@ -744,6 +744,8 @@
     const anchor = appState.archive.entries?.[appState.lastClickedIndex]?.id;
     appState.archive = { ...appState.archive, ...newState };
     const st = appState.archive;
+    document.getElementById('image-scope').value = st.imageScope || 0;
+    document.getElementById('view-toggle').classList.toggle('active', !!st.imageScope);
     const archiveChanged = oldArchivePath !== st.archivePath;
     const directoryChanged = archiveChanged || oldDirectory !== st.currentDirectoryPath;
     if (Object.hasOwn(newState, 'entries')) {
@@ -831,6 +833,7 @@
 
     renderFileList();
     renderFilmstrip();
+    chooseGalleryEntry();
     const position = directoryChanged && browserView.positions.get(dirKey);
     if (position) {
       appState.selectedIds = new Set(position.ids.filter(id => entryPositions.has(id)));
@@ -1276,6 +1279,13 @@
     return { grid, columns, height: grid ? browserView.side + 54 : fileRowHeight };
   }
 
+  function chooseGalleryEntry() {
+    if (browserView.mode !== 'gallery' || (appState.primarySelectedId && !findArchiveEntry(appState.primarySelectedId)?.isDirectory)) return;
+    const first = appState.archive.entries?.find(e => !e.isDirectory);
+    if (first) selectSingleEntry(first.id, entryPositions.get(first.id));
+    else clearPreview();
+  }
+
   function switchView(mode, manual) {
     if (manual) {
       browserView.overrides.set(lastDirKey, mode);
@@ -1287,7 +1297,12 @@
       appState.thumbCache.clear();
     }
     browserView.mode = mode;
-    appState.previewVisible = mode === 'list' ? browserView.listPreview : viewPref('preview', 'false') === 'true';
+    const gallery = mode === 'gallery';
+    appState.previewVisible = mode === 'list' ? browserView.listPreview : gallery || viewPref('preview', 'false') === 'true';
+    dom.workspace.classList.toggle('gallery', gallery);
+    if (gallery) document.getElementById('filelist-pane').append(dom.previewPane);
+    else dom.splitterRight.after(dom.previewPane);
+    if (manual) chooseGalleryEntry();
     dom.filelistBody.classList.toggle('icon-grid', mode === 'grid');
     document.querySelectorAll('[data-view]').forEach(b => b.setAttribute('aria-pressed', b.dataset.view === mode));
     document.querySelectorAll('[data-px]').forEach(b => b.setAttribute('aria-pressed', Number(b.dataset.px) === browserView.side));
@@ -1301,6 +1316,12 @@
   }
 
   function bindViewControls() {
+    document.getElementById('image-scope').onchange = e => invokeHost('setImageScope', {scope:Number(e.target.value)}).catch(handleHostError);
+    document.getElementById('gallery-rotate').onclick = () => {
+      const img = dom.previewStage.querySelector('.preview-img');
+      if (img) img.style.rotate = ((parseInt(img.style.rotate) || 0) + 90) % 360 + 'deg';
+    };
+    document.getElementById('gallery-details').onclick = () => dom.workspace.classList.toggle('hide-gallery-details');
     const toggle = document.getElementById('view-toggle');
     const panel = document.getElementById('view-panel');
     toggle.onclick = () => {
@@ -5241,6 +5262,7 @@
       updatePaneVisibility({ animate: true });
     });
     dom.btnTogglePreview.addEventListener('click', () => {
+      if (browserView.mode === 'gallery') { switchView('grid', true); return; }
       appState.previewVisible = !appState.previewVisible;
       if (browserView.mode === 'grid') saveViewPref('preview', appState.previewVisible);
       if (appState.previewVisible && appState.primarySelectedId) loadEntryPreview(appState.primarySelectedId);
@@ -5500,7 +5522,8 @@
         if (e.altKey && k === 'p') {
           e.preventDefault();
           if (appState.archive.isOpen) {
-            appState.previewVisible = !appState.previewVisible;
+            if (browserView.mode === 'gallery') { switchView('grid', true); return; }
+      appState.previewVisible = !appState.previewVisible;
       if (browserView.mode === 'grid') saveViewPref('preview', appState.previewVisible);
       if (appState.previewVisible && appState.primarySelectedId) loadEntryPreview(appState.primarySelectedId);
             updatePaneVisibility({ animate: true });
@@ -5556,6 +5579,11 @@
         return;
       }
 
+      if (browserView.mode === 'gallery' && ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)) {
+        e.preventDefault();
+        stepPreviewEntry(['ArrowLeft','ArrowUp'].includes(e.key) ? -1 : 1);
+        return;
+      }
       // ArrowUp / ArrowDown: file list navigation + instant image flip
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || (browserView.mode === 'grid' && ['ArrowLeft','ArrowRight'].includes(e.key))) {
         e.preventDefault();
