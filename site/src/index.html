@@ -154,7 +154,9 @@ h1{font-size:clamp(36px,4.2vw,58px);line-height:1.06;letter-spacing:-.035em;marg
 .film-h h2{font-size:clamp(24px,2.3vw,32px);font-weight:600;letter-spacing:-.02em;margin:0}
 .frame{position:relative;aspect-ratio:16/9;border-radius:14px;overflow:hidden;background:#F2F2F3;border:1px solid var(--line);box-shadow:0 1px 2px rgb(0 0 0/.04),0 14px 34px -26px rgb(0 0 0/.22)}
 .frame video{display:block;width:100%;height:100%;object-fit:contain;background:#F2F2F3;cursor:pointer}
-.frame.idle,.frame.idle video{cursor:none}
+.frame.idle:not(.finished),.frame.idle:not(.finished) video{cursor:none}
+.freplay{position:absolute;right:12px;bottom:12px;width:42px;height:42px;padding:0;display:grid;place-items:center;border:1px solid rgb(0 0 0/.08);border-radius:50%;background:rgb(255 255 255/.9);color:#42454b;box-shadow:0 2px 8px rgb(0 0 0/.06);cursor:pointer}
+.freplay:hover{background:#fff;color:#111}.freplay svg{width:19px;height:19px}
 .frame:fullscreen{border:0;border-radius:0;background:#000}.frame:fullscreen video{background:#000}
 .chap{list-style:none;margin:26px 0 0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:20px}
 .chap button{all:unset;box-sizing:border-box;display:grid;gap:5px;width:100%;padding-top:12px;position:relative;cursor:pointer}
@@ -169,11 +171,13 @@ h1{font-size:clamp(36px,4.2vw,58px);line-height:1.06;letter-spacing:-.035em;marg
 .fover span{display:inline-flex;align-items:center;gap:8px;padding:11px 18px 11px 15px;border-radius:999px;background:rgb(24 24 27/.88);color:#fff;font-size:14.5px;box-shadow:0 12px 30px -12px rgb(0 0 0/.5)}
 .fover svg{width:16px;height:16px}.fover b{font-weight:600}
 .fctl{position:absolute;z-index:2;left:50%;bottom:14px;transform:translateX(-50%);width:min(400px,calc(100% - 28px));height:38px;box-sizing:border-box;display:flex;align-items:center;gap:10px;padding:0 6px;border-radius:999px;background:rgb(24 24 27/.8);color:#fff;box-shadow:0 10px 26px -12px rgb(0 0 0/.5);transition:opacity .25s var(--ease),transform .25s var(--ease)}
+.frame.finished .fctl{max-width:calc(100% - 128px)}
+@media(max-width:540px){.frame.finished .fctl{left:calc(50% - 25px);max-width:calc(100% - 78px)}}
 .frame.idle .fctl{opacity:0;transform:translate(-50%,6px);pointer-events:none}
 .fbtn{display:grid;place-items:center;width:28px;height:28px;flex:none;border:0;border-radius:50%;background:none;color:#fff;cursor:pointer;padding:0;transition:background .2s}
 .fbtn:hover{background:rgb(255 255 255/.14)}.fbtn svg{width:16px;height:16px}
 .ftime{font-size:11.5px;color:rgb(255 255 255/.72);white-space:nowrap;font-variant-numeric:tabular-nums}
-.seek{flex:1;-webkit-appearance:none;appearance:none;height:3px;margin:0;border-radius:3px;cursor:pointer;background:linear-gradient(90deg,#FF7A4A calc(var(--k,0) * 100%),rgb(255 255 255/.24) 0)}
+.seek{flex:1;min-width:0;-webkit-appearance:none;appearance:none;height:3px;margin:0;border-radius:3px;cursor:pointer;background:linear-gradient(90deg,#FF7A4A calc(var(--k,0) * 100%),rgb(255 255 255/.24) 0)}
 .seek::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:11px;height:11px;border-radius:50%;background:#fff;border:0;box-shadow:0 0 0 2px #FF7A4A}
 .seek::-moz-range-thumb{width:11px;height:11px;border-radius:50%;background:#fff;border:0}
 .fctl :focus-visible{outline:2px solid #FF7A4A;outline-offset:2px}
@@ -879,6 +883,7 @@ a[href="#map-sec"],a[href="#flow-sec"],a[href="#arch-sec"],a[href="#iter-sec"],.
   <noscript><video class="frame" controls playsinline preload="none" poster="assets/film/promo-zh-poster.jpg" src="assets/film/promo-zh-1080.mp4" aria-labelledby="film-h"></video></noscript>
   <div class="frame" id="frame"><video id="filmv" muted playsinline preload="none" poster="assets/film/promo-zh-poster.jpg" aria-labelledby="film-h"></video>
     <button class="fover" id="fover" type="button" tabindex="-1"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 12 7-12 7z" fill="currentColor"/></svg><b id="fovert"></b></span></button>
+    <button class="freplay" id="freplay" type="button" data-a="film.replay" hidden><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8.5 8.5 0 1 1 .7 6M4 4v6h6"/></svg></button>
     <div class="fctl" id="fctl"><button class="fbtn" id="fplay" type="button"></button><span class="ftime m" id="ftime">0:00 / 0:48</span><input class="seek" id="seek" type="range" min="0" max="49" step=".05" value="0" data-a="film.seek" aria-label="Seek"><button class="fbtn" id="ffull" type="button" data-a="film.full" aria-label="Full screen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5m0 6v5h-5M9 20H4v-5"/></svg></button></div></div>
   <ol class="chap" id="chap" data-a="film.chap" aria-label="Chapters"></ol>
 </section>
@@ -1114,6 +1119,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!box.hidden)close()
    The page loads the 1080p encode only when the visitor starts scrolling, and switches to 1440p for full screen.
    Only the Chinese film exists so far; other languages fall back to it. */
 const story=$('#top'),hs=$('#hs'),hl=$('#hlock'),hc=$('#hcopy'),hint=$('#hint'),fl=$('#film'),fr=$('#frame'),v=$('#filmv'),ov=$('#fover'),seek=$('#seek'),fplay=$('#fplay'),ftime=$('#ftime'),ffull=$('#ffull');
+const replay=$('#freplay'),fctl=$('#fctl');
 const FILM={zh:{lo:'assets/film/promo-zh-1080.mp4',hi:'assets/film/promo-zh-1440.mp4'}},film=()=>FILM[D.img]||FILM.zh;
 const PQ=matchMedia('(min-width:761px) and (min-height:560px)');
 const c01=x=>Math.min(1,Math.max(0,x)),ss=x=>{x=c01(x);return x*x*(3-2*x)},stick=()=>parseFloat(getComputedStyle(hs).top)||0;
@@ -1130,26 +1136,50 @@ function over(k){ovk=k||'';ov.classList.toggle('on',!!k);ov.tabIndex=k?0:-1;if(k
 const CH=[0,9.6,31.47,37.47],chap=$('#chap');
 const dur=()=>Number.isFinite(v.duration)?v.duration:48.73;
 function chapBuild(){chap.innerHTML=CH.map((s,i)=>`<li><button type="button" data-i="${i}"><small class="m">${String(i+1).padStart(2,'0')} / ${m2(Math.round(s)).padStart(5,'0')}</small><b>${esc(t('film.c'+(i+1)))}</b></button></li>`).join('');
-  $$('button',chap).forEach(b=>b.onclick=()=>{const i=+b.dataset.i;complete=false;userPaused=false;load();v.currentTime=CH[i];chapSync();v.play().then(()=>over()).catch(()=>over('play'))});chapSync()}
-function chapSync(){const now=v.currentTime||0,i=CH.reduce((k,s,j)=>now>=s?j:k,0),end=CH[i+1]??dur();
+  $$('button',chap).forEach(b=>b.onclick=()=>{const i=+b.dataset.i;setComplete(false);userPaused=false;load();v.currentTime=CH[i];chapSync();v.play().then(()=>over()).catch(()=>over('play'))});chapSync()}
+function chapSync(){const now=v.currentTime||0,i=complete?-1:CH.reduce((k,s,j)=>now>=s?j:k,0),end=CH[i+1]??dur();
   $$('button',chap).forEach((b,j)=>{b.classList.toggle('on',j===i);b.style.setProperty('--c',j===i?c01((now-CH[i])/(end-CH[i])).toFixed(4):0)})}
 let craf=0;const chapRun=()=>{chapSync();craf=v.paused?0:requestAnimationFrame(chapRun)};
 function sync(){const d=dur();seek.max=d;seek.value=v.currentTime||0;seek.style.setProperty('--k',((v.currentTime||0)/d).toFixed(4));$('#flen').textContent=m2(d);
-  ftime.textContent=m2(v.currentTime)+' / '+m2(d);fplay.innerHTML=v.paused?IC.play:IC.pause;fplay.setAttribute('aria-label',t(v.paused?'film.play':'film.pause'));chapSync()}
-/* Controls: visible while paused, ended or not yet started. While playing they hide, and come back when the pointer
-   moves over the picture (2 s after it stops, or 0.5 s after it leaves). On touch, a tap shows them for 3 s. */
+  ftime.textContent=m2(v.currentTime)+' / '+m2(d);fplay.innerHTML=v.paused?IC.play:IC.pause;fplay.setAttribute('aria-label',t(complete?'film.replay':v.paused?'film.play':'film.pause'));chapSync()}
+/* Leave the final frame untouched. Mouse movement or keyboard focus reveals the controls again. */
 let hideT=0,inCtl=false,overFr=false;
+function setComplete(done){
+  if(complete===done)return;
+  complete=done;
+  replay.hidden=!done;
+  fr.classList.toggle('finished',done);
+  clearTimeout(hideT);
+  fr.classList.toggle('idle',done&&!fctl.querySelector(':focus-visible'));
+}
 const showCtl=ms=>{fr.classList.remove('idle');clearTimeout(hideT);if(ms)hideT=setTimeout(()=>{if(!v.paused&&!inCtl)fr.classList.add('idle')},ms)};
-fr.addEventListener('pointermove',e=>{if(e.pointerType==='mouse'){overFr=true;showCtl(2000)}});
-fr.addEventListener('pointerleave',e=>{if(e.pointerType==='mouse'){overFr=false;showCtl(500)}});
-const fctl=$('#fctl');fctl.addEventListener('focusin',()=>{inCtl=true;showCtl()});fctl.addEventListener('focusout',e=>{if(!fctl.contains(e.relatedTarget)){inCtl=false;showCtl(2000)}});
+function hoverCtl(e){
+  if(e.pointerType!=='mouse')return;
+  overFr=true;
+  showCtl(complete?0:2000);
+}
+fr.addEventListener('pointerenter',hoverCtl);
+fr.addEventListener('pointermove',hoverCtl);
+fr.addEventListener('pointerleave',e=>{
+  if(e.pointerType!=='mouse')return;
+  overFr=false;
+  if(complete)fr.classList.toggle('idle',!fctl.querySelector(':focus-visible'));
+  else showCtl(500);
+});
+fctl.addEventListener('focusin',()=>{inCtl=true;showCtl()});
+fctl.addEventListener('focusout',e=>{
+  if(fctl.contains(e.relatedTarget))return;
+  inCtl=false;
+  if(complete)fr.classList.toggle('idle',!overFr);
+  else showCtl(2000);
+});
 v.addEventListener('play',()=>{if(overFr)showCtl(2000);else if(!inCtl){clearTimeout(hideT);fr.classList.add('idle')}if(!craf)craf=requestAnimationFrame(chapRun)});
-v.addEventListener('pause',()=>showCtl());
+v.addEventListener('pause',()=>{if(!v.ended)showCtl()});
 function reconcile(){if(!eligible()){if(!v.paused&&!isFull())v.pause();return}
   if(userPaused||complete||!v.paused||req)return;
   if(!ANIM){if(!ovk)over('play');return}
   load();req=true;v.play().then(()=>{if(!eligible())v.pause();else over()}).catch(()=>over('play')).finally(()=>req=false)}
-function toggle(){if(complete){complete=false;v.currentTime=0}
+function toggle(){if(complete){setComplete(false);v.currentTime=0}
   if(v.paused){userPaused=false;load();v.play().then(()=>over()).catch(()=>over('play'))}else{userPaused=true;v.pause();over('resume')}}
 function render(){raf=0;
   /* the stage sticks at the nav's height, so progress runs from "story top at the nav" to "sticky range ends" */
@@ -1170,11 +1200,13 @@ PQ.addEventListener('change',layout);addEventListener('scroll',queue,{passive:tr
 new IntersectionObserver(([e])=>{ratio=e.intersectionRatio;reconcile()},{threshold:[0,.25,.5,.75,.9,1]}).observe(fr);
 new IntersectionObserver(([e])=>{if(e.isIntersecting&&!pin)load()},{rootMargin:'400px 0px'}).observe(fr);
 ['loadedmetadata','timeupdate','play','pause','seeked'].forEach(e=>v.addEventListener(e,sync));
-v.addEventListener('play',()=>over());v.addEventListener('ended',()=>{complete=true;over('replay');sync()});
+v.addEventListener('play',()=>{setComplete(false);over()});
+v.addEventListener('ended',()=>{over();setComplete(true);sync()});
+replay.onclick=()=>{if(replay.matches(':focus-visible'))fplay.focus({preventScroll:true});toggle()};
 ov.onclick=fplay.onclick=toggle;
 {let touch=false;v.addEventListener('pointerdown',e=>{touch=e.pointerType!=='mouse'});
   v.onclick=()=>{if(touch&&!v.paused&&fr.classList.contains('idle')){showCtl(3000);return}toggle()}}
-seek.oninput=()=>{complete=false;load();v.currentTime=+seek.value;sync()};
+seek.oninput=()=>{if(complete)userPaused=true;setComplete(false);load();v.currentTime=+seek.value;sync()};
 ffull.onclick=async()=>{try{if(isFull()){await document.exitFullscreen?.()}else if(fr.requestFullscreen){await fr.requestFullscreen()}else if(v.webkitEnterFullscreen){load(true);v.webkitEnterFullscreen()}}catch(e){}};
 document.addEventListener('fullscreenchange',()=>{if(isFull())load(true);reconcile()});v.addEventListener('webkitendfullscreen',reconcile);
 document.addEventListener('visibilitychange',reconcile);
