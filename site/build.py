@@ -7,11 +7,14 @@
 Only the Python standard library is used. Set GITHUB_TOKEN (or GH_TOKEN) to avoid API rate limits.
 """
 import argparse
+import datetime
+import html as htmllib
 import json
 import os
 import pathlib
 import re
 import shutil
+import struct
 import sys
 import urllib.request
 
@@ -21,6 +24,7 @@ SRC = SITE / "src"
 DIST = SITE / "dist"
 RELEASE_FILE = SITE / "release.json"
 GITHUB_REPO = "ArtoriaShu/ParcelZip"
+SITE_URL = "https://artoriashu.github.io/ParcelZip/"  # canonical address, used for og:url / og:image
 LANGS = ["en", "zh-Hans", "zh-Hant", "ja", "ko", "de", "fr", "es"]
 # Release asset suffix for each download the site links to.
 KINDS = {
@@ -89,6 +93,37 @@ def check_i18n(locales):
                 fail(f"{lang}.json has {len(data.get(section, []))} '{section}' entries, en.json has {len(base[section])}")
 
 
+def prefill(html, ui, release):
+    """Write the English copy into the page markup, so crawlers, link previews and visitors without JavaScript
+    see real headings, descriptions and download buttons. The page script still switches to the visitor's language."""
+    date = datetime.date.fromisoformat(release["date"])
+    date_text = f"{date:%B} {date.day}, {date.year}"
+
+    def text(key):
+        if key not in ui:
+            fail(f"missing English text for {key}")
+        return ui[key].replace("{rel}", release["version"]).replace("{date}", date_text)
+
+    # Only translate markup. JavaScript templates use their own bindings.
+    head, sep, tail = html.partition('<script>\nconst I18N=')
+    if not sep:
+        fail("cannot locate the language data script")
+    head = re.sub(r'(<(\w+)\b[^<>]*\sdata-t="([^"]+)"[^<>]*>)(</\2>)',
+                  lambda m: m.group(1) + htmllib.escape(text(m.group(3)), quote=False) + m.group(4), head)
+    head = re.sub(r'(<(\w+)\b[^<>]*\sdata-h="([^"]+)"[^<>]*>)(</\2>)',
+                  lambda m: m.group(1) + text(m.group(3)) + m.group(4), head)
+
+    def label(m):
+        tag, key = m.group(0), m.group(1)
+        value = htmllib.escape(text(key), quote=True)
+        if " aria-label=" in tag:
+            return re.sub(r'aria-label="[^"]*"', lambda _: f'aria-label="{value}"', tag)
+        return tag[:-1] + f' aria-label="{value}">'
+
+    head = re.sub(r'<[^<>]*\sdata-a="([^"]+)"[^<>]*>', label, head)
+    return head + sep + tail
+
+
 def build(release):
     html = (SRC / "index.html").read_text(encoding="utf-8")
     locales = {lang: json.loads((SRC / "i18n" / f"{lang}.json").read_text(encoding="utf-8")) for lang in LANGS}
@@ -112,11 +147,21 @@ def build(release):
 
     html = re.sub(r"\{\{A:(\w+):(\w+)\}\}", asset_field, html)
     html = html.replace("{{V}}", release["version"])
+    html = html.replace("{{SITE}}", SITE_URL)
+    html = html.replace("{{LANGS}}", json.dumps(LANGS))
+    html = prefill(html, locales["en"]["ui"], release)
     html = html.replace("{{REL}}", json.dumps(rel_js, ensure_ascii=False, separators=(",", ":")))
     html = html.replace("{{I18N}}", json.dumps(locales, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/"))
     leftover = re.findall(r"\{\{[A-Z][^}]*\}\}", html)
     if leftover:
         fail(f"unfilled placeholders: {sorted(set(leftover))}")
+
+    # The metadata must match the image served by Pages.
+    with (SRC / "assets/brand/og.png").open("rb") as image:
+        header = image.read(24)
+    if (not header.startswith(b"\x89PNG\r\n\x1a\n") or header[12:16] != b"IHDR"
+            or header[16:24] != struct.pack(">II", 1200, 630)):
+        fail("assets/brand/og.png must be a 1200 × 630 PNG")
 
     if DIST.exists():
         shutil.rmtree(DIST)

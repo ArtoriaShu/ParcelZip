@@ -1,17 +1,46 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>ParcelZip</title>
+<title>ParcelZip — Free archive manager for macOS and Windows</title>
 <meta name="description" content="ParcelZip: open disguised archives without renaming, unwrap nested archives in one click, preview without extracting. Native on macOS and Windows.">
 <meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0B0B0D" media="(prefers-color-scheme: dark)">
+<link rel="canonical" href="{{SITE}}">
 <meta property="og:type" content="website">
-<meta property="og:title" content="ParcelZip">
+<meta property="og:site_name" content="ParcelZip">
+<meta property="og:url" content="{{SITE}}">
+<meta property="og:image" content="{{SITE}}assets/brand/og.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="ParcelZip · Beyond extraction.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="{{SITE}}assets/brand/og.png">
+<meta name="twitter:image:alt" content="ParcelZip · Beyond extraction.">
+<meta property="og:title" content="ParcelZip — Free archive manager for macOS and Windows">
 <meta property="og:description" content="Open disguised archives without renaming, unwrap nested archives in one click, preview without extracting. Native on macOS and Windows.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='47.9 44 416.2 416.2'%3E%3Cstyle%3E.d%7Bfill:%231E2022%7D@media(prefers-color-scheme:dark)%7B.d%7Bfill:%23ECEEF1%7D%7D%3C/style%3E%3Cpath class='d' d='M256 44 426.1 142.21 256 240.41 85.9 142.21Z'/%3E%3Cpath class='d' fill-rule='evenodd' d='M72.4 165.59V362l170.1 98.21V263.79ZM95.4 205.43v143.29l124.1 71.65V277.07Z'/%3E%3Cpath fill='%23F4713D' d='M330.74 228.44 368.16 250.05V338.43L269.5 395.39V281.11L254.5 272.45Z'/%3E%3Cpath class='d' d='M439.6 165.59V362L269.5 460.21V395.39L368.16 338.43V250.05L330.74 228.44Z'/%3E%3C/svg%3E">
-<script>if(!matchMedia('(prefers-reduced-motion: reduce)').matches&&'IntersectionObserver' in window)document.documentElement.classList.add('anim')</script>
+<script>
+const LANGS={{LANGS}};
+function detectLang(){
+  try{const saved=localStorage.getItem('pz-lang');if(LANGS.includes(saved))return saved}catch(e){}
+  for(const locale of navigator.languages||[navigator.language||'en']){
+    const code=locale.toLowerCase().split('-')[0];
+    if(code==='zh')return /tw|hk|mo|hant/i.test(locale)?'zh-Hant':'zh-Hans';
+    if(LANGS.includes(code))return code;
+  }
+  return 'en';
+}
+const initialLang=detectLang();
+if(!matchMedia('(prefers-reduced-motion: reduce)').matches&&'IntersectionObserver' in window)document.documentElement.classList.add('anim');
+// Hide the English fallback only until the first translation pass.
+if(initialLang!=='en'){
+  document.documentElement.classList.add('i18n-wait');
+  setTimeout(()=>document.documentElement.classList.remove('i18n-wait'),3000);
+}
+</script>
 <style>
 /* VOICE occasion, product site with technical depth; calm, exact, alive
    IDEA the app as a parcel inspector: each section opens one layer (bytes, features, flow, architecture, releases)
@@ -30,6 +59,7 @@
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
+.i18n-wait [data-t],.i18n-wait [data-h]{visibility:hidden}
 :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 .skip{position:absolute;left:12px;top:-64px;z-index:60;background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:10px;text-decoration:none;font-size:14px;transition:top .2s var(--ease)}
 .skip:focus{top:10px}
@@ -91,9 +121,9 @@ h1{font-size:clamp(36px,4.2vw,58px);line-height:1.06;letter-spacing:-.035em;marg
 .h-lock .badge{margin-bottom:22px}
 .anim .h-lock .badge{animation:up .8s var(--ease) 1.1s both}
 .h-copy .cta{margin-top:clamp(22px,2.4vw,30px)}
-.h-note{margin:0;max-width:300px;font-size:13px;line-height:1.5;color:var(--mut);text-align:center}
 .h-copy .h-info{display:flex;flex-wrap:wrap;justify-content:center;gap:2px 10px;margin:10px 0 0;font-size:13px;color:var(--faint)}
 .h-info b{color:var(--mut);font-weight:600}
+.h-note{margin:0;max-width:300px;font-size:13px;line-height:1.5;color:var(--mut);text-align:center}
 .hint{display:none}
 .story.pin .hero{height:100%;display:flex;flex-direction:column}
 .story.pin .hero>.h-lock{flex:1;justify-content:center;max-width:none}
@@ -803,6 +833,15 @@ footer{border-top:1px solid var(--line);font-size:14px;color:var(--mut);backgrou
  .pvx-win{min-height:380px}}
 @media(max-width:600px){.pvx-win{min-height:360px}.pv-code{font-size:11.5px}.pv-code b{width:30px;padding-right:10px}.pv-md{padding:14px 16px}.pv-font .fsz:nth-of-type(n+4){display:none}}
 </style>
+<noscript><style>
+/* Only show controls that work without a script. */
+.lang,#theme,#menub,#frame,#chap,.pvx,#shot-sec,#map-sec,#flow-sec,#arch-sec,#iter-sec,
+a[href="#map-sec"],a[href="#flow-sec"],a[href="#arch-sec"],a[href="#iter-sec"],.cp,#pmt,.fxv,#wgbox,.wg-msg,.sec-h .eb b{display:none!important}
+.wg-t .now::after{content:"";order:-1;z-index:1;width:28px;height:28px;border-radius:50%;background:var(--acc)}
+#film video.frame{display:block;width:100%;height:auto}
+.pm{display:block}.pm-p{animation:none}.pm-p::before{display:block;font-weight:600;margin-bottom:12px}
+#pm-brew::before{content:"Homebrew · macOS"}#pm-scoop::before{content:"Scoop · Windows"}#pm-winget::before{content:"winget · Windows"}
+</style></noscript>
 </head>
 <body>
 <a class="skip" href="#top" data-t="nav.skip"></a>
@@ -824,12 +863,12 @@ footer{border-top:1px solid var(--line);font-size:14px;color:var(--mut);backgrou
 <div class="band" id="hero"><div class="w">
   <div class="hero">
     <div class="h-lock" id="hlock">
-      <a class="badge" href="#iter-sec"><i></i><span id="badget"></span><span aria-hidden="true">→</span></a>
+      <a class="badge" href="#iter-sec" hidden><i></i><span id="badget"></span><span aria-hidden="true">→</span></a>
       <div class="lock" id="lock" role="img" aria-label="ParcelZip"><svg viewBox="125 167 842 271" aria-hidden="true"><defs><linearGradient id="lk-og" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FF824C"/><stop offset="1" stop-color="#EC622C"/></linearGradient></defs><g class="lk-cube"><g class="lk-top"><path class="f-top" d="M 245.00 171.00 L 352.20 232.89 L 245.00 294.78 L 137.80 232.89 Z"/></g><g class="lk-left"><path class="f-main" fill-rule="evenodd" d="M 128.95 248.22 L 128.95 372.00 L 236.15 433.89 L 236.15 310.11 Z M 144.12 274.49 L 144.12 363.24 L 220.98 407.62 L 220.98 318.87 Z"/></g><g class="lk-right"><path class="f-right" d="M 361.05 248.22 L 361.05 372.00 L 253.85 433.89 L 253.85 393.04 L 316.02 357.15 L 316.02 301.44 L 292.44 287.83 Z"/></g><g class="lk-or"><path fill="url(#lk-og)" d="M 292.44 287.83 L 316.02 301.44 L 316.02 357.15 L 253.85 393.04 L 253.85 321.06 L 244.37 315.58 Z"/></g></g><g class="lk-word"><path class="lk-g f-main" d="M426.17578125 326.0H443.90625V292.9296875H462.6328125C485.14453125 292.9296875 497.296875 279.3828125 497.296875 260.65625C497.296875 241.9296875 485.27734375 228.25 462.8984375 228.25H426.17578125ZM443.90625 278.38671875V243.05859375H460.17578125C473.390625 242.9921875 479.30078125 250.23046875 479.234375 260.65625C479.30078125 271.015625 473.390625 278.38671875 460.2421875 278.38671875Z"/><path class="lk-g f-main" d="M523.323875 327.0625C534.54653125 327.0625 540.92153125 322.48046875 544.30825 316.10546875H544.573875V326.0H561.24184375V277.921875C561.24184375 264.375 549.886375 254.8125 531.6910625 254.8125C512.9645 254.8125 501.87465625 264.97265625 501.1441875 277.921875H517.94496875C518.542625 272.078125 523.78871875 268.02734375 531.55825 268.02734375C539.32778125 268.02734375 543.97621875 271.9453125 543.97621875 277.85546875V278.1875C543.97621875 282.96875 539.527 283.234375 526.57778125 284.62890625C512.10121875 286.15625 499.08559375 290.20703125 499.08559375 306.14453125C499.08559375 320.08984375 509.31215625 327.0625 523.323875 327.0625ZM527.7066875 314.37890625C520.5348125 314.37890625 516.0191875 311.2578125 515.95278125 305.87890625C515.886375 299.703125 521.92934375 297.046875 528.96840625 296.05078125C535.74184375 295.12109375 541.98403125 293.9921875 544.10903125 292.6640625V300.1015625C544.10903125 308.13671875 538.26528125 314.37890625 527.7066875 314.37890625Z"/><path class="lk-g f-main" d="M569.38059375 326.0H586.64621875V286.0234375C586.64621875 275.53125 592.9548125 270.21875 600.72434375 270.21875C603.77903125 270.21875 607.23215625 270.68359375 608.7595 271.21484375V255.41015625C607.431375 255.078125 605.4391875 254.8125 603.24778125 254.8125C594.88059375 254.8125 589.10325 259.52734375 586.51340625 268.02734375H585.98215625V255.875H569.38059375Z"/><path class="lk-g f-main" d="M642.57834375 327.0625C661.70334375 327.0625 672.660375 314.91015625 673.3244375 300.234375H656.65646875C656.12521875 307.87109375 650.14865625 312.984375 642.64475 312.984375C632.9494375 312.984375 626.441625 304.484375 626.441625 291.00390625C626.441625 277.390625 632.75021875 268.7578125 642.57834375 268.7578125C650.94553125 268.7578125 655.7931875 274.46875 656.9885 281.5078125H673.3244375C672.85959375 267.89453125 661.70334375 254.8125 642.44553125 254.8125C622.12521875 254.8125 608.910375 269.6875 608.910375 291.00390625C608.910375 312.25390625 622.25803125 327.0625 642.57834375 327.0625Z"/><path class="lk-g f-main" d="M709.8850625 327.0625C726.68584375 327.0625 738.8381875 318.03125 741.361625 304.15234375H725.424125C723.56475 310.12890625 717.3225625 313.84765625 710.08428125 313.9140625C699.32646875 313.84765625 692.95146875 305.61328125 693.017875 295.38671875V295.12109375H742.09209375V290.9375C742.09209375 269.2890625 729.674125 254.8125 709.55303125 254.8125C689.1663125 254.8125 676.017875 269.62109375 676.017875 291.00390625C676.017875 312.78515625 689.1663125 327.0625 709.8850625 327.0625ZM693.08428125 283.8984375C693.61553125 275.3984375 699.924125 267.9609375 709.55303125 267.9609375C718.6506875 267.9609375 725.62334375 274.46875 725.955375 283.8984375Z"/><path class="lk-g f-main" d="M765.24503125 228.25H747.913V326.0H765.24503125Z"/><path class="lk-g f-main" d="M778.251625 326.0H855.5485V306.80859375H808.1344375L855.6813125 241.796875V228.25H778.31803125V247.44140625H825.73209375L778.251625 312.453125Z"/><path class="lk-g f-main" d="M861.51178125 326.0H885.01959375V255.875H861.51178125Z"/><path class="lk-g f-main" d="M891.04290625 353.625H914.41790625V314.77734375H914.7499375C918.00384375 322.015625 924.9765 326.9296875 934.539 326.9296875C950.210875 326.9296875 962.69525 314.84375 962.69525 290.8046875C962.69525 266.03515625 949.48040625 254.8125 934.73821875 254.8125C924.9765 254.8125 918.00384375 260.125 914.7499375 267.5625H914.15228125V255.875H891.04290625ZM913.6874375 290.8046875C913.6874375 279.71484375 918.66790625 272.94140625 926.37103125 272.94140625C934.07415625 272.94140625 938.789 279.515625 938.789 290.8046875C938.789 302.2265625 934.07415625 308.80078125 926.37103125 308.80078125C918.66790625 308.80078125 913.6874375 301.89453125 913.6874375 290.8046875Z"/><path class="lk-dot" d="M873.19928125 248.23828125C880.23834375 248.23828125 885.94928125 242.79296875 885.94928125 236.0859375C885.94928125 229.4453125 880.23834375 224.0 873.19928125 224.0C866.16021875 224.0 860.44928125 229.4453125 860.44928125 236.0859375C860.44928125 242.79296875 866.16021875 248.23828125 873.19928125 248.23828125Z"/></g><rect class="lk-bar" x="424" y="352" width="54" height="4" rx="2"/><text class="lk-tag" x="425" y="402" data-t="hero.tag"></text></svg></div>
     </div>
     <div class="h-copy" id="hcopy">
       <div class="h-l"><h1 data-h="hero.h1"></h1><p class="req" data-t="hero.sys"></p></div>
-      <div class="cta"><a class="btn" id="primary" href="#"><span id="ptext"></span><small id="psize"></small></a><a class="btn2" href="#download" id="other"></a><p class="h-note" id="hnote" hidden></p></div>
+      <div class="cta"><a class="btn" id="primary" href="#download"><span id="ptext" data-t="hero.dl.all"></span><small id="psize"></small></a><a class="btn2" href="#download" id="other" hidden></a><p class="h-note" id="hnote" hidden></p></div>
       <p class="h-info"><b class="m">v{{V}}</b><span data-t="hero.rel"></span><span data-t="hero.lic"></span></p>
     </div>
   </div>
@@ -837,6 +876,7 @@ footer{border-top:1px solid var(--line);font-size:14px;color:var(--mut);backgrou
 <button class="hint" id="hint" type="button" data-a="film.hint" aria-label="Scroll"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
 <section class="film" id="film" aria-labelledby="film-h">
   <div class="film-h"><p class="film-eb"><span data-t="film.eb"></span> · <span class="m" id="flen">0:48</span></p><h2 id="film-h" data-t="film.h"></h2></div>
+  <noscript><video class="frame" controls playsinline preload="none" poster="assets/film/promo-zh-poster.jpg" src="assets/film/promo-zh-1080.mp4" aria-labelledby="film-h"></video></noscript>
   <div class="frame" id="frame"><video id="filmv" muted playsinline preload="none" poster="assets/film/promo-zh-poster.jpg" aria-labelledby="film-h"></video>
     <button class="fover" id="fover" type="button" tabindex="-1"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 12 7-12 7z" fill="currentColor"/></svg><b id="fovert"></b></span></button>
     <div class="fctl" id="fctl"><button class="fbtn" id="fplay" type="button"></button><span class="ftime m" id="ftime">0:00 / 0:48</span><input class="seek" id="seek" type="range" min="0" max="49" step=".05" value="0" data-a="film.seek" aria-label="Seek"><button class="fbtn" id="ffull" type="button" data-a="film.full" aria-label="Full screen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5m0 6v5h-5M9 20H4v-5"/></svg></button></div></div>
@@ -936,7 +976,6 @@ const root=document.documentElement;
 const ANIM=root.classList.contains('anim');
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-const LANGS=['en','zh-Hans','zh-Hant','ja','ko','de','fr','es'];
 let lang='en',D=I18N.en;
 const relDate=()=>{try{return new Intl.DateTimeFormat(D.html,{year:'numeric',month:'long',day:'numeric',timeZone:'UTC'}).format(new Date(REL.date+'T00:00:00Z'))}catch(e){return REL.date}};
 const t=k=>String(D.ui[k]??I18N.en.ui[k]??k).replace('{rel}',REL.v).replace('{date}',relDate());
@@ -982,13 +1021,6 @@ const GK=VER.map(v=>v?v.split('.').slice(0,2).join('.'):'next'),GN=[...new Set(G
 const gLast=g=>{const r=gRel(g);return r[r.length-1]},gLabel=g=>GN[g]==='next'?t('map.next'):GN[g],NGM=GN.length-1;
 
 /* ---------- language ---------- */
-function detectLang(){
-  try{const s=localStorage.getItem('pz-lang');if(s&&I18N[s])return s}catch(e){}
-  for(const l of (navigator.languages||[navigator.language||'en'])){const x=l.toLowerCase();
-    if(x.startsWith('zh'))return /tw|hk|mo|hant/.test(x)?'zh-Hant':'zh-Hans';
-    for(const c of ['ja','ko','de','fr','es','en'])if(x.startsWith(c))return c}
-  return 'en';
-}
 function setLang(l){
   lang=l;D=I18N[l];root.lang=D.html;
   try{localStorage.setItem('pz-lang',l)}catch(e){}
@@ -999,7 +1031,7 @@ function setLang(l){
   $('#badget').textContent=fmt('hero.badge',{v:VER[CUR],t:(D.it?.[CUR]??I18N.en.it[CUR]).t});$('.badge').hidden=VER[CUR]!==REL.v;
   $('#langl').innerHTML=LANGS.map(c=>`<li><button type="button" role="option" data-l="${c}" aria-selected="${c===l}">${esc(I18N[c].name)}</button></li>`).join('');
   $$('#langl button').forEach(b=>b.onclick=()=>{closeMenu();setLang(b.dataset.l)});
-  os();onLang.forEach(f=>f());
+  os();onLang.forEach(f=>f());root.classList.remove('i18n-wait');
 }
 const lb=$('#langb'),ll=$('#langl');
 function closeMenu(){ll.hidden=true;lb.setAttribute('aria-expanded','false')}
@@ -1597,7 +1629,7 @@ addEventListener('touchmove',e=>{if(ty==null||done)return;const d=(ty-e.touches[
 addEventListener('touchend',()=>{if(ty!=null&&!done)settle();ty=null},{passive:true});}
 
 /* ---------- boot ---------- */
-setLang(detectLang());
+setLang(initialLang);
 }
 </script>
 </body>
