@@ -261,7 +261,7 @@ public final class AppCoordinator: ObservableObject {
     }
 
     private func startNextCommand() {
-        guard worker == nil, batchResults == nil, !queue.isEmpty else { return }
+        guard worker == nil, batchResults == nil, alertMessage == nil, !queue.isEmpty else { return }
         headlessFinishTask?.cancel()
         let command = queue.removeFirst()
         let taskHandle = ArchiveTaskHandle()
@@ -309,6 +309,10 @@ public final class AppCoordinator: ObservableObject {
     }
 
     public func dismissCompactHUDIfIdle() {
+        if worker == nil && batchResults == nil && alertMessage == nil && batchPasswordPromptState == nil && !queue.isEmpty {
+            startNextCommand()
+            return
+        }
         guard worker == nil && batchResults == nil && alertMessage == nil && batchPasswordPromptState == nil else { return }
         CompactExtractHUDController.shared.hide()
         isUsingCompactHUD = false
@@ -396,6 +400,9 @@ public final class AppCoordinator: ObservableObject {
         for url: URL, archiveName: String? = nil, isRetry: Bool, remainingCount: Int,
         verifyPassword: @escaping ArchivePasswordVerifier
     ) async -> BatchPasswordResponse {
+        if handle?.isCancelled == true || Task.isCancelled {
+            return .cancelAll
+        }
         let displayURL: URL
         if let archiveName, archiveName != url.lastPathComponent {
             displayURL = url.deletingLastPathComponent().appendingPathComponent(archiveName)
@@ -472,7 +479,7 @@ public final class AppCoordinator: ObservableObject {
                 panel.canChooseDirectories = true
                 panel.canCreateDirectories = true
                 panel.directoryURL = first.deletingLastPathComponent()
-                NSApp?.activate(ignoringOtherApps: true)
+                NSApp?.activate()
                 guard await panel.begin() == .OK, let directory = panel.url else { return }
                 mode = .toCustom(directory)
             }
@@ -580,6 +587,9 @@ public final class AppCoordinator: ObservableObject {
             } catch PasswordError.skipped {
                 results.append(BatchItemResult(archiveURL: url, succeeded: false, skipped: true, summary: L10n.s("已跳过")))
             } catch is CancellationError, ArchiveEngineError.cancelled {
+                if urls.count == 1 && command.retry == nil {
+                    throw CancellationError()
+                }
                 results += urls[index...].map {
                     BatchItemResult(archiveURL: $0, succeeded: false, skipped: true, summary: L10n.s("批处理已取消"))
                 }

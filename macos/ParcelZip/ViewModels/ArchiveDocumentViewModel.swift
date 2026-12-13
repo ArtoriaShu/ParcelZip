@@ -44,6 +44,7 @@ public struct DragPromiseSnapshot: Sendable {
     public let entry: ArchiveEntry
     public let suggestedName: String
     public let descendantPaths: [String]
+    public let descendantEntries: [ArchiveEntry]
     public let password: String?
     public let codePage: CodePageOption
     public let explicitType: DetectedArchiveType?
@@ -291,12 +292,25 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     private struct DisplaySnapshot {
         let options: DisplayOptions
         let entries: [ArchiveEntry]
+        let nonDirectoryEntries: [ArchiveEntry]
         let images: [ArchiveEntry]
         let rowsByID: [String: Int]
         let revision: UUID
     }
 
+    private struct DirectoryIndexKey: Equatable {
+        let listingID: UUID
+        let skipMacJunk: Bool
+    }
+
+    private struct DirectoryIndex {
+        let key: DirectoryIndexKey
+        let directFilesByParent: [String: [ArchiveEntry]]
+        let foldersByParent: [String: [String: ArchiveEntry]]
+    }
+
     private var displayedSnapshot: DisplaySnapshot?
+    private var cachedDirectoryIndex: DirectoryIndex?
     private struct ArchiveTotals {
         var totalSize: UInt64 = 0
         var sizeWithoutJunk: UInt64 = 0
@@ -466,16 +480,65 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         let entries = computeDisplayedEntries(query: options.query)
         var rowsByID: [String: Int] = [:]
         rowsByID.reserveCapacity(entries.count)
-        for (index, entry) in entries.enumerated() where rowsByID[entry.id] == nil { rowsByID[entry.id] = index }
+        var nonDirectoryEntries: [ArchiveEntry] = []
+        var images: [ArchiveEntry] = []
+        for (index, entry) in entries.enumerated() {
+            if rowsByID[entry.id] == nil { rowsByID[entry.id] = index }
+            if !entry.isDirectory {
+                nonDirectoryEntries.append(entry)
+                if entry.isImageFile { images.append(entry) }
+            }
+        }
         let snapshot = DisplaySnapshot(
             options: options,
             entries: entries,
-            images: entries.filter { !$0.isDirectory && $0.isImageFile },
+            nonDirectoryEntries: nonDirectoryEntries,
+            images: images,
             rowsByID: rowsByID,
             revision: UUID()
         )
         displayedSnapshot = snapshot
         return snapshot
+    }
+
+    private func directoryIndex(skipMacJunk: Bool) -> DirectoryIndex {
+        let key = DirectoryIndexKey(listingID: archiveListingID, skipMacJunk: skipMacJunk)
+        if let cachedDirectoryIndex, cachedDirectoryIndex.key == key {
+            return cachedDirectoryIndex
+        }
+        var filesByParent: [String: [ArchiveEntry]] = [:]
+        var foldersByParent: [String: [String: ArchiveEntry]] = [:]
+        for entry in allEntries {
+            if skipMacJunk && isHiddenMacJunk(entry) { continue }
+            if entry.isDirectory {
+                foldersByParent[entry.parentPath, default: [:]][entry.normalizedPath] = entry
+            } else {
+                filesByParent[entry.parentPath, default: []].append(entry)
+            }
+            // Synthesize any ancestor folder chain so implicit directories appear in O(directChildren) lookups.
+            var cursor = entry.parentPath
+            while !cursor.isEmpty {
+                let parent: String
+                if let slash = cursor.lastIndex(of: "/") {
+                    parent = String(cursor[..<slash])
+                } else {
+                    parent = ""
+                }
+                if foldersByParent[parent]?[cursor] != nil { break }
+                foldersByParent[parent, default: [:]][cursor] = ArchiveEntry(
+                    path: cursor,
+                    isDirectory: true,
+                    size: 0,
+                    packedSize: 0,
+                    modifiedDate: entry.modifiedDate,
+                    isEncrypted: entry.isEncrypted
+                )
+                cursor = parent
+            }
+        }
+        let index = DirectoryIndex(key: key, directFilesByParent: filesByParent, foldersByParent: foldersByParent)
+        cachedDirectoryIndex = index
+        return index
     }
 
     private func computeDisplayedEntries(query: String) -> [ArchiveEntry] {
@@ -484,44 +547,13 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         if !query.isEmpty || imageScope == 2 {
             base = allEntries.filter { entry in
                 !isHiddenMacJunk(entry) &&
-                (query.isEmpty || entry.name.lowercased().contains(query) || entry.normalizedPath.lowercased().contains(query))
+                (query.isEmpty || entry.name.localizedCaseInsensitiveContains(query) || entry.normalizedPath.localizedCaseInsensitiveContains(query))
             }
         } else {
-            var directFiles: [ArchiveEntry] = []
-            var folderMap: [String: ArchiveEntry] = [:]
-
-            for entry in allEntries {
-                if isHiddenMacJunk(entry) { continue }
-                if entry.parentPath == selectedDirectoryPath {
-                    if entry.isDirectory {
-                        folderMap[entry.normalizedPath] = entry
-                    } else {
-                        directFiles.append(entry)
-                    }
-                } else if selectedDirectoryPath.isEmpty || entry.normalizedPath.hasPrefix(selectedDirectoryPath + "/") {
-                    let remainder: String
-                    if selectedDirectoryPath.isEmpty {
-                        remainder = entry.normalizedPath
-                    } else {
-                        remainder = String(entry.normalizedPath.dropFirst(selectedDirectoryPath.count + 1))
-                    }
-                    if let slashIdx = remainder.firstIndex(of: "/") {
-                        let childFolderName = String(remainder[..<slashIdx])
-                        let childFolderPath = selectedDirectoryPath.isEmpty ? childFolderName : "\(selectedDirectoryPath)/\(childFolderName)"
-                        if folderMap[childFolderPath] == nil {
-                            folderMap[childFolderPath] = ArchiveEntry(
-                                path: childFolderPath,
-                                isDirectory: true,
-                                size: 0,
-                                packedSize: 0,
-                                modifiedDate: entry.modifiedDate,
-                                isEncrypted: entry.isEncrypted
-                            )
-                        }
-                    }
-                }
-            }
-            base = Array(folderMap.values) + directFiles
+            let index = directoryIndex(skipMacJunk: skipMacJunkForDisplay)
+            let folders = index.foldersByParent[selectedDirectoryPath].map { Array($0.values) } ?? []
+            let directFiles = index.directFilesByParent[selectedDirectoryPath] ?? []
+            base = folders + directFiles
         }
 
         let filtered = imageScope == 0 ? base : base.filter { !$0.isDirectory && $0.isImageFile && (imageScope == 2 || $0.parentPath == selectedDirectoryPath) }
@@ -566,6 +598,10 @@ public final class ArchiveDocumentViewModel: ObservableObject {
 
     public var imageEntriesInCurrentView: [ArchiveEntry] {
         currentDisplaySnapshot.images
+    }
+
+    public var nonDirectoryEntriesInCurrentView: [ArchiveEntry] {
+        currentDisplaySnapshot.nonDirectoryEntries
     }
 
     public var selectedEntries: [ArchiveEntry] {
@@ -1028,7 +1064,10 @@ public final class ArchiveDocumentViewModel: ObservableObject {
 
             if !isArchive {
                 if fallbackToQuickLook {
-                    await quickLook(entry: entry, in: currentArchiveURL)
+                    releasePreviewScratchDirectory()
+                    previewScratchDirectory = ownedScratchDir
+                    committedToStack = true
+                    QuickLookCoordinator.shared.showPreview(url: extractedFile, title: entry.name)
                 } else {
                     showToast(L10n.f("「%@」不是有效的嵌套压缩包", entry.name))
                 }
@@ -1212,23 +1251,40 @@ public final class ArchiveDocumentViewModel: ObservableObject {
 
     public func openRepairSheetForCurrentArchive() {
         guard let url = archiveURL else { return }
-        repairTargetRequest = RepairTargetRequest(
-            sourceURL: url,
-            displayName: currentDisplayName,
-            defaultOutputDirectory: outermostArchiveParentDirectory ?? url.deletingLastPathComponent(),
-            detection: metadata?.polyglotDetection ?? PolyglotDetector.detect(url: url),
-            initialPassword: sessionPassword
-        )
+        let displayName = currentDisplayName
+        let outputDir = outermostArchiveParentDirectory ?? url.deletingLastPathComponent()
+        let initialPassword = sessionPassword
+        if let existing = metadata?.polyglotDetection {
+            repairTargetRequest = RepairTargetRequest(
+                sourceURL: url, displayName: displayName, defaultOutputDirectory: outputDir,
+                detection: existing, initialPassword: initialPassword
+            )
+            return
+        }
+        Task {
+            let det = await Task.detached(priority: .userInitiated) {
+                PolyglotDetector.detect(url: url)
+            }.value
+            repairTargetRequest = RepairTargetRequest(
+                sourceURL: url, displayName: displayName, defaultOutputDirectory: outputDir,
+                detection: det, initialPassword: initialPassword
+            )
+        }
     }
 
     public func openRepairSheetForExternalURL(_ url: URL) {
-        repairTargetRequest = RepairTargetRequest(
-            sourceURL: url,
-            displayName: url.lastPathComponent,
-            defaultOutputDirectory: url.deletingLastPathComponent(),
-            detection: PolyglotDetector.detect(url: url),
-            initialPassword: nil
-        )
+        Task {
+            let det = await Task.detached(priority: .userInitiated) {
+                PolyglotDetector.detect(url: url)
+            }.value
+            repairTargetRequest = RepairTargetRequest(
+                sourceURL: url,
+                displayName: url.lastPathComponent,
+                defaultOutputDirectory: url.deletingLastPathComponent(),
+                detection: det,
+                initialPassword: nil
+            )
+        }
     }
 
     public func cleanupAllOwnedScratchDirectories() {
@@ -1558,7 +1614,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                         codePage: codePage, explicitType: explicitType
                     )
                 }
-            ), archiveListingID == listingID, primarySelectedEntry?.id == entry.id else { return }
+            ), archiveListingID == listingID else { return }
             cacheSessionPassword(pw, for: archiveURL)
         }
     }
@@ -1572,7 +1628,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                 return
             }
         }
-        let items = displayedEntries.filter { !$0.isDirectory }
+        let items = nonDirectoryEntriesInCurrentView
         guard !items.isEmpty else { return }
         guard let current = primarySelectedEntry,
               let idx = items.firstIndex(where: { $0.id == current.id }) else {
@@ -1858,11 +1914,13 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         guard let archiveURL else { return nil }
         let safeName = entry.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !safeName.isEmpty, safeName != ".", safeName != "..", !safeName.contains("/") else { return nil }
+        let expandedEntries = entry.isDirectory ? expandSelectedEntriesForExtraction([entry]) : [entry]
         return DragPromiseSnapshot(
             archiveURL: archiveURL,
             entry: entry,
             suggestedName: suggestedDragName(for: entry),
-            descendantPaths: entry.isDirectory ? expandSelectedPathsForExtraction([entry]) : [entry.path],
+            descendantPaths: expandedEntries.map(\.path),
+            descendantEntries: expandedEntries,
             password: sessionPassword,
             codePage: codePage,
             explicitType: explicitArchiveType,
@@ -1923,9 +1981,21 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                 )
             }
             try await ArchiveProcess.perform(handle: handle) { handle in
-                let stagedItem = snapshot.entry.isDirectory
-                    ? try SmartExtractService.stagedDirectory(at: snapshot.entry.path, in: stagingDir, taskHandle: handle)
-                    : stagingDir.appendingPathComponent(safeName)
+                let stagedItem: URL
+                if snapshot.entry.isDirectory {
+                    try SmartExtractService.validateStagedDirectory(stagingDir, taskHandle: handle)
+                    if snapshot.skipMacJunk {
+                        try SmartExtractService.stripMacJunk(in: stagingDir, taskHandle: handle)
+                    }
+                    try SmartExtractService.redecodeStagedPathsIfNeeded(
+                        in: stagingDir, entries: snapshot.descendantEntries, taskHandle: handle
+                    )
+                    stagedItem = try SmartExtractService.stagedDirectory(
+                        at: snapshot.entry.normalizedPath, in: stagingDir, taskHandle: handle
+                    )
+                } else {
+                    stagedItem = stagingDir.appendingPathComponent(safeName)
+                }
                 try SmartExtractService.copyAndReplace(stagedItem, at: destinationFileURL, taskHandle: handle)
             }
         }
@@ -2015,6 +2085,8 @@ public final class ArchiveDocumentViewModel: ObservableObject {
             guard let operation = beginDocumentOperation(for: archiveURL, title: title) else { return }
             defer { finishDocumentOperation(operation) }
             do {
+                try await ArchiveWriter.shared.acquire(archiveURL.lastPathComponent, handle: operation.handle)
+                defer { ArchiveWriter.shared.release(operation.handle) }
                 try await SevenZipEngine.shared.addFiles(
                     to: archiveURL,
                     files: urls,
@@ -2036,6 +2108,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
 
     public func deleteSelectedEntries() {
         guard let archiveURL, isEditableArchive, !selectedEntries.isEmpty else { return }
+        let listingID = archiveListingID
         let targets = expandSelectedPathsForExtraction(selectedEntries)
         let count = selectedEntries.count
 
@@ -2046,12 +2119,15 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         alert.addButton(withTitle: L10n.s("删除"))
         alert.addButton(withTitle: L10n.s("取消"))
         guard alert.runModal() == .alertFirstButtonReturn else { return }
+        guard archiveListingID == listingID else { return }
 
         Task {
             let title = L10n.f("正在删除 %d 个项目", count)
             guard let operation = beginDocumentOperation(for: archiveURL, title: title, cancellable: false) else { return }
             defer { finishDocumentOperation(operation) }
             do {
+                try await ArchiveWriter.shared.acquire(archiveURL.lastPathComponent, handle: operation.handle)
+                defer { ArchiveWriter.shared.release(operation.handle) }
                 try await SevenZipEngine.shared.deleteEntries(
                     from: archiveURL,
                     entryPaths: targets,
@@ -2093,6 +2169,8 @@ public final class ArchiveDocumentViewModel: ObservableObject {
             guard let operation = beginDocumentOperation(for: archiveURL, title: title, cancellable: false) else { return }
             defer { finishDocumentOperation(operation) }
             do {
+                try await ArchiveWriter.shared.acquire(archiveURL.lastPathComponent, handle: operation.handle)
+                defer { ArchiveWriter.shared.release(operation.handle) }
                 try await SevenZipEngine.shared.renameEntry(
                     in: archiveURL,
                     oldPath: entry.path,
@@ -2125,6 +2203,8 @@ public final class ArchiveDocumentViewModel: ObservableObject {
             }
             defer { finishDocumentOperation(operation) }
             do {
+                try await ArchiveWriter.shared.acquire(archiveURL.lastPathComponent, handle: operation.handle)
+                defer { ArchiveWriter.shared.release(operation.handle) }
                 try await Task.detached(priority: .userInitiated) {
                     try ArchiveCommentService.writeZipComment(normalized, to: archiveURL)
                 }.value
@@ -2174,7 +2254,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                     var isDir: ObjCBool = false
                     let exists = FileManager.default.fileExists(atPath: resolved.path, isDirectory: &isDir)
                     guard exists && !isDir.boolValue else { return false }
-                    return SharedConstants.isKnownArchiveURL(first) || PolyglotDetector.detect(url: first) != nil
+                    return SharedConstants.isKnownArchiveURL(first) || SharedConstants.isKnownArchiveURL(resolved) || PolyglotDetector.detect(url: first) != nil
                 }.value
                 if isSingleArchive {
                     await openArchive(url: first)

@@ -119,8 +119,10 @@ def draw(lang):
             o.append(icon("chev." + chev, x, y + 8, 10, MUT, 2))
         o.append(icon(ic, x + 14, y + 5, 16, BLUE, 1.7, "#DCE7FB" if ic == "folder" and sel else "none"))
         o.append(t(x + 36, y + 17.5, name, 12.5, INK, 600 if sel else 400))
-        o.append(f'<rect x="{196 - len(n) * 3}" y="{y + 6}" width="{22 + len(n) * 3}" height="15" rx="7.5" fill="{"#C9DBFB" if sel else "#E6E8EC"}"/>')
-        o.append(t(207, y + 17, n, 10, "#41618F" if sel else MUT, 600, "middle"))
+        rw = 22 + len(n) * 3
+        rx = 218 - rw
+        o.append(f'<rect x="{rx}" y="{y + 6}" width="{rw}" height="15" rx="7.5" fill="{"#C9DBFB" if sel else "#E6E8EC"}"/>')
+        o.append(t(f"{rx + rw / 2:g}", y + 17, n, 10, "#41618F" if sel else MUT, 600, "middle"))
     o.append(f'<path d="M0 586.5H232" stroke="{LINE}"/>')
     cx = 16
     for c in L["chips"]:

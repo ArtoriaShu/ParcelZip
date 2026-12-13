@@ -145,6 +145,10 @@ public sealed partial class WebBridge : IDisposable
                 await request.ActiveVerification;
                 token.ThrowIfCancellationRequested();
             }
+            catch (ObjectDisposedException)
+            {
+                return new { status = "cancelled" };
+            }
             catch (ArchiveEngineException ex) when (ex.Kind is ArchiveEngineErrorKind.PasswordRequired or ArchiveEngineErrorKind.WrongPassword)
             {
                 return new { status = "retry" };
@@ -159,7 +163,7 @@ public sealed partial class WebBridge : IDisposable
         if (!_pendingPasswords.TryRemove(requestId, out _)) return new { status = "cancelled" };
         if (response.Cancelled || response.Skipped)
         {
-            request.VerificationCancellation.Cancel();
+            try { request.VerificationCancellation.Cancel(); } catch (ObjectDisposedException) { }
             if (request.ActiveVerification is { } pending)
             {
                 try { await pending; }
@@ -424,9 +428,11 @@ public sealed partial class WebBridge : IDisposable
             {
                 var cts = ReplaceManagedCts(ref _searchCts);
                 using var search = new CtsScope(cts, () => Interlocked.CompareExchange(ref _searchCts, null, cts));
-                cts.CancelAfter(TimeSpan.FromSeconds(45));
+                using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+                using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(search.Token, timeoutCts.Token);
                 return await _vm.FindFilesAsync(GetInt(p, "scope", 1), GetString(p, "query") ?? "",
-                    GetString(p, "ext") ?? "", GetString(p, "minMB"), GetString(p, "since"), search.Token);
+                    GetString(p, "ext") ?? "", GetString(p, "minMB"), GetString(p, "since"),
+                    linkedCts.Token, timeoutCts.Token);
             }
             case "showInOriginalFolder":
             {
@@ -598,12 +604,16 @@ public sealed partial class WebBridge : IDisposable
                     }
                     if (!string.IsNullOrEmpty(scratchDir))
                     {
-                        // Give drop target (Explorer, etc.) time to finish copying before releasing temp scratch
-                        _ = Task.Run(async () =>
+                        // If same-volume move already emptied the scratch directory, release it right away;
+                        // otherwise keep it alive until process exit so slow cross-volume/USB Explorer copies never fail mid-copy.
+                        try
                         {
-                            await Task.Delay(TimeSpan.FromSeconds(15));
-                            NestedWorkspaceManager.Shared.ReleaseScratchDirectory(scratchDir);
-                        });
+                            if (!Directory.Exists(scratchDir) || !Directory.EnumerateFileSystemEntries(scratchDir).Any())
+                            {
+                                NestedWorkspaceManager.Shared.ReleaseScratchDirectory(scratchDir);
+                            }
+                        }
+                        catch { }
                     }
                 }
                 return null;
@@ -678,8 +688,9 @@ public sealed partial class WebBridge : IDisposable
                 {
                     var archivePath = _vm.CurrentFrame.ArchivePath;
                     var cp = _vm.CodePage;
+                    var explicitType = CurrentExplicitArchiveType;
                     var cached = await _vm.ExecuteWithPasswordRetryAsync(entry.Name, (pwd, token) =>
-                        PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null, cancellationToken: token));
+                        PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, explicitType, cancellationToken: token));
                     ShellIntegrationService.OpenWithDefaultApp(cached);
                 }
                 return null;
@@ -832,6 +843,11 @@ public sealed partial class WebBridge : IDisposable
         return 50UL * 1024 * 1024;
     }
 
+    private DetectedArchiveType? CurrentExplicitArchiveType =>
+        _vm.Metadata is { IsSplitVolume: false, PolyglotDetection: { } det } && (det.PayloadOffset > 0 || det.IsDisguised)
+            ? det.ArchiveType
+            : null;
+
     private async Task<object?> LoadPreviewDtoAsync(string? entryId, bool force = false, bool unlock = false)
     {
         using var fgScope = BeginForegroundPreviewScope();
@@ -876,6 +892,7 @@ public sealed partial class WebBridge : IDisposable
 
         var archivePath = _vm.CurrentFrame.ArchivePath;
         var cp = _vm.CodePage;
+        var explicitType = CurrentExplicitArchiveType;
 
         Task<T> LoadWithPasswordAsync<T>(Func<string?, CancellationToken, Task<T>> load) =>
             _vm.ExecuteWithPasswordRetryAsync(entry.Name, load, async (_, _, isRetry, verify, token) =>
@@ -893,7 +910,7 @@ public sealed partial class WebBridge : IDisposable
             {
                 // Preparing the preview verifies the password and populates the cache used below.
                 await LoadWithPasswordAsync((pwd, token) =>
-                    PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null, PreviewPriority.Foreground, token));
+                    PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, explicitType, PreviewPriority.Foreground, token));
             }
             catch (ArchiveEngineException ex) when (ex.Kind == ArchiveEngineErrorKind.Cancelled ||
                                                      (!unlock && ArchivePasswordAttempt.IsPasswordError(ex)))
@@ -905,7 +922,7 @@ public sealed partial class WebBridge : IDisposable
         if (entry.IsImageFile || entry.IsSvgFile)
         {
             var cached = await LoadWithPasswordAsync((pwd, token) =>
-                PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null, PreviewPriority.Foreground, token));
+                PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, explicitType, PreviewPriority.Foreground, token));
             fgToken.ThrowIfCancellationRequested();
             var usedPwd = _vm.CurrentFrame?.Password;
             var prepared = await Task.Run(() => PreviewImageTranscoder.PrepareForWebPreview(cached, entry.FileExtension), fgToken);
@@ -913,7 +930,7 @@ public sealed partial class WebBridge : IDisposable
             var fileName = Path.GetFileName(prepared.DisplayFilePath);
             var url = $"https://parcelzip.preview/{Uri.EscapeDataString(fileName)}";
             // Preload adjacent images in background with cancellation and lower priority than foreground preview
-            if (_vm.Metadata?.IsSolid != true || _solidThumbnails) StartAdjacentImagePrefetch(entry, archivePath, usedPwd, cp);
+            if (_vm.Metadata?.IsSolid != true || _solidThumbnails) StartAdjacentImagePrefetch(entry, archivePath, usedPwd, cp, explicitType);
             return new
             {
                 kind = "image",
@@ -932,7 +949,7 @@ public sealed partial class WebBridge : IDisposable
         if (entry.IsFontFile)
         {
             var cached = await LoadWithPasswordAsync((pwd, token) =>
-                PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null, PreviewPriority.Foreground, token));
+                PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, explicitType, PreviewPriority.Foreground, token));
             var url = $"https://parcelzip.preview/{Uri.EscapeDataString(Path.GetFileName(cached))}";
             return new { kind = "font", entryId = entry.Id, name = entry.Name, url, sizeText = entry.FormattedSize, kindLabel = entry.KindLabel };
         }
@@ -940,7 +957,7 @@ public sealed partial class WebBridge : IDisposable
         if (entry.IsOfficeDocumentFile || entry.IsRtfFile)
         {
             var cached = await LoadWithPasswordAsync((pwd, token) =>
-                PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null, PreviewPriority.Foreground, token));
+                PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, explicitType, PreviewPriority.Foreground, token));
             fgToken.ThrowIfCancellationRequested();
             var doc = await Task.Run(() => OfficeDocumentPreviewer.RenderDocument(cached, entry.FileExtension), fgToken);
             if (doc.Supported)
@@ -950,7 +967,7 @@ public sealed partial class WebBridge : IDisposable
                 {
                     try
                     {
-                        var rawBytes = await PreviewCacheManager.Shared.ReadCachedBytesAsync(archivePath, entry, _vm.CurrentFrame?.Password, cp, null, 256 * 1024, fgToken);
+                        var rawBytes = await PreviewCacheManager.Shared.ReadCachedBytesAsync(archivePath, entry, _vm.CurrentFrame?.Password, cp, explicitType, 256 * 1024, fgToken);
                         rawSource = DecodeTextSmart(rawBytes, entry.Size > 256 * 1024, cp).Text;
                     }
                     catch (OperationCanceledException) { throw; }
@@ -978,14 +995,14 @@ public sealed partial class WebBridge : IDisposable
         if (entry.FileExtension is "ts" or "mts")
         {
             var probe = await LoadWithPasswordAsync((pwd, token) =>
-                PreviewCacheManager.Shared.ReadCachedBytesAsync(archivePath, entry, pwd, cp, null, 4096, token));
+                PreviewCacheManager.Shared.ReadCachedBytesAsync(archivePath, entry, pwd, cp, explicitType, 4096, token));
             treatAsTextTs = !IsLikelyBinaryData(probe);
         }
 
         if (entry.IsVideoFile && !treatAsTextTs)
         {
             var cached = await LoadWithPasswordAsync((pwd, token) =>
-                PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null, PreviewPriority.Foreground, token));
+                PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, explicitType, PreviewPriority.Foreground, token));
             var url = $"https://parcelzip.preview/{Uri.EscapeDataString(Path.GetFileName(cached))}";
             return new { kind = "video", entryId = entry.Id, name = entry.Name, url, sizeText = entry.FormattedSize, kindLabel = entry.KindLabel, canDrillIn = entry.IsPotentiallyNestedArchive };
         }
@@ -993,7 +1010,7 @@ public sealed partial class WebBridge : IDisposable
         if (entry.IsAudioFile)
         {
             var cached = await LoadWithPasswordAsync((pwd, token) =>
-                PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null, PreviewPriority.Foreground, token));
+                PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, explicitType, PreviewPriority.Foreground, token));
             var url = $"https://parcelzip.preview/{Uri.EscapeDataString(Path.GetFileName(cached))}";
             return new { kind = "audio", entryId = entry.Id, name = entry.Name, url, sizeText = entry.FormattedSize, kindLabel = entry.KindLabel };
         }
@@ -1001,7 +1018,7 @@ public sealed partial class WebBridge : IDisposable
         if (entry.IsPdfFile)
         {
             var cached = await LoadWithPasswordAsync((pwd, token) =>
-                PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null, PreviewPriority.Foreground, token));
+                PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, explicitType, PreviewPriority.Foreground, token));
             var url = $"https://parcelzip.preview/{Uri.EscapeDataString(Path.GetFileName(cached))}";
             return new { kind = "pdf", entryId = entry.Id, name = entry.Name, url, sizeText = entry.FormattedSize, kindLabel = entry.KindLabel };
         }
@@ -1010,7 +1027,7 @@ public sealed partial class WebBridge : IDisposable
         {
             const int maxBytes = 512 * 1024;
             var bytes = await LoadWithPasswordAsync((pwd, token) =>
-                PreviewCacheManager.Shared.ReadCachedBytesAsync(archivePath, entry, pwd, cp, null, maxBytes, token));
+                PreviewCacheManager.Shared.ReadCachedBytesAsync(archivePath, entry, pwd, cp, explicitType, maxBytes, token));
             bool truncated = entry.Size > (ulong)maxBytes;
             if (IsLikelyBinaryData(bytes))
             {
@@ -1045,7 +1062,7 @@ public sealed partial class WebBridge : IDisposable
         try
         {
             var headBytes = await LoadWithPasswordAsync((pwd, token) =>
-                PreviewCacheManager.Shared.ReadCachedBytesAsync(archivePath, entry, pwd, cp, null, 8192, token));
+                PreviewCacheManager.Shared.ReadCachedBytesAsync(archivePath, entry, pwd, cp, explicitType, 8192, token));
             var (hexText, sig) = PreviewImageTranscoder.BuildHexPreview(headBytes, entry.Size);
             return new
             {
@@ -1083,8 +1100,9 @@ public sealed partial class WebBridge : IDisposable
         {
             var archivePath = _vm.CurrentFrame.ArchivePath;
             var cp = _vm.CodePage;
+            var explicitType = CurrentExplicitArchiveType;
             var cached = await _vm.ExecuteWithPasswordRetryAsync(entry.Name, (pwd, token) =>
-                PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, null, PreviewPriority.Foreground, token),
+                PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, explicitType, PreviewPriority.Foreground, token),
                 cancellationToken: ct);
             ct.ThrowIfCancellationRequested();
             var sheet = await Task.Run(() => OfficeDocumentPreviewer.RenderXlsxSheet(cached, sheetIndex), ct);
@@ -1106,7 +1124,7 @@ public sealed partial class WebBridge : IDisposable
         }
     }
 
-    private void StartAdjacentImagePrefetch(ArchiveEntry currentEntry, string archivePath, string? password, CodePageOption codePage)
+    private void StartAdjacentImagePrefetch(ArchiveEntry currentEntry, string archivePath, string? password, CodePageOption codePage, DetectedArchiveType? explicitType)
     {
         var adjacent = _vm.GetAdjacentImageEntries(currentEntry, 2)
             .Where(adj => adj.Size <= AutoPreviewLimitBytes(adj) && (!adj.IsEncrypted || !string.IsNullOrEmpty(password)))
@@ -1125,7 +1143,7 @@ public sealed partial class WebBridge : IDisposable
                     try
                     {
                         var adjCached = await PreviewCacheManager.Shared.GetCachedFilePathAsync(
-                            archivePath, adj, password, codePage, null, PreviewPriority.Background, ct).ConfigureAwait(false);
+                            archivePath, adj, password, codePage, explicitType, PreviewPriority.Background, ct).ConfigureAwait(false);
                         if (ct.IsCancellationRequested) break;
                         _ = PreviewImageTranscoder.PrepareForWebPreview(adjCached, adj.FileExtension);
                     }
@@ -1171,6 +1189,7 @@ public sealed partial class WebBridge : IDisposable
         var archivePath = _vm.CurrentFrame.ArchivePath;
         var pwd = _vm.CurrentFrame.Password;
         var cp = _vm.CodePage;
+        var explicitType = CurrentExplicitArchiveType;
         int maxDim = Math.Clamp(maxSize, 64, 512);
 
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -1236,7 +1255,7 @@ public sealed partial class WebBridge : IDisposable
                     try
                     {
                         var cached = await PreviewCacheManager.Shared.GetCachedFilePathAsync(
-                            archivePath, entry, pwd, cp, null, PreviewPriority.Background, ct).ConfigureAwait(false);
+                            archivePath, entry, pwd, cp, explicitType, PreviewPriority.Background, ct).ConfigureAwait(false);
                         ct.ThrowIfCancellationRequested();
                         if (entry.IsTextLikeFile)
                         {
@@ -1308,7 +1327,7 @@ public sealed partial class WebBridge : IDisposable
         try
         {
             const int max = 4096;
-            using var stream = File.OpenRead(path);
+            using var stream = new FileStream(WindowsPathSanitizer.ToLongPath(path), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             var buffer = new byte[max];
             int read = 0;
             while (read < max)
@@ -1405,12 +1424,14 @@ public sealed partial class WebBridge : IDisposable
         var extSuffix = "." + (selfExtracting ? "exe" : fmt.FileExtension());
         var fileName = name.EndsWith(extSuffix, StringComparison.OrdinalIgnoreCase) ? name : $"{name}{extSuffix}";
         var outPath = Path.Combine(outputDir, fileName);
-        _modalTaskHandle = new ArchiveTaskHandle();
-        using var job = new ExternalJob(fileName, _modalTaskHandle);
+        var handle = new ArchiveTaskHandle();
+        _modalTaskHandle = handle;
+        RegisterExternalTaskHandle(handle);
+        using var job = new ExternalJob(fileName, handle);
         try
         {
             PushProgress(new ArchiveTaskProgress(L10n.S("排队中"), -1, fileName));
-            using var writer = await ArchiveWriter.AcquireAsync(_modalTaskHandle, _windowClosing.Token);
+            using var writer = await ArchiveWriter.AcquireAsync(handle, _windowClosing.Token);
             job.State = "running";
             var created = await SevenZipEngine.Shared.CreateArchiveAsync(
                 sources,
@@ -1427,7 +1448,7 @@ public sealed partial class WebBridge : IDisposable
                     SelfExtracting = selfExtracting,
                     Comment = string.IsNullOrWhiteSpace(comment) ? null : comment
                 },
-                taskHandle: _modalTaskHandle,
+                taskHandle: handle,
                 onProgress: prog => { job.Progress = prog; PushProgress(prog); });
             job.Complete(created);
             PushProgress(null);
@@ -1436,7 +1457,8 @@ public sealed partial class WebBridge : IDisposable
         }
         finally
         {
-            _modalTaskHandle = null;
+            UnregisterExternalTaskHandle(handle);
+            if (ReferenceEquals(_modalTaskHandle, handle)) _modalTaskHandle = null;
             PushProgress(null);
         }
     }
@@ -1448,21 +1470,23 @@ public sealed partial class WebBridge : IDisposable
         var outputPath = GetString(p, "outputPath") ?? string.Empty;
         var pwd = GetString(p, "password");
 
-        _modalTaskHandle = new ArchiveTaskHandle();
+        var handle = new ArchiveTaskHandle();
+        _modalTaskHandle = handle;
+        RegisterExternalTaskHandle(handle);
         try
         {
-            using var writer = await ArchiveWriter.AcquireAsync(_modalTaskHandle, _windowClosing.Token);
+            using var writer = await ArchiveWriter.AcquireAsync(handle, _windowClosing.Token);
             RepairReport rep;
             if (mode == "salvage")
             {
                 rep = await ArchiveRepairService.Shared.SalvageDamagedArchiveAsync(
                     sourcePath, outputPath, string.IsNullOrEmpty(pwd) ? null : pwd,
-                    CodePageOption.Auto, _modalTaskHandle, PushProgress);
+                    CodePageOption.Auto, handle, PushProgress);
             }
             else
             {
                 rep = await ArchiveRepairService.Shared.StripDisguiseAndRepairAsync(
-                    sourcePath, outputPath, _modalTaskHandle, PushProgress);
+                    sourcePath, outputPath, handle, PushProgress);
             }
             return new
             {
@@ -1479,7 +1503,8 @@ public sealed partial class WebBridge : IDisposable
         }
         finally
         {
-            _modalTaskHandle = null;
+            UnregisterExternalTaskHandle(handle);
+            if (ReferenceEquals(_modalTaskHandle, handle)) _modalTaskHandle = null;
             PushProgress(null);
         }
     }
@@ -1516,14 +1541,29 @@ public sealed partial class WebBridge : IDisposable
     private object ApplySettingsUpdate(JsonElement p)
     {
         var s = AppSettingsStore.Shared;
-        if (TryGetString(p, "appLanguage", out var lang)) s.AppLanguage = AppLanguageHelper.Parse(lang);
+        bool classicMenuNeedsRefresh = false;
+        if (TryGetString(p, "appLanguage", out var lang))
+        {
+            var parsed = AppLanguageHelper.Parse(lang);
+            if (s.AppLanguage != parsed) classicMenuNeedsRefresh = true;
+            s.AppLanguage = parsed;
+        }
         if (TryGetString(p, "theme", out var theme) || TryGetString(p, "appTheme", out theme))
         {
             s.AppTheme = theme;
             RunOnUi(() => _window.UpdateBackdropTheme(s.AppTheme));
         }
         if (TryGetString(p, "explorerMenuStyle", out var style))
-            s.ExplorerMenuStyle = style == "flat" ? ExplorerMenuStyle.Flat : ExplorerMenuStyle.Submenu;
+        {
+            var nextStyle = style == "flat" ? ExplorerMenuStyle.Flat : ExplorerMenuStyle.Submenu;
+            if (s.ExplorerMenuStyle != nextStyle) classicMenuNeedsRefresh = true;
+            s.ExplorerMenuStyle = nextStyle;
+        }
+        if (classicMenuNeedsRefresh)
+        {
+            var exe = CurrentExecutablePath;
+            _ = Task.Run(() => ShellIntegrationService.RefreshClassicContextMenuIfRegistered(exe));
+        }
         if (TryGetBool(p, "detectDisguisedInExplorerMenu", out var det)) s.DetectDisguisedInExplorerMenu = det;
         if (TryGetString(p, "doubleClickArchiveAction", out var dcAction))
             s.DoubleClickArchiveAction = DoubleClickArchiveActionExtensions.Parse(dcAction);
@@ -1636,14 +1676,16 @@ public sealed partial class WebBridge : IDisposable
             // Avoid simultaneously allocating the DTOs and several complete UTF-16 JSON
             // copies for very large listings. WebView2 delivers these messages in order.
             var entries = _vm.VisibleEntries;
-            if (entries.Count <= 4096) state["entries"] = entries.Select(BuildEntryDto).ToArray();
+            var folderLabel = L10n.S("文件夹");
+            var fileLabel = L10n.S("文件");
+            if (entries.Count <= 4096) state["entries"] = entries.Select(e => BuildEntryDto(e, folderLabel, fileLabel)).ToArray();
             else
             {
                 var id = Guid.NewGuid().ToString("N");
                 int offset = 0;
                 foreach (var batch in entries.Chunk(2048))
                 {
-                    PushEvent("listingChunk", new { id, offset, entries = batch.Select(BuildEntryDto) });
+                    PushEvent("listingChunk", new { id, offset, entries = batch.Select(e => BuildEntryDto(e, folderLabel, fileLabel)) });
                     offset += batch.Length;
                 }
                 state["listingId"] = id;
@@ -1655,7 +1697,7 @@ public sealed partial class WebBridge : IDisposable
         return state;
     }
 
-    private static object BuildEntryDto(ArchiveEntry e) => new
+    private static object BuildEntryDto(ArchiveEntry e, string folderLabel, string fileLabel) => new
         {
             id = e.Id,
             path = e.Path,
@@ -1671,7 +1713,7 @@ public sealed partial class WebBridge : IDisposable
             formattedRatio = e.FormattedRatio,
             method = e.Method,
             crc = e.Crc,
-            kindLabel = e.KindLabel,
+            kindLabel = e.IsDirectory ? folderLabel : (string.IsNullOrEmpty(e.FileExtension) ? fileLabel : e.FileExtension.ToUpperInvariant()),
             formattedModified = e.FormattedModified,
             isEncrypted = e.IsEncrypted,
             fileType = ClassifyFileType(e),
@@ -2017,7 +2059,7 @@ public sealed partial class WebBridge : IDisposable
         foreach (var requestId in _pendingPasswords.Keys)
         {
             if (!_pendingPasswords.TryRemove(requestId, out var request)) continue;
-            request.VerificationCancellation.Cancel();
+            try { request.VerificationCancellation.Cancel(); } catch (ObjectDisposedException) { }
             request.Completion.TrySetResult(new PasswordPromptResponse(string.Empty, false, false, true));
         }
     }

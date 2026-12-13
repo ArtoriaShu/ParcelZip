@@ -41,8 +41,12 @@ struct ArchiveCommentSheet: View {
                     .font(.system(size: 12.5, design: .monospaced))
                     .scrollContentBackground(.hidden)
                     .padding(6)
-                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
-                    .frame(minHeight: 220)
+                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
+                    )
+                    .frame(minHeight: 220, maxHeight: 380)
                 HStack {
                     Text(L10n.s("以 UTF-8 编码保存，留空则删除注释。"))
                         .font(.system(size: 11))
@@ -60,8 +64,12 @@ struct ArchiveCommentSheet: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(10)
                 }
-                .frame(minHeight: 220)
-                .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+                .frame(minHeight: 220, maxHeight: 380)
+                .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
+                )
                 Text(L10n.s("注释内容来自压缩包作者，其中的链接不会自动打开，请谨慎访问。"))
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
@@ -92,5 +100,6 @@ struct ArchiveCommentSheet: View {
         .padding(20)
         .frame(width: 520)
         .onAppear { text = initialComment }
+        .onExitCommand(perform: onClose)
     }
 }

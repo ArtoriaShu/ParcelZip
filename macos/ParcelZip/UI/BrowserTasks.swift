@@ -231,35 +231,53 @@ struct BrowserTasksPanel: View {
                     Button(L10n.s("取消")) { coordinator.cancelActiveBackgroundTask() }
                 }
             }
-            List {
-                ForEach(writer.pending.filter { !$0.document }) { request in
-                    HStack {
-                        Text(request.name).lineLimit(1)
-                        Spacer()
-                        Text(L10n.s("排队中"))
-                        Button(L10n.s("取消")) { request.handle.cancel() }
-                    }
+            let hasAnyTask = tasks.running != nil
+                || (writer.active != nil && writer.active?.document != true)
+                || coordinator.activeBackgroundTask != nil
+                || !writer.pending.filter({ !$0.document }).isEmpty
+                || !tasks.waiting.isEmpty
+                || !tasks.history.isEmpty
+            if !hasAnyTask {
+                VStack(spacing: 6) {
+                    Image(systemName: "tray")
+                        .font(.system(size: 20))
+                        .foregroundStyle(.tertiary)
+                    Text(L10n.s("暂无任务记录"))
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
                 }
-                ForEach(tasks.waiting) { job in
-                    HStack {
-                        Text(job.name).lineLimit(1)
-                        Spacer()
-                        Text(L10n.s("排队中"))
-                        Button(L10n.s("取消")) { tasks.cancel(job) }
-                    }
-                }
-                ForEach(tasks.history) { item in
-                    HStack {
-                        Text(item.name).lineLimit(1)
-                        Spacer()
-                        Text(item.state).foregroundStyle(.secondary).lineLimit(2).help(item.state)
-                        if let url = item.output {
-                            Button(L10n.s("定位")) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List {
+                    ForEach(writer.pending.filter { !$0.document }) { request in
+                        HStack {
+                            Text(request.name).lineLimit(1)
+                            Spacer()
+                            Text(L10n.s("排队中"))
+                            Button(L10n.s("取消")) { request.handle.cancel() }
                         }
-                        if item.retry?.owner != nil { Button(L10n.s("重试")) { tasks.retry(item) } }
                     }
-                }
-            }.listStyle(.plain)
+                    ForEach(tasks.waiting) { job in
+                        HStack {
+                            Text(job.name).lineLimit(1)
+                            Spacer()
+                            Text(L10n.s("排队中"))
+                            Button(L10n.s("取消")) { tasks.cancel(job) }
+                        }
+                    }
+                    ForEach(tasks.history) { item in
+                        HStack {
+                            Text(item.name).lineLimit(1)
+                            Spacer()
+                            Text(item.state).foregroundStyle(.secondary).lineLimit(2).help(item.state)
+                            if let url = item.output {
+                                Button(L10n.s("定位")) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                            }
+                            if item.retry?.owner != nil { Button(L10n.s("重试")) { tasks.retry(item) } }
+                        }
+                    }
+                }.listStyle(.plain)
+            }
         }.padding().frame(width: 460, height: 490)
     }
 }

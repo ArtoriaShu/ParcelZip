@@ -101,6 +101,7 @@ public struct CreateArchiveSheet: View {
                                                 .foregroundStyle(.secondary)
                                         }
                                         .buttonStyle(.plain)
+                                        .accessibilityLabel(L10n.s("删除"))
                                     }
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 4)
@@ -152,6 +153,7 @@ public struct CreateArchiveSheet: View {
                                 }
                             }
                             .labelsHidden()
+                            .frame(width: 240, alignment: .leading)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
 
@@ -165,6 +167,7 @@ public struct CreateArchiveSheet: View {
                                 }
                             }
                             .labelsHidden()
+                            .frame(width: 240, alignment: .leading)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
@@ -255,9 +258,13 @@ public struct CreateArchiveSheet: View {
                                 TextEditor(text: $comment)
                                     .font(.system(size: 12))
                                     .scrollContentBackground(.hidden)
-                                    .padding(4)
-                                    .frame(height: 64)
-                                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+                                    .padding(6)
+                                    .frame(height: 68)
+                                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
+                                    )
                                 if isCommentTooLong {
                                     Text(L10n.f("注释过长：ZIP 注释最多 %d 字节（UTF-8 编码后）。", ArchiveCommentService.maxZipCommentBytes))
                                         .font(.system(size: 11))
@@ -288,18 +295,19 @@ public struct CreateArchiveSheet: View {
                                     .lineLimit(1)
                                 Spacer()
                                 if prog.fractionCompleted >= 0 {
-                                    Text("\(Int((prog.fractionCompleted * 100).rounded()))%")
+                                    Text("\(Int((min(max(prog.fractionCompleted, 0), 1) * 100).rounded()))%")
                                         .font(.system(size: 11.5).monospacedDigit())
                                 }
                             }
                             if prog.fractionCompleted >= 0 {
-                                ProgressView(value: prog.fractionCompleted)
+                                ProgressView(value: min(max(prog.fractionCompleted, 0), 1))
                             } else {
                                 ProgressView()
                             }
                         }
                     }
                 }
+                .disabled(isCreating)
                 .padding(20)
             }
 
@@ -342,9 +350,10 @@ public struct CreateArchiveSheet: View {
                 destinationDirectory = first.deletingLastPathComponent()
                 if initialSources.count == 1 {
                     let stem = first.deletingPathExtension().lastPathComponent
-                    archiveName = stem.isEmpty ? first.lastPathComponent : stem
+                    archiveName = (stem.isEmpty || stem == "/") ? L10n.s("新建压缩包") : stem
                 } else {
-                    archiveName = first.deletingLastPathComponent().lastPathComponent
+                    let parentName = first.deletingLastPathComponent().lastPathComponent
+                    archiveName = (parentName.isEmpty || parentName == "/") ? L10n.s("新建压缩包") : parentName
                 }
             }
         }

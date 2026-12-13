@@ -34,6 +34,9 @@
     <Content Include="Bin\7z.sfx" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\AppIcon.ico" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\AppIcon-256.png" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\Square44x44Logo.png" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\Square150x150Logo.png" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\StoreLogo.png" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\Localization\*.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="WebUI\**\*.*" CopyToOutputDirectory="PreserveNewest" />
     <!-- highlight.js + ParcelZip entry point, shared with macOS (same tokens and colours on both) -->

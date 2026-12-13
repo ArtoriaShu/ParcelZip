@@ -89,8 +89,13 @@ public final class SmartExtractService: @unchecked Sendable {
             if !usedFastPath {
                 try await SevenZipEngine.shared.extractEntries(
                     from: archiveURL, entries: nil, destination: payload, password: password, codePage: codePage,
-                    skipMacJunk: skipMacJunk, totalExpectedBytes: expectedBytes, taskHandle: taskHandle, onProgress: onProgress
+                    skipMacJunk: skipMacJunk, totalExpectedBytes: expectedBytes, taskHandle: taskHandle,
+                    propagateProvenance: false, onProgress: onProgress
                 )
+                try Self.validateStagedDirectory(payload, taskHandle: taskHandle)
+                if skipMacJunk {
+                    try Self.stripMacJunk(in: payload, taskHandle: taskHandle)
+                }
                 try Self.redecodeStagedPathsIfNeeded(in: payload, entries: included, taskHandle: taskHandle)
             }
         }
@@ -156,9 +161,13 @@ public final class SmartExtractService: @unchecked Sendable {
         try await SevenZipEngine.shared.extractEntries(
             from: archiveURL, entries: entries.map(\.path), destination: payload, password: password,
             codePage: codePage, explicitType: explicitType, skipMacJunk: skipMacJunk,
-            totalExpectedBytes: expectedBytes, taskHandle: taskHandle, onProgress: onProgress
+            totalExpectedBytes: expectedBytes, taskHandle: taskHandle, propagateProvenance: false, onProgress: onProgress
         )
         try Self.checkCancellation(taskHandle)
+        try Self.validateStagedDirectory(payload, taskHandle: taskHandle)
+        if skipMacJunk {
+            try Self.stripMacJunk(in: payload, taskHandle: taskHandle)
+        }
         try Self.redecodeStagedPathsIfNeeded(in: payload, entries: entries, taskHandle: taskHandle)
 
         let items = try fileManager.contentsOfDirectory(at: payload, includingPropertiesForKeys: [.isDirectoryKey])
@@ -234,7 +243,18 @@ public final class SmartExtractService: @unchecked Sendable {
         let error = errno
         if error == EISDIR || error == ENOTDIR || error == ENOTEMPTY || error == EEXIST {
             if renamex_np(copy.path, destination.path, UInt32(RENAME_SWAP)) == 0 { return }
-            throw posixError(errno)
+            let swapErr = errno
+            if swapErr == ENOTSUP || swapErr == EINVAL {
+                let backup = staging.appendingPathComponent("backup")
+                if rename(destination.path, backup.path) == 0 {
+                    if rename(copy.path, destination.path) == 0 { return }
+                    let publishErr = errno
+                    _ = rename(backup.path, destination.path)
+                    throw posixError(publishErr)
+                }
+                throw posixError(errno)
+            }
+            throw posixError(swapErr)
         }
         throw posixError(error)
     }
@@ -317,7 +337,7 @@ public final class SmartExtractService: @unchecked Sendable {
 
     public func cleanArchiveStem(for url: URL) -> String {
         let name = url.lastPathComponent
-        if let range = name.range(of: #"\.(tar\.(gz|bz2|xz)|part\d+\.rar|(7z|zip|rar)\.\d{3})$"#,
+        if let range = name.range(of: #"\.(tar\.(gz|bz2|xz|zst|lz4|lzma|br)|part\d+\.rar|(7z|zip|rar|tar|gz|bz2|xz|zst)\.\d{3})$"#,
                                   options: [.regularExpression, .caseInsensitive]),
            range.lowerBound > name.startIndex {
             return String(name[..<range.lowerBound])
@@ -389,8 +409,48 @@ public final class SmartExtractService: @unchecked Sendable {
         }
     }
 
+    /// Removes macOS metadata junk (`__MACOSX`, `.DS_Store`, `._*`) from a validated staging directory.
+    /// Needed because `-spd` disables wildcard matching in 7-Zip's `-xr!._*` switches.
+    static func stripMacJunk(in root: URL, taskHandle: ArchiveTaskHandle? = nil) throws {
+        let fileManager = FileManager.default
+        func walk(_ dir: URL) throws {
+            try checkCancellation(taskHandle)
+            let names = (try? fileManager.contentsOfDirectory(atPath: dir.path)) ?? []
+            for name in names {
+                let child = dir.appendingPathComponent(name)
+                if name == "__MACOSX" || name == ".DS_Store" || name.hasPrefix("._") {
+                    try? fileManager.removeItem(at: child)
+                    continue
+                }
+                var st = stat()
+                if lstat(child.path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR {
+                    try walk(child)
+                }
+            }
+        }
+        try walk(root)
+    }
+
+    /// Ensures every directory component from `root` down through `components` exists as a real directory (never following symlinks).
+    private static func ensureRealDirectory(root: URL, components: [String], originalPath: String) throws -> URL {
+        let fileManager = FileManager.default
+        var cursor = root
+        for part in components {
+            cursor.appendPathComponent(part, isDirectory: true)
+            var st = stat()
+            if lstat(cursor.path, &st) == 0 {
+                guard (st.st_mode & S_IFMT) == S_IFDIR else { throw unsafePath(originalPath) }
+            } else {
+                guard errno == ENOENT else { throw posixError(errno) }
+                try fileManager.createDirectory(at: cursor, withIntermediateDirectories: false)
+            }
+        }
+        return cursor
+    }
+
     /// Renames staged paths extracted by 7zz when legacy codepage re-decoding produced a different UTF-8 display path.
-    private static func redecodeStagedPathsIfNeeded(
+    /// Caller must validate `payload` first; every target path is checked with `lstat` so symlinks are never traversed or swapped over directories.
+    static func redecodeStagedPathsIfNeeded(
         in payload: URL, entries: [ArchiveEntry], taskHandle: ArchiveTaskHandle?
     ) throws {
         let slashes = CharacterSet(charactersIn: "/")
@@ -417,7 +477,7 @@ public final class SmartExtractService: @unchecked Sendable {
 
         let basePath = payload.standardizedFileURL.path
         let prefix = basePath.hasSuffix("/") ? basePath : basePath + "/"
-        var stagedFiles: [(url: URL, rel: String)] = []
+        var stagedFiles: [(url: URL, rel: String, isSymlink: Bool)] = []
         var stagedDirs: [String] = []
 
         func walk(_ dir: URL) throws {
@@ -429,11 +489,12 @@ public final class SmartExtractService: @unchecked Sendable {
                 guard lstat(child.path, &st) == 0 else { continue }
                 let full = child.standardizedFileURL.path
                 let rel = full.hasPrefix(prefix) ? String(full.dropFirst(prefix.count)) : name
-                if (st.st_mode & S_IFMT) == S_IFDIR {
+                let mode = st.st_mode & S_IFMT
+                if mode == S_IFDIR {
                     stagedDirs.append(rel)
                     try walk(child)
                 } else {
-                    stagedFiles.append((child, rel))
+                    stagedFiles.append((child, rel, mode == S_IFLNK))
                 }
             }
         }
@@ -442,8 +503,7 @@ public final class SmartExtractService: @unchecked Sendable {
         for relDir in stagedDirs {
             let targetRel = dirMap[relDir.precomposedStringWithCanonicalMapping] ?? relDir
             guard let parts = safeUTF8PathComponents(of: targetRel), !parts.isEmpty else { continue }
-            let destDir = remapped.appendingPathComponent(parts.joined(separator: "/"), isDirectory: true)
-            try fileManager.createDirectory(at: destDir, withIntermediateDirectories: true)
+            _ = try ensureRealDirectory(root: remapped, components: parts, originalPath: targetRel)
         }
         for item in stagedFiles {
             try checkCancellation(taskHandle)
@@ -451,10 +511,17 @@ public final class SmartExtractService: @unchecked Sendable {
             guard let parts = safeUTF8PathComponents(of: targetRel), !parts.isEmpty else {
                 throw unsafePath(targetRel)
             }
-            let dest = remapped.appendingPathComponent(parts.joined(separator: "/"))
-            try fileManager.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
-            if fileManager.fileExists(atPath: dest.path) {
-                try? fileManager.removeItem(at: dest)
+            let parentDir = try ensureRealDirectory(root: remapped, components: Array(parts.dropLast()), originalPath: targetRel)
+            let dest = parentDir.appendingPathComponent(parts.last!)
+            var existing = stat()
+            if lstat(dest.path, &existing) == 0 {
+                let existingMode = existing.st_mode & S_IFMT
+                // Never delete an existing directory (prevents symlink/file colliding with a directory)
+                // and never overwrite through a symlink.
+                if existingMode == S_IFDIR || item.isSymlink {
+                    throw unsafePath(targetRel)
+                }
+                try fileManager.removeItem(at: dest)
             }
             try fileManager.moveItem(at: item.url, to: dest)
         }

@@ -407,7 +407,7 @@ public struct SubtitlePreviewView: View {
             Text("\(number)")
                 .font(.system(size: 11, design: .monospaced))
                 .foregroundStyle(.tertiary)
-                .frame(width: 24, alignment: .leading)
+                .frame(minWidth: 34, alignment: .trailing)
                 .padding(.top, 1)
 
             VStack(alignment: .leading, spacing: 2) {
@@ -424,6 +424,7 @@ public struct SubtitlePreviewView: View {
                             Text(actor)
                                 .font(.system(size: 10.5, weight: .semibold))
                                 .foregroundStyle(.secondary)
+                                .lineLimit(1)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 1)
                                 .background(Color.primary.opacity(0.06), in: Capsule())

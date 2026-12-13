@@ -22,7 +22,7 @@ extension ArchiveDocumentViewModel {
     /// picked "All files" (Settings → General, or the preview "…" menu).
     var filmstripEntriesInCurrentView: [ArchiveEntry] {
         AppSettings.shared.filmstripContent == .allFiles
-            ? displayedEntries.filter { !$0.isDirectory }
+            ? nonDirectoryEntriesInCurrentView
             : imageEntriesInCurrentView
     }
 }
@@ -453,11 +453,27 @@ private final class FilmstripTileNSView: NSView {
         CATransaction.commit()
     }
 
+    private var mouseDownInside: Bool = false
+
+    override func mouseDown(with event: NSEvent) {
+        let pt = convert(event.locationInWindow, from: nil)
+        mouseDownInside = bounds.contains(pt)
+    }
+
     override func mouseUp(with event: NSEvent) {
+        defer { mouseDownInside = false }
+        guard mouseDownInside else { return }
         let pt = convert(event.locationInWindow, from: nil)
         if bounds.contains(pt) {
             onClick?()
         }
+    }
+
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .button }
+    override func accessibilityPerformPress() -> Bool {
+        onClick?()
+        return true
     }
 }
 
@@ -631,22 +647,23 @@ private struct NativeFilmstripScrollView: NSViewRepresentable {
             onSelect newOnSelect: @escaping (String) -> Void
         ) {
             self.onSelect = newOnSelect
-            if newBadges != showsFormatBadges {
-                // Images-only ↔ all files with the same list (a folder of images): rebuild the tiles.
+            let badgesChanged = newBadges != showsFormatBadges
+            if badgesChanged {
                 showsFormatBadges = newBadges
-                clearAllMountedTiles()
-                syncVisibleTiles()
             }
 
-            let newIdentity = newArchiveURL.flatMap(FastZipExtractor.IndexIdentity.readArchive(at:))
             let listChanged = newImages.count != images.count || zip(newImages, images).contains { $0.id != $1.id }
-            let contextChanged = newArchiveURL != archiveURL
+            let urlChanged = newArchiveURL != archiveURL
+            let newIdentity = (urlChanged || listChanged)
+                ? newArchiveURL.flatMap(FastZipExtractor.IndexIdentity.readArchive(at:))
+                : archiveIdentity
+            let contextChanged = urlChanged
                 || newIdentity != archiveIdentity
                 || newPassword != password
                 || newCodePage != codePage
                 || newExplicitType != explicitType
 
-            if listChanged || contextChanged {
+            if listChanged || contextChanged || badgesChanged {
                 images = newImages
                 indexByID = Dictionary(newImages.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
                 archiveURL = newArchiveURL
@@ -961,7 +978,9 @@ public struct PreviewLightboxOverlay: View {
     @State private var loadedPreviewEntryID: String?
 
     // Zoom & pan state (scale == 1.0 means Fit-to-Window; > 1.0 zooms relative to fit)
+    @Environment(\.displayScale) private var displayScale
     @State private var zoomScale: CGFloat = 1.0
+    @State private var pinchStartScale: CGFloat?
     @State private var isActualSizeMode: Bool = false
     @State private var panOffset: CGSize = .zero
     @State private var dragStartOffset: CGSize = .zero
@@ -1006,7 +1025,7 @@ public struct PreviewLightboxOverlay: View {
         if let entry = currentEntry, entry.isImageFile {
             return viewModel.imageEntriesInCurrentView.count >= 2
         }
-        return viewModel.displayedEntries.filter({ !$0.isDirectory }).count >= 2
+        return viewModel.nonDirectoryEntriesInCurrentView.count >= 2
     }
 
     public var body: some View {
@@ -1020,6 +1039,7 @@ public struct PreviewLightboxOverlay: View {
 
             VStack(spacing: 0) {
                 topBar
+                    .environment(\.colorScheme, .dark)
                 ZStack {
                     stageArea
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1029,12 +1049,15 @@ public struct PreviewLightboxOverlay: View {
                             navArrowButton(systemName: "chevron.left") {
                                 viewModel.selectPreviousPreviewItem()
                             }
+                            .accessibilityLabel(L10n.s("上一项 / 上一张图 (↑)"))
                             Spacer()
                             navArrowButton(systemName: "chevron.right") {
                                 viewModel.selectNextPreviewItem()
                             }
+                            .accessibilityLabel(L10n.s("下一项 / 下一张图 (↓)"))
                         }
                         .padding(.horizontal, 18)
+                        .environment(\.colorScheme, .dark)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1044,6 +1067,7 @@ public struct PreviewLightboxOverlay: View {
                 }
 
                 bottomHintBar
+                    .environment(\.colorScheme, .dark)
             }
         }
         .pzSuppressImplicitAnimations()
@@ -1358,14 +1382,15 @@ public struct PreviewLightboxOverlay: View {
             .id(animURL)
             .transition(.opacity)
         } else if entry.isImageFile, let img = loadedImage {
+            let scale = max(displayScale, 1)
             Group {
                 if isActualSizeMode {
                     ScrollView([.horizontal, .vertical]) {
                         Image(nsImage: img)
                             .resizable()
                             .frame(
-                                width: imagePixelSize?.width ?? img.size.width,
-                                height: imagePixelSize?.height ?? img.size.height
+                                width: (imagePixelSize?.width ?? img.size.width) / scale,
+                                height: (imagePixelSize?.height ?? img.size.height) / scale
                             )
                             .padding(24)
                             .onTapGesture(count: 2) {
@@ -1373,31 +1398,60 @@ public struct PreviewLightboxOverlay: View {
                             }
                     }
                 } else {
-                    Image(nsImage: img)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .scaleEffect(zoomScale)
-                        .offset(panOffset)
-                        .padding(20)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .clipped()
-                        .contentShape(Rectangle())
-                        .gesture(
-                            DragGesture()
-                                .onChanged { value in
-                                    guard zoomScale > 1.0 else { return }
-                                    panOffset = CGSize(
-                                        width: dragStartOffset.width + value.translation.width,
-                                        height: dragStartOffset.height + value.translation.height
-                                    )
-                                }
-                                .onEnded { _ in
-                                    dragStartOffset = panOffset
-                                }
-                        )
-                        .onTapGesture(count: 2) {
-                            toggleFitOrActual()
-                        }
+                    GeometryReader { proxy in
+                        let maxPanX = max(0, proxy.size.width * (zoomScale - 1) * 0.5)
+                        let maxPanY = max(0, proxy.size.height * (zoomScale - 1) * 0.5)
+                        Image(nsImage: img)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .scaleEffect(zoomScale)
+                            .offset(panOffset)
+                            .padding(20)
+                            .frame(width: proxy.size.width, height: proxy.size.height)
+                            .clipped()
+                            .contentShape(Rectangle())
+                            .gesture(
+                                DragGesture()
+                                    .onChanged { value in
+                                        guard zoomScale > 1.0 else { return }
+                                        let rawW = dragStartOffset.width + value.translation.width
+                                        let rawH = dragStartOffset.height + value.translation.height
+                                        panOffset = CGSize(
+                                            width: min(max(rawW, -maxPanX), maxPanX),
+                                            height: min(max(rawH, -maxPanY), maxPanY)
+                                        )
+                                    }
+                                    .onEnded { _ in
+                                        dragStartOffset = panOffset
+                                    }
+                            )
+                            .simultaneousGesture(
+                                MagnifyGesture()
+                                    .onChanged { value in
+                                        let base = pinchStartScale ?? zoomScale
+                                        if pinchStartScale == nil { pinchStartScale = base }
+                                        let next = min(max(base * value.magnification, 0.5), 6.0)
+                                        zoomScale = next
+                                        if next <= 1.0 {
+                                            panOffset = .zero
+                                            dragStartOffset = .zero
+                                        }
+                                    }
+                                    .onEnded { _ in
+                                        pinchStartScale = nil
+                                        let clampedX = max(0, proxy.size.width * (zoomScale - 1) * 0.5)
+                                        let clampedY = max(0, proxy.size.height * (zoomScale - 1) * 0.5)
+                                        panOffset = CGSize(
+                                            width: min(max(panOffset.width, -clampedX), clampedX),
+                                            height: min(max(panOffset.height, -clampedY), clampedY)
+                                        )
+                                        dragStartOffset = panOffset
+                                    }
+                            )
+                            .onTapGesture(count: 2) {
+                                toggleFitOrActual()
+                            }
+                    }
                 }
             }
             .id(ObjectIdentifier(img))
@@ -1816,7 +1870,7 @@ public struct PreviewLightboxOverlay: View {
             if hostedWindow?.attachedSheet != nil {
                 return event
             }
-            if let responder = event.window?.firstResponder, responder is NSTextView {
+            if let tv = event.window?.firstResponder as? NSTextView, tv.isEditable || tv.isFieldEditor {
                 return event
             }
             let mods = event.modifierFlags.intersection([.command, .option, .control])

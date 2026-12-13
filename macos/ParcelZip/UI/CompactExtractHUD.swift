@@ -113,10 +113,12 @@ public final class CompactExtractHUDController: NSObject, NSWindowDelegate {
         let targetSize: NSSize
         if coord.batchResults != nil {
             targetSize = NSSize(width: 480, height: 350)
-        } else if coord.batchPasswordPromptState != nil {
-            targetSize = NSSize(width: 420, height: 224)
+        } else if let pw = coord.batchPasswordPromptState {
+            let baseHeight: CGFloat = pw.isRetry ? 304 : (pw.remainingCount > 1 ? 268 : 254)
+            let measured = hostingView?.fittingSize.height ?? 0
+            targetSize = NSSize(width: 430, height: max(baseHeight, min(measured + 12, 340)))
         } else if coord.alertMessage != nil {
-            targetSize = NSSize(width: 420, height: 176)
+            targetSize = NSSize(width: 420, height: 184)
         } else {
             targetSize = NSSize(width: 420, height: 120)
         }
@@ -127,6 +129,10 @@ public final class CompactExtractHUDController: NSObject, NSWindowDelegate {
             frame.size = targetSize
             frame.origin.x = centerX - targetSize.width / 2
             frame.origin.y = topY - targetSize.height
+            if let visible = panel.screen?.visibleFrame ?? NSScreen.main?.visibleFrame {
+                frame.origin.x = min(max(frame.origin.x, visible.minX + 8), visible.maxX - frame.width - 8)
+                frame.origin.y = min(max(frame.origin.y, visible.minY + 8), visible.maxY - frame.height - 8)
+            }
             if animated && !PZMotion.reduceMotion {
                 NSAnimationContext.runAnimationGroup { ctx in
                     ctx.duration = 0.22
@@ -283,7 +289,7 @@ private struct CompactPasswordPromptBody: View {
             onSkip: state.remainingCount > 1 ? { coordinator.skipCurrentBatchArchive() } : nil,
             onCancel: { coordinator.cancelBatchPassword() }
         )
-        .padding(.top, 6)
+        .padding(.top, 22)
         .id(state.id)
     }
 }
@@ -319,6 +325,7 @@ private struct CompactAlertBody: View {
         .padding(.horizontal, 18)
         .padding(.top, 26)
         .padding(.bottom, 16)
+        .onExitCommand(perform: onDismiss)
     }
 }
 

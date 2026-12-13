@@ -27,11 +27,12 @@ private final class GridCollection: NSCollectionView {
     }
 
     override func keyDown(with event: NSEvent) {
+        let noActionModifiers = event.modifierFlags.intersection([.command, .option, .control]).isEmpty
         switch event.keyCode {
-        case 49: actions?.handleSpacebar()
-        case 36, 76: openSelection()
+        case 49 where noActionModifiers: actions?.handleSpacebar()
+        case 36 where noActionModifiers, 76 where noActionModifiers: openSelection()
         case 126 where event.modifierFlags.contains(.command): actions?.handleNavigateUp()
-        case 51 where event.modifierFlags.contains(.command): actions?.handleDeleteKey()
+        case 51 where event.modifierFlags.contains(.command), 117 where event.modifierFlags.contains(.command): actions?.handleDeleteKey()
         default: super.keyDown(with: event)
         }
     }
@@ -51,19 +52,76 @@ private final class GridCollection: NSCollectionView {
     }
 }
 
+private final class SelectionTileView: NSView {
+    var isTileSelected = false {
+        didSet { needsDisplay = true }
+    }
+    private var keyObservers: [NSObjectProtocol] = []
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        for token in keyObservers {
+            NotificationCenter.default.removeObserver(token)
+        }
+        keyObservers.removeAll()
+        if let window {
+            keyObservers.append(NotificationCenter.default.addObserver(
+                forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.needsDisplay = true }
+            })
+            keyObservers.append(NotificationCenter.default.addObserver(
+                forName: NSWindow.didResignKeyNotification, object: window, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.needsDisplay = true }
+            })
+        }
+        needsDisplay = true
+    }
+
+    deinit {
+        for token in keyObservers {
+            NotificationCenter.default.removeObserver(token)
+        }
+    }
+
+    override func updateLayer() {
+        guard let layer else { return }
+        layer.cornerRadius = 9
+        guard isTileSelected else {
+            layer.backgroundColor = nil
+            return
+        }
+        let isKey = window?.isKeyWindow ?? true
+        let color: NSColor = isKey ? .selectedContentBackgroundColor : .unemphasizedSelectedContentBackgroundColor
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer.backgroundColor = color.cgColor
+        }
+    }
+}
+
 final class ArchiveTile: NSCollectionViewItem {
     static let reuse = NSUserInterfaceItemIdentifier("ParcelArchiveTile")
     private let badge = NSTextField(labelWithString: "")
+    private var tileView: SelectionTileView?
+    private var currentEntryID: String?
+    private var currentPixelBucket: Int = 0
+    private var hasLoadedThumbnail = false
     var loading: Task<Void, Never>?
     override func loadView() {
-        view = NSView()
-        view.wantsLayer = true
-        view.layer?.cornerRadius = 9
+        let root = SelectionTileView()
+        root.wantsLayer = true
+        tileView = root
+        view = root
         let picture = NSImageView()
         picture.imageScaling = .scaleProportionallyUpOrDown
         let title = NSTextField(wrappingLabelWithString: "")
         title.maximumNumberOfLines = 2
-        title.lineBreakMode = .byTruncatingMiddle
+        title.usesSingleLineMode = false
+        title.lineBreakMode = .byWordWrapping
+        title.cell?.truncatesLastVisibleLine = true
         title.font = .systemFont(ofSize: 12)
         title.alignment = .center
         for child in [picture, title] as [NSView] {
@@ -80,42 +138,63 @@ final class ArchiveTile: NSCollectionViewItem {
         ])
         badge.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
         badge.textColor = .white
-        badge.backgroundColor = NSColor.black.withAlphaComponent(0.72)
+        badge.backgroundColor = NSColor.black.withAlphaComponent(0.74)
         badge.drawsBackground = true
+        badge.wantsLayer = true
+        badge.layer?.cornerRadius = 4
+        badge.layer?.masksToBounds = true
         badge.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(badge)
-        badge.trailingAnchor.constraint(equalTo: picture.trailingAnchor).isActive = true
-        badge.bottomAnchor.constraint(equalTo: picture.bottomAnchor).isActive = true
+        badge.trailingAnchor.constraint(equalTo: picture.trailingAnchor, constant: -4).isActive = true
+        badge.bottomAnchor.constraint(equalTo: picture.bottomAnchor, constant: -4).isActive = true
         imageView = picture
         textField = title
     }
 
     override func prepareForReuse() {
         loading?.cancel()
+        currentEntryID = nil
+        currentPixelBucket = 0
+        hasLoadedThumbnail = false
         super.prepareForReuse()
     }
 
     override var isSelected: Bool { didSet { paintSelection() } }
     private func paintSelection() {
-        view.layer?.backgroundColor = isSelected ? NSColor.selectedContentBackgroundColor.cgColor : nil
-        textField?.textColor = isSelected ? .white : .labelColor
+        tileView?.isTileSelected = isSelected
+        let isKey = view.window?.isKeyWindow ?? true
+        textField?.textColor = (isSelected && isKey) ? .white : .labelColor
     }
 
     func configure(_ entry: ArchiveEntry, model: ArchiveDocumentViewModel, side: CGFloat) {
-        loading?.cancel()
+        let sameEntry = currentEntryID == entry.id
+        let pixels = min(512, max(128, ((Int(side * (view.window?.backingScaleFactor ?? 2)) + 127) / 128) * 128))
         textField?.stringValue = (entry.isEncrypted ? "🔒 " : "") + entry.name
         view.toolTip = entry.normalizedPath + "  " + entry.formattedSize
         view.setAccessibilityLabel(textField?.stringValue)
-        let type = entry.isDirectory ? UTType.folder : UTType(filenameExtension: entry.fileExtension) ?? .data
-        imageView?.image = NSWorkspace.shared.icon(for: type)
         paintSelection()
-        badge.isHidden = true
+
+        if !sameEntry {
+            loading?.cancel()
+            currentEntryID = entry.id
+            currentPixelBucket = 0
+            hasLoadedThumbnail = false
+            imageView?.image = ArchiveIconCache.icon(for: entry)
+            badge.isHidden = true
+        } else if hasLoadedThumbnail && currentPixelBucket == pixels && !entry.isTextLikeFile {
+            // Keep rendered thumbnail smoothly during slider resize within the same pixel bucket.
+            return
+        } else {
+            loading?.cancel()
+        }
+
         guard model.canLoadThumbnails, entry.canLoadAutomaticThumbnail, let url = model.archiveURL,
               !entry.isEncrypted || model.sessionPassword != nil else { return }
-        let pixels = min(512, max(128, ((Int(side * (view.window?.backingScaleFactor ?? 2)) + 127) / 128) * 128))
+        currentPixelBucket = pixels
         let key = model.archiveListingID.uuidString + ":\(pixels):" + entry.id
         if !entry.isEncrypted, !entry.isVideoFile, let hit = FilmstripThumbnailCache.shared.cachedImage(for: key) {
             imageView?.image = hit
+            hasLoadedThumbnail = true
             return
         }
         let password = model.sessionPassword, cp = model.codePage, typeHint = model.explicitArchiveType
@@ -168,6 +247,7 @@ final class ArchiveTile: NSCollectionViewItem {
             guard !Task.isCancelled, let image, let self else { return }
             if !entry.isEncrypted && !entry.isVideoFile && !entry.isTextLikeFile { FilmstripThumbnailCache.shared.store(image, for: key) }
             self.imageView?.image = image
+            self.hasLoadedThumbnail = true
         }
     }
 }
@@ -206,6 +286,7 @@ struct ArchiveGrid: NSViewRepresentable {
         guard let grid = scroll.documentView as? GridCollection,
               let layout = grid.collectionViewLayout as? NSCollectionViewFlowLayout else { return }
         let c = context.coordinator
+        c.viewModel = viewModel
         c.trackScroll(scroll)
         defer { c.restoreScroll(scroll) }
         c.isSyncingSelectionFromSwiftUI = true

@@ -23,6 +23,9 @@ public sealed class HostWindow : Form
 
     private readonly WebView2 _webView = new() { Dock = DockStyle.Fill };
     private readonly TaskCompletionSource _readyTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private Icon? _ownedIcon;
+    private IntPtr _nativeBigIcon;
+    private IntPtr _nativeSmallIcon;
 
     public ArchiveDocumentViewModel ViewModel { get; } = new();
     public WebBridge Bridge { get; }
@@ -41,7 +44,7 @@ public sealed class HostWindow : Form
         var icoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico");
         if (File.Exists(icoPath))
         {
-            try { Icon = new Icon(icoPath); } catch { }
+            try { _ownedIcon = new Icon(icoPath); Icon = _ownedIcon; } catch { }
         }
 
         Controls.Add(_webView);
@@ -59,10 +62,24 @@ public sealed class HostWindow : Form
         };
     }
 
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _ownedIcon?.Dispose();
+            _ownedIcon = null;
+        }
+        Win32InteropHelper.DestroyWindowIcons(ref _nativeBigIcon, ref _nativeSmallIcon);
+        base.Dispose(disposing);
+    }
+
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
         Win32InteropHelper.ApplyWin11WindowChrome(Handle, ResolveIsDarkTheme(AppSettingsStore.Shared.AppTheme));
+        var icoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico");
+        Win32InteropHelper.DestroyWindowIcons(ref _nativeBigIcon, ref _nativeSmallIcon);
+        (_nativeBigIcon, _nativeSmallIcon) = Win32InteropHelper.ApplyWindowIcon(Handle, icoPath);
     }
 
     public void UpdateBackdropTheme(string theme)

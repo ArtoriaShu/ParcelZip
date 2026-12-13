@@ -24,10 +24,12 @@ def read_ui(path: Path, valid: set[str]) -> dict:
     if not path.is_file():
         return results
     for row in records(path):
-        key, status = row["id"], row["status"]
-        if key not in valid or key in results or status not in LABELS or not row["actual"].strip():
+        key, status = (row.get("id") or ""), (row.get("status") or "")
+        actual = (row.get("actual") or "").strip()
+        raw_evidence = row.get("evidence") or ""
+        if key not in valid or key in results or status not in LABELS or not actual:
             raise ValueError(f"Invalid result in {path}: {row}")
-        evidence = [s.strip() for s in row["evidence"].split(";") if s.strip() and s.strip() != "-"]
+        evidence = [s.strip() for s in raw_evidence.split(";") if s.strip() and s.strip() != "-"]
         if status in ("PASS", "FAIL") and not evidence:
             raise ValueError(f"{key} requires evidence in {path}")
         for item in evidence:
@@ -47,7 +49,11 @@ def engine_results(engine: Path, platform: str) -> dict:
         for line in log.read_text(encoding="utf-8").splitlines():
             if not line.startswith(("PASS ", "FAIL ")):
                 continue
-            status, number, fmt, level, feature, detail = line.split(maxsplit=5)
+            parts = line.split(maxsplit=5)
+            if len(parts) < 5:
+                raise ValueError(f"Malformed engine result in {log}: {line}")
+            status, number, fmt, level, feature = parts[:5]
+            detail = parts[5] if len(parts) > 5 else ""
             key = prefix + number
             if key in results or not 1 <= int(number) <= len(CASES) or CASES[int(number)-1] != (fmt, int(level), feature):
                 raise ValueError(f"Unexpected case in {log}: {line}")
@@ -58,7 +64,10 @@ def engine_results(engine: Path, platform: str) -> dict:
     if catalogs.exists():
         for line in catalogs.read_text(encoding="utf-8").splitlines():
             if line.startswith((f"PASS {platform} ", f"FAIL {platform} ")):
-                status, _, lang, count, _, detail = line.split(maxsplit=5)
+            parts = line.split(maxsplit=5)
+            if len(parts) >= 5:
+                status, _, lang, count, _ = parts[:5]
+                detail = parts[5] if len(parts) > 5 else ""
                 actual = f"{count} 个键的译文、非空值与格式参数符合该平台目录" if status == "PASS" else detail
                 results["L-" + lang] = status, actual, "engine/catalog.log"
 
@@ -66,6 +75,8 @@ def engine_results(engine: Path, platform: str) -> dict:
     if perf.exists():
         for group in json.loads(perf.read_text(encoding="utf-8-sig"))["results"]:
             count = group["scale"]
+            if count not in (10000, 100000):
+                print(f"Warning: unexpected perf scale {count} in {perf}", file=sys.stderr)
             for kind, workload in group["workloads"].items():
                 metrics = (["sevenZipListSlt", "sevenZipSingleEntryStream", "sevenZipExtractAll"]
                            if kind == "archive" else ["sevenZipPackStoreZip"])

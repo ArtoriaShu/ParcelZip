@@ -205,6 +205,7 @@
 "在文件上点右键即可解压或压缩。勾选并点击「启用并继续」后才会启用，可随时在设置中关闭。" = "Right-click a file to extract or compress it. Nothing is enabled until you check it and click “Enable and Continue”; turn it off anytime in Settings.";
 "在文件上点右键即可解压或压缩。勾选并点击「启用并继续」后才会注册，可随时在设置中关闭。" = "Right-click a file to extract or compress it. Nothing is registered until you check it and click “Enable and Continue”; turn it off anytime in Settings.";
 "在新窗口中打开…" = "Open in New Window…";
+"在欢迎页显示最近打开" = "Show recent list on welcome screen";
 "在访达中快速压缩和解压" = "Compress and Extract from Finder";
 "在访达中显示" = "Reveal in Finder";
 "在访达中显示全部结果" = "Reveal All in Finder";
@@ -440,6 +441,7 @@
 "智能解压（下拉查看精确目标路径与更多模式）" = "Smart Extract (click arrow for exact destination & more modes)";
 "智能解压（隐藏压缩包）" = "Smart Extract (Hidden Archive)";
 "智能选择" = "Automatic";
+"暂无任务记录" = "No task history";
 "更多" = "More";
 "更多 ParcelZip 操作" = "More ParcelZip Actions";
 "更改…" = "Change…";
@@ -759,6 +761,7 @@
 "首次启动引导" = "First-Run Setup";
 "高压缩率" = "Maximum";
 "高级搜索" = "Advanced search";
+"默认关闭，避免访达在「下载」「桌面」「文稿」中触发系统访问提示。关闭时仍可通过右键「ParcelZip → 用 ParcelZip 打开」或拖入窗口打开伪装压缩包。" = "Off by default to avoid macOS folder-access prompts in Downloads, Desktop, or Documents. You can still open disguised archives via ParcelZip → Open with ParcelZip or by dropping them onto the window.";
 "默认右侧预览宽度" = "Default Quick Preview width";
 "默认打开方式与临时缓存" = "Default App & Temporary Cache";
 "默认用 ParcelZip 打开：%@" = "Open with ParcelZip by default: %@";

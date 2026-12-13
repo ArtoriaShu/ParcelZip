@@ -8,6 +8,7 @@ internal sealed class ArchiveWriter : IDisposable
 {
     private static readonly SemaphoreSlim Lane = new(1, 1);
     private readonly FileStream _lease;
+    private int _disposed;
     private ArchiveWriter(FileStream lease) => _lease = lease;
 
     public static async Task<ArchiveWriter> AcquireAsync(ArchiveTaskHandle? handle = null,
@@ -51,6 +52,7 @@ internal sealed class ArchiveWriter : IDisposable
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         try { _lease.Dispose(); }
         finally { Lane.Release(); }
     }

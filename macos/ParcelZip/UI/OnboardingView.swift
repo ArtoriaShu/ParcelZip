@@ -43,7 +43,7 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         self.window = window
         self.flow = flow
         window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
     }
 
     /// Called after the flow saved its final state.
@@ -365,7 +365,10 @@ struct OnboardingView: View {
             Button {
                 flow.closeForLater()
             } label: {
-                Image(systemName: "xmark").font(.system(size: 11, weight: .semibold))
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .semibold))
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
             .disabled(flow.isBusy)
@@ -411,21 +414,20 @@ struct OnboardingView: View {
     }
 
     private var footer: some View {
-        // Three columns like the Windows footer (1fr auto 1fr): equal-width sides keep the step
-        // label in the true center whether or not "Back" is shown.
         HStack(spacing: 12) {
-            HStack {
-                if flow.step != .welcome {
-                    Button(L10n.s("返回")) { flow.back() }.disabled(flow.isBusy)
-                }
+            if flow.step != .welcome {
+                Button(L10n.s("返回")) { flow.back() }
+                    .disabled(flow.isBusy)
+                    .fixedSize()
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            Spacer(minLength: 8)
             Text(L10n.f("第 %d / %d 步", flow.stepIndex + 1, OnboardingFlow.steps.count))
                 .font(.system(size: 11.5))
                 .foregroundStyle(.tertiary)
                 .fixedSize()
+            Spacer(minLength: 8)
             footerButtons
-                .frame(maxWidth: .infinity, alignment: .trailing)
+                .fixedSize()
         }
         .controlSize(.large)
         .padding(.horizontal, 18)

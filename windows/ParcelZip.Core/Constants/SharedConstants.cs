@@ -1,3 +1,4 @@
+using System.Security.Principal;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
@@ -11,7 +12,30 @@ public static partial class SharedConstants
     public const string AppId = "ParcelZip.Desktop";
     public const string SparsePackageFamilyPrefix = "ParcelZip.ShellExtension";
     public const string UrlScheme = "parcelzip";
-    public const string NamedPipeName = "ParcelZip.SingleInstance.CommandPipe.v1";
+    public const string NamedPipeBaseName = "ParcelZip.SingleInstance.CommandPipe.v1";
+
+    public static string NamedPipeName { get; } = BuildPerUserPipeName();
+
+    private static string BuildPerUserPipeName()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            try
+            {
+                using var identity = WindowsIdentity.GetCurrent();
+                var sid = identity.User?.Value;
+                if (!string.IsNullOrWhiteSpace(sid))
+                {
+                    return $"{NamedPipeBaseName}.{sid}";
+                }
+            }
+            catch
+            {
+                // Fall back to base pipe name if token query is unavailable.
+            }
+        }
+        return NamedPipeBaseName;
+    }
 
     public static string SharedConfigDirectory
     {

@@ -125,6 +125,9 @@ public final class CodeHighlighter: @unchecked Sendable {
             let hex = value.objectForKeyedSubscript("color").flatMap { $0.isString ? UInt32($0.toString().dropFirst(), radix: 16) : nil }
             badge = FileBadge(label: label, colorHex: hex)
         }
+        if badgeCache.count >= 512 {
+            badgeCache.removeAll(keepingCapacity: true)
+        }
         badgeCache[key] = badge
         return badge
     }
@@ -223,7 +226,7 @@ public final class CodeHighlighter: @unchecked Sendable {
                 }
             }
             text.append(ch)
-            utf16Length += String(ch).utf16.count
+            utf16Length += ch.utf16.count
             index = html.index(after: index)
         }
         flush()

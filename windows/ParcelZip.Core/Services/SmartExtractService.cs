@@ -164,7 +164,7 @@ public sealed partial class SmartExtractService
         return L10n.S("当前目录");
     }
 
-    [GeneratedRegex(@"\.(tar\.(gz|bz2|xz)|part\d+\.rar|(7z|zip|rar)\.\d{3})$", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\.(tar\.(gz|bz2|xz|zst|lz4|lzma|br)|part\d+\.rar|(7z|zip|rar|tar\.(gz|bz2|xz|zst|lz4|lzma|br))\.\d{3})$", RegexOptions.IgnoreCase)]
     private static partial Regex CompoundArchiveSuffixRegex();
 
     public string CleanArchiveStem(string archivePath)

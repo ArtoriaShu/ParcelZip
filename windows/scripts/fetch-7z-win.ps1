@@ -48,7 +48,11 @@ try {
     $LogPath = Join-Path $Tmp "msiexec.log"
     $proc = Start-Process -FilePath "msiexec.exe" -ArgumentList @("/a", "`"$MsiPath`"", "/qn", "TARGETDIR=`"$ExtractDir`"", "/L*v", "`"$LogPath`"") -Wait -PassThru
     if ($proc.ExitCode -ne 0) {
-        throw "msiexec administrative extraction failed with exit code $($proc.ExitCode) (log: $LogPath)"
+        if (Test-Path $LogPath) {
+            Write-Host "--- msiexec.log (tail) ---"
+            Get-Content -Path $LogPath -Tail 40 -ErrorAction SilentlyContinue | Write-Host
+        }
+        throw "msiexec administrative extraction failed with exit code $($proc.ExitCode)"
     }
 
     foreach ($pair in @(@("7z.exe", $ExePath), @("7z.dll", $DllPath), @("7z.sfx", $SfxPath))) {

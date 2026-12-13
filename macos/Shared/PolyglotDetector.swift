@@ -105,7 +105,8 @@ public struct PolyglotDetectionResult: Equatable, Sendable {
     }
 
     public var formattedOffset: String {
-        ByteCountFormatter.string(fromByteCount: Int64(payloadOffset), countStyle: .file)
+        let clamped = Int64(min(payloadOffset, UInt64(Int64.max)))
+        return ByteCountFormatter.string(fromByteCount: clamped, countStyle: .file)
     }
 
     public var statusBadgeText: String? {
@@ -175,15 +176,15 @@ public enum PolyglotDetector {
             if directType == .zip && isZipDocumentContainer {
                 return nil
             }
-            let isZip64 = (directType == .zip) ? (inspectZipTail(fileHandle: fh, fileSize: fileSize)?.isZip64 ?? false) : false
+            let zipTail = (directType == .zip) ? inspectZipTail(fileHandle: fh, fileSize: fileSize) : nil
             return PolyglotDetectionResult(
                 archiveType: directType,
                 payloadOffset: 0,
                 isDisguised: !isKnownExt,
                 disguiseContainer: nil,
-                isZip64: isZip64,
-                trailingGarbageBytes: 0,
-                archiveEndOffset: fileSize
+                isZip64: zipTail?.isZip64 ?? false,
+                trailingGarbageBytes: zipTail?.trailingGarbage ?? 0,
+                archiveEndOffset: zipTail?.archiveEndOffset ?? fileSize
             )
         }
 

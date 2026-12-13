@@ -308,7 +308,7 @@ WINDOWS_EXTRA_TRANSLATIONS: dict[str, tuple[str, str, str, str, str, str, str]] 
     ),
     "已添加 %d 项到压缩包": (
         "Added %d item(s) to archive",
-        "已新增 %d 項到壓縮包",
+        "已新增 %d 項到壓縮檔",
         "%d 項目を書庫に追加しました",
         "%d개 항목을 압축 파일에 추가함",
         "%d Element(e) zum Archiv hinzugefügt",
@@ -407,7 +407,7 @@ WINDOWS_EXTRA_TRANSLATIONS: dict[str, tuple[str, str, str, str, str, str, str]] 
     ),
     "正在进入嵌套压缩包：%@": (
         "Opening nested archive: %@",
-        "正在進入巢狀壓縮包：%@",
+        "正在進入巢狀壓縮檔：%@",
         "入れ子書庫を開いています: %@",
         "중첩 압축 파일 여는 중: %@",
         "Verschachteltes Archiv wird geöffnet: %@",
@@ -562,7 +562,7 @@ WINDOWS_EXTRA_TRANSLATIONS: dict[str, tuple[str, str, str, str, str, str, str]] 
     "请填写压缩包名称并选择输出位置。": (
         "Enter an archive name and choose an output folder.",
         "請填寫壓縮檔名稱並選擇輸出位置。",
-        "アーカイブ名を入力し、出力先フォルダーを選択してください。",
+        "アーカイブ名を入力し、出力先フォルダを選択してください。",
         "압축 파일 이름을 입력하고 출력 폴더를 선택하세요.",
         "Archivnamen eingeben und Zielordner wählen.",
         "Saisissez un nom d’archive et choisissez un dossier de sortie.",
@@ -643,11 +643,29 @@ WINDOWS_EXTRA_TRANSLATIONS: dict[str, tuple[str, str, str, str, str, str, str]] 
     "发布失败，已保留暂存目录以便恢复。\n%@": (
         "Publishing failed; the staging folder was kept so the files can be recovered.\n%@",
         "發布失敗，已保留暫存目錄以便復原。\n%@",
-        "公開に失敗しました。復元できるようステージングフォルダーを保持しています。\n%@",
+        "公開に失敗しました。復元できるようステージングフォルダを保持しています。\n%@",
         "게시에 실패했습니다. 복구할 수 있도록 임시 폴더를 보존했습니다.\n%@",
         "Veröffentlichen fehlgeschlagen; der Staging-Ordner wurde zur Wiederherstellung behalten.\n%@",
         "Échec de la publication ; le dossier de préparation a été conservé pour permettre la récupération.\n%@",
         "Error al publicar; se conservó la carpeta temporal para poder recuperar los archivos.\n%@",
+    ),
+    "系统内置播放器暂不支持此媒体格式或编码，请使用默认应用打开。": (
+        "The built-in player does not support this media format or codec. Please open it with the default app.",
+        "系統內建播放器暫不支援此媒體格式或編碼，請使用預設應用程式開啟。",
+        "内蔵プレーヤーはこのメディア形式またはコーデックに対応していません。既定のアプリで開いてください。",
+        "내장 플레이어에서 이 미디어 형식 또는 코덱을 지원하지 않습니다. 기본 앱으로 여세요.",
+        "Der integrierte Player unterstützt dieses Medienformat oder diesen Codec nicht. Bitte mit der Standard-App öffnen.",
+        "Le lecteur intégré ne prend pas en charge ce format ou codec média. Veuillez l’ouvrir avec l’application par défaut.",
+        "El reproductor integrado no admite este formato o códec multimedia. Ábrelo con la aplicación predeterminada.",
+    ),
+    "共 %d 项": (
+        "%d items",
+        "共 %d 項",
+        "%d 項目",
+        "%d개 항목",
+        "%d Elemente",
+        "%d éléments",
+        "%d elementos",
     ),
 }
 
@@ -689,8 +707,9 @@ def verify_windows_localization(translations: dict[str, tuple[str, str, str, str
             used.setdefault(unescape_literal(match.group(1)), cs.name)
     for js in sorted((WIN_ROOT / "ParcelZip.App" / "WebUI").glob("*.js")):
         text = js.read_text(encoding="utf-8")
-        for match in re.finditer(r"\bt\(\s*'((?:[^'\\]|\\.)*)'", text):
-            used.setdefault(unescape_literal(match.group(1)), js.name)
+        for match in re.finditer(r"""\bt\(\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")""", text):
+            raw = match.group(1) if match.group(1) is not None else match.group(2)
+            used.setdefault(unescape_literal(raw), js.name)
     for html in sorted((WIN_ROOT / "ParcelZip.App" / "WebUI").glob("*.html")):
         text = html.read_text(encoding="utf-8")
         for match in re.finditer(r'data-i18n(?:-title)?="([^"]*)"', text):

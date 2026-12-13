@@ -310,7 +310,7 @@
           <div class="pz-assoc-row pz-assoc-head" role="row">
             <span role="columnheader" class="pz-col-check"><span class="sr-only">${esc(t('选择'))}</span></span>
             <span role="columnheader">${esc(t('格式'))}</span>
-            <span role="columnheader">${esc(t('当前默认应用'))}</span>
+            <span role="columnheader" class="pz-col-app">${esc(t('当前默认应用'))}</span>
             <span role="columnheader">${esc(t('状态'))}</span>
           </div>
           ${panel.data.formats.map((f) => {
@@ -383,7 +383,7 @@
           ${compact ? '' : renderFullHeader()}
           ${renderToolbar(compact)}
           ${compact ? renderCompactGrid() : renderList()}
-          ${compact ? `<div class="pz-assoc-summary">${esc(t('已选择 %d 项', panel.selection.size))} · ${esc(t('勾选只表示本次要设置的格式，点击按钮后才会生效。'))}</div>` : ''}
+          ${compact ? `<div class="pz-assoc-summary"><span class="pz-assoc-summary-count">${esc(t('已选择 %d 项', panel.selection.size))}</span> · ${esc(t('勾选只表示本次要设置的格式，点击按钮后才会生效。'))}</div>` : ''}
           ${renderBanner()}
           ${compact ? '' : renderFullFooter()}
         </div>`;
@@ -398,8 +398,8 @@
           if (cb.checked) panel.selection.add(cb.dataset.id);
           else panel.selection.delete(cb.dataset.id);
           cb.closest('label')?.classList.toggle('checked', cb.checked);
-          const summary = container.querySelector('.pz-assoc-summary');
-          if (summary) summary.firstChild.textContent = t('已选择 %d 项', panel.selection.size);
+          const summaryCount = container.querySelector('.pz-assoc-summary-count');
+          if (summaryCount) summaryCount.textContent = t('已选择 %d 项', panel.selection.size);
           const footer = container.querySelector('.pz-assoc-footer-info strong');
           if (footer) footer.textContent = t('已选择 %d 种格式', panel.selection.size);
           const applyBtn = container.querySelector('[data-act="apply"]');
@@ -565,6 +565,8 @@
 
   function teardown(onGone) {
     const root = ob.root;
+    const prevFocus = ob.lastFocus;
+    ob.lastFocus = null;
     ob.open = false;
     if (ob.assocPanel) { ob.assocPanel.destroy(); ob.assocPanel = null; }
     ob.root = null;
@@ -574,8 +576,8 @@
     setTimeout(() => {
       root.remove();
       if (onGone) onGone();
-      if (ob.lastFocus && typeof ob.lastFocus.focus === 'function') {
-        try { ob.lastFocus.focus(); } catch { /* element may be gone */ }
+      if (!ob.open && prevFocus && prevFocus.isConnected && typeof prevFocus.focus === 'function') {
+        try { prevFocus.focus(); } catch { /* element may be gone */ }
       }
     }, reducedMotion() ? 0 : 220);
   }
@@ -824,12 +826,13 @@
       <p class="pz-onb-lead">${esc(t('在文件上点右键即可解压或压缩。勾选并点击「启用并继续」后才会注册，可随时在设置中关闭。'))}</p>
       <div class="pz-onb-integration"><div class="pz-assoc-loading"><div class="spinner"></div><span>${esc(t('正在检查右键菜单状态…'))}</span></div></div>`;
     setFooter({ back: true, secondary: t('跳过'), primary: t('继续'), primaryDisabled: true });
+    const session = ob.session;
     ui().invokeHost('integrationState').then((res) => {
-      if (!ob.open || STEPS[ob.stepIndex] !== 'integration') return;
+      if (!alive(session) || STEPS[ob.stepIndex] !== 'integration') return;
       ob.integration = res.explorer;
       drawIntegration(el.querySelector('.pz-onb-integration'));
     }).catch((e) => {
-      if (!ob.open || STEPS[ob.stepIndex] !== 'integration') return;
+      if (!alive(session) || STEPS[ob.stepIndex] !== 'integration') return;
       ob.integration = { isEnabled: false, mode: 'unknown', statusMessage: (e && e.message) || '' };
       drawIntegration(el.querySelector('.pz-onb-integration'));
     });
@@ -1021,9 +1024,10 @@
         <div class="pz-onb-summary"><div class="pz-assoc-loading"><div class="spinner"></div></div></div>
       </div>`;
     setFooter({ back: true, secondary: t('返回修改'), primary: t('开始使用') });
+    const session = ob.session;
     buildSummary().then((html) => {
       const box = el.querySelector('.pz-onb-summary');
-      if (box && ob.open) box.innerHTML = html;
+      if (box && alive(session) && STEPS[ob.stepIndex] === 'done') box.innerHTML = html;
     });
   }
 

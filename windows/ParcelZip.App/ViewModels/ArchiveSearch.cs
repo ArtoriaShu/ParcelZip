@@ -10,7 +10,7 @@ public sealed partial class ArchiveDocumentViewModel
     private (List<ArchiveEntry> Source, List<string[]> Hits)? _searchResults;
 
     public async Task<object> FindFilesAsync(int scope, string query, string extension, string? minMB,
-        string? since, CancellationToken token)
+        string? since, CancellationToken token, CancellationToken timeoutToken = default)
     {
         var revision = ++_searchRevision;
         var source = _allEntries;
@@ -18,71 +18,98 @@ public sealed partial class ArchiveDocumentViewModel
         var directory = _currentDirectoryPath;
         var cp = CodePage;
         var skipJunk = _settings.SkipMacJunkOnExtract;
-        var hits = new List<string[]>();
-        int encrypted = 0, failed = 0, limited = 0;
-        var workspace = NestedWorkspaceManager.Shared;
-        var scratch = new List<string>();
+        var explicitType = Metadata?.PolyglotDetection is { } det && (det.PayloadOffset > 0 || det.IsDisguised)
+            ? det.ArchiveType
+            : (DetectedArchiveType?)null;
         _searchResults = null;
-        if (frame is null) return new { hits, partial = false };
+        if (frame is null) return new { hits = Array.Empty<string[]>(), partial = false };
+
         var ext = extension.Trim().TrimStart('.');
-        double.TryParse(minMB, NumberStyles.Float, CultureInfo.InvariantCulture, out var mb);
+        var normalizedMin = minMB?.Trim().Replace(',', '.');
+        double.TryParse(normalizedMin, NumberStyles.Float, CultureInfo.InvariantCulture, out var mb);
+        if (!double.IsFinite(mb) || mb < 0) mb = 0;
         DateTime.TryParseExact(since, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var start);
-        var stack = new Stack<(string File, List<ArchiveEntry> Entries, string[] Path)>();
-        stack.Push((frame.ArchivePath, source, []));
-        ulong left = 256UL * 1024 * 1024;
-        int count = 0, archives = 0;
-        try
+
+        var (hits, encrypted, failed, limited, timedOut) = await Task.Run(async () =>
         {
-            while (stack.TryPop(out var current))
+            var localHits = new List<string[]>();
+            int localEncrypted = 0, localFailed = 0, localLimited = 0;
+            bool localTimedOut = false;
+            var workspace = NestedWorkspaceManager.Shared;
+            var scratch = new List<string>();
+            var stack = new Stack<(string File, List<ArchiveEntry> Entries, string[] Path)>();
+            stack.Push((frame.ArchivePath, source, []));
+            ulong left = 256UL * 1024 * 1024;
+            int count = 0, archives = 0;
+            try
             {
-                foreach (var e in current.Entries)
+                while (stack.TryPop(out var current))
                 {
-                    if (++count % 256 == 0) await Task.Yield();
-                    token.ThrowIfCancellationRequested();
-                    if (source != _allEntries || revision != _searchRevision) return Finish(false);
-                    if (count > 150000 || hits.Count >= 1000) { limited++; return Finish(false); }
-                    if (e.IsDirectory || skipJunk && IsMacJunk(e) || scope == 0 && e.ParentPath != directory) continue;
-                    if (e.NormalizedPath.Contains(query, StringComparison.OrdinalIgnoreCase)
-                        && (ext.Length == 0 || e.FileExtension.Equals(ext, StringComparison.OrdinalIgnoreCase))
-                        && (mb <= 0 || e.UncompressedSize >= mb * 1048576)
-                        && (start == default || e.ModifiedDate >= start))
-                        hits.Add([.. current.Path, e.Id]);
-                    if (scope != 2 || !e.IsKnownArchiveFile) continue;
-                    var password = current.Path.Length == 0 ? frame.Password : null;
-                    if (e.IsEncrypted && password is null) { encrypted++; continue; }
-                    if (current.Path.Length >= 4 || archives >= 48 || e.UncompressedSize is not { } size ||
-                        size > left) { limited++; continue; }
-                    left -= size;
-                    archives++;
-                    try
+                    foreach (var e in current.Entries)
                     {
-                        var dir = workspace.AllocateScratchDirectory(size);
-                        scratch.Add(dir);
-                        var child = await SevenZipEngine.Shared.ExtractSingleFileToTempAsync(
-                            current.File, e.Path, Path.Combine(dir, "inner"), password, cp,
-                            maxOutputBytes: size, cancellationToken: token);
-                        var listing = await SevenZipEngine.Shared.ListArchiveAsync(child, codePage: cp, cancellationToken: token);
-                        stack.Push((child, listing.Entries, [.. current.Path, e.Id]));
+                        if (++count % 1024 == 0) token.ThrowIfCancellationRequested();
+                        if (source != _allEntries || revision != _searchRevision)
+                            return (localHits, localEncrypted, localFailed, localLimited, false);
+                        if (count > 150000 || localHits.Count >= 1000)
+                        {
+                            localLimited++;
+                            return (localHits, localEncrypted, localFailed, localLimited, false);
+                        }
+                        if (e.IsDirectory || skipJunk && IsMacJunk(e) || scope == 0 && e.ParentPath != directory) continue;
+                        if (e.NormalizedPath.Contains(query, StringComparison.OrdinalIgnoreCase)
+                            && (ext.Length == 0 || e.FileExtension.Equals(ext, StringComparison.OrdinalIgnoreCase))
+                            && (mb <= 0 || e.UncompressedSize >= mb * 1048576)
+                            && (start == default || e.ModifiedDate >= start))
+                            localHits.Add([.. current.Path, e.Id]);
+                        if (scope != 2 || !e.IsKnownArchiveFile) continue;
+                        var password = current.Path.Length == 0 ? frame.Password : null;
+                        if (e.IsEncrypted && password is null) { localEncrypted++; continue; }
+                        if (current.Path.Length >= 4 || archives >= 48 || e.UncompressedSize is not { } size ||
+                            size > left) { localLimited++; continue; }
+                        left -= size;
+                        archives++;
+                        try
+                        {
+                            var dir = workspace.AllocateScratchDirectory(size);
+                            scratch.Add(dir);
+                            var safeName = WindowsPathSanitizer.SanitizeSegment(e.Name);
+                            if (string.IsNullOrEmpty(safeName) || safeName is "." or "..") safeName = "inner";
+                            var child = await SevenZipEngine.Shared.ExtractSingleFileToTempAsync(
+                                current.File, e.Path, Path.Combine(dir, safeName), password, cp,
+                                explicitType: current.Path.Length == 0 ? explicitType : null,
+                                maxOutputBytes: size, cancellationToken: token).ConfigureAwait(false);
+                            var listing = await SevenZipEngine.Shared.ListArchiveAsync(child, codePage: cp, cancellationToken: token).ConfigureAwait(false);
+                            stack.Push((child, listing.Entries, [.. current.Path, e.Id]));
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            throw;
+                        }
+                        catch (ArchiveEngineException ex) when (ex.Kind == ArchiveEngineErrorKind.Cancelled)
+                        {
+                            throw new OperationCanceledException(token);
+                        }
+                        catch (ArchiveEngineException ex) when (ex.Kind is ArchiveEngineErrorKind.PasswordRequired or ArchiveEngineErrorKind.WrongPassword)
+                        { localEncrypted++; }
+                        catch (Exception ex) when (ex is ArchiveEngineException or IOException or UnauthorizedAccessException)
+                        { localFailed++; }
                     }
-                    catch (ArchiveEngineException ex) when (ex.Kind is ArchiveEngineErrorKind.PasswordRequired or ArchiveEngineErrorKind.WrongPassword)
-                    { encrypted++; }
-                    catch (Exception ex) when (ex is ArchiveEngineException or IOException or UnauthorizedAccessException)
-                    { failed++; }
                 }
             }
-        }
-        catch (OperationCanceledException) { return Finish(true); }
-        finally
-        {
-            foreach (var dir in scratch) workspace.ReleaseScratchDirectory(dir);
-        }
-        return Finish(false);
+            catch (OperationCanceledException)
+            {
+                localTimedOut = timeoutToken.IsCancellationRequested;
+            }
+            finally
+            {
+                foreach (var dir in scratch) workspace.ReleaseScratchDirectory(dir);
+            }
+            return (localHits, localEncrypted, localFailed, localLimited, localTimedOut);
+        }, CancellationToken.None);
 
-        object Finish(bool timedOut)
-        {
-            if (revision == _searchRevision && source == _allEntries && ReferenceEquals(frame, CurrentFrame)) _searchResults = (source, hits);
-            return new { hits, encrypted, failed, limited, timedOut, partial = timedOut || encrypted + failed + limited > 0 };
-        }
+        if (revision == _searchRevision && source == _allEntries && ReferenceEquals(frame, CurrentFrame))
+            _searchResults = (source, hits);
+        return new { hits, encrypted, failed, limited, timedOut, partial = timedOut || encrypted + failed + limited > 0 };
     }
 
     public async Task<string?> LocateFileAsync(int index)

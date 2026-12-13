@@ -358,7 +358,7 @@ public static class PreviewImageTranscoder
     {
         try
         {
-            using var fs = File.OpenRead(path);
+            using var fs = OpenSharedRead(path);
             int headerLen = (int)Math.Min(fs.Length, 256 * 1024);
             if (headerLen < 10) return (null, null, null);
             var buf = new byte[headerLen];
@@ -546,7 +546,7 @@ public static class PreviewImageTranscoder
     {
         try
         {
-            using var fs = File.OpenRead(path);
+            using var fs = OpenSharedRead(path);
             Span<byte> hdr = stackalloc byte[24];
             if (fs.Read(hdr) == 24 && hdr[0] == 0x89 && hdr[1] == 0x50)
             {
@@ -576,71 +576,109 @@ public static class PreviewImageTranscoder
         height = 0;
         try
         {
-            var info = new FileInfo(rawPath);
-            if (!info.Exists || info.Length > 180L * 1024 * 1024) return false;
-            var data = File.ReadAllBytes(rawPath);
+            using var fs = OpenSharedRead(rawPath);
+            long fileLength = fs.Length;
+            if (fileLength < 1024 || fileLength > 180L * 1024 * 1024) return false;
 
-            int bestStart = -1, bestLen = 0, bestMaxDim = 0;
+            long bestStart = -1, bestLen = 0;
+            int bestMaxDim = 0;
             bool bestMeetsMinDim = false;
             int minLength = preferredMaxDimension.HasValue ? 1024 : 8192;
-            int searchPos = 0;
-            while (searchPos + 16 < data.Length)
+
+            // Stream-scan with a 256 KB sliding window instead of loading a 180 MB RAW file into RAM.
+            const int chunkSize = 256 * 1024;
+            var chunk = new byte[chunkSize + 4];
+            long fileOffset = 0;
+            int carry = 0;
+
+            while (fileOffset < fileLength)
             {
-                int soi = FindSequence(data, searchPos, 0xFF, 0xD8, 0xFF);
-                if (soi < 0 || soi + 3 >= data.Length) break;
-                byte next = data[soi + 3];
-                if (next is not (0xE0 or 0xE1 or 0xDB or 0xC0 or 0xC4 or 0xFE))
+                fs.Seek(fileOffset, SeekOrigin.Begin);
+                int toRead = (int)Math.Min(chunkSize, fileLength - fileOffset);
+                int read = ReadFully(fs, chunk, carry, toRead);
+                if (read <= 0) break;
+
+                int totalInBuf = carry + read;
+                long bufBaseOffset = fileOffset - carry;
+                int searchLimit = totalInBuf - 3;
+                long jumpedTo = -1;
+
+                for (int i = 0; i <= searchLimit; i++)
                 {
-                    searchPos = soi + 3;
-                    continue;
-                }
-                // Walk JPEG segments to find real EOI (FF D9)
-                int end = WalkJpegEnd(data, soi);
-                if (end > soi)
-                {
-                    int len = end - soi;
-                    if (len >= minLength)
+                    if (chunk[i] != 0xFF || chunk[i + 1] != 0xD8 || chunk[i + 2] != 0xFF) continue;
+                    byte next = chunk[i + 3];
+                    if (next is not (0xE0 or 0xE1 or 0xDB or 0xC0 or 0xC4 or 0xFE)) continue;
+
+                    long soiOffset = bufBaseOffset + i;
+                    long endOffset = WalkJpegEndStream(fs, soiOffset, fileLength, out int? cw, out int? ch);
+                    if (endOffset > soiOffset)
                     {
-                        if (!preferredMaxDimension.HasValue)
+                        long len = endOffset - soiOffset;
+                        if (len >= minLength)
                         {
-                            if (len > bestLen)
+                            if (!preferredMaxDimension.HasValue)
                             {
-                                bestStart = soi;
-                                bestLen = len;
+                                if (len > bestLen)
+                                {
+                                    bestStart = soiOffset;
+                                    bestLen = len;
+                                }
+                            }
+                            else
+                            {
+                                int candMaxDim = Math.Max(cw ?? 0, ch ?? 0);
+                                bool candMeets = candMaxDim >= preferredMaxDimension.Value;
+                                bool take = bestStart < 0;
+                                if (!take)
+                                {
+                                    if (candMeets && !bestMeetsMinDim) take = true;
+                                    else if (candMeets && bestMeetsMinDim) take = candMaxDim < bestMaxDim || (candMaxDim == bestMaxDim && len < bestLen);
+                                    else if (!candMeets && !bestMeetsMinDim) take = candMaxDim > bestMaxDim || (candMaxDim == bestMaxDim && len > bestLen);
+                                }
+                                if (take)
+                                {
+                                    bestStart = soiOffset;
+                                    bestLen = len;
+                                    bestMaxDim = candMaxDim;
+                                    bestMeetsMinDim = candMeets;
+                                }
                             }
                         }
-                        else
+
+                        if (endOffset >= bufBaseOffset + totalInBuf - 3)
                         {
-                            var (cw, ch) = TryReadJpegDimensionsFromSpan(data.AsSpan(soi, len));
-                            int candMaxDim = Math.Max(cw ?? 0, ch ?? 0);
-                            bool candMeets = candMaxDim >= preferredMaxDimension.Value;
-                            bool take = bestStart < 0;
-                            if (!take)
-                            {
-                                if (candMeets && !bestMeetsMinDim) take = true;
-                                else if (candMeets && bestMeetsMinDim) take = candMaxDim < bestMaxDim || (candMaxDim == bestMaxDim && len < bestLen);
-                                else if (!candMeets && !bestMeetsMinDim) take = candMaxDim > bestMaxDim || (candMaxDim == bestMaxDim && len > bestLen);
-                            }
-                            if (take)
-                            {
-                                bestStart = soi;
-                                bestLen = len;
-                                bestMaxDim = candMaxDim;
-                                bestMeetsMinDim = candMeets;
-                            }
+                            jumpedTo = endOffset;
+                            break;
                         }
+                        i = (int)(endOffset - bufBaseOffset) - 1;
                     }
-                    searchPos = end;
+                }
+
+                if (jumpedTo >= 0)
+                {
+                    fileOffset = jumpedTo;
+                    carry = 0;
                 }
                 else
                 {
-                    searchPos = soi + 3;
+                    fileOffset += read;
+                    if (totalInBuf >= 3)
+                    {
+                        chunk[0] = chunk[totalInBuf - 3];
+                        chunk[1] = chunk[totalInBuf - 2];
+                        chunk[2] = chunk[totalInBuf - 1];
+                        carry = 3;
+                    }
+                    else
+                    {
+                        carry = 0;
+                    }
                 }
             }
 
             if (bestStart >= 0 && bestLen >= minLength)
             {
-                WriteAtomicSpan(outJpgPath, data.AsSpan(bestStart, bestLen));
+                WriteAtomicFromStreamSlice(outJpgPath, fs, bestStart, bestLen);
                 var (w, h) = TryReadJpegDimensions(outJpgPath);
                 width = w ?? 0;
                 height = h ?? 0;
@@ -651,84 +689,141 @@ public static class PreviewImageTranscoder
         return false;
     }
 
-    private static (int? W, int? H) TryReadJpegDimensionsFromSpan(ReadOnlySpan<byte> buf)
+    private static int ReadFully(Stream stream, byte[] buffer, int offset, int count)
     {
-        if (buf.Length < 16 || buf[0] != 0xFF || buf[1] != 0xD8) return (null, null);
-        int pos = 2;
-        int limit = Math.Min(buf.Length, 256 * 1024);
-        while (pos + 4 < limit)
+        int total = 0;
+        while (total < count)
         {
-            if (buf[pos] != 0xFF) break;
-            while (pos < limit && buf[pos] == 0xFF) pos++;
-            if (pos >= limit) break;
-            byte marker = buf[pos++];
-            if (marker is 0xD9 or 0xDA) break;
-            if (pos + 2 > limit) break;
-            int segLen = (buf[pos] << 8) | buf[pos + 1];
-            if (segLen < 2 || pos + segLen > limit) break;
-            if ((marker is >= 0xC0 and <= 0xC3) || (marker is >= 0xC5 and <= 0xC7) || (marker is >= 0xC9 and <= 0xCB))
-            {
-                if (segLen >= 7)
-                {
-                    int h = (buf[pos + 3] << 8) | buf[pos + 4];
-                    int w = (buf[pos + 5] << 8) | buf[pos + 6];
-                    return (w > 0 ? w : null, h > 0 ? h : null);
-                }
-            }
-            pos += segLen;
+            int n = stream.Read(buffer, offset + total, count - total);
+            if (n <= 0) break;
+            total += n;
         }
-        return (null, null);
+        return total;
     }
 
-    private static int WalkJpegEnd(byte[] data, int soi)
+    private static long WalkJpegEndStream(FileStream fs, long soi, long fileLength, out int? width, out int? height)
     {
-        int pos = soi + 2;
+        width = null;
+        height = null;
+        long pos = soi + 2;
         bool sawSof = false;
-        while (pos + 2 <= data.Length)
+        Span<byte> hdr = stackalloc byte[10];
+        var scanBuf = new byte[65536];
+
+        while (pos + 2 <= fileLength)
         {
-            if (data[pos] != 0xFF) return -1;
-            while (pos < data.Length && data[pos] == 0xFF) pos++;
-            if (pos >= data.Length) return -1;
-            byte marker = data[pos++];
+            fs.Seek(pos, SeekOrigin.Begin);
+            int b = fs.ReadByte();
+            if (b != 0xFF) return -1;
+            pos++;
+            while (pos < fileLength)
+            {
+                b = fs.ReadByte();
+                if (b < 0) return -1;
+                pos++;
+                if (b != 0xFF) break;
+            }
+            if (b == 0xFF || b < 0) return -1;
+            byte marker = (byte)b;
             if (marker == 0xD9) return sawSof ? pos : -1;
             if (marker is 0x01 or (>= 0xD0 and <= 0xD7)) continue;
-            if (pos + 2 > data.Length) return -1;
-            int segLen = (data[pos] << 8) | data[pos + 1];
-            if (segLen < 2 || pos + segLen > data.Length) return -1;
-            if ((marker is >= 0xC0 and <= 0xC3) || (marker is >= 0xC5 and <= 0xC7) || (marker is >= 0xC9 and <= 0xCB)) sawSof = true;
-            pos += segLen;
-            if (marker == 0xDA) // Start of Scan: scan entropy-coded data until non-stuffed FF D9
+            if (pos + 2 > fileLength) return -1;
+
+            int lenRead = fs.Read(hdr[..2]);
+            if (lenRead < 2) return -1;
+            int segLen = (hdr[0] << 8) | hdr[1];
+            if (segLen < 2 || pos + segLen > fileLength) return -1;
+
+            if ((marker is >= 0xC0 and <= 0xC3) || (marker is >= 0xC5 and <= 0xC7) || (marker is >= 0xC9 and <= 0xCB))
             {
-                while (pos + 1 < data.Length)
+                sawSof = true;
+                if (segLen >= 7 && width is null)
                 {
-                    if (data[pos] == 0xFF)
+                    if (fs.Read(hdr[..5]) == 5)
                     {
-                        byte m = data[pos + 1];
-                        if (m == 0x00 || (m is >= 0xD0 and <= 0xD7))
+                        int h = (hdr[1] << 8) | hdr[2];
+                        int w = (hdr[3] << 8) | hdr[4];
+                        if (w > 0 && h > 0)
                         {
-                            pos += 2;
-                            continue;
+                            width = w;
+                            height = h;
                         }
-                        if (m == 0xD9) return sawSof ? pos + 2 : -1;
-                        if (m == 0xFF) { pos++; continue; }
-                        // Another marker inside scan (e.g. progressive JPEG second SOS)
-                        break;
                     }
-                    pos++;
+                }
+            }
+
+            pos += segLen;
+            if (marker == 0xDA) // Start of Scan: stream-scan entropy data until non-stuffed FF D9 or next marker
+            {
+                fs.Seek(pos, SeekOrigin.Begin);
+                bool prevFF = false;
+                while (pos < fileLength)
+                {
+                    int toRead = (int)Math.Min(scanBuf.Length, fileLength - pos);
+                    int n = fs.Read(scanBuf, 0, toRead);
+                    if (n <= 0) return -1;
+
+                    bool resumedMarker = false;
+                    for (int k = 0; k < n; k++)
+                    {
+                        byte cur = scanBuf[k];
+                        if (prevFF)
+                        {
+                            if (cur == 0x00 || (cur is >= 0xD0 and <= 0xD7))
+                            {
+                                prevFF = false;
+                                continue;
+                            }
+                            if (cur == 0xD9)
+                            {
+                                return sawSof ? pos + k + 1 : -1;
+                            }
+                            if (cur == 0xFF)
+                            {
+                                continue;
+                            }
+                            // Another marker inside scan (e.g. progressive JPEG second SOS): rewind to the 0xFF
+                            pos = pos + k - 1;
+                            resumedMarker = true;
+                            break;
+                        }
+                        if (cur == 0xFF)
+                        {
+                            prevFF = true;
+                        }
+                    }
+                    if (resumedMarker) break;
+                    pos += n;
                 }
             }
         }
         return -1;
     }
 
-    private static int FindSequence(byte[] data, int start, byte b0, byte b1, byte b2)
+    private static void WriteAtomicFromStreamSlice(string destPath, FileStream src, long offset, long length)
     {
-        int limit = data.Length - 3;
-        for (int i = start; i <= limit; i++)
+        var tmp = destPath + $".tmp.{Guid.NewGuid():N}";
+        try
         {
-            if (data[i] == b0 && data[i + 1] == b1 && data[i + 2] == b2) return i;
+            src.Seek(offset, SeekOrigin.Begin);
+            using (var dst = new FileStream(WindowsPathSanitizer.ToLongPath(tmp), FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                var buf = new byte[65536];
+                long remaining = length;
+                while (remaining > 0)
+                {
+                    int n = src.Read(buf, 0, (int)Math.Min(buf.Length, remaining));
+                    if (n <= 0) break;
+                    dst.Write(buf, 0, n);
+                    remaining -= n;
+                }
+            }
+            PublishTempFile(tmp, destPath);
         }
-        return -1;
+        finally
+        {
+            WindowsPathSanitizer.SafeDeleteFile(tmp, maxRetries: 1);
+        }
     }
 
     // =========================================================================
@@ -802,8 +897,8 @@ public static class PreviewImageTranscoder
         height = 0;
         try
         {
-            if (new FileInfo(icnsPath).Length > 64L * 1024L * 1024L) return false;
-            var data = File.ReadAllBytes(icnsPath);
+            var data = ReadAllBytesShared(icnsPath, maxBytes: 64L * 1024L * 1024L);
+            if (data is null) return false;
             if (data.Length < 16 || data[0] != (byte)'i' || data[1] != (byte)'c' || data[2] != (byte)'n' || data[3] != (byte)'s')
                 return false;
 
@@ -869,8 +964,8 @@ public static class PreviewImageTranscoder
         height = 0;
         try
         {
-            if (new FileInfo(tgaPath).Length > 64L * 1024L * 1024L) return false;
-            var data = File.ReadAllBytes(tgaPath);
+            var data = ReadAllBytesShared(tgaPath, maxBytes: 64L * 1024L * 1024L);
+            if (data is null) return false;
             if (data.Length < 18) return false;
             int idLen = data[0];
             int colorMapType = data[1];
@@ -977,8 +1072,8 @@ public static class PreviewImageTranscoder
         height = 0;
         try
         {
-            if (new FileInfo(path).Length > 64L * 1024L * 1024L) return false;
-            var data = File.ReadAllBytes(path);
+            var data = ReadAllBytesShared(path, maxBytes: 64L * 1024L * 1024L);
+            if (data is null) return false;
             if (data.Length < 7 || data[0] != (byte)'P') return false;
             char magic = (char)data[1];
             if (magic is < '1' or > '6') return false;
@@ -1034,9 +1129,9 @@ public static class PreviewImageTranscoder
             {
                 for (int i = 0; i < totalPixels; i++, pos += 3)
                 {
-                    rgba[i * 4] = (byte)(data[pos] * 255 / maxVal);
-                    rgba[i * 4 + 1] = (byte)(data[pos + 1] * 255 / maxVal);
-                    rgba[i * 4 + 2] = (byte)(data[pos + 2] * 255 / maxVal);
+                    rgba[i * 4] = (byte)Math.Clamp(data[pos] * 255 / maxVal, 0, 255);
+                    rgba[i * 4 + 1] = (byte)Math.Clamp(data[pos + 1] * 255 / maxVal, 0, 255);
+                    rgba[i * 4 + 2] = (byte)Math.Clamp(data[pos + 2] * 255 / maxVal, 0, 255);
                     rgba[i * 4 + 3] = 255;
                 }
             }
@@ -1044,7 +1139,7 @@ public static class PreviewImageTranscoder
             {
                 for (int i = 0; i < totalPixels; i++, pos++)
                 {
-                    byte g = (byte)(data[pos] * 255 / maxVal);
+                    byte g = (byte)Math.Clamp(data[pos] * 255 / maxVal, 0, 255);
                     rgba[i * 4] = g; rgba[i * 4 + 1] = g; rgba[i * 4 + 2] = g; rgba[i * 4 + 3] = 255;
                 }
             }
@@ -1482,6 +1577,16 @@ public static class PreviewImageTranscoder
     private static FileStream OpenSharedRead(string path) =>
         new(WindowsPathSanitizer.ToLongPath(path), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
 
+    private static byte[]? ReadAllBytesShared(string path, long maxBytes)
+    {
+        using var fs = OpenSharedRead(path);
+        if (fs.Length > maxBytes) return null;
+        var len = (int)fs.Length;
+        var buf = new byte[len];
+        int read = ReadFully(fs, buf, 0, len);
+        return read == len ? buf : buf[..read];
+    }
+
     private static void PublishTempFile(string tempPath, string destPath)
     {
         try
@@ -1582,16 +1687,6 @@ public static class PreviewImageTranscoder
         try { File.SetLastWriteTimeUtc(path, DateTime.UtcNow); } catch { }
     }
 
-    private static void WriteAtomic(string path, byte[] bytes)
-    {
-        var tmp = path + ".tmp." + Guid.NewGuid().ToString("N")[..8];
-        File.WriteAllBytes(tmp, bytes);
-        try { File.Move(tmp, path, overwrite: true); }
-        catch
-        {
-            try { File.Delete(tmp); } catch { }
-            if (!File.Exists(path)) throw;
-        }
-        PreviewCacheManager.Shared.NoteDerivedFileWritten(path);
-    }
+    private static void WriteAtomic(string path, byte[] bytes) =>
+        WriteAtomicSpan(path, bytes);
 }

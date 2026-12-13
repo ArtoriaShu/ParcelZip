@@ -81,16 +81,19 @@ struct FileAssociationsPanel: View {
                             Spacer(minLength: 2)
                             stateDot(item)
                         }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
                     .toggleStyle(.checkbox)
                     .padding(.horizontal, 9)
-                    .frame(height: 30)
+                    .frame(maxWidth: .infinity, minHeight: 30, maxHeight: 30, alignment: .leading)
                     .background(
                         RoundedRectangle(cornerRadius: PZRadius.medium, style: .continuous)
                             .fill(model.selection.contains(item.id) ? Color.accentColor.opacity(0.1) : Color.primary.opacity(0.03)))
                     .overlay(
                         RoundedRectangle(cornerRadius: PZRadius.medium, style: .continuous)
                             .strokeBorder(model.selection.contains(item.id) ? Color.accentColor.opacity(0.7) : Color.primary.opacity(0.1)))
+                    .contentShape(RoundedRectangle(cornerRadius: PZRadius.medium, style: .continuous))
                     .help("\(item.format.typeDescription) · .\(item.format.extensions.joined(separator: " .")) · \(L10n.f("当前默认：%@", defaultAppText(item)))")
                     .accessibilityValue(stateText(item))
                 }
@@ -183,15 +186,17 @@ struct FileAssociationsPanel: View {
                     .contentShape(Rectangle())
                     .onTapGesture { toggle(item.id) }
                     .background(model.selection.contains(item.id) ? Color.accentColor.opacity(0.07) : Color.clear)
-                    Divider().opacity(0.5)
+                    if item.id != model.items.last?.id {
+                        Divider().opacity(0.5)
+                    }
                 }
             }
         }
         }
         .frame(minHeight: 160, maxHeight: 300)
-        .clipShape(RoundedRectangle(cornerRadius: PZRadius.medium))
-        .background(RoundedRectangle(cornerRadius: PZRadius.medium).fill(Color.primary.opacity(0.02)))
-        .overlay(RoundedRectangle(cornerRadius: PZRadius.medium).strokeBorder(Color.primary.opacity(0.1)))
+        .clipShape(RoundedRectangle(cornerRadius: PZRadius.medium, style: .continuous))
+        .background(RoundedRectangle(cornerRadius: PZRadius.medium, style: .continuous).fill(Color.primary.opacity(0.02)))
+        .overlay(RoundedRectangle(cornerRadius: PZRadius.medium, style: .continuous).strokeBorder(Color.primary.opacity(0.1)))
         .disabled(model.isBusy)
     }
 

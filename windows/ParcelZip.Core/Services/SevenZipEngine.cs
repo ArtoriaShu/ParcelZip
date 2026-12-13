@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using ParcelZip.Core.Localization;
@@ -84,7 +85,6 @@ public sealed class ArchiveTaskHandle
 /// </summary>
 internal readonly record struct PasswordTransport(string? Flag, string? Stdin)
 {
-    private const int MaxStdinBytes = 2048; // stays far below the OS pipe buffer, so writing never blocks
     private const int PromptRepeats = 4;    // update commands may prompt more than once (open + write)
 
     public static PasswordTransport ForRead(string? password) =>
@@ -95,11 +95,13 @@ internal readonly record struct PasswordTransport(string? Flag, string? Stdin)
 
     private static PasswordTransport Create(string password, string? flag)
     {
-        var stdin = string.Concat(Enumerable.Repeat(password + "\n", PromptRepeats));
         bool singleLine = password.IndexOfAny(['\r', '\n']) < 0;
-        return singleLine && Encoding.UTF8.GetByteCount(stdin) <= MaxStdinBytes
-            ? new(flag, stdin)
-            : new($"-p{password}", null);
+        if (!singleLine)
+        {
+            return new($"-p{password}", null);
+        }
+        var stdin = string.Concat(Enumerable.Repeat(password + "\n", PromptRepeats));
+        return new(flag, stdin);
     }
 
     public void AddFlag(List<string> arguments)
@@ -351,6 +353,13 @@ public sealed class SevenZipEngine
     public static readonly SevenZipEngine Shared = new();
     private readonly object _listingLock = new();
     private (FastZipExtractor.ArchiveFileStamp Stamp, ArchiveMetadata Metadata, ArchiveEntry[] Entries)? _recentZipListing;
+    private static readonly object PolyglotCacheLock = new();
+    private static readonly Dictionary<string, (FastZipExtractor.ArchiveFileStamp Stamp, PolyglotDetectionResult? Result)> PolyglotCache =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CreateHardLinkW(string lpFileName, string lpExistingFileName, IntPtr lpSecurityAttributes);
 
     private static readonly string[] MacJunkExclusions =
     {
@@ -559,8 +568,6 @@ public sealed class SevenZipEngine
         if (skipMacJunk)
         {
             switches.AddRange(MacJunkExclusions);
-            switches.Add("-xr!._*");
-            switches.Add("-xr!*/._*");
         }
         if (logEntries) switches.Add("-bb1");
         if (listFile is not null)
@@ -999,7 +1006,7 @@ public sealed class SevenZipEngine
                         var fullSrc = Path.GetFullPath(src);
                         var name = Path.GetFileName(fullSrc.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
                         var dest = Path.Combine(targetDir, name);
-                        StageItemForAdd(fullSrc, dest);
+                        StageItemForAdd(fullSrc, dest, handle);
                         stagedRelative.Add(string.Join("/", segments) + "/" + name);
                     }
 
@@ -1112,46 +1119,92 @@ public sealed class SevenZipEngine
         }
     }
 
-    private static void StageItemForAdd(string source, string destination)
+    private static void StageItemForAdd(string source, string destination, ArchiveTaskHandle handle)
     {
+        handle.CheckCancellation();
         var longSrc = WindowsPathSanitizer.ToLongPath(source);
         var longDst = WindowsPathSanitizer.ToLongPath(destination);
         if (Directory.Exists(longSrc))
         {
-            CopyDirectoryRecursive(source, destination, depth: 0);
+            CopyDirectoryRecursive(source, destination, depth: 0, handle: handle);
         }
         else if (File.Exists(longSrc))
         {
-            File.Copy(longSrc, longDst, overwrite: true);
+            StageFileForAdd(longSrc, longDst);
         }
     }
 
-    private static void CopyDirectoryRecursive(string sourceDir, string destDir, int depth)
+    private static void StageFileForAdd(string longSrc, string longDst)
     {
+        if (OperatingSystem.IsWindows())
+        {
+            try
+            {
+                if (File.Exists(longDst)) File.Delete(longDst);
+                if (CreateHardLinkW(longDst, longSrc, IntPtr.Zero)) return;
+            }
+            catch
+            {
+                // Cross-volume or non-NTFS: fall back to copy below.
+            }
+        }
+        File.Copy(longSrc, longDst, overwrite: true);
+    }
+
+    private static void CopyDirectoryRecursive(string sourceDir, string destDir, int depth, ArchiveTaskHandle handle)
+    {
+        handle.CheckCancellation();
         if (depth > 64) return; // Guard against symlink/junction cycles
         var longSrcDir = WindowsPathSanitizer.ToLongPath(sourceDir);
         var longDestDir = WindowsPathSanitizer.ToLongPath(destDir);
         Directory.CreateDirectory(longDestDir);
         foreach (var file in Directory.EnumerateFiles(longSrcDir))
         {
+            handle.CheckCancellation();
             var destFile = Path.Combine(destDir, Path.GetFileName(file));
-            File.Copy(file, WindowsPathSanitizer.ToLongPath(destFile), overwrite: true);
+            StageFileForAdd(file, WindowsPathSanitizer.ToLongPath(destFile));
         }
         foreach (var dir in Directory.EnumerateDirectories(longSrcDir))
         {
+            handle.CheckCancellation();
             try
             {
                 if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0) continue;
             }
             catch { continue; }
-            CopyDirectoryRecursive(dir, Path.Combine(destDir, Path.GetFileName(dir)), depth + 1);
+            CopyDirectoryRecursive(dir, Path.Combine(destDir, Path.GetFileName(dir)), depth + 1, handle);
         }
     }
 
     private static PolyglotDetectionResult? DetectForRead(string path, DetectedArchiveType? explicitType)
     {
         if (explicitType is not (null or DetectedArchiveType.Zip)) return null;
-        var detection = PolyglotDetector.Detect(path);
+        PolyglotDetectionResult? detection;
+        var stamp = FastZipExtractor.GetArchiveStamp(path);
+        if (stamp is { } current)
+        {
+            lock (PolyglotCacheLock)
+            {
+                if (PolyglotCache.TryGetValue(path, out var cached) && cached.Stamp == current)
+                {
+                    detection = cached.Result;
+                    return explicitType is null || detection?.ArchiveType == explicitType ? detection : null;
+                }
+            }
+            detection = PolyglotDetector.Detect(path);
+            if (FastZipExtractor.GetArchiveStamp(path) == current)
+            {
+                lock (PolyglotCacheLock)
+                {
+                    if (PolyglotCache.Count >= 16) PolyglotCache.Clear();
+                    PolyglotCache[path] = (current, detection);
+                }
+            }
+        }
+        else
+        {
+            detection = PolyglotDetector.Detect(path);
+        }
         return explicitType is null || detection?.ArchiveType == explicitType ? detection : null;
     }
 
@@ -1259,19 +1312,41 @@ public sealed class SevenZipEngine
         using var process = new Process { StartInfo = psi };
         process.Start();
         handle.Attach(process);
+        Task? stdinTask = null;
         Task<string>? stderrTask = null;
         try
         {
-            // Secrets travel over stdin (7-Zip's interactive prompt), never the command line that other
-            // processes and process-auditing logs can read.
-            if (stdinText is not null) process.StandardInput.Write(stdinText);
-            process.StandardInput.Close();
-
             stderrTask = Task.Run(() =>
             {
                 try { return process.StandardError.ReadToEnd(); }
                 catch { return string.Empty; }
             });
+
+            // Secrets travel over stdin (7-Zip's interactive prompt), never the command line that other
+            // processes and process-auditing logs can read. Write asynchronously so even large single-line
+            // passwords never deadlock on the pipe buffer and fast-exiting 7z.exe never causes broken-pipe crashes.
+            if (stdinText is not null)
+            {
+                var payload = stdinText;
+                stdinTask = Task.Run(() =>
+                {
+                    try
+                    {
+                        process.StandardInput.Write(payload);
+                        process.StandardInput.Flush();
+                    }
+                    catch (IOException) { }
+                    catch (ObjectDisposedException) { }
+                    finally
+                    {
+                        try { process.StandardInput.Close(); } catch { }
+                    }
+                });
+            }
+            else
+            {
+                try { process.StandardInput.Close(); } catch { }
+            }
 
             string stdoutText = string.Empty;
             if (binaryStdout is not null)
@@ -1317,6 +1392,10 @@ public sealed class SevenZipEngine
         finally
         {
             try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { }
+            if (stdinTask is not null)
+            {
+                try { stdinTask.Wait(500); } catch { }
+            }
             if (stderrTask is not null)
             {
                 try { stderrTask.Wait(1000); } catch { }

@@ -8,6 +8,7 @@ public struct ArchiveEntry: Identifiable, Hashable, Sendable {
     public let path: String             // Exact path reported by 7zz (used when passing target paths back to 7zz)
     public let name: String             // File or folder basename
     public let parentPath: String       // Parent directory path inside archive ("" for root)
+    public let fileExtension: String    // Cached lowercased file extension (avoids repeated NSString bridging on 100k items)
     public let isDirectory: Bool
     public let uncompressedSize: UInt64? // nil when the archive listing omits the size (e.g. bzip2)
     public var size: UInt64 { uncompressedSize ?? 0 } // Known bytes for extraction estimates
@@ -46,7 +47,14 @@ public struct ArchiveEntry: Identifiable, Hashable, Sendable {
         self.attributes = attributes
 
         let parts = trimmed.split(separator: "/", omittingEmptySubsequences: true)
-        self.name = parts.last.map(String.init) ?? trimmed
+        let basename = parts.last.map(String.init) ?? trimmed
+        self.name = basename
+        if let dot = basename.lastIndex(of: "."), dot != basename.startIndex {
+            let afterDot = basename.index(after: dot)
+            self.fileExtension = afterDot < basename.endIndex ? basename[afterDot...].lowercased() : ""
+        } else {
+            self.fileExtension = ""
+        }
         if parts.count > 1 {
             self.parentPath = parts.dropLast().joined(separator: "/")
         } else {
@@ -54,119 +62,104 @@ public struct ArchiveEntry: Identifiable, Hashable, Sendable {
         }
     }
 
-    public var fileExtension: String {
-        (name as NSString).pathExtension.lowercased()
-    }
+    private static let cameraRAWExtensions: Set<String> = [
+        "dng", "cr2", "cr3", "crw", "nef", "nrw", "arw", "srf", "sr2",
+        "raf", "orf", "rw2", "pef", "srw", "3fr", "fff", "iiq", "rwl",
+        "x3f", "erf", "mrw", "dcr", "kdc", "gpr", "raw", "mos", "mef"
+    ]
+    private static let svgExtensions: Set<String> = ["svg", "svgz"]
+    private static let animatedImageExtensions: Set<String> = ["gif", "webp", "apng", "png"]
+    private static let rasterImageExtensions: Set<String> = [
+        "jpg", "jpeg", "jfif", "jpe", "pjpeg", "pjp",
+        "png", "gif", "webp", "apng", "heic", "heif",
+        "bmp", "dib", "tiff", "tif", "avif", "ico", "cur", "icns",
+        "jp2", "j2k", "jpf", "jxl", "tga", "exr", "hdr", "dds",
+        "psd", "psb", "wdp", "hdp", "jxr",
+        "ppm", "pgm", "pbm", "pnm", "xbm", "pcx", "sgi", "pct", "pict", "qoi"
+    ]
+    private static let videoExtensions: Set<String> = [
+        "mp4", "mov", "m4v", "3gp", "3g2", "webm", "mkv", "avi",
+        "mpg", "mpeg", "m2v", "flv", "f4v", "wmv", "asf",
+        "ts", "mts", "m2ts", "ogv", "vob", "rm", "rmvb"
+    ]
+    private static let audioExtensions: Set<String> = [
+        "mp3", "m4a", "wav", "aac", "flac", "aiff", "aif", "aifc",
+        "caf", "alac", "ogg", "oga", "opus", "wma", "weba", "mka",
+        "amr", "ape", "wv", "mpc", "ac3", "dts", "mid", "midi"
+    ]
+    private static let markdownExtensions: Set<String> = ["md", "markdown", "mdown", "mkd", "mdx"]
+    private static let subtitleExtensions: Set<String> = [
+        "lrc", "srt", "ass", "ssa", "vtt", "sub", "sbv",
+        "smi", "sami", "ttml", "dfxp", "trc", "yrc"
+    ]
+    private static let htmlExtensions: Set<String> = ["html", "htm", "xhtml"]
+    private static let tabularExtensions: Set<String> = ["csv", "tsv"]
+    private static let fontExtensions: Set<String> = ["ttf", "otf", "woff", "woff2", "ttc"]
+    private static let officeExtensions: Set<String> = [
+        "docx", "xlsx", "pptx", "odt", "ods", "odp", "doc", "xls", "ppt", "pages", "numbers", "key"
+    ]
+    private static let knownTextExtensions: Set<String> = [
+        "txt", "text", "json", "jsonc", "json5", "jsonl", "ndjson",
+        "xml", "xsd", "xsl", "xslt", "dtd", "rss", "atom", "kml", "gpx",
+        "yaml", "yml", "toml", "ini", "cfg", "conf", "cnf", "env", "properties",
+        "cs", "csx", "xaml", "csproj", "sln", "props", "targets", "ps1", "psm1", "bat", "cmd", "reg", "inf",
+        "swift", "c", "h", "cpp", "cxx", "cc", "hpp", "hxx", "hh", "m", "mm",
+        "py", "pyi", "js", "mjs", "cjs", "ts", "mts", "cts", "tsx", "jsx",
+        "css", "scss", "sass", "less", "sh", "zsh", "bash", "fish", "rb", "go", "rs",
+        "java", "kt", "kts", "scala", "groovy", "gradle", "lua", "php", "pl", "pm", "r", "dart",
+        "vue", "svelte", "astro", "zig", "nim", "ex", "exs", "erl", "hs", "ml", "clj", "jl",
+        "fs", "fsx", "vb", "vbs", "asm", "s", "sql", "graphql", "gql", "proto", "prisma", "sol",
+        "tf", "hcl", "nix", "cmake", "mk", "mak", "glsl", "hlsl", "wgsl", "metal", "vert", "frag",
+        "log", "out", "err", "trace", "plist", "strings", "xcconfig", "pbxproj", "entitlements",
+        "nfo", "diz", "asc", "ans", "me", "1st", "cue", "m3u", "m3u8", "pls", "xspf", "opml",
+        "vcf", "ics", "vcard", "sfv", "md5", "sha1", "sha256", "sha512",
+        "tex", "latex", "bib", "rst", "adoc", "asciidoc", "org", "diff", "patch",
+        "iss", "nsi", "nsh", "spec", "desktop", "service", "manifest",
+        "gitignore", "gitattributes", "gitmodules", "editorconfig", "dockerignore", "npmrc"
+    ]
+    private static let extensionlessTextNames: Set<String> = [
+        "readme", "license", "licence", "copying", "notice", "makefile", "gnumakefile",
+        "dockerfile", "containerfile", "vagrantfile", "procfile", "rakefile", "justfile",
+        "changelog", "changes", "history", "news", "todo", "authors", "contributors",
+        "contributing", "podfile", "gemfile", "brewfile", "fastfile", "cartfile", "hosts"
+    ]
 
     /// Native camera RAW formats decoded via macOS ImageIO (embedded preview + full RAW decode).
-    public var isCameraRAWFile: Bool {
-        [
-            "dng", "cr2", "cr3", "crw", "nef", "nrw", "arw", "srf", "sr2",
-            "raf", "orf", "rw2", "pef", "srw", "3fr", "fff", "iiq", "rwl",
-            "x3f", "erf", "mrw", "dcr", "kdc", "gpr", "raw", "mos", "mef"
-        ].contains(fileExtension)
-    }
+    public var isCameraRAWFile: Bool { Self.cameraRAWExtensions.contains(fileExtension) }
 
     /// Vector SVG images.
-    public var isSVGFile: Bool {
-        ["svg", "svgz"].contains(fileExtension)
-    }
+    public var isSVGFile: Bool { Self.svgExtensions.contains(fileExtension) }
 
     /// Raster image formats that may contain multiple animation frames (GIF, WebP, APNG).
-    public var isAnimatedImageCandidate: Bool {
-        ["gif", "webp", "apng", "png"].contains(fileExtension)
-    }
+    public var isAnimatedImageCandidate: Bool { Self.animatedImageExtensions.contains(fileExtension) }
 
     public var isImageFile: Bool {
-        [
-            "jpg", "jpeg", "jfif", "jpe", "pjpeg", "pjp",
-            "png", "gif", "webp", "apng", "heic", "heif",
-            "bmp", "dib", "tiff", "tif", "avif", "ico", "cur", "icns",
-            "jp2", "j2k", "jpf", "jxl", "tga", "exr", "hdr", "dds",
-            "psd", "psb", "wdp", "hdp", "jxr",
-            "ppm", "pgm", "pbm", "pnm", "xbm", "pcx", "sgi", "pct", "pict", "qoi"
-        ].contains(fileExtension) || isCameraRAWFile
+        Self.rasterImageExtensions.contains(fileExtension) || isCameraRAWFile
     }
 
-    public var isVideoFile: Bool {
-        [
-            "mp4", "mov", "m4v", "3gp", "3g2", "webm", "mkv", "avi",
-            "mpg", "mpeg", "m2v", "flv", "f4v", "wmv", "asf",
-            "ts", "mts", "m2ts", "ogv", "vob", "rm", "rmvb"
-        ].contains(fileExtension)
-    }
+    public var isVideoFile: Bool { Self.videoExtensions.contains(fileExtension) }
 
-    public var isAudioFile: Bool {
-        [
-            "mp3", "m4a", "wav", "aac", "flac", "aiff", "aif", "aifc",
-            "caf", "alac", "ogg", "oga", "opus", "wma", "weba", "mka",
-            "amr", "ape", "wv", "mpc", "ac3", "dts", "mid", "midi"
-        ].contains(fileExtension)
-    }
+    public var isAudioFile: Bool { Self.audioExtensions.contains(fileExtension) }
 
-    public var isMarkdownFile: Bool {
-        ["md", "markdown", "mdown", "mkd", "mdx"].contains(fileExtension)
-    }
+    public var isMarkdownFile: Bool { Self.markdownExtensions.contains(fileExtension) }
 
-    public var isSubtitleFile: Bool {
-        [
-            "lrc", "srt", "ass", "ssa", "vtt", "sub", "sbv",
-            "smi", "sami", "ttml", "dfxp", "trc", "yrc"
-        ].contains(fileExtension)
-    }
+    public var isSubtitleFile: Bool { Self.subtitleExtensions.contains(fileExtension) }
 
-    public var isHTMLFile: Bool {
-        ["html", "htm", "xhtml"].contains(fileExtension)
-    }
+    public var isHTMLFile: Bool { Self.htmlExtensions.contains(fileExtension) }
 
-    public var isTabularFile: Bool {
-        ["csv", "tsv"].contains(fileExtension)
-    }
+    public var isTabularFile: Bool { Self.tabularExtensions.contains(fileExtension) }
 
-    public var isRTFFile: Bool {
-        fileExtension == "rtf"
-    }
+    public var isRTFFile: Bool { fileExtension == "rtf" }
 
-    public var isFontFile: Bool {
-        ["ttf", "otf", "woff", "woff2", "ttc"].contains(fileExtension)
-    }
+    public var isFontFile: Bool { Self.fontExtensions.contains(fileExtension) }
 
-    public var isOfficeDocumentFile: Bool {
-        ["docx", "xlsx", "pptx", "odt", "ods", "odp", "doc", "xls", "ppt", "pages", "numbers", "key"].contains(fileExtension)
-    }
+    public var isOfficeDocumentFile: Bool { Self.officeExtensions.contains(fileExtension) }
 
     public var isTextLikeFile: Bool {
         if isMarkdownFile || isSubtitleFile || isHTMLFile || isTabularFile { return true }
-        let knownTextExtensions: Set<String> = [
-            "txt", "text", "json", "jsonc", "json5", "jsonl", "ndjson",
-            "xml", "xsd", "xsl", "xslt", "dtd", "rss", "atom", "kml", "gpx",
-            "yaml", "yml", "toml", "ini", "cfg", "conf", "cnf", "env", "properties",
-            "cs", "csx", "xaml", "csproj", "sln", "props", "targets", "ps1", "psm1", "bat", "cmd", "reg", "inf",
-            "swift", "c", "h", "cpp", "cxx", "cc", "hpp", "hxx", "hh", "m", "mm",
-            "py", "pyi", "js", "mjs", "cjs", "ts", "mts", "cts", "tsx", "jsx",
-            "css", "scss", "sass", "less", "sh", "zsh", "bash", "fish", "rb", "go", "rs",
-            "java", "kt", "kts", "scala", "groovy", "gradle", "lua", "php", "pl", "pm", "r", "dart",
-            "vue", "svelte", "astro", "zig", "nim", "ex", "exs", "erl", "hs", "ml", "clj", "jl",
-            "fs", "fsx", "vb", "vbs", "asm", "s", "sql", "graphql", "gql", "proto", "prisma", "sol",
-            "tf", "hcl", "nix", "cmake", "mk", "mak", "glsl", "hlsl", "wgsl", "metal", "vert", "frag",
-            "log", "out", "err", "trace", "plist", "strings", "xcconfig", "pbxproj", "entitlements",
-            "nfo", "diz", "asc", "ans", "me", "1st", "cue", "m3u", "m3u8", "pls", "xspf", "opml",
-            "vcf", "ics", "vcard", "sfv", "md5", "sha1", "sha256", "sha512",
-            "tex", "latex", "bib", "rst", "adoc", "asciidoc", "org", "diff", "patch",
-            "iss", "nsi", "nsh", "spec", "desktop", "service", "manifest",
-            "gitignore", "gitattributes", "gitmodules", "editorconfig", "dockerignore", "npmrc"
-        ]
-        if knownTextExtensions.contains(fileExtension) {
-            return true
-        }
+        if Self.knownTextExtensions.contains(fileExtension) { return true }
         if fileExtension.isEmpty {
-            let lowerName = name.lowercased()
-            return [
-                "readme", "license", "licence", "copying", "notice", "makefile", "gnumakefile",
-                "dockerfile", "containerfile", "vagrantfile", "procfile", "rakefile", "justfile",
-                "changelog", "changes", "history", "news", "todo", "authors", "contributors",
-                "contributing", "podfile", "gemfile", "brewfile", "fastfile", "cartfile", "hosts"
-            ].contains(lowerName)
+            return Self.extensionlessTextNames.contains(name.lowercased())
         }
         return false
     }

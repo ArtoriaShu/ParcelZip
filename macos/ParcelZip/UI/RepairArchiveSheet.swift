@@ -100,20 +100,16 @@ public struct RepairArchiveSheet: View {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(det.isDisguised ? L10n.s("检测到伪装 / 偏移结构") : L10n.s("标准压缩包结构"))
                                     .font(.system(size: 13, weight: .semibold))
-                                HStack(spacing: 10) {
-                                    Text(L10n.f("格式：%@", det.archiveType.displayName + (det.isZip64 ? " (ZIP64)" : "")))
-                                    if det.payloadOffset > 0 {
-                                        Text(L10n.f("前置偏移：%@", det.formattedOffset))
-                                    }
-                                    if let container = det.disguiseContainer {
-                                        Text(L10n.f("伪装外壳：%@", container))
-                                    }
-                                    if det.trailingGarbageBytes > 0 {
-                                        Text(L10n.f("尾部冗余：%@", formatByteCount(det.trailingGarbageBytes)))
-                                    }
-                                }
-                                .font(.system(size: 11.5).monospacedDigit())
-                                .foregroundStyle(.secondary)
+                                let details = [
+                                    L10n.f("格式：%@", det.archiveType.displayName + (det.isZip64 ? " (ZIP64)" : "")),
+                                    det.payloadOffset > 0 ? L10n.f("前置偏移：%@", det.formattedOffset) : nil,
+                                    det.disguiseContainer.map { L10n.f("伪装外壳：%@", $0) },
+                                    det.trailingGarbageBytes > 0 ? L10n.f("尾部冗余：%@", formatByteCount(det.trailingGarbageBytes)) : nil
+                                ].compactMap { $0 }.joined(separator: "  ·  ")
+                                Text(details)
+                                    .font(.system(size: 11.5).monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
                             Spacer()
                         }
@@ -201,6 +197,7 @@ public struct RepairArchiveSheet: View {
                             .foregroundStyle(.secondary)
                         SecureField(L10n.s("无密码请留空"), text: $password)
                             .textFieldStyle(.roundedBorder)
+                            .disabled(isRunning || isVerifyingRepaired)
                     }
 
                     // Live progress
@@ -213,12 +210,12 @@ public struct RepairArchiveSheet: View {
                                     .lineLimit(1)
                                 Spacer()
                                 if prog.fractionCompleted >= 0 {
-                                    Text("\(Int((prog.fractionCompleted * 100).rounded()))%")
+                                    Text("\(Int((min(max(prog.fractionCompleted, 0), 1) * 100).rounded()))%")
                                         .font(.system(size: 11.5).monospacedDigit())
                                 }
                             }
                             if prog.fractionCompleted >= 0 {
-                                ProgressView(value: prog.fractionCompleted)
+                                ProgressView(value: min(max(prog.fractionCompleted, 0), 1))
                             } else {
                                 ProgressView()
                             }
@@ -249,27 +246,6 @@ public struct RepairArchiveSheet: View {
             Divider()
 
             HStack {
-                if let rep = report, rep.succeeded {
-                    Button(L10n.s("在访达中显示")) {
-                        NSWorkspace.shared.activateFileViewerSelecting([rep.outputURL])
-                    }
-                    Button {
-                        copyReportToPasteboard(rep)
-                    } label: {
-            PZStableLabel(copiedReport ? L10n.s("已复制报告") : L10n.s("复制报告"),
-                          variants: [L10n.s("已复制报告"), L10n.s("复制报告")])
-        }
-                    if rep.mode == .stripDisguiseAndFixStructure {
-                        Button(L10n.s("校验完整性")) {
-                            verifyRepairedArchive(rep.outputURL)
-                        }
-                        .disabled(isVerifyingRepaired)
-                        Button(L10n.s("打开修复包")) {
-                            onOpenRepaired(rep.outputURL)
-                        }
-                        .buttonStyle(.borderedProminent)
-                    }
-                }
                 Spacer()
                 Button {
                     if isRunning || isVerifyingRepaired {
@@ -278,12 +254,18 @@ public struct RepairArchiveSheet: View {
                         onClose()
                     }
                 } label: {
-            PZStableLabel((isRunning || isVerifyingRepaired) ? L10n.s("停止") : L10n.s("关闭"),
-                          variants: [L10n.s("停止"), L10n.s("关闭")])
-        }
+                    PZStableLabel((isRunning || isVerifyingRepaired) ? L10n.s("停止") : L10n.s("关闭"),
+                                  variants: [L10n.s("停止"), L10n.s("关闭")])
+                }
                 .keyboardShortcut(.cancelAction)
 
-                if report == nil || report?.succeeded == false {
+                if let rep = report, rep.succeeded, rep.mode == .stripDisguiseAndFixStructure {
+                    Button(L10n.s("打开修复包")) {
+                        onOpenRepaired(rep.outputURL)
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent)
+                } else if report == nil || report?.succeeded == false {
                     Button(L10n.s("开始修复")) {
                         startRepair()
                     }
@@ -400,9 +382,31 @@ public struct RepairArchiveSheet: View {
                     .background(Color.orange.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
                 }
             }
+            if rep.succeeded {
+                HStack(spacing: 8) {
+                    Button(L10n.s("在访达中显示")) {
+                        NSWorkspace.shared.activateFileViewerSelecting([rep.outputURL])
+                    }
+                    Button {
+                        copyReportToPasteboard(rep)
+                    } label: {
+                        PZStableLabel(copiedReport ? L10n.s("已复制报告") : L10n.s("复制报告"),
+                                      variants: [L10n.s("已复制报告"), L10n.s("复制报告")])
+                    }
+                    if rep.mode == .stripDisguiseAndFixStructure {
+                        Button(L10n.s("校验完整性")) {
+                            verifyRepairedArchive(rep.outputURL)
+                        }
+                        .disabled(isVerifyingRepaired)
+                    }
+                    Spacer()
+                }
+                .controlSize(.small)
+                .padding(.top, 2)
+            }
         }
         .padding(12)
-        .background(Color.green.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+        .background((rep.succeeded ? Color.green : Color.orange).opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     private func updateDefaultOutputForMode(_ mode: RepairMode) {

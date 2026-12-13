@@ -30,6 +30,13 @@
             <svg class="tbi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7.5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 10.5v6M9 13.5h6"/></svg>
             <span data-i18n="新建">新建</span>
           </button>
+
+          <div class="recent-menu-wrap" id="recent-menu-wrap">
+            <button id="btn-recent" class="tool-btn icon-only" type="button" data-i18n-title="最近打开" aria-haspopup="menu" aria-expanded="false">
+              <svg class="tbi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v4.5l3 1.8"/></svg>
+            </button>
+            <div id="recent-dropdown" class="dropdown-menu recent-dropdown hidden" role="menu"></div>
+          </div>
         </div>
         <div class="title-stack" data-drag-region="true"><span id="titlebar-title" class="titlebar-title" data-drag-region="true">ParcelZip</span></div>
       </div>
@@ -56,28 +63,28 @@
           </button>
           <div id="extract-dropdown" class="dropdown-menu hidden" role="menu">
             <div id="extract-destination"></div>
-            <button class="dropdown-item" data-extract="smart" role="menuitem">
+            <button type="button" class="dropdown-item" data-extract="smart" role="menuitem">
               <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l1.7 5.1 5.3 1.9-5.3 1.9L12 17.5l-1.7-5.1L5 10.5l5.3-1.9z"/><path d="M18.5 16.5l.6 1.6 1.4.4-1.4.5-.6 1.5-.6-1.5-1.4-.5 1.4-.4z"/></svg>
               <span class="dropdown-title" data-i18n="智能解压到此处">智能解压到此处</span>
             </button>
-            <button class="dropdown-item" data-extract="here" role="menuitem">
+            <button type="button" class="dropdown-item" data-extract="here" role="menuitem">
               <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7.5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
               <span class="dropdown-title" data-i18n="解压到当前文件夹">解压到当前文件夹</span>
             </button>
-            <button class="dropdown-item" data-extract="folder" role="menuitem">
+            <button type="button" class="dropdown-item" data-extract="folder" role="menuitem">
               <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7.5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 10.5v6M9.5 14l2.5 2.5 2.5-2.5"/></svg>
               <span class="dropdown-title" data-i18n="解压到同名文件夹（自动展开单一内层包）">解压到同名文件夹（自动展开单一内层包）</span>
             </button>
-            <button class="dropdown-item" data-extract="custom" role="menuitem">
+            <button type="button" class="dropdown-item" data-extract="custom" role="menuitem">
               <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7.5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M8.5 14h.01M12 14h.01M15.5 14h.01"/></svg>
               <span class="dropdown-title" data-i18n="解压到指定目录…">解压到指定目录…</span>
             </button>
             <div class="dropdown-sep"></div>
-            <button class="dropdown-item accent-item" data-extract="recursive" id="menu-extract-recursive" role="menuitem">
+            <button type="button" class="dropdown-item accent-item" data-extract="recursive" id="menu-extract-recursive" role="menuitem">
               <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5 3.5 8 12 12.5 20.5 8z"/><path d="m3.5 12 8.5 4.5 8.5-4.5"/><path d="m3.5 16 8.5 4.5 8.5-4.5"/></svg>
               <span class="dropdown-title" data-i18n="逐层解压全部内容">逐层解压全部内容</span>
             </button>
-            <button class="dropdown-item" data-extract="selected" id="menu-extract-selected" role="menuitem">
+            <button type="button" class="dropdown-item" data-extract="selected" id="menu-extract-selected" role="menuitem">
               <svg class="mi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="m8.5 12.2 2.4 2.4 4.6-4.8"/></svg>
               <span class="dropdown-title" data-i18n="仅提取选中项到…">仅提取选中项到…</span>
             </button>
@@ -192,8 +199,41 @@
             </button>
           </div>
 
-          <button id="recent-button" class="btn btn-ghost" data-i18n="最近打开"></button>
           <p class="welcome-drop-hint" data-i18n="松开鼠标即可打开压缩包或添加到归档">松开鼠标即可打开压缩包或添加到归档</p>
+        </div>
+
+        <div id="welcome-split-card" class="welcome-split-card hidden">
+          <div class="welcome-split-left">
+            <div class="welcome-emblem welcome-emblem-sm">
+              <svg viewBox="0 0 512 512" aria-hidden="true"><use href="#pz-appicon"/></svg><span class="welcome-drop-badge" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v12M6.5 11.5 12 17l5.5-5.5"/></svg></span>
+            </div>
+            <h1 class="welcome-split-title">ParcelZip</h1>
+            <p class="welcome-split-sub" data-i18n="拖入 .mp4、.jpg 等文件即可识别">拖入 .mp4、.jpg 等文件即可识别</p>
+            <div class="welcome-split-actions">
+              <button id="welcome-split-open-btn" class="btn btn-primary btn-lg" type="button">
+                <svg class="tbi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 12v5.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-10a2 2 0 0 1 2-2h4l2 2h1.5"/><path d="M18.5 3.5v5M16 6h5"/></svg>
+                <span data-i18n="打开压缩包…">打开压缩包…</span>
+              </button>
+              <button id="welcome-split-new-btn" class="btn btn-secondary btn-lg" type="button">
+                <svg class="tbi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 17V8a2 2 0 0 1 2-2h3.5l1.8 1.8"/><rect x="7.5" y="9" width="14" height="10.5" rx="2"/><path d="M14.5 11.8v5M12 14.3h5"/></svg>
+                <span data-i18n="新建压缩包…">新建压缩包…</span>
+              </button>
+              <button id="welcome-split-repair-btn" class="btn btn-ghost btn-lg" type="button">
+                <svg class="tbi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.6 4.2a4.6 4.6 0 0 0-5.5 6L3.8 15.5a1.9 1.9 0 0 0 2.7 2.7l5.3-5.3a4.6 4.6 0 0 0 6-5.5l-2.6 2.6-2.4-.3-.3-2.4z"/></svg>
+                <span data-i18n="修复压缩包">修复压缩包</span>
+              </button>
+            </div>
+          </div>
+          <div class="welcome-split-right">
+            <div class="welcome-split-head">
+              <span class="welcome-split-head-title">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v4.5l3 1.8"/></svg>
+                <span data-i18n="最近打开">最近打开</span>
+              </span>
+              <button id="welcome-split-clear" type="button" class="welcome-split-clear" data-i18n="清空记录">清空记录</button>
+            </div>
+            <div id="welcome-split-list" class="welcome-split-list"></div>
+          </div>
         </div>
 
         <div class="welcome-features">
@@ -271,11 +311,11 @@
                 <svg width="17" height="17" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1" y="1" width="6" height="6" rx="1"/><rect x="11" y="1" width="6" height="6" rx="1"/><rect x="1" y="11" width="6" height="6" rx="1"/><rect x="11" y="11" width="6" height="6" rx="1"/></svg>
               </button>
               <div id="view-panel" popover>
-                <div class="view-line"><button data-view="list" data-i18n="详细列表"></button><button data-view="grid" data-i18n="大图标"></button><button data-view="gallery" data-i18n="画廊"></button></div>
+                <div class="view-line"><button type="button" data-view="list" data-i18n="详细列表"></button><button type="button" data-view="grid" data-i18n="大图标"></button><button type="button" data-view="gallery" data-i18n="画廊"></button></div>
                 <label for="tile-scale" data-i18n="图标大小"></label>
                 <input type="range" id="tile-scale" min="64" max="256" step="1">
-                <div class="view-line"><button data-px="64" data-i18n="小"></button><button data-px="128" data-i18n="中"></button><button data-px="192" data-i18n="大"></button><button data-px="256" data-i18n="超大"></button></div>
-                <div class="view-line"><button id="advanced-search" data-i18n="高级搜索"></button></div>
+                <div class="view-line"><button type="button" data-px="64" data-i18n="小"></button><button type="button" data-px="128" data-i18n="中"></button><button type="button" data-px="192" data-i18n="大"></button><button type="button" data-px="256" data-i18n="超大"></button></div>
+                <div class="view-line"><button type="button" id="advanced-search" data-i18n="高级搜索"></button></div>
                 <label id="solid-control" class="hidden"><input type="checkbox" id="solid-thumbs"><span data-i18n="固实压缩包缩略图（可能较慢）"></span></label>
                 <label for="image-scope" data-i18n="仅图片"></label>
                 <select id="image-scope"><option value="0" data-i18n="全部文件"></option><option value="1" data-i18n="仅图片"></option><option value="2" data-i18n="含子目录的图片"></option></select>
@@ -345,8 +385,8 @@
               <div id="preview-subtitle" class="preview-subtitle"></div>
             </div>
             <div class="preview-actions" id="preview-actions">
-              <button id="gallery-rotate" class="mini-btn" data-i18n-title="旋转">↻</button>
-              <button id="gallery-details" class="mini-btn" data-i18n-title="显示详情">ⓘ</button>
+              <button id="gallery-rotate" type="button" class="mini-btn" data-i18n-title="旋转">↻</button>
+              <button id="gallery-details" type="button" class="mini-btn" data-i18n-title="显示详情" aria-pressed="true">ⓘ</button>
               <!-- Image zoom controls -->
               <div id="preview-zoom-controls" class="zoom-controls hidden">
                 <button id="btn-zoom-out" class="mini-btn" type="button" data-i18n-title="缩小">−</button>
@@ -387,25 +427,25 @@
                   <svg class="icon-xs" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6.25" stroke="currentColor" stroke-width="1.3"/><circle cx="5.4" cy="8" r="0.95" fill="currentColor"/><circle cx="8" cy="8" r="0.95" fill="currentColor"/><circle cx="10.6" cy="8" r="0.95" fill="currentColor"/></svg>
                 </button>
                 <div id="preview-more-menu" class="dropdown-menu preview-more-menu hidden" role="menu">
-                  <button class="dropdown-item" data-more="lightbox" role="menuitem"><span class="dropdown-title" data-i18n="全窗口预览">全窗口预览</span><span class="dropdown-kbd">Space</span></button>
-                  <button class="dropdown-item" data-more="external" role="menuitem"><span class="dropdown-title" data-i18n="用默认应用打开">用默认应用打开</span></button>
-                  <button class="dropdown-item" data-more="extract" role="menuitem"><span class="dropdown-title" data-i18n="提取到…">提取到…</span></button>
+                  <button type="button" class="dropdown-item" data-more="lightbox" role="menuitem"><span class="dropdown-title" data-i18n="全窗口预览">全窗口预览</span><span class="dropdown-kbd">Space</span></button>
+                  <button type="button" class="dropdown-item" data-more="external" role="menuitem"><span class="dropdown-title" data-i18n="用默认应用打开">用默认应用打开</span></button>
+                  <button type="button" class="dropdown-item" data-more="extract" role="menuitem"><span class="dropdown-title" data-i18n="提取到…">提取到…</span></button>
                   <div class="dropdown-sep"></div>
                   <div class="dropdown-section" data-i18n="预览区占比">预览区占比</div>
                   <div id="layout-presets" class="preset-list" role="group">
-                    <button class="dropdown-item seg-btn" data-preset="26" role="menuitemradio"><span class="dropdown-title" data-i18n="紧凑预览（26% 宽）">紧凑预览（26% 宽）</span></button>
-                    <button class="dropdown-item seg-btn active" data-preset="40" role="menuitemradio"><span class="dropdown-title" data-i18n="标准预览（40% 宽）">标准预览（40% 宽）</span></button>
-                    <button class="dropdown-item seg-btn" data-preset="55" role="menuitemradio"><span class="dropdown-title" data-i18n="半屏预览（55% 宽）">半屏预览（55% 宽）</span></button>
-                    <button class="dropdown-item seg-btn" data-preset="72" role="menuitemradio"><span class="dropdown-title" data-i18n="沉浸大图（72% 宽）">沉浸大图（72% 宽）</span></button>
+                    <button type="button" class="dropdown-item seg-btn" data-preset="26" role="menuitemradio"><span class="dropdown-title" data-i18n="紧凑预览（26% 宽）">紧凑预览（26% 宽）</span></button>
+                    <button type="button" class="dropdown-item seg-btn active" data-preset="40" role="menuitemradio"><span class="dropdown-title" data-i18n="标准预览（40% 宽）">标准预览（40% 宽）</span></button>
+                    <button type="button" class="dropdown-item seg-btn" data-preset="55" role="menuitemradio"><span class="dropdown-title" data-i18n="半屏预览（55% 宽）">半屏预览（55% 宽）</span></button>
+                    <button type="button" class="dropdown-item seg-btn" data-preset="72" role="menuitemradio"><span class="dropdown-title" data-i18n="沉浸大图（72% 宽）">沉浸大图（72% 宽）</span></button>
                   </div>
                   <div class="dropdown-sep"></div>
                   <div class="dropdown-section" data-i18n="缩略图栏">缩略图栏</div>
                   <div class="preset-list" role="group">
-                    <button class="dropdown-item seg-btn" data-filmstrip="images" role="menuitemradio"><span class="dropdown-title" data-i18n="仅图片">仅图片</span></button>
-                    <button class="dropdown-item seg-btn" data-filmstrip="all" role="menuitemradio"><span class="dropdown-title" data-i18n="所有文件">所有文件</span></button>
+                    <button type="button" class="dropdown-item seg-btn" data-filmstrip="images" role="menuitemradio"><span class="dropdown-title" data-i18n="仅图片">仅图片</span></button>
+                    <button type="button" class="dropdown-item seg-btn" data-filmstrip="all" role="menuitemradio"><span class="dropdown-title" data-i18n="所有文件">所有文件</span></button>
                   </div>
                   <div class="dropdown-sep"></div>
-                  <button class="dropdown-item" data-more="focus" role="menuitem"><span id="more-focus-label" class="dropdown-title" data-i18n="隐藏侧边栏 · 专注看图">隐藏侧边栏 · 专注看图</span></button>
+                  <button type="button" class="dropdown-item" data-more="focus" role="menuitem"><span id="more-focus-label" class="dropdown-title" data-i18n="隐藏侧边栏 · 专注看图">隐藏侧边栏 · 专注看图</span></button>
                 </div>
               </div>
               <!-- Extract current -->
@@ -455,14 +495,14 @@
         <span id="status-selection" class="status-selection hidden"></span>
         <button id="extract-picked" class="mini-btn hidden" type="button"></button>
       </div>
-      <button id="job-toggle" class="status-link-btn" data-i18n="任务中心" popovertarget="job-panel"></button>
+      <button id="job-toggle" type="button" class="status-link-btn" data-i18n="任务中心" popovertarget="job-panel"></button>
       <div id="job-panel" popover>
-        <div class="view-line"><strong data-i18n="任务中心"></strong><button id="jobs-clear" data-i18n="清空记录"></button></div>
+        <div class="view-line job-panel-head"><strong data-i18n="任务中心"></strong><button type="button" id="jobs-clear" data-i18n="清空记录"></button></div>
         <div id="job-space"></div>
-        <div class="view-line">
-          <button id="choose-job-dir" data-i18n="选择目录…"></button>
-          <button class="hidden" id="job-extract" data-i18n="解压到所选目录"></button>
-          <button class="hidden" id="job-picked"></button>
+        <div class="view-line job-panel-actions">
+          <button type="button" id="choose-job-dir" data-i18n="选择目录…"></button>
+          <button type="button" class="hidden" id="job-extract" data-i18n="解压到所选目录"></button>
+          <button type="button" class="hidden" id="job-picked"></button>
         </div>
         <div id="job-list"></div>
       </div>

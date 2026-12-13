@@ -5,6 +5,10 @@ struct ParcelZipApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @ObservedObject private var settings = AppSettings.shared
     @Environment(\.openWindow) private var openWindow
+    @AppStorage("recordRecent") private var recordRecent = false
+    @AppStorage("showRecentOnWelcome") private var showRecentOnWelcome = false
+    @AppStorage("recentArchives") private var recentData = Data()
+    private var recentPaths: [String] { (try? JSONDecoder().decode([String].self, from: recentData)) ?? [] }
 
     var body: some Scene {
         let _ = settings.appLanguage
@@ -16,6 +20,9 @@ struct ParcelZipApp: App {
                 .environmentObject(AppSettings.shared)
                 .frame(minWidth: 900, minHeight: 580)
                 .background(WindowReference(delegate: appDelegate))
+                // AppDelegate routes incoming URLs. Let an existing scene receive the
+                // event so SwiftUI doesn't also create an empty window for it.
+                .handlesExternalEvents(preferring: [], allowing: ["*"])
         } defaultValue: {
             WindowLaunchPayload()
         }
@@ -46,6 +53,24 @@ struct ParcelZipApp: App {
                         }
                     }
                 }.keyboardShortcut("n")
+                Divider()
+                Menu(L10n.s("最近打开")) {
+                    Toggle(L10n.s("记录最近打开"), isOn: $recordRecent)
+                    if recordRecent {
+                        Toggle(L10n.s("在欢迎页显示最近打开"), isOn: $showRecentOnWelcome)
+                        if !recentPaths.isEmpty {
+                            Divider()
+                            ForEach(recentPaths, id: \.self) { path in
+                                Button(URL(fileURLWithPath: path).lastPathComponent) {
+                                    AppCoordinator.shared.openArchiveInNewWindow(URL(fileURLWithPath: path))
+                                }
+                            }
+                        }
+                        Divider()
+                        Button(L10n.s("清空记录")) { recentData = Data() }
+                            .disabled(recentPaths.isEmpty)
+                    }
+                }
             }
             CommandGroup(after: .textEditing) {
                 Button(L10n.s("查找文件名")) {

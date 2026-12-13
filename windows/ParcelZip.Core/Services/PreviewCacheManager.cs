@@ -191,6 +191,11 @@ public sealed class PreviewCacheManager
                 newJob.Task = Task.Run(() => RunExtractionJobAsync(
                     newJob, gen, key, filename, destination, fullArchive, entry.Path, password, codePage, explicitType,
                     Math.Min(entry.UncompressedSize ?? _sizeLimitBytes, _sizeLimitBytes)));
+                _ = newJob.Task.ContinueWith(
+                    static t => _ = t.Exception,
+                    CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
                 job = newJob;
             }
         }

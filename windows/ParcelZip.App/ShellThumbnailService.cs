@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
@@ -72,14 +73,22 @@ internal static class ShellThumbnailService
                 BackgroundColor = Windows.UI.Color.FromArgb(255, 255, 255, 255),
             };
             await page.RenderToStreamAsync(stream, options);
-            var temp = output + ".tmp";
-            using (var target = File.Create(temp))
+            var temp = $"{output}.tmp.{Guid.NewGuid():N}";
+            try
             {
-                stream.Seek(0);
-                await stream.AsStreamForRead().CopyToAsync(target).ConfigureAwait(false);
+                using (var target = File.Create(temp))
+                {
+                    stream.Seek(0);
+                    await stream.AsStreamForRead().CopyToAsync(target).ConfigureAwait(false);
+                }
+                File.Move(temp, output, overwrite: true);
+                PreviewCacheManager.Shared.NoteDerivedFileWritten(output);
+                return output;
             }
-            File.Move(temp, output, overwrite: true);
-            return output;
+            finally
+            {
+                WindowsPathSanitizer.SafeDeleteFile(temp, maxRetries: 1);
+            }
         }
         catch
         {
@@ -103,7 +112,14 @@ internal static class ShellThumbnailService
             var dir = Path.Combine(Path.GetTempPath(), "ParcelZip", "type-icons");
             Directory.CreateDirectory(dir);
             var placeholder = Path.Combine(dir, "file." + ext);
-            if (!File.Exists(placeholder)) File.WriteAllBytes(placeholder, Array.Empty<byte>());
+            if (!File.Exists(placeholder))
+            {
+                try
+                {
+                    using var _ = new FileStream(placeholder, FileMode.OpenOrCreate, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+                }
+                catch { }
+            }
             return RunSta(() => Render(placeholder, size, SiigbfIconOnly | SiigbfBiggerSizeOk, output));
         }
         catch
@@ -122,10 +138,18 @@ internal static class ShellThumbnailService
             if (factory.GetImage(new NativeSize { Width = size, Height = size }, flags, out hbitmap) != 0 || hbitmap == IntPtr.Zero)
                 return null;
             using var bitmap = ToArgbBitmap(hbitmap);
-            var temp = output + ".tmp";
-            bitmap.Save(temp, ImageFormat.Png);
-            File.Move(temp, output, overwrite: true);
-            return output;
+            var temp = $"{output}.tmp.{Guid.NewGuid():N}";
+            try
+            {
+                bitmap.Save(temp, ImageFormat.Png);
+                File.Move(temp, output, overwrite: true);
+                PreviewCacheManager.Shared.NoteDerivedFileWritten(output);
+                return output;
+            }
+            finally
+            {
+                WindowsPathSanitizer.SafeDeleteFile(temp, maxRetries: 1);
+            }
         }
         catch
         {
@@ -170,18 +194,44 @@ internal static class ShellThumbnailService
         }
     }
 
+    private static readonly Lazy<BlockingCollection<Action>> StaQueue = new(() =>
+    {
+        var queue = new BlockingCollection<Action>();
+        var worker = new Thread(() =>
+        {
+            foreach (var job in queue.GetConsumingEnumerable())
+            {
+                try { job(); } catch { }
+            }
+        })
+        {
+            IsBackground = true,
+            Name = "ParcelZip.ShellThumbnailSTA"
+        };
+        worker.SetApartmentState(ApartmentState.STA);
+        worker.Start();
+        return queue;
+    });
+
     /// <summary>Shell thumbnail handlers are COM objects that expect a single-threaded apartment.</summary>
     private static T? RunSta<T>(Func<T?> work) where T : class
     {
+        var done = new ManualResetEventSlim(false);
         T? result = null;
-        var thread = new Thread(() =>
+        try
         {
-            try { result = work(); } catch { result = null; }
-        });
-        thread.IsBackground = true;
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        thread.Join(TimeSpan.FromSeconds(15));
-        return result;
+            StaQueue.Value.Add(() =>
+            {
+                try { result = work(); }
+                catch { result = null; }
+                finally { done.Set(); }
+            });
+            done.Wait(TimeSpan.FromSeconds(15));
+            return result;
+        }
+        finally
+        {
+            done.Dispose();
+        }
     }
 }

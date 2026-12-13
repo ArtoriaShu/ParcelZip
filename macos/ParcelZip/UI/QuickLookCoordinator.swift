@@ -73,12 +73,25 @@ public final class QuickLookCoordinator: NSObject, QLPreviewPanelDataSource, QLP
     // MARK: - QLPreviewPanelDelegate
 
     public nonisolated func previewPanel(_ panel: QLPreviewPanel!, handle event: NSEvent!) -> Bool {
-        if event.type == .keyDown, event.keyCode == 49 { // Spacebar closes panel
+        guard event.type == .keyDown else { return false }
+        switch event.keyCode {
+        case 49: // Spacebar closes panel
             Task { @MainActor in
                 QuickLookCoordinator.shared.close()
             }
             return true
+        case 125, 126: // Down / Up arrows step through archive preview items
+            let delta = event.keyCode == 125 ? 1 : -1
+            return MainActor.assumeIsolated {
+                guard previewItems.count > 1, let panel else { return false }
+                let next = min(max(panel.currentPreviewItemIndex + delta, 0), previewItems.count - 1)
+                if next != panel.currentPreviewItemIndex {
+                    panel.currentPreviewItemIndex = next
+                }
+                return true
+            }
+        default:
+            return false
         }
-        return false
     }
 }

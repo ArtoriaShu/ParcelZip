@@ -15,6 +15,7 @@ public struct SplitProportionRequest: Equatable, Sendable {
 public struct ParcelThreePaneSplitView<Left: View, Center: View, Right: View>: View {
     public let showLeft: Bool
     public let showRight: Bool
+    public let initialRightFraction: CGFloat
     public let proportionRequest: SplitProportionRequest?
     public let left: Left
     public let center: Center
@@ -42,6 +43,7 @@ public struct ParcelThreePaneSplitView<Left: View, Center: View, Right: View>: V
     ) {
         self.showLeft = showLeft
         self.showRight = showRight
+        self.initialRightFraction = min(max(initialRightFraction, 0.18), 0.78)
         self.proportionRequest = proportionRequest
         self.left = left()
         self.center = center()
@@ -53,38 +55,53 @@ public struct ParcelThreePaneSplitView<Left: View, Center: View, Right: View>: V
         GeometryReader { geo in
             let totalWidth = max(geo.size.width, 1)
             let layout = computeWidths(totalWidth: totalWidth)
+            let expandedLeft = expandedLeftWidth(totalWidth: totalWidth)
+            let expandedRight = expandedRightWidth(totalWidth: totalWidth, leftWidth: layout.left)
 
             HStack(spacing: 0) {
-                if showLeft {
-                    // Pane and divider share one transition so the line rides the sliding edge;
-                    // as separate views the divider faded in place and flashed over the center pane.
-                    HStack(spacing: 0) {
-                        left
-                            .frame(width: layout.left, height: geo.size.height)
-                            .clipped()
+                // Keep content at its full target width inside an animated clipped viewport so
+                // collapsing/expanding slides cleanly without squishing text, leaving white voids,
+                // or overlapping the center pane mid-animation.
+                HStack(spacing: 0) {
+                    left
+                        .frame(width: expandedLeft, height: geo.size.height)
+                        .modifier(AnimatedSplitWidth(width: layout.left, height: geo.size.height, alignment: .trailing))
+                        .clipped()
 
-                        SplitDividerHandle { translationX in
+                    SplitDividerHandle(
+                        onDrag: { translationX in
                             if dragStartLeftWidth == nil {
                                 dragStartLeftWidth = layout.left
                             }
                             let base = dragStartLeftWidth ?? layout.left
-                            let maxAllowedLeft = min(maxLeftWidth, totalWidth - minCenterWidth - (showRight ? minRightWidth + 1 : 0) - 1)
+                            let usable = max(totalWidth - CGFloat(1 + (showRight ? 1 : 0)), 1)
+                            let maxAllowedLeft = min(
+                                maxLeftWidth,
+                                usable * 0.36,
+                                totalWidth - minCenterWidth - (showRight ? minRightWidth + 1 : 0) - 1
+                            )
                             leftWidth = min(max(minLeftWidth, base + translationX), max(minLeftWidth, maxAllowedLeft))
-                        } onEnd: {
+                        },
+                        onEnd: {
                             dragStartLeftWidth = nil
+                        },
+                        onReset: {
+                            withPZAnimation(PZMotion.smooth) { leftWidth = 195 }
                         }
-                    }
-                    .transition(.move(edge: .leading))
-                    .zIndex(1)
+                    )
+                    .modifier(AnimatedSplitWidth(width: showLeft ? 1 : 0, height: geo.size.height, alignment: .leading))
+                    .opacity(showLeft ? 1 : 0)
                 }
+                .allowsHitTesting(showLeft)
+                .accessibilityHidden(!showLeft)
 
                 center
-                    .frame(width: layout.center, height: geo.size.height)
+                    .modifier(AnimatedSplitWidth(width: layout.center, height: geo.size.height, alignment: .leading))
                     .clipped()
 
-                if showRight {
-                    HStack(spacing: 0) {
-                        SplitDividerHandle { translationX in
+                HStack(spacing: 0) {
+                    SplitDividerHandle(
+                        onDrag: { translationX in
                             if dragStartRightWidth == nil {
                                 dragStartRightWidth = layout.right
                             }
@@ -92,27 +109,47 @@ public struct ParcelThreePaneSplitView<Left: View, Center: View, Right: View>: V
                             let maxAllowedRight = max(minRightWidth, totalWidth - (showLeft ? layout.left + 1 : 0) - minCenterWidth - 1)
                             let newRight = min(max(minRightWidth, base - translationX), maxAllowedRight)
                             rightFraction = newRight / totalWidth
-                        } onEnd: {
+                        },
+                        onEnd: {
                             dragStartRightWidth = nil
+                        },
+                        onReset: {
+                            withPZAnimation(PZMotion.smooth) { rightFraction = initialRightFraction }
                         }
+                    )
+                    .modifier(AnimatedSplitWidth(width: showRight ? 1 : 0, height: geo.size.height, alignment: .leading))
+                    .opacity(showRight ? 1 : 0)
 
-                        right
-                            .frame(width: layout.right, height: geo.size.height)
-                            .clipped()
-                    }
-                    .transition(.move(edge: .trailing))
-                    .zIndex(1)
+                    right
+                        .frame(width: expandedRight, height: geo.size.height)
+                        .modifier(AnimatedSplitWidth(width: layout.right, height: geo.size.height, alignment: .leading))
+                        .clipped()
                 }
+                .allowsHitTesting(showRight)
+                .accessibilityHidden(!showRight)
             }
             .frame(width: totalWidth, height: geo.size.height, alignment: .leading)
         }
         .onChange(of: proportionRequest) { _, req in
             guard let req, req.id != lastProportionID else { return }
             lastProportionID = req.id
-            withAnimation(PZMotion.smooth) {
+            withPZAnimation(PZMotion.smooth) {
                 rightFraction = min(max(req.rightFraction, 0.18), 0.78)
             }
         }
+    }
+
+    private func expandedLeftWidth(totalWidth: CGFloat) -> CGFloat {
+        let usable = max(totalWidth - 1, 1)
+        let maxL = min(maxLeftWidth, usable * 0.36)
+        return min(max(minLeftWidth, leftWidth), max(minLeftWidth, maxL))
+    }
+
+    private func expandedRightWidth(totalWidth: CGFloat, leftWidth currentLeft: CGFloat) -> CGFloat {
+        let usable = max(totalWidth - CGFloat((showLeft ? 1 : 0) + 1), 1)
+        let desiredR = totalWidth * rightFraction
+        let maxR = max(minRightWidth, usable - currentLeft - minCenterWidth)
+        return min(max(minRightWidth, desiredR), maxR)
     }
 
     private func computeWidths(totalWidth: CGFloat) -> (left: CGFloat, center: CGFloat, right: CGFloat) {
@@ -133,7 +170,7 @@ public struct ParcelThreePaneSplitView<Left: View, Center: View, Right: View>: V
             r = min(max(minRightWidth, desiredR), maxR)
         }
 
-        // If window is unusually narrow, gracefully shrink left first so center stays usable
+        // If window is unusually narrow, gracefully shrink left then right so panes never overflow totalWidth
         if l + r + minCenterWidth > usable {
             let overflow = (l + r + minCenterWidth) - usable
             if showLeft && l > minLeftWidth {
@@ -142,7 +179,12 @@ public struct ParcelThreePaneSplitView<Left: View, Center: View, Right: View>: V
             }
             let remainingOverflow = (l + r + minCenterWidth) - usable
             if remainingOverflow > 0 && showRight {
-                r = max(200, r - remainingOverflow)
+                r = max(min(200, usable * 0.45), r - remainingOverflow)
+            }
+            if l + r > usable - 1 {
+                let scale = max(0, (usable - 1) / max(l + r, 1))
+                l *= scale
+                r *= scale
             }
         }
 
@@ -151,43 +193,78 @@ public struct ParcelThreePaneSplitView<Left: View, Center: View, Right: View>: V
     }
 }
 
+/// Interpolates pane width per animation frame so collapsing/expanding panes stay locked
+/// edge-to-edge without snapping the outgoing pane to 0pt on frame 0.
+private struct AnimatedSplitWidth: ViewModifier, Animatable {
+    var width: CGFloat
+    let height: CGFloat
+    let alignment: Alignment
+
+    nonisolated var animatableData: CGFloat {
+        get { width }
+        set { width = newValue }
+    }
+
+    @MainActor
+    func body(content: Content) -> some View {
+        content.frame(width: max(0, width), height: height, alignment: alignment)
+    }
+}
+
 private struct SplitDividerHandle: View {
     let onDrag: (CGFloat) -> Void
     let onEnd: () -> Void
+    let onReset: () -> Void
 
     @State private var isHovering: Bool = false
+    @State private var isDragging: Bool = false
+    @State private var cursorPushed: Bool = false
+
+    private func syncCursor() {
+        let want = isHovering || isDragging
+        if want && !cursorPushed {
+            cursorPushed = true
+            NSCursor.resizeLeftRight.push()
+        } else if !want && cursorPushed {
+            cursorPushed = false
+            NSCursor.pop()
+        }
+    }
 
     var body: some View {
         Rectangle()
-            .fill(isHovering ? Color.accentColor.opacity(0.6) : Color(nsColor: .separatorColor))
+            .fill((isHovering || isDragging) ? Color.accentColor.opacity(0.6) : Color(nsColor: .separatorColor))
             .frame(width: 1)
-            .animation(PZMotion.hover, value: isHovering)
+            .animation(PZMotion.hover, value: isHovering || isDragging)
             .padding(.horizontal, 0)
             .overlay(
                 Color.clear
                     .frame(width: 7)
                     .contentShape(Rectangle())
                     .onHover { hovering in
-                        if hovering && !isHovering {
-                            isHovering = true
-                            NSCursor.resizeLeftRight.push()
-                        } else if !hovering && isHovering {
-                            isHovering = false
-                            NSCursor.pop()
-                        }
+                        isHovering = hovering
+                        syncCursor()
                     }
                     .onDisappear {
-                        if isHovering {
-                            isHovering = false
-                            NSCursor.pop()
-                        }
+                        isHovering = false
+                        isDragging = false
+                        syncCursor()
+                    }
+                    .onTapGesture(count: 2) {
+                        onReset()
                     }
                     .gesture(
                         DragGesture(minimumDistance: 1, coordinateSpace: .global)
                             .onChanged { value in
+                                if !isDragging {
+                                    isDragging = true
+                                    syncCursor()
+                                }
                                 onDrag(value.translation.width)
                             }
                             .onEnded { _ in
+                                isDragging = false
+                                syncCursor()
                                 onEnd()
                             }
                     )

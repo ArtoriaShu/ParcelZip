@@ -35,7 +35,7 @@ Compiles and runs `macos/Tests/verify_parcelzip.swift` against `macos/Shared/*.s
 pwsh -File windows/scripts/run-tests.ps1 -Configuration Release
 ```
 
-Verifies bundled `7z.exe` / `7z.dll`, generates the shared corpus, and runs `dotnet test windows/ParcelZip.Tests/ParcelZip.Tests.csproj -c Release` (`CoreEngineTests`, `FastZipExtractorTests`, and `SharedFixtureCorpusTests`).
+Verifies bundled `7z.exe` / `7z.dll`, generates the shared corpus, and runs `dotnet test windows/ParcelZip.Tests/ParcelZip.Tests.csproj -c Release` covering the core engine, `FastZipExtractor`, repair/provenance, file associations, onboarding, and shared fixture corpus suites.
 
 ---
 

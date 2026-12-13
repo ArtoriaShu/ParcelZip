@@ -57,6 +57,7 @@ public sealed partial class ArchiveDocumentViewModel : INotifyPropertyChanged, I
     private long _loadGeneration;
     private ArchiveTaskProgress? _activeTask;
     private ArchiveTaskHandle? _activeHandle;
+    private CancellationTokenSource? _activeTaskCts;
     private string? _toastMessage;
     private readonly object _toastLock = new();
     private CancellationTokenSource? _toastCts;
@@ -214,25 +215,36 @@ public sealed partial class ArchiveDocumentViewModel : INotifyPropertyChanged, I
     public void CancelActiveTask()
     {
         ArchiveTaskHandle? handle;
+        CancellationTokenSource? cts;
         lock (_taskLock)
         {
             handle = _activeHandle;
+            cts = _activeTaskCts;
         }
         handle?.Cancel();
+        try { cts?.Cancel(); } catch (ObjectDisposedException) { }
     }
 
-    private bool TryBeginTask(string title, double initialFraction, string currentItem, out ArchiveTaskHandle handle, out long taskId)
+    private bool TryBeginTask(string title, double initialFraction, string currentItem, out ArchiveTaskHandle handle, out long taskId) =>
+        TryBeginTask(title, initialFraction, currentItem, out handle, out _, out taskId);
+
+    private bool TryBeginTask(
+        string title, double initialFraction, string currentItem,
+        out ArchiveTaskHandle handle, out CancellationToken taskToken, out long taskId)
     {
         lock (_taskLock)
         {
             if (_activeHandle is not null)
             {
                 handle = null!;
+                taskToken = CancellationToken.None;
                 taskId = 0;
                 return false;
             }
             handle = new ArchiveTaskHandle();
             _activeHandle = handle;
+            _activeTaskCts = new CancellationTokenSource();
+            taskToken = _activeTaskCts.Token;
             taskId = ++_activeTaskId;
         }
         ActiveTask = new ArchiveTaskProgress(title, initialFraction, currentItem);
@@ -250,12 +262,16 @@ public sealed partial class ArchiveDocumentViewModel : INotifyPropertyChanged, I
 
     private void EndTask(long taskId)
     {
+        CancellationTokenSource? toDispose = null;
         lock (_taskLock)
         {
             if (taskId != _activeTaskId) return;
             _activeTaskId++;
             _activeHandle = null;
+            toDispose = _activeTaskCts;
+            _activeTaskCts = null;
         }
+        try { toDispose?.Dispose(); } catch { }
         ActiveTask = null;
     }
 
@@ -549,7 +565,7 @@ public sealed partial class ArchiveDocumentViewModel : INotifyPropertyChanged, I
     public async Task<string?> ExtractCurrentArchiveAsync(ExtractMode mode)
     {
         if (CurrentFrame is null) return null;
-        if (!TryBeginTask(L10n.S("正在解压"), 0, string.Empty, out var handle, out var taskId)) return null;
+        if (!TryBeginTask(L10n.S("正在解压"), 0, string.Empty, out var handle, out var taskToken, out var taskId)) return null;
         var rootArchiveDir = Path.GetDirectoryName(_archiveStack[0].ArchivePath) ?? Environment.CurrentDirectory;
         var archivePath = CurrentFrame.ArchivePath;
         var frame = CurrentFrame;
@@ -564,11 +580,11 @@ public sealed partial class ArchiveDocumentViewModel : INotifyPropertyChanged, I
                 destinationParent,
                 passwordProvider: async (layerName, isRetry, verify) =>
                 {
-                    if (PasswordPromptHandler is null) return null;
+                    if (PasswordPromptHandler is null || handle.IsCancelled || taskToken.IsCancellationRequested) return null;
                     return await PasswordPromptHandler(
                         isRetry ? L10n.S("密码错误，请重试") : L10n.S("输入解压密码"),
                         L10n.F("「%@」需要密码。", layerName),
-                        isRetry, verify, default);
+                        isRetry, verify, taskToken);
                 },
                 initialPassword: initialPassword,
                 codePage: _codePage,
@@ -576,6 +592,7 @@ public sealed partial class ArchiveDocumentViewModel : INotifyPropertyChanged, I
                 conflictPolicy: _settings.ExtractConflictPolicy,
                 taskHandle: handle,
                 onProgress: p => ReportTaskProgress(taskId, p),
+                cancellationToken: taskToken,
                 mode: mode,
                 onPasswordVerified: (path, password) => RememberPassword(frame, path, password));
 
@@ -708,7 +725,7 @@ public sealed partial class ArchiveDocumentViewModel : INotifyPropertyChanged, I
     public async Task<RecursiveExtractReport?> RecursiveExtractToBottomAsync(string? destinationParent = null)
     {
         if (CurrentFrame is null) return null;
-        if (!TryBeginTask(L10n.S("正在逐层解压全部内容"), 0, string.Empty, out var handle, out var taskId)) return null;
+        if (!TryBeginTask(L10n.S("正在逐层解压全部内容"), 0, string.Empty, out var handle, out var taskToken, out var taskId)) return null;
         var targetDir = destinationParent ?? Path.GetDirectoryName(_archiveStack[0].ArchivePath) ?? Environment.CurrentDirectory;
         var frame = CurrentFrame;
         var archivePath = CurrentFrame.ArchivePath;
@@ -721,11 +738,11 @@ public sealed partial class ArchiveDocumentViewModel : INotifyPropertyChanged, I
                 targetDir,
                 passwordProvider: async (name, isRetry, verify) =>
                 {
-                    if (PasswordPromptHandler is null) return null;
+                    if (PasswordPromptHandler is null || handle.IsCancelled || taskToken.IsCancellationRequested) return null;
                     return await PasswordPromptHandler(
                         isRetry ? L10n.S("密码错误，请重试") : L10n.S("输入加密压缩包密码"),
                         L10n.F("正在逐层解压「%@」", name),
-                        isRetry, verify, default);
+                        isRetry, verify, taskToken);
                 },
                 initialPassword: initialPassword,
                 codePage: _codePage,
@@ -733,6 +750,7 @@ public sealed partial class ArchiveDocumentViewModel : INotifyPropertyChanged, I
                 conflictPolicy: _settings.ExtractConflictPolicy,
                 taskHandle: handle,
                 onProgress: p => ReportTaskProgress(taskId, p),
+                cancellationToken: taskToken,
                 onPasswordVerified: (path, password) => RememberPassword(frame, path, password));
 
             ShowToast(L10n.F("已逐层解压 %d 层，共 %d 个文件至「%@」",
@@ -828,23 +846,28 @@ public sealed partial class ArchiveDocumentViewModel : INotifyPropertyChanged, I
     public async Task AddFilesToCurrentArchiveAsync(IReadOnlyList<string> filePaths)
     {
         if (!IsEditable || CurrentFrame is null || filePaths.Count == 0) return;
-        if (!TryBeginTask(L10n.S("正在添加文件"), 0, string.Empty, out var handle, out var taskId)) return;
+        if (!TryBeginTask(L10n.S("正在添加文件"), 0, string.Empty, out var handle, out var taskToken, out var taskId)) return;
         var archivePath = CurrentFrame.ArchivePath;
         var displayName = CurrentFrame.DisplayName;
         try
         {
+            using var writer = await ArchiveWriter.AcquireAsync(handle, taskToken);
             await ExecuteWithPasswordRetryAsync(displayName, async (pwd, token) =>
             {
                 await SevenZipEngine.Shared.AddFilesAsync(
                     archivePath, filePaths, _currentDirectoryPath, pwd,
                     taskHandle: handle, onProgress: p => ReportTaskProgress(taskId, p), cancellationToken: token);
                 return true;
-            });
+            }, cancellationToken: taskToken);
             EndTask(taskId);
             await ReloadCurrentArchiveAsync();
             ShowToast(L10n.F("已添加 %d 项到压缩包", filePaths.Count));
         }
         catch (ArchiveEngineException ex) when (ex.Kind == ArchiveEngineErrorKind.Cancelled)
+        {
+            ShowToast(L10n.S("操作已取消。"));
+        }
+        catch (OperationCanceledException)
         {
             ShowToast(L10n.S("操作已取消。"));
         }
@@ -861,15 +884,24 @@ public sealed partial class ArchiveDocumentViewModel : INotifyPropertyChanged, I
     public async Task SaveArchiveCommentAsync(string comment)
     {
         if (!CanEditArchiveComment || CurrentFrame is null) return;
-        if (!TryBeginTask(L10n.S("正在保存注释"), -1, string.Empty, out _, out var taskId)) return;
+        if (!TryBeginTask(L10n.S("正在保存注释"), -1, string.Empty, out var handle, out var taskToken, out var taskId)) return;
         var archivePath = CurrentFrame.ArchivePath;
         var normalized = string.IsNullOrWhiteSpace(comment) ? string.Empty : comment;
         try
         {
-            await Task.Run(() => ArchiveCommentService.WriteZipComment(archivePath, normalized));
+            using var writer = await ArchiveWriter.AcquireAsync(handle, taskToken);
+            await Task.Run(() => ArchiveCommentService.WriteZipComment(archivePath, normalized), taskToken);
             EndTask(taskId);
             await ReloadCurrentArchiveAsync();
             ShowToast(normalized.Length == 0 ? L10n.S("已删除压缩包注释") : L10n.S("已保存压缩包注释"));
+        }
+        catch (OperationCanceledException)
+        {
+            ShowToast(L10n.S("操作已取消。"));
+        }
+        catch (ArchiveEngineException ex) when (ex.Kind == ArchiveEngineErrorKind.Cancelled)
+        {
+            ShowToast(L10n.S("操作已取消。"));
         }
         catch (Exception ex)
         {
@@ -884,22 +916,27 @@ public sealed partial class ArchiveDocumentViewModel : INotifyPropertyChanged, I
     public async Task DeleteEntriesAsync(IReadOnlyList<ArchiveEntry> entries)
     {
         if (!IsEditable || CurrentFrame is null || entries.Count == 0) return;
-        if (!TryBeginTask(L10n.S("正在删除条目"), -1, string.Empty, out var handle, out var taskId)) return;
+        if (!TryBeginTask(L10n.S("正在删除条目"), -1, string.Empty, out var handle, out var taskToken, out var taskId)) return;
         var archivePath = CurrentFrame.ArchivePath;
         var displayName = CurrentFrame.DisplayName;
         try
         {
+            using var writer = await ArchiveWriter.AcquireAsync(handle, taskToken);
             var paths = ExpandSelectedPaths(entries);
             await ExecuteWithPasswordRetryAsync(displayName, async (pwd, token) =>
             {
                 await SevenZipEngine.Shared.DeleteEntriesAsync(archivePath, paths, pwd, taskHandle: handle, cancellationToken: token);
                 return true;
-            });
+            }, cancellationToken: taskToken);
             EndTask(taskId);
             await ReloadCurrentArchiveAsync();
             ShowToast(L10n.F("已删除 %d 项", entries.Count));
         }
         catch (ArchiveEngineException ex) when (ex.Kind == ArchiveEngineErrorKind.Cancelled)
+        {
+            ShowToast(L10n.S("操作已取消。"));
+        }
+        catch (OperationCanceledException)
         {
             ShowToast(L10n.S("操作已取消。"));
         }
@@ -925,21 +962,26 @@ public sealed partial class ArchiveDocumentViewModel : INotifyPropertyChanged, I
         var newPath = string.IsNullOrEmpty(entry.ParentPath) ? trimmed : $"{entry.ParentPath}/{trimmed}";
         if (string.Equals(newPath, entry.NormalizedPath, StringComparison.Ordinal)) return;
 
-        if (!TryBeginTask(L10n.S("正在重命名"), -1, string.Empty, out var handle, out var taskId)) return;
+        if (!TryBeginTask(L10n.S("正在重命名"), -1, string.Empty, out var handle, out var taskToken, out var taskId)) return;
         var archivePath = CurrentFrame.ArchivePath;
         var displayName = CurrentFrame.DisplayName;
         try
         {
+            using var writer = await ArchiveWriter.AcquireAsync(handle, taskToken);
             await ExecuteWithPasswordRetryAsync(displayName, async (pwd, token) =>
             {
                 await SevenZipEngine.Shared.RenameEntryAsync(archivePath, entry.Path, newPath, pwd, taskHandle: handle, cancellationToken: token);
                 return true;
-            });
+            }, cancellationToken: taskToken);
             EndTask(taskId);
             await ReloadCurrentArchiveAsync();
             ShowToast(L10n.F("已重命名为「%@」", trimmed));
         }
         catch (ArchiveEngineException ex) when (ex.Kind == ArchiveEngineErrorKind.Cancelled)
+        {
+            ShowToast(L10n.S("操作已取消。"));
+        }
+        catch (OperationCanceledException)
         {
             ShowToast(L10n.S("操作已取消。"));
         }
@@ -1029,8 +1071,22 @@ public sealed partial class ArchiveDocumentViewModel : INotifyPropertyChanged, I
     {
         string? password = initialPassword;
         var candidates = quietCandidates ?? new List<string>();
+        var loadHandle = new ArchiveTaskHandle();
+        using var loadCts = new CancellationTokenSource();
+        long taskId = 0;
+        bool ownedTask = false;
+        lock (_taskLock)
+        {
+            if (_activeHandle is null)
+            {
+                _activeHandle = loadHandle;
+                _activeTaskCts = loadCts;
+                taskId = ++_activeTaskId;
+                ownedTask = true;
+            }
+        }
         Task<(ArchiveMetadata Metadata, List<ArchiveEntry> Entries)> ListAsync(string? pwd, CancellationToken token) =>
-            SevenZipEngine.Shared.ListArchiveAsync(archivePath, pwd, _codePage, cancellationToken: token);
+            SevenZipEngine.Shared.ListArchiveAsync(archivePath, pwd, _codePage, taskHandle: loadHandle, cancellationToken: token);
 
         try
         {
@@ -1039,7 +1095,7 @@ public sealed partial class ArchiveDocumentViewModel : INotifyPropertyChanged, I
                 ActiveTask = new ArchiveTaskProgress(L10n.F("正在打开「%@」", displayName), -1);
                 try
                 {
-                    var (metadata, entries) = await ListAsync(password, default);
+                    var (metadata, entries) = await ListAsync(password, loadCts.Token);
                     return (metadata, entries, password);
                 }
                 catch (ArchiveEngineException ex) when (ArchivePasswordAttempt.IsPasswordError(ex))
@@ -1057,18 +1113,46 @@ public sealed partial class ArchiveDocumentViewModel : INotifyPropertyChanged, I
                         !string.IsNullOrEmpty(initialPassword) && password == initialPassword;
                     var (listing, acceptedPassword) = await ArchivePasswordAttempt.RunAsync(ListAsync, verify => prompt(
                         isRetry ? L10n.S("密码错误，请重试") : L10n.S("输入加密压缩包密码"),
-                        L10n.F("正在打开「%@」", displayName), isRetry, verify, default));
+                        L10n.F("正在打开「%@」", displayName), isRetry, verify, loadCts.Token));
                     return (listing.Metadata, listing.Entries, acceptedPassword);
                 }
             }
         }
         catch (ArchiveEngineException ex) when (ex.Kind == ArchiveEngineErrorKind.Cancelled) { return null; }
+        catch (OperationCanceledException) { return null; }
         catch (Exception ex)
         {
             ShowToast(ex.Message);
             return null;
         }
-        finally { ActiveTask = null; }
+        finally
+        {
+            if (ownedTask)
+            {
+                lock (_taskLock)
+                {
+                    if (taskId == _activeTaskId)
+                    {
+                        _activeTaskId++;
+                        _activeHandle = null;
+                        _activeTaskCts = null;
+                    }
+                }
+            }
+            ActiveTask = null;
+        }
+    }
+
+    private static bool IsRecursiveUnpackCandidate(List<ArchiveEntry> entries)
+    {
+        var files = entries.Where(e => !e.IsDirectory).ToList();
+        if (files.Count == 1) return files[0].IsPotentiallyNestedArchive;
+        if (files.Count < 2) return false;
+        if (!files.Any(f => SharedConstants.IsSplitArchiveFilename(f.Name))) return false;
+        var firstParent = files[0].ParentPath;
+        if (files.Any(f => !string.Equals(f.ParentPath, firstParent, StringComparison.OrdinalIgnoreCase))) return false;
+        var virtualPaths = files.Select(f => Path.Combine("virtual-split", f.Name));
+        return SharedConstants.PrimaryVolumes(virtualPaths).Count == 1;
     }
 
     /// <param name="targetDirectory">Folder to show, or null for a freshly opened archive (see <see cref="InitialDirectoryPath"/>).</param>
@@ -1091,7 +1175,7 @@ public sealed partial class ArchiveDocumentViewModel : INotifyPropertyChanged, I
             else
                 _totalFileSize = null;
         }
-        _recursiveCandidateWithJunk = _fileCount == 1 && entries.First(e => !e.IsDirectory).IsPotentiallyNestedArchive;
+        _recursiveCandidateWithJunk = IsRecursiveUnpackCandidate(entries);
         var included = SmartExtractService.IncludedEntries(entries, skipMacJunk: true);
         _includedSize = 0;
         foreach (var item in included)
@@ -1101,8 +1185,7 @@ public sealed partial class ArchiveDocumentViewModel : INotifyPropertyChanged, I
             var sum = _includedSize.Value;
             _includedSize = ulong.MaxValue - sum < size ? ulong.MaxValue : sum + size;
         }
-        var includedFiles = included.Where(e => !e.IsDirectory).Take(2).ToArray();
-        _recursiveCandidateWithoutJunk = includedFiles.Length == 1 && includedFiles[0].IsPotentiallyNestedArchive;
+        _recursiveCandidateWithoutJunk = IsRecursiveUnpackCandidate(included);
         _rootDirectory = ArchiveDirectoryNode.BuildTree(entries, CurrentFrame?.DisplayName ?? Path.GetFileName(meta.FilePath));
         _currentDirectoryPath = targetDirectory ?? InitialDirectoryPath();
 

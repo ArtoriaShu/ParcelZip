@@ -24,7 +24,7 @@
   "sc.a2": "Tarnung entfernen",
   "sc.a3": "CRC prüfen",
   "shot.alt": "ParcelZip-Arbeitsbereich mit drei Spalten",
-  "map.h": "37 Funktionen in sechs Bereichen",
+  "map.h": "40 Funktionen in sechs Bereichen",
   "map.p": "Ziehen Sie die Zeitleiste, um zu sehen, was jede Version konnte. Wählen Sie einen Eintrag für Details.",
   "map.asof": "Stand {v} · {n} Funktionen",
   "map.planned": "Geplant",
@@ -200,10 +200,10 @@
   "film.full": "Vollbild",
   "film.seek": "Wiedergabeposition",
   "gk.h": "Die Mac-App zum ersten Mal öffnen: einmal erlauben",
-  "gk.p": "ParcelZip ist nicht von Apple beglaubigt, daher blockiert macOS den ersten Start. Erlaube es einmal mit den drei Schritten unten, danach öffnet es sich normal. Bei Installation über Homebrew entfällt das.",
-  "gk.s1": "Öffne ParcelZip per Doppelklick. Klicke im Hinweis auf „Fertig“, nicht auf das blaue „In den Papierkorb legen“.",
-  "gk.s2": "Öffne Systemeinstellungen → Datenschutz & Sicherheit, scrolle zu „Sicherheit“ und klicke auf „Dennoch öffnen“.",
-  "gk.s3": "Klicke in der Rückfrage erneut auf „Dennoch öffnen“ und bestätige mit deinem Anmeldepasswort oder Touch ID.",
+  "gk.p": "ParcelZip ist nicht von Apple beglaubigt, daher blockiert macOS den ersten Start. Erlauben Sie es einmal mit den drei Schritten unten, danach öffnet es sich normal. Bei Installation über Homebrew entfällt das.",
+  "gk.s1": "Öffnen Sie ParcelZip per Doppelklick. Klicken Sie im Hinweis auf „Fertig“, nicht auf das blaue „In den Papierkorb legen“.",
+  "gk.s2": "Öffnen Sie Systemeinstellungen → Datenschutz & Sicherheit, scrollen Sie zu „Sicherheit“ und klicken Sie auf „Dennoch öffnen“.",
+  "gk.s3": "Klicken Sie in der Rückfrage erneut auf „Dennoch öffnen“ und bestätigen Sie mit Ihrem Anmeldepasswort oder Touch ID.",
   "gk.t": "Der Download läuft. Beim ersten Start blockiert macOS einmal:",
   "gk.more": "Schritte mit Bildern ansehen →",
   "gk.close": "Schließen",
@@ -225,9 +225,9 @@
   "film.chap": "Kapitel",
   "hero.dl.all": "Alle Downloads",
   "hero.note.intel": "Die Mac-Version benötigt derzeit einen Mac mit Apple Silicon.",
-  "hero.note.mobile": "ParcelZip ist eine Desktop-App. Lade sie auf einem Mac oder Windows-PC herunter.",
+  "hero.note.mobile": "ParcelZip ist eine Desktop-App. Laden Sie sie auf einem Mac oder Windows-PC herunter.",
   "hero.note.other": "Dieses System wird noch nicht unterstützt. ParcelZip läuft unter macOS und Windows.",
-  "next.state": "In Entwicklung · Noch nicht verfügbar",
+  "next.state": "Interaktive Demo · Symbole, Galerie & Tiefensuche",
   "next.h": "Fotos in Archiven finden",
   "next.grid": "Große Symbole",
   "next.gridText": "Bildordner wechseln automatisch zur Rasteransicht. Die Größe der Vorschaubilder lässt sich per Schieberegler anpassen.",
@@ -235,13 +235,14 @@
   "next.galleryText": "Ein Vorschaubild auswählen und mit den Pfeilen durch die Fotos im Archiv blättern.",
   "next.search": "Tiefensuche",
   "next.searchText": "In verschachtelten Archiven nach Dateinamen suchen und den vollständigen Pfad jedes Treffers sehen.",
-  "next.demo": "Interaktive Vorschau der Entwicklungsversion",
+  "next.demo": "Interaktive Vorschau der Archivansicht",
   "next.prev": "Vorheriges Bild",
   "next.forward": "Nächstes Bild",
   "next.size": "Vorschaubildgröße",
   "next.empty": "Keine passenden Dateien",
   "iter.previous": "Vorherige Version",
-  "iter.next": "Nächste Version"
+  "iter.next": "Nächste Version",
+  "d.dec13": "13. Dez."
  },
  "lanes": {
   "engine": "Engine",
@@ -399,6 +400,18 @@
   "assoc": [
    "Dateizuordnungen",
    "Zeigt, welche App jedes Archivformat öffnet, und wechselt den Standard nach einer Bestätigung. Unter Windows führen von anderen Apps belegte Formate zur passenden Einstellungsseite."
+  ],
+  "gallery": [
+   "Große Symbole & Galerie",
+   "Bildordner wechseln automatisch zur skalierbaren Raster- und Galerieansicht; Vorschaubilder für Solid-Archive lassen sich optional aktivieren."
+  ],
+  "advsearch": [
+   "Tiefen- und Profisuche",
+   "Nach Endung, Größe und Datum über bis zu 4 verschachtelte Archivebenen suchen und direkt zum Ursprungsordner springen."
+  ],
+  "tasks": [
+   "Aufgaben & Teilentpacken",
+   "Nur ausgewählte Einträge entpacken, freien Speicher auf Ziel- und Temp-Laufwerk prüfen und wartende Aufträge abbrechen."
   ]
  },
  "n": {
@@ -559,7 +572,7 @@
   "w-ipc": "Einzelinstanz per Named Pipe",
   "w-web": "Rahmenloses Win32-Fenster mit HTML/JS",
   "w-hud": "Fortschritt ohne Fenster",
-  "w-bridge": "48 Nachrichtentypen, Zustand",
+  "w-bridge": "67 Nachrichtentypen, Zustand",
   "w-core": "Dieselben Dienste in C#, dazu Pfadprüfung und Office-Vorschau",
   "w-fast": "Multithread-ZIP",
   "w-7z": "Offizielle 7-Zip-Binärdateien",
@@ -944,10 +957,31 @@
    ]
   },
   {
+   "t": "Große Symbole, Galerie, Tiefensuche & Aufgaben",
+   "s": "Bildordner öffnen automatisch als skalierbares Raster und Galerie, die Profisuche durchsucht bis zu 4 verschachtelte Ebenen und das Aufgaben-Center bringt Teilentpacken sowie Speicherplatzprüfung.",
+   "b": [
+    "Nur Listenansicht",
+    "Filter nur im aktuellen Ordner",
+    "Nur Komplett-Entpacken"
+   ],
+   "c": [
+    "Automatische Symbol- & Galerieansicht mit Größenschieberegler",
+    "Profi- & Tiefensuche über bis zu 4 Archivebenen",
+    "Aufgaben-Center, Auswahl-Entpacken & Ziel-/Temp-Speicherprüfung",
+    "Optionale Zuletzt-geöffnet-Liste & manuelle Update-Prüfung",
+    "Flüssige Bereichsanimationen & abgestimmtes Layout auf beiden Plattformen",
+    "Gehärtete Herkunftsmarker, lange stdin-Passwörter & Drag-Export-Fixes"
+   ],
+   "a": [
+    "Fotos in Archiven wie in einer Galerie durchblättern",
+    "Ebenenübergreifend suchen & gezielt entpacken"
+   ]
+  },
+  {
    "t": "Nächste Version",
    "s": "In Arbeit: diese Website und Paketmanager. Homebrew und Scoop sind live, winget ist in Prüfung.",
    "b": [
-    "1.5.6"
+    "1.6.0"
    ],
    "c": [
     "Website",

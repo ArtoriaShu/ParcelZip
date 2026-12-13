@@ -104,6 +104,7 @@ public struct BatchResultsSheet: View {
             .padding(.vertical, 12)
         }
         .frame(width: 520, height: 420)
+        .onExitCommand(perform: onClose)
     }
 
     private func iconName(for item: BatchItemResult) -> String {

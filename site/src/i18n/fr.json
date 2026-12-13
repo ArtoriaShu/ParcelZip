@@ -24,7 +24,7 @@
   "sc.a2": "Retirer le déguisement",
   "sc.a3": "Tester le CRC",
   "shot.alt": "Espace de travail ParcelZip en trois volets",
-  "map.h": "37 fonctions, six domaines",
+  "map.h": "40 fonctions, six domaines",
   "map.p": "Faites glisser la frise pour voir ce que chaque version savait faire. Choisissez un élément pour le détail.",
   "map.asof": "En {v} · {n} fonctions",
   "map.planned": "Prévu",
@@ -227,7 +227,7 @@
   "hero.note.intel": "La version Mac nécessite pour l’instant un Mac à puce Apple.",
   "hero.note.mobile": "ParcelZip est une application de bureau. Téléchargez-la sur un Mac ou un PC Windows.",
   "hero.note.other": "Ce système n’est pas encore pris en charge. ParcelZip fonctionne sur macOS et Windows.",
-  "next.state": "En développement · Pas encore disponible",
+  "next.state": "Démo interactive · Icônes, galerie et recherche",
   "next.h": "Retrouvez vos photos dans les archives",
   "next.grid": "Grandes icônes",
   "next.gridText": "Les dossiers d’images s’affichent automatiquement en grille. Réglez la taille des vignettes avec le curseur.",
@@ -235,13 +235,14 @@
   "next.galleryText": "Sélectionnez une vignette pour agrandir la photo. Utilisez les flèches pour parcourir les images de l’archive.",
   "next.search": "Recherche dans les archives imbriquées",
   "next.searchText": "Recherchez un fichier par son nom et consultez le chemin complet de chaque résultat.",
-  "next.demo": "Aperçu interactif en développement",
+  "next.demo": "Aperçu interactif de navigation d’archive",
   "next.prev": "Image précédente",
   "next.forward": "Image suivante",
   "next.size": "Taille des vignettes",
   "next.empty": "Aucun fichier correspondant",
   "iter.previous": "Version précédente",
-  "iter.next": "Version suivante"
+  "iter.next": "Version suivante",
+  "d.dec13": "13 déc."
  },
  "lanes": {
   "engine": "Moteur",
@@ -399,6 +400,18 @@
   "assoc": [
    "Associations de fichiers",
    "Montre quelle app ouvre chaque format d’archive et change l’app par défaut après une seule confirmation ; sous Windows, les formats déjà pris ouvrent la bonne page des Paramètres."
+  ],
+  "gallery": [
+   "Grandes icônes et galerie",
+   "Les dossiers d’images passent automatiquement en grille redimensionnable et galerie, avec miniatures d’archives solides à la demande."
+  ],
+  "advsearch": [
+   "Recherche avancée et imbriquée",
+   "Filtrez par extension, taille et date jusqu’à 4 niveaux d’archives imbriquées, avec accès direct au dossier d’origine."
+  ],
+  "tasks": [
+   "Tâches et extraction sélective",
+   "Extrayez uniquement la sélection, vérifiez l’espace libre des disques cible et temporaire et annulez une tâche en file."
   ]
  },
  "n": {
@@ -559,7 +572,7 @@
   "w-ipc": "Instance unique par tube nommé",
   "w-web": "Fenêtre Win32 sans cadre, UI HTML/JS",
   "w-hud": "Progression sans fenêtre",
-  "w-bridge": "48 types de messages, état",
+  "w-bridge": "67 types de messages, état",
   "w-core": "Mêmes services en C#, plus nettoyage de chemins et aperçu Office",
   "w-fast": "ZIP multithread",
   "w-7z": "Binaires 7-Zip officiels",
@@ -944,10 +957,31 @@
    ]
   },
   {
+   "t": "Grandes icônes, galerie, recherche imbriquée et tâches",
+   "s": "Les dossiers d’images s’ouvrent en grille redimensionnable et galerie, la recherche avancée explore jusqu’à 4 niveaux imbriqués et le centre de tâches ajoute l’extraction sélective et le contrôle d’espace disque.",
+   "b": [
+    "Vue liste uniquement",
+    "Filtre limité au dossier courant",
+    "Extraction globale sans file"
+   ],
+   "c": [
+    "Vues Grandes icônes et Galerie automatiques avec curseur de taille",
+    "Recherche avancée et imbriquée jusqu’à 4 niveaux",
+    "Centre de tâches, extraction sélective et contrôle d’espace cible/temp",
+    "Archives récentes optionnelles et vérification manuelle des mises à jour",
+    "Animations de panneaux fluides et alignement unifié sur les deux plateformes",
+    "Marqueurs d’origine renforcés, mots de passe longs via stdin et correctifs de glisser-déposer"
+   ],
+   "a": [
+    "Parcours photo fluide dans les archives",
+    "Recherche multi-niveaux et extraction ciblée"
+   ]
+  },
+  {
    "t": "Prochaine version",
    "s": "En cours : ce site et les gestionnaires de paquets. Homebrew et Scoop sont en ligne, winget est en examen.",
    "b": [
-    "1.5.6"
+    "1.6.0"
    ],
    "c": [
     "Site web",

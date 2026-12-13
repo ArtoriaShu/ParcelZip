@@ -172,11 +172,11 @@ public enum ArchiveCommentService {
                 let commentLength = Int(bytes[position + 20]) | Int(bytes[position + 21]) << 8
                 let recordEnd = position + eocdFixedSize + commentLength
                 let location = ZipEOCDLocation(offset: tailStart + UInt64(position), commentLength: commentLength)
-                if recordEnd == bytes.count, isPlausibleEOCD(bytes, at: position, absoluteOffset: location.offset) {
+                if recordEnd == bytes.count, isPlausibleEOCD(bytes, at: position, absoluteOffset: location.offset, handle: handle) {
                     return location
                 }
                 if !requireExactEnd, fallback == nil, recordEnd <= bytes.count,
-                   isPlausibleEOCD(bytes, at: position, absoluteOffset: location.offset) {
+                   isPlausibleEOCD(bytes, at: position, absoluteOffset: location.offset, handle: handle) {
                     fallback = location
                 }
             }
@@ -185,15 +185,42 @@ public enum ArchiveCommentService {
         return fallback
     }
 
-    private static func isPlausibleEOCD(_ bytes: [UInt8], at position: Int, absoluteOffset: UInt64) -> Bool {
+    private static func isPlausibleEOCD(_ bytes: [UInt8], at position: Int, absoluteOffset: UInt64, handle: FileHandle) -> Bool {
         func u16(_ offset: Int) -> UInt32 { UInt32(bytes[position + offset]) | UInt32(bytes[position + offset + 1]) << 8 }
         func u32(_ offset: Int) -> UInt32 { u16(offset) | u16(offset + 2) << 16 }
+        let diskNumber = u16(4)
+        let cdDisk = u16(6)
         let entriesOnDisk = u16(8)
         let totalEntries = u16(10)
         let centralDirectorySize = u32(12)
+        if diskNumber != 0xFFFF, cdDisk != 0xFFFF, diskNumber != cdDisk { return false }
         if entriesOnDisk != 0xFFFF, totalEntries != 0xFFFF, entriesOnDisk > totalEntries { return false }
         // ZIP64 archives store 0xFFFFFFFF placeholders here; polyglots shift offsets, so only the size is bounded.
         if centralDirectorySize != 0xFFFF_FFFF, UInt64(centralDirectorySize) > absoluteOffset { return false }
+        // For non-ZIP64 archives, verify the Central Directory header signature at `anchor - cdSize`
+        // (or a ZIP64 EOCD Locator immediately before EOCD) so fake EOCD bytes inside a comment cannot fool us.
+        if centralDirectorySize != 0xFFFF_FFFF && totalEntries != 0xFFFF {
+            let hasZip64Locator = position >= 20 &&
+                bytes[position - 20] == 0x50 && bytes[position - 19] == 0x4B &&
+                bytes[position - 18] == 0x06 && bytes[position - 17] == 0x07
+            if !hasZip64Locator {
+                if totalEntries == 0 {
+                    if centralDirectorySize != 0 { return false }
+                } else {
+                    if centralDirectorySize < 46 { return false }
+                    let cdStart = absoluteOffset - UInt64(centralDirectorySize)
+                    do {
+                        try handle.seek(toOffset: cdStart)
+                        guard let sig = try handle.read(upToCount: 4), sig.count == 4,
+                              sig[0] == 0x50, sig[1] == 0x4B, sig[2] == 0x01, sig[3] == 0x02 else {
+                            return false
+                        }
+                    } catch {
+                        return false
+                    }
+                }
+            }
+        }
         return true
     }
 

@@ -234,6 +234,44 @@ inline bool QuickDetectDisguisedArchive(const std::wstring& path) {
                                 CloseHandle(hFile);
                                 return true;
                             }
+                            // Fallback for disguised ZIPs whose CD offsets are already absolute (impliedPrefix == 0 points at disguise container):
+                            if (impliedPrefix == 0 && cdSize >= 46) {
+                                uint8_t cdEntry[46]{};
+                                DWORD cdRead = 0;
+                                if (ReadAtOffset(hFile, cdActual, cdEntry, 46, &cdRead) && cdRead == 46 &&
+                                    cdEntry[0] == 0x50 && cdEntry[1] == 0x4B && cdEntry[2] == 0x01 && cdEntry[3] == 0x02) {
+                                    uint64_t localOff = ReadU32LE(cdEntry + 42);
+                                    if (localOff == 0xFFFFFFFFULL) {
+                                        uint16_t nameLen = ReadU16LE(cdEntry + 28);
+                                        uint16_t extraLen = ReadU16LE(cdEntry + 30);
+                                        if (extraLen >= 12 && extraLen <= 4096 && cdActual + 46 + nameLen + extraLen <= cdAnchor) {
+                                            std::vector<uint8_t> extra(extraLen);
+                                            DWORD exRead = 0;
+                                            if (ReadAtOffset(hFile, cdActual + 46 + nameLen, extra.data(), extraLen, &exRead) && exRead == extraLen) {
+                                                size_t pos = 0;
+                                                while (pos + 4 <= exRead) {
+                                                    uint16_t hid = ReadU16LE(extra.data() + pos);
+                                                    uint16_t hsz = ReadU16LE(extra.data() + pos + 2);
+                                                    pos += 4;
+                                                    if (pos + hsz > exRead) break;
+                                                    if (hid == 0x0001) {
+                                                        size_t zOff = pos;
+                                                        if (ReadU32LE(cdEntry + 24) == 0xFFFFFFFFU) zOff += 8;
+                                                        if (ReadU32LE(cdEntry + 20) == 0xFFFFFFFFU) zOff += 8;
+                                                        if (zOff + 8 <= pos + hsz) localOff = ReadU64LE(extra.data() + zOff);
+                                                        break;
+                                                    }
+                                                    pos += hsz;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (localOff > 0 && VerifyZipLocalHeader(hFile, localOff, fileSize)) {
+                                        CloseHandle(hFile);
+                                        return true;
+                                    }
+                                }
+                            }
                         }
                     }
                 }

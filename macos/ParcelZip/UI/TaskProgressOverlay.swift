@@ -51,7 +51,7 @@ public struct TaskProgressOverlay: View {
                 }
             }
 
-            PZProgressBar(fraction: isDeterminate ? clampedFraction : nil)
+            PZProgressBar(fraction: isDeterminate ? clampedFraction : nil, label: progress.title)
 
             HStack(spacing: 12) {
                 Text(progress.currentItem.isEmpty ? L10n.s("正在处理数据…") : progress.currentItem)
@@ -64,11 +64,15 @@ public struct TaskProgressOverlay: View {
                     Text(formatSpeed(speed))
                         .font(.system(size: 11).monospacedDigit())
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .fixedSize()
                 }
                 if let eta = progress.estimatedRemainingSeconds, eta.isFinite, eta >= 1 {
                     Text(L10n.f("剩余 %@", formatETA(eta)))
                         .font(.system(size: 11).monospacedDigit())
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .fixedSize()
                 }
             }
         }
@@ -102,6 +106,7 @@ struct PZProgressBar: View {
     /// `nil` renders the indeterminate sweep.
     let fraction: Double?
     var height: CGFloat = 6
+    var label: String = ""
 
     @State private var sweep = false
 
@@ -118,6 +123,10 @@ struct PZProgressBar: View {
                         .overlay(sheen(width: width * fraction))
                         .clipShape(Capsule())
                         .animation(PZMotion.smooth, value: fraction)
+                } else if PZMotion.reduceMotion {
+                    Capsule()
+                        .fill(Color.accentColor.opacity(0.45))
+                        .frame(width: width)
                 } else {
                     Capsule()
                         .fill(fillGradient)
@@ -131,6 +140,7 @@ struct PZProgressBar: View {
         .onAppear { startSweepIfNeeded() }
         .onChange(of: fraction == nil) { _, _ in startSweepIfNeeded() }
         .accessibilityElement()
+        .accessibilityLabel(label)
         .accessibilityValue(fraction.map { "\(Int(($0 * 100).rounded()))%" } ?? "")
     }
 
@@ -151,12 +161,17 @@ struct PZProgressBar: View {
     }
 
     private func startSweepIfNeeded() {
-        guard fraction == nil else { return }
+        guard fraction == nil, !PZMotion.reduceMotion else {
+            sweep = false
+            return
+        }
         sweep = false
-        let animation: Animation = PZMotion.reduceMotion
-            ? .linear(duration: 1.6).repeatForever(autoreverses: false)
-            : .easeInOut(duration: 1.25).repeatForever(autoreverses: false)
-        withAnimation(animation) { sweep = true }
+        DispatchQueue.main.async {
+            guard fraction == nil else { return }
+            withAnimation(.easeInOut(duration: 1.25).repeatForever(autoreverses: false)) {
+                sweep = true
+            }
+        }
     }
 }
 

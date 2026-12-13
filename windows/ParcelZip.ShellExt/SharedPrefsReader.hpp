@@ -185,7 +185,7 @@ inline ShellPreferences LoadShellPreferences(HMODULE hModule) {
         std::wstring prefsPath = std::wstring(localAppData) + L"\\ParcelZip\\explorer_prefs.json";
         CoTaskMemFree(localAppData);
 
-        HANDLE hFile = CreateFileW(prefsPath.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+        HANDLE hFile = CreateFileW(prefsPath.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                    nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (hFile != INVALID_HANDLE_VALUE) {
             LARGE_INTEGER sz{};

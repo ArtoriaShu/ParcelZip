@@ -112,8 +112,8 @@
 "停止" = "Arrêter";
 "先查看内容，再决定解压哪些文件（推荐）" = "Voir le contenu d’abord, puis choisir quoi extraire (recommandé)";
 "光盘映像" = "Image disque";
-"全窗口预览" = "Aperçu plein fenêtre";
-"全窗口预览 (空格)" = "Aperçu plein fenêtre (Espace)";
+"全窗口预览" = "Aperçu en pleine fenêtre";
+"全窗口预览 (空格)" = "Aperçu en pleine fenêtre (Espace)";
 "全选" = "Tout sélectionner";
 "全部文件" = "Tous les fichiers";
 "全部格式" = "Tous les formats";
@@ -205,6 +205,7 @@
 "在文件上点右键即可解压或压缩。勾选并点击「启用并继续」后才会启用，可随时在设置中关闭。" = "Clic droit sur un fichier pour l’extraire ou le compresser. Rien n’est activé avant de cocher et de cliquer sur « Activer et continuer » ; désactivable à tout moment dans les Réglages.";
 "在文件上点右键即可解压或压缩。勾选并点击「启用并继续」后才会注册，可随时在设置中关闭。" = "Clic droit sur un fichier pour l’extraire ou le compresser. Rien n’est enregistré avant de cocher et de cliquer sur « Activer et continuer » ; désactivable à tout moment dans les Réglages.";
 "在新窗口中打开…" = "Ouvrir dans une nouvelle fenêtre…";
+"在欢迎页显示最近打开" = "Afficher l’historique sur l’accueil";
 "在访达中快速压缩和解压" = "Compresser et extraire depuis le Finder";
 "在访达中显示" = "Afficher dans le Finder";
 "在访达中显示全部结果" = "Tout afficher dans le Finder";
@@ -369,7 +370,7 @@
 "拖出任意文件到访达直接提取 · 空格快速查看 · ⌘↑ 返回上级" = "Glissez vers le Finder pour extraire · Espace pour Coup d’œil · ⌘↑ Remonter";
 "拖出提取失败：%@" = "Échec de l’extraction par glisser-déposer : %@";
 "按 ↑↓ 切换文件，按空格键快速查看" = "↑↓ pour changer de fichier, Espace pour l’aperçu";
-"按空格键时使用全窗口预览（关闭则使用系统快速查看）" = "Espace ouvre l’aperçu plein fenêtre (désactivé : Coup d’œil)";
+"按空格键时使用全窗口预览（关闭则使用系统快速查看）" = "Espace ouvre l’aperçu en pleine fenêtre (désactivé : Coup d’œil)";
 "损坏/跳过条目" = "Endommagés / Ignorés";
 "损坏条目报告" = "Rapport des éléments endommagés";
 "损坏条目（%d）：" = "Éléments endommagés (%d) :";
@@ -440,6 +441,7 @@
 "智能解压（下拉查看精确目标路径与更多模式）" = "Extraction intelligente (menu pour la destination exacte et plus d’options)";
 "智能解压（隐藏压缩包）" = "Extraction intelligente (Archive cachée)";
 "智能选择" = "Automatique";
+"暂无任务记录" = "Aucun historique de tâches";
 "更多" = "Plus";
 "更多 ParcelZip 操作" = "Plus d’actions ParcelZip";
 "更改…" = "Modifier…";
@@ -759,6 +761,7 @@
 "首次启动引导" = "Configuration initiale";
 "高压缩率" = "Maximale";
 "高级搜索" = "Recherche avancée";
+"默认关闭，避免访达在「下载」「桌面」「文稿」中触发系统访问提示。关闭时仍可通过右键「ParcelZip → 用 ParcelZip 打开」或拖入窗口打开伪装压缩包。" = "Désactivé par défaut pour éviter les demandes d’accès macOS dans Téléchargements, Bureau ou Documents. Vous pouvez toujours ouvrir les archives déguisées via ParcelZip → Ouvrir avec ParcelZip ou par glisser-déposer.";
 "默认右侧预览宽度" = "Largeur par défaut de l’aperçu rapide";
 "默认打开方式与临时缓存" = "App par défaut et cache temporaire";
 "默认用 ParcelZip 打开：%@" = "Ouverts par défaut avec ParcelZip : %@";

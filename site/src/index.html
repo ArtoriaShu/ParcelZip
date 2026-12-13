@@ -24,7 +24,20 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='47.9 44 416.2 416.2'%3E%3Cstyle%3E.d%7Bfill:%231E2022%7D@media(prefers-color-scheme:dark)%7B.d%7Bfill:%23ECEEF1%7D%7D%3C/style%3E%3Cpath class='d' d='M256 44 426.1 142.21 256 240.41 85.9 142.21Z'/%3E%3Cpath class='d' fill-rule='evenodd' d='M72.4 165.59V362l170.1 98.21V263.79ZM95.4 205.43v143.29l124.1 71.65V277.07Z'/%3E%3Cpath fill='%23F4713D' d='M330.74 228.44 368.16 250.05V338.43L269.5 395.39V281.11L254.5 272.45Z'/%3E%3Cpath class='d' d='M439.6 165.59V362L269.5 460.21V395.39L368.16 338.43V250.05L330.74 228.44Z'/%3E%3C/svg%3E">
 <script>
 const LANGS={{LANGS}};
+try{const savedTheme=localStorage.getItem('pz-theme');if(savedTheme==='light'||savedTheme==='dark')document.documentElement.dataset.theme=savedTheme}catch(e){}
 function detectLang(){
+  try{
+    const q=new URLSearchParams(location.search).get('lang');
+    if(q){
+      const lq=q.toLowerCase();
+      if(LANGS.includes(q))return q;
+      const matched=LANGS.find(c=>c.toLowerCase()===lq);
+      if(matched)return matched;
+      if(lq.startsWith('zh'))return /tw|hk|mo|hant/i.test(lq)?'zh-Hant':'zh-Hans';
+      const base=lq.split('-')[0];
+      if(LANGS.includes(base))return base;
+    }
+  }catch(e){}
   try{const saved=localStorage.getItem('pz-lang');if(LANGS.includes(saved))return saved}catch(e){}
   for(const locale of navigator.languages||[navigator.language||'en']){
     const code=locale.toLowerCase().split('-')[0];
@@ -49,21 +62,43 @@ if(initialLang!=='en'){
    TYPE system SF / PingFang / Hiragino / Apple SD Gothic / Segoe stack, mono only for bytes, versions, modules
    LAYOUT laptop: every band fits ~820px tall (14" MacBook); phone: stacked, diagrams switch to lists */
 :root{color-scheme:light dark;
---bg:light-dark(#FFFFFF,#0B0B0D);--bg2:light-dark(#F4F4F5,#121215);--card:light-dark(#FFFFFF,#18181B);--ink:light-dark(#18181B,#F4F4F5);--mut:light-dark(#62626B,#A1A1AA);--faint:light-dark(#9A9AA3,#5C5C66);--line:light-dark(#E4E4E7,#27272A);--line2:light-dark(#D4D4D8,#3F3F46);
---acc:light-dark(#DD4F2B,#FF6B47);--accbg:#E85D3F;--accs:light-dark(#FDEDE8,#34170F);
---l-engine:light-dark(#DD4F2B,#FF7A59);--l-preview:light-dark(#2563EB,#6B9BFF);--l-workspace:light-dark(#7C3AED,#A88BFA);--l-integration:light-dark(#0E9384,#2DD4BF);--l-security:light-dark(#DB2777,#F472B6);--l-delivery:light-dark(#52525B,#A1A1AA);
---t-add:light-dark(#15803D,#4ADE80);--t-imp:light-dark(#2563EB,#6B9BFF);--t-fix:light-dark(#DB2777,#F472B6);--t-ref:light-dark(#7C3AED,#A88BFA);--t-perf:light-dark(#DD4F2B,#FF7A59);
---vid:light-dark(#D4D4D8,#34343B);--ease:cubic-bezier(.22,1,.36,1);--ease-io:cubic-bezier(.65,0,.35,1);--navh:56px;
+--bg:#FFFFFF;--bg2:#F4F4F5;--card:#FFFFFF;--ink:#18181B;--mut:#62626B;--faint:#9A9AA3;--line:#E4E4E7;--line2:#D4D4D8;
+--acc:#DD4F2B;--accbg:#E85D3F;--accs:#FDEDE8;
+--l-engine:#DD4F2B;--l-preview:#2563EB;--l-workspace:#7C3AED;--l-integration:#0E9384;--l-security:#DB2777;--l-delivery:#52525B;
+--t-add:#15803D;--t-imp:#2563EB;--t-fix:#DB2777;--t-ref:#7C3AED;--t-perf:#DD4F2B;
+--vid:#D4D4D8;--brew-bg:#17191E;--brew-bd:transparent;--mcv-g:#DCDCE0;--cin-bg:#FAFAFA;--sn-fg:#3F3F46;
+--lk-main:#1E2022;--lk-top:#262A30;--lk-right:#181A1E;--lk-tag:#475569;--brand-or:#F4713D;
+--warm:#af3a18;--fxe:#b83b1b;--eb-fg:#b7421c;--scen-fg:#ae3718;
+--pv-fg:#24292F;--pv-k:#CF222E;--pv-f:#8250DF;--pv-b:#953800;--pv-s:#0A3069;--pv-n:#0550AE;--pv-c:#6E7781;--pv-blue:#2563EB;--pv-blue-bg:#EAF1FE;
+--ease:cubic-bezier(.22,1,.36,1);--ease-io:cubic-bezier(.65,0,.35,1);--navh:56px;
 /* shared scale: radii (chip, control, card, panel), elevation, motion */
 --r-s:8px;--r-m:12px;--r-l:16px;--r-xl:18px;--sh-1:0 1px 2px rgb(0 0 0/.05);--sh-2:0 18px 40px -28px rgb(0 0 0/.45);--t-fast:.2s;--t-mid:.35s;--t-slow:.6s}
-:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){
+--bg:#0B0B0D;--bg2:#121215;--card:#18181B;--ink:#F4F4F5;--mut:#A1A1AA;--faint:#5C5C66;--line:#27272A;--line2:#3F3F46;
+--acc:#FF6B47;--accs:#34170F;
+--l-engine:#FF7A59;--l-preview:#6B9BFF;--l-workspace:#A88BFA;--l-integration:#2DD4BF;--l-security:#F472B6;--l-delivery:#A1A1AA;
+--t-add:#4ADE80;--t-imp:#6B9BFF;--t-fix:#F472B6;--t-ref:#A88BFA;--t-perf:#FF7A59;
+--vid:#34343B;--brew-bg:#121418;--brew-bd:var(--line);--mcv-g:#2A2A30;--cin-bg:#141417;--sn-fg:#C9C9CF;
+--lk-main:#F8FAFC;--lk-top:#FFFFFF;--lk-right:#E2E8F0;--lk-tag:#CBD5E1;
+--warm:#ff9874;--fxe:#ff926c;--eb-fg:#ff976a;--scen-fg:#ff997a;
+--pv-fg:#E6EDF3;--pv-k:#FF7B72;--pv-f:#D2A8FF;--pv-b:#FFA657;--pv-s:#A5D6FF;--pv-n:#79C0FF;--pv-c:#8B949E;--pv-blue:#79B8FF;--pv-blue-bg:rgb(56 139 253/.15)}}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark;
+--bg:#0B0B0D;--bg2:#121215;--card:#18181B;--ink:#F4F4F5;--mut:#A1A1AA;--faint:#5C5C66;--line:#27272A;--line2:#3F3F46;
+--acc:#FF6B47;--accs:#34170F;
+--l-engine:#FF7A59;--l-preview:#6B9BFF;--l-workspace:#A88BFA;--l-integration:#2DD4BF;--l-security:#F472B6;--l-delivery:#A1A1AA;
+--t-add:#4ADE80;--t-imp:#6B9BFF;--t-fix:#F472B6;--t-ref:#A88BFA;--t-perf:#FF7A59;
+--vid:#34343B;--brew-bg:#121418;--brew-bd:var(--line);--mcv-g:#2A2A30;--cin-bg:#141417;--sn-fg:#C9C9CF;
+--lk-main:#F8FAFC;--lk-top:#FFFFFF;--lk-right:#E2E8F0;--lk-tag:#CBD5E1;
+--warm:#ff9874;--fxe:#ff926c;--eb-fg:#ff976a;--scen-fg:#ff997a;
+--pv-fg:#E6EDF3;--pv-k:#FF7B72;--pv-f:#D2A8FF;--pv-b:#FFA657;--pv-s:#A5D6FF;--pv-n:#79C0FF;--pv-c:#8B949E;--pv-blue:#79B8FF;--pv-blue-bg:rgb(56 139 253/.15)}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
 .i18n-wait [data-t],.i18n-wait [data-h]{visibility:hidden}
 :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 .skip{position:absolute;left:12px;top:-64px;z-index:60;background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:10px;text-decoration:none;font-size:14px;transition:top .2s var(--ease)}
 .skip:focus{top:10px}
-#top:focus{outline:none}
+#top:focus,#main:focus{outline:none}
 .idle *,.idle *::before,.idle *::after{animation-play-state:paused!important}
 html{scroll-behavior:smooth;scroll-padding-top:var(--navh);overscroll-behavior-y:none}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI Variable","Segoe UI","PingFang SC","Hiragino Sans","Apple SD Gothic Neo","Microsoft YaHei","Yu Gothic UI","Malgun Gothic",sans-serif;overflow-x:clip;-webkit-font-smoothing:antialiased}
@@ -200,7 +235,7 @@ h1{font-size:clamp(36px,4.2vw,58px);line-height:1.06;letter-spacing:-.035em;marg
 .btn2:hover{background:var(--bg2)}
 .req{margin:14px 0 0;font-size:13px;color:var(--faint)}
 .kick{margin:0 0 14px;font-size:15px;font-weight:600;color:var(--mut);letter-spacing:-.005em}
-.brew{margin-top:22px;width:min(560px,100%);text-align:left;border-radius:12px;background:light-dark(#17191E,#121418);border:1px solid light-dark(transparent,var(--line));box-shadow:0 18px 40px -24px rgb(0 0 0/.45);color:#E6E8EB;overflow:hidden}
+.brew{margin-top:22px;width:min(560px,100%);text-align:left;border-radius:12px;background:var(--brew-bg);border:1px solid var(--brew-bd);box-shadow:0 18px 40px -24px rgb(0 0 0/.45);color:#E6E8EB;overflow:hidden}
 .brew-hd{display:flex;align-items:center;gap:10px;padding:8px 10px 8px 14px;border-bottom:1px solid rgb(255 255 255/.08)}
 .brew-hd .dots{display:flex;gap:6px}.brew-hd .dots i{width:9px;height:9px;border-radius:50%;background:rgb(255 255 255/.18)}
 .brew .bl{flex:1;font-size:12px;font-weight:600;color:#9AA0A6;letter-spacing:.01em}
@@ -258,10 +293,10 @@ h1{font-size:clamp(36px,4.2vw,58px);line-height:1.06;letter-spacing:-.035em;marg
 .tl-stops button:hover b{color:var(--ink)}
 .tl:has(input:focus-visible) .cur i{outline:2px solid var(--acc);outline-offset:3px}
 .tl.sparse .tl-stops button:not(.cur) b{opacity:0}
-.box{border:1px solid var(--line);border-radius:var(--r-xl);background:var(--card);overflow:hidden}
+.box{border:1px solid var(--line);border-radius:var(--r-xl);background:var(--card);overflow:clip}
 #map-sec .box{border:0;border-radius:0;background:none;overflow:visible}
 #map{position:relative}
-.mcv{position:relative;margin-top:10px;--g:light-dark(#DCDCE0,#2A2A30)}
+.mcv{position:relative;margin-top:10px;--g:var(--mcv-g)}
 .mcv::before{content:"";position:absolute;inset:0;background:radial-gradient(circle,var(--g) .9px,transparent 1.2px) 0 0/24px 24px;-webkit-mask-image:radial-gradient(ellipse 52% 58% at 50% 50%,#000 10%,transparent 78%);mask-image:radial-gradient(ellipse 52% 58% at 50% 50%,#000 10%,transparent 78%);opacity:.75;pointer-events:none}
 .mcv>svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
 .ln,.sn,.lh{--cs:color-mix(in oklab,var(--c) 60%,var(--line2))}
@@ -276,7 +311,7 @@ h1{font-size:clamp(36px,4.2vw,58px);line-height:1.06;letter-spacing:-.035em;marg
 @keyframes rdraw{to{stroke-dashoffset:0}}
 .spk{fill:var(--ink);transition:opacity .35s var(--ease)}.spk.end{opacity:0}
 .mhub{position:absolute;z-index:2;padding:6px;border-radius:28px;box-shadow:0 24px 48px -30px rgb(0 0 0/.35);border:1px solid var(--line);background:var(--bg);transition:opacity .5s var(--ease),transform .6s cubic-bezier(.34,1.4,.64,1),border-color .45s var(--ease)}
-.cin{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;text-align:center;border-radius:20px;border:1.5px solid var(--line2);background:light-dark(#FAFAFA,#141417);box-shadow:0 14px 28px -22px rgb(0 0 0/.4);transition:border-color .45s var(--ease)}
+.cin{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;text-align:center;border-radius:20px;border:1.5px solid var(--line2);background:var(--cin-bg);box-shadow:0 14px 28px -22px rgb(0 0 0/.4);transition:border-color .45s var(--ease)}
 .cin svg{width:60px;height:60px;flex:none;margin-bottom:10px;filter:drop-shadow(0 4px 8px rgb(0 0 0/.12))}
 .cin b{display:block;font-size:19px;font-weight:750;letter-spacing:-.02em;line-height:1.2}
 .cin output{display:block;margin-top:2px;font-size:11.5px;color:var(--mut);white-space:nowrap;font-variant-numeric:tabular-nums}
@@ -288,7 +323,7 @@ h1{font-size:clamp(36px,4.2vw,58px);line-height:1.06;letter-spacing:-.035em;marg
 .lh.act .bul,.mcv.hov .lh.hv .bul,.mcv.foc .lh.hi .bul{background:var(--c)}
 .lh>span,.lh small{background:var(--bg);padding:1px 3px;border-radius:4px}
 .lh small{font-size:11px;font-weight:500;letter-spacing:0;text-transform:none;color:var(--faint);margin-left:-3px}
-.sn{position:absolute;z-index:1;display:flex;align-items:center;gap:6px;min-height:28px;margin:-14px 0 0 -10px;padding:0 4px 0 0;border:0;border-radius:var(--r-s);background:none;text-align:left;font:inherit;cursor:pointer;color:light-dark(#3F3F46,#C9C9CF);--sx:-6px;--dl:0ms;transition:opacity .3s var(--ease)}
+.sn{position:absolute;z-index:1;display:flex;align-items:center;gap:6px;min-height:28px;margin:-14px 0 0 -10px;padding:0 4px 0 0;border:0;border-radius:var(--r-s);background:none;text-align:left;font:inherit;cursor:pointer;color:var(--sn-fg);--sx:-6px;--dl:0ms;transition:opacity .3s var(--ease)}
 .sn:focus-visible{outline:2px solid var(--c);outline-offset:1px}
 .sn.lf{margin-left:0;padding:0 0 0 4px;text-align:right;justify-content:flex-end;transform:translateX(calc(10px - 100%));--sx:6px}
 .lh.lf{transform:translate(calc(13px - 100%),-50%)}
@@ -434,8 +469,8 @@ h1{font-size:clamp(36px,4.2vw,58px);line-height:1.06;letter-spacing:-.035em;marg
 .chg{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;align-items:center;border:1px solid var(--line);border-radius:11px;padding:6px 12px;font-size:13.5px;background:var(--card)}
 .chg i{font-style:normal;font-size:11px;font-weight:600;color:var(--c);background:color-mix(in srgb,var(--c) 12%,transparent);border-radius:6px;padding:1px 7px;white-space:nowrap}
 .after .st{background:color-mix(in srgb,var(--acc) 7%,var(--card));border-color:color-mix(in srgb,var(--acc) 30%,var(--line))}
-.anim .itf .st,.anim .itf .chg{animation:pop .5s var(--ease) both}
-@keyframes pop{from{opacity:0;transform:translateY(8px) scale(.98)}}
+.anim .itf .st,.anim .itf .chg{animation:itpop .5s var(--ease) both}
+@keyframes itpop{from{opacity:0;transform:translateY(8px) scale(.98)}}
 .wires{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:0}
 .wires path{fill:none;stroke:var(--line2);stroke-width:1.5}
 .wires .hub,.wires .pk{fill:var(--acc)}
@@ -444,7 +479,7 @@ h1{font-size:clamp(36px,4.2vw,58px);line-height:1.06;letter-spacing:-.035em;marg
 /* download */
 .dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .pkg{background:var(--card);border:1px solid var(--line);border-radius:var(--r-xl);padding:20px;display:flex;flex-direction:column;gap:3px;text-decoration:none;transition:transform .3s var(--ease),border-color .3s,box-shadow .3s}
-.pkg:is(:hover,:focus-visible){transform:translateY(-3px);border-color:var(--line2);box-shadow:none}
+.pkg:is(:hover,:focus-visible){transform:translateY(-3px);border-color:var(--line2);box-shadow:var(--sh-2)}
 .pkg.rec{border-color:var(--accbg);box-shadow:0 0 0 1px var(--accbg) inset}
 .pkg .pt{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:12px}
 .pkg-icon{width:38px;height:38px;border-radius:11px;display:grid;place-items:center;background:var(--bg2);color:var(--ink)}.pkg-icon svg{width:20px;height:20px}
@@ -574,7 +609,7 @@ footer{border-top:1px solid var(--line);font-size:14px;color:var(--mut);backgrou
  .arch{row-gap:4px;padding:10px 14px 12px}.lay{padding:8px 0 0;font-size:11.5px;color:var(--faint)}.cell{gap:6px}
  .arch .mod{flex:1 1 auto;min-height:0;padding:6px 10px;cursor:pointer}.arch .mod span{display:none}.arch .mod b{font-size:12px}.arch .mod em{display:none}
  .arch .mod.on{border-color:var(--acc);background:var(--accs)}
- .shared{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:6px}
+ .shared{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
  .abar{position:sticky;bottom:0;background:var(--bg2);min-height:58px;align-items:center}
  .abar .m{display:none}
  .itf{padding:12px 14px 16px;gap:10px}
@@ -583,7 +618,7 @@ footer{border-top:1px solid var(--line);font-size:14px;color:var(--mut);backgrou
  .chg{padding:5px 10px;font-size:13px;gap:8px}
  .itf .col.c::before,.itf .col.after::before{margin:-4px 0 0;font-size:15px}
 }
-@media(max-width:600px){.gh,.nbtn{display:none}.shared{grid-template-columns:minmax(0,1fr)}#brewwrap{display:none}.cmd code{-webkit-mask-image:linear-gradient(90deg,#000 86%,transparent);mask-image:linear-gradient(90deg,#000 86%,transparent)}.pkg .pt{margin-bottom:8px}.pkg-icon{width:32px;height:32px;border-radius:9px}.pkg-icon svg{width:17px;height:17px}.dli{display:none}.pm-h{padding:12px}.seg{width:100%}.seg button{flex:1;justify-content:center;padding:6px 4px}.seg em{display:none}.pm-p{padding:16px 14px 18px}.st2 li{gap:10px}.callout{padding:14px}.badge{font-size:12.5px}.pkg{padding:13px 14px;border-radius:14px}.pkg b{font-size:16px}.pkg .d{font-size:12.5px}.pkg .os{font-size:11.5px}.pkg .meta{padding-top:8px;font-size:12px;flex-wrap:wrap}.scale{flex-wrap:wrap}.scale b{order:3;width:100%}.zipr{width:46%}.tree div{grid-template-columns:minmax(0,1fr) 40px 62px}nav .brand span{display:none}}
+@media(max-width:600px){.gh,.nbtn{display:none}.shared{grid-template-columns:minmax(0,1fr)}#brewwrap{display:none}.pkg .pt{margin-bottom:8px}.pkg-icon{width:32px;height:32px;border-radius:9px}.pkg-icon svg{width:17px;height:17px}.dli{display:none}.pm-h{padding:12px}.seg{width:100%}.seg button{flex:1;justify-content:center;padding:6px 4px}.seg em{display:none}.pm-p{padding:16px 14px 18px}.st2 li{gap:10px}.callout{padding:14px}.badge{font-size:12.5px}.pkg{padding:13px 14px;border-radius:14px}.pkg b{font-size:16px}.pkg .d{font-size:12.5px}.pkg .os{font-size:11.5px}.pkg .meta{padding-top:8px;font-size:12px;flex-wrap:wrap}.scale{flex-wrap:wrap}.scale b{order:3;width:100%}.zipr{width:46%}.tree div{grid-template-columns:minmax(0,1fr) 40px 62px}nav .brand span{display:none}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*::before,*::after{animation:none!important;transition:none!important}}
 @media(max-width:600px){.dl{grid-template-columns:minmax(0,1fr)}.dl>.pkg{padding:16px}.vg2 i{display:none}.vg,.vg .m{font-size:10.5px}.vg2{gap:3px}.vg2 .vc{padding:1px 4px}.vd{margin-left:2px;padding:2px 5px}.vb{max-width:90px}}
 .pm .soon-n{padding:0;background:none;margin:0 0 14px;font-size:13px}
@@ -686,7 +721,6 @@ footer{border-top:1px solid var(--line);font-size:14px;color:var(--mut);backgrou
 @media(max-width:600px){.pm-f,.pm .wg{margin:18px -14px -18px;padding:14px}.pm-f{grid-template-columns:minmax(0,1fr) auto}.pm-f .cmd{grid-column:1/-1;grid-row:2}}
 
 /* brand: cube mark + wordmark (shared/assets/brand); faces as in the brand demo, orange = zip #F4713D */
-:root{--lk-main:light-dark(#1E2022,#F8FAFC);--lk-top:light-dark(#262A30,#FFFFFF);--lk-right:light-dark(#181A1E,#E2E8F0);--lk-tag:light-dark(#475569,#CBD5E1);--brand-or:#F4713D}
 .brand .bmark{height:27px;width:auto;display:block}.brand.fbrand .bmark{height:24px}
 .bmark path{fill:var(--lk-main)}.bmark .c-top{fill:var(--lk-top)}.bmark .c-rd{fill:var(--lk-right)}.bmark .c-ro,.bmark .dot{fill:var(--brand-or)}
 /* hero lockup: played by the script below with the demo's curves; hidden until its first frame when motion is on */
@@ -699,7 +733,7 @@ footer{border-top:1px solid var(--line);font-size:14px;color:var(--mut);backgrou
 .anim .hero .lock{animation:none}
 
 /* Interactive, local sample files, kept apart from the current release. */
-.trial{--warm:light-dark(#af3a18,#ff9874);--edge:color-mix(in srgb,var(--acc) 32%,var(--line));background:var(--bg);color:var(--ink);overflow:clip;padding-block:clamp(46px,6vw,92px)}
+.trial{--edge:color-mix(in srgb,var(--acc) 32%,var(--line));background:var(--bg);color:var(--ink);overflow:clip;padding-block:clamp(46px,6vw,92px)}
 .trial>.w{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:6%;align-items:center}
 .trial .eb{display:inline-flex;font-size:12px;letter-spacing:.015em;margin:0 0 15px;background:var(--accs);color:var(--warm);padding:5px 11px;border-radius:20px}
 .trial .eb::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--acc)}
@@ -778,7 +812,7 @@ footer{border-top:1px solid var(--line);font-size:14px;color:var(--mut);backgrou
 #feat-sec .sec-h{margin-bottom:28px}
 .fxv1{--tint:#fa8350}.fxv2{--tint:#8d7dee}.fxv3{--tint:#669ae5}
 .fx .fxv{background:radial-gradient(ellipse at top,color-mix(in srgb,var(--tint) 18%,var(--card)),var(--bg2))}
-.fxt .fxe{font-weight:600;color:light-dark(#b83b1b,#ff926c)}
+.fxt .fxe{font-weight:600;color:var(--fxe)}
 #feat-sec .fx8{margin-block:36px 20px}
 #feat-sec .fx8 h4{overflow-wrap:anywhere}
 #shotp button{min-height:42px;padding-inline:18px}
@@ -899,7 +933,7 @@ footer{border-top:1px solid var(--line);font-size:14px;color:var(--mut);backgrou
 .pvp{position:absolute;inset:0;overflow:hidden;opacity:0;visibility:hidden;transition:opacity .35s var(--ease),visibility 0s .35s}
 .pvp.on{opacity:1;visibility:visible;transition:opacity .35s var(--ease)}
 /* code: the apps' highlight.js palette (GitHub light / dark) */
-.pv-code{padding:14px 0;font-size:12.5px;line-height:1.75;white-space:pre;color:light-dark(#24292F,#E6EDF3);--k:light-dark(#CF222E,#FF7B72);--f:light-dark(#8250DF,#D2A8FF);--b:light-dark(#953800,#FFA657);--s:light-dark(#0A3069,#A5D6FF);--n:light-dark(#0550AE,#79C0FF);--c:light-dark(#6E7781,#8B949E)}
+.pv-code{padding:14px 0;font-size:12.5px;line-height:1.75;white-space:pre;color:var(--pv-fg);--k:var(--pv-k);--f:var(--pv-f);--b:var(--pv-b);--s:var(--pv-s);--n:var(--pv-n);--c:var(--pv-c)}
 .pv-code span{display:block;padding-right:14px}.pv-code b{display:inline-block;width:42px;padding-right:14px;text-align:right;color:var(--faint);font-weight:400;user-select:none}
 .pv-code i{font-style:normal}.pv-code .tk-k{color:var(--k)}.pv-code .tk-f{color:var(--f)}.pv-code .tk-b{color:var(--b)}.pv-code .tk-s{color:var(--s)}.pv-code .tk-n{color:var(--n)}.pv-code .tk-c{color:var(--c);font-style:italic}
 /* markdown */
@@ -911,21 +945,21 @@ footer{border-top:1px solid var(--line);font-size:14px;color:var(--mut);backgrou
 .pv-md li.on::before{background:var(--t-add);border-color:var(--t-add);box-shadow:inset 0 0 0 2px var(--card)}
 .pv-md table{width:100%;border-collapse:collapse;font-size:13px;margin-bottom:12px}.pv-md th,.pv-md td{border:1px solid var(--line);padding:6px 12px;text-align:left}.pv-md th{background:var(--bg2);font-weight:600}
 .pv-md code{font-family:var(--mono,ui-monospace,monospace);font-size:12px;padding:1px 5px;border-radius:4px;background:var(--bg2)}
-.pv-md pre{margin:0;padding:10px 14px;border-radius:8px;background:var(--bg2);border:1px solid var(--line);font-size:12px}
+.pv-md pre{margin:0;padding:10px 14px;border-radius:8px;background:var(--bg2);border:1px solid var(--line);font-size:12px;overflow-x:auto}
 /* lyrics + subtitles: metadata chips, then one row per cue with a blue time pill */
 .pv-lrc,.pv-sub{padding:16px 20px}
 .chips{display:flex;flex-wrap:wrap;gap:6px;padding-bottom:12px;margin-bottom:12px;border-bottom:1px solid var(--line)}
 .chips span{font-size:12px;padding:3px 10px;border-radius:999px;background:var(--bg2);color:var(--mut)}.chips em{font-style:normal;font-weight:600;color:var(--ink);margin-right:6px}
 .cues{display:grid;gap:3px}
 .cues>div{display:flex;align-items:baseline;gap:14px;padding:6px 10px;border-radius:8px;font-size:14px;transition:background .15s}.cues>div:hover{background:var(--bg2)}
-.cues b{flex:none;font-size:11.5px;font-weight:500;color:light-dark(#2563EB,#79B8FF)}
+.cues b{flex:none;font-size:11.5px;font-weight:500;color:var(--pv-blue)}
 .cards{display:grid;gap:8px}
 .cards>div{display:grid;grid-template-columns:28px minmax(0,1fr);column-gap:10px;row-gap:2px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;font-size:14px}
-.cards i{grid-row:span 2;font-style:normal;font-size:12px;color:var(--faint)}.cards b{font-size:11.5px;font-weight:400;color:light-dark(#2563EB,#79B8FF)}
+.cards i{grid-row:span 2;font-style:normal;font-size:12px;color:var(--faint)}.cards b{font-size:11.5px;font-weight:400;color:var(--pv-blue)}
 /* table */
 .pv-csv{display:flex;flex-direction:column}
 .pv-csv .info{display:flex;align-items:center;gap:8px;padding:8px 14px;font-size:12px;color:var(--mut);background:var(--bg2);border-bottom:1px solid var(--line)}
-.pv-csv .info b{font-size:11px;padding:1px 7px;border-radius:999px;color:light-dark(#2563EB,#79B8FF);background:light-dark(#EAF1FE,rgb(56 139 253/.15))}
+.pv-csv .info b{font-size:11px;padding:1px 7px;border-radius:999px;color:var(--pv-blue);background:var(--pv-blue-bg)}
 .pv-csv table{width:100%;border-collapse:collapse;font-size:12.5px}
 .pv-csv th,.pv-csv td{border-bottom:1px solid var(--line);border-right:1px solid var(--line);padding:6px 12px;text-align:left;white-space:nowrap}
 .pv-csv th{font-weight:600}.pv-csv td:first-child,.pv-csv th:first-child{color:var(--faint);width:30px;text-align:center;background:var(--bg2)}
@@ -959,7 +993,7 @@ footer{border-top:1px solid var(--line);font-size:14px;color:var(--mut);backgrou
 :is(#map-sec,#flow-sec,#arch-sec,#iter-sec,#download).fit{padding-block:clamp(40px,4.5vw,68px)}
 .band .sec-h{margin-bottom:24px}
 .band .sec-h h2{line-height:1.2}
-.band .sec-h .eb{color:light-dark(#b7421c,#ff976a);margin-bottom:10px}
+.band .sec-h .eb{color:var(--eb-fg);margin-bottom:10px}
 #map-sec .ctrl{padding:12px 18px 14px;border:1px solid var(--line);border-radius:16px;background:var(--bg2);margin-bottom:20px}
 #map-sec .tl-track{background:color-mix(in srgb,var(--mut) 25%,transparent)}
 #map-sec .tl-stops b{font-size:12px}
@@ -970,7 +1004,7 @@ footer{border-top:1px solid var(--line);font-size:14px;color:var(--mut);backgrou
 #map-sec .ltabs button{min-height:40px}
 #scen{gap:8px;margin-bottom:16px}
 #scen button{min-height:38px;font-weight:500}
-#scen [aria-pressed=true],#subv [aria-pressed=true]{background:var(--accs);color:light-dark(#ae3718,#ff997a);border-color:color-mix(in srgb,var(--acc) 24%,var(--line))}
+#scen [aria-pressed=true],#subv [aria-pressed=true]{background:var(--accs);color:var(--scen-fg);border-color:color-mix(in srgb,var(--acc) 24%,var(--line))}
 #flow.dim .n:not(.on){opacity:.65}
 #flow.dim .n:hover,#flow.dim .n:focus-visible{opacity:1}
 #flow .n:is(.on,:focus-visible,:hover)>rect:first-child{stroke:var(--acc);stroke-width:2}
@@ -1005,13 +1039,13 @@ a[href="#map-sec"],a[href="#flow-sec"],a[href="#arch-sec"],a[href="#iter-sec"],.
 </style></noscript>
 </head>
 <body>
-<a class="skip" href="#top" data-t="nav.skip"></a>
+<a class="skip" href="#main" data-t="nav.skip"></a>
 
 <nav><div class="w">
   <a class="brand" href="#top" aria-label="ParcelZip"><svg class="bmark" viewBox="70 28 790 220" aria-hidden="true"><g class="cube"><path class="c-left" d="M 74.47 93.94 L 74.47 194.00 L 161.12 244.03 L 161.12 143.97 Z M 86.19 114.24 L 86.19 187.24 L 149.41 223.73 L 149.41 150.74 Z" fill-rule="evenodd"/><path class="c-rd" d="M 261.53 93.94 L 261.53 194.00 L 174.88 244.03 L 174.88 211.01 L 225.14 181.99 L 225.14 136.97 L 206.07 125.96 Z"/><path class="c-top" d="M 168.00 32.00 L 254.65 82.03 L 168.00 132.06 L 81.35 82.03 Z"/><path class="c-ro" d="M 206.07 125.96 L 225.14 136.97 L 225.14 181.99 L 174.88 211.01 L 174.88 152.79 L 167.24 148.38 Z"/></g><g class="word"><path class="ch" style="--i:0" d="M316.17578125 186.92H333.90625V153.8496875H352.6328125C375.14453125 153.8496875 387.296875 140.3028125 387.296875 121.57624999999999C387.296875 102.84968749999999 375.27734375 89.16999999999999 352.8984375 89.16999999999999H316.17578125ZM333.90625 139.30671875V103.97859374999999H350.17578125C363.390625 103.91218749999999 369.30078125 111.15046874999999 369.234375 121.57624999999999C369.30078125 131.935625 363.390625 139.30671875 350.2421875 139.30671875Z"/><path class="ch" style="--i:1" d="M413.323875 187.9825C424.54653125 187.9825 430.92153125 183.40046875 434.30825 177.02546875H434.573875V186.92H451.24184375V138.841875C451.24184375 125.29499999999999 439.886375 115.73249999999999 421.6910625 115.73249999999999C402.9645 115.73249999999999 391.87465625 125.89265624999999 391.1441875 138.841875H407.94496875C408.542625 132.998125 413.78871875 128.94734375 421.55825 128.94734375C429.32778125 128.94734375 433.97621875 132.8653125 433.97621875 138.77546875V139.1075C433.97621875 143.88875 429.527 144.154375 416.57778125 145.54890625C402.10121875 147.07625 389.08559375 151.12703125 389.08559375 167.06453125C389.08559375 181.00984375 399.31215625 187.9825 413.323875 187.9825ZM417.7066875 175.29890625C410.5348125 175.29890625 406.0191875 172.1778125 405.95278125 166.79890625C405.886375 160.623125 411.92934375 157.966875 418.96840625 156.97078125C425.74184375 156.04109375 431.98403125 154.9121875 434.10903125 153.5840625V161.0215625C434.10903125 169.05671875 428.26528125 175.29890625 417.7066875 175.29890625Z"/><path class="ch" style="--i:2" d="M459.38059375 186.92H476.64621875V146.9434375C476.64621875 136.45125 482.9548125 131.13875 490.72434375 131.13875C493.77903125 131.13875 497.23215625 131.60359375 498.7595 132.13484375V116.33015624999999C497.431375 115.99812499999999 495.4391875 115.73249999999999 493.24778125 115.73249999999999C484.88059375 115.73249999999999 479.10325 120.44734374999999 476.51340625 128.94734375H475.98215625V116.79499999999999H459.38059375Z"/><path class="ch" style="--i:3" d="M532.5783437499999 187.9825C551.7033437499999 187.9825 562.6603749999999 175.83015625 563.3244374999999 161.154375H546.6564687499999C546.1252187499999 168.79109375 540.1486562499999 173.904375 532.6447499999999 173.904375C522.9494374999999 173.904375 516.4416249999999 165.404375 516.4416249999999 151.92390625C516.4416249999999 138.310625 522.7502187499999 129.6778125 532.5783437499999 129.6778125C540.9455312499999 129.6778125 545.7931874999999 135.38875 546.9884999999999 142.4278125H563.3244374999999C562.8595937499999 128.81453125 551.7033437499999 115.73249999999999 532.4455312499999 115.73249999999999C512.1252187499999 115.73249999999999 498.910375 130.6075 498.910375 151.92390625C498.910375 173.17390625 512.2580312499999 187.9825 532.5783437499999 187.9825Z"/><path class="ch" style="--i:4" d="M599.8850624999999 187.9825C616.6858437499999 187.9825 628.8381874999999 178.95125 631.3616249999999 165.07234375H615.4241249999999C613.5647499999999 171.04890625 607.3225624999999 174.76765625 600.0842812499999 174.8340625C589.3264687499999 174.76765625 582.9514687499999 166.53328125 583.0178749999999 156.30671875V156.04109375H632.0920937499999V151.8575C632.0920937499999 130.2090625 619.6741249999999 115.73249999999999 599.5530312499999 115.73249999999999C579.1663124999999 115.73249999999999 566.0178749999999 130.54109375 566.0178749999999 151.92390625C566.0178749999999 173.70515625 579.1663124999999 187.9825 599.8850624999999 187.9825ZM583.0842812499999 144.8184375C583.6155312499999 136.3184375 589.9241249999999 128.8809375 599.5530312499999 128.8809375C608.6506874999999 128.8809375 615.6233437499999 135.38875 615.9553749999999 144.8184375Z"/><path class="ch" style="--i:5" d="M655.2450312499999 89.16999999999999H637.9129999999999V186.92H655.2450312499999Z"/><path class="ch" style="--i:6" d="M668.251625 186.92H745.5485V167.72859375H698.1344375L745.6813125 102.71687499999999V89.16999999999999H668.31803125V108.36140624999999H715.73209375L668.251625 173.373125Z"/><path class="ch" style="--i:7" d="M751.51178125 186.92H775.01959375V116.79499999999999H751.51178125Z"/><path class="ch" style="--i:8" d="M781.04290625 214.545H804.41790625V175.69734375H804.7499375C808.00384375 182.935625 814.9765 187.8496875 824.539 187.8496875C840.210875 187.8496875 852.69525 175.76375 852.69525 151.7246875C852.69525 126.95515624999999 839.48040625 115.73249999999999 824.73821875 115.73249999999999C814.9765 115.73249999999999 808.00384375 121.04499999999999 804.7499375 128.4825H804.15228125V116.79499999999999H781.04290625ZM803.6874375 151.7246875C803.6874375 140.63484375 808.66790625 133.86140625 816.37103125 133.86140625C824.07415625 133.86140625 828.789 140.435625 828.789 151.7246875C828.789 163.1465625 824.07415625 169.72078125 816.37103125 169.72078125C808.66790625 169.72078125 803.6874375 162.81453125 803.6874375 151.7246875Z"/><path class="dot" d="M763.19928125 109.15828124999999C770.23834375 109.15828124999999 775.94928125 103.71296874999999 775.94928125 97.00593749999999C775.94928125 90.36531249999999 770.23834375 84.91999999999999 763.19928125 84.91999999999999C756.16021875 84.91999999999999 750.44928125 90.36531249999999 750.44928125 97.00593749999999C750.44928125 103.71296874999999 756.16021875 109.15828124999999 763.19928125 109.15828124999999Z"/></g></svg></a>
   <div class="links"><a href="#feat-sec" data-t="nav.feat"></a><a href="#map-sec" data-t="nav.map"></a><a href="#flow-sec" data-t="nav.flow"></a><a href="#arch-sec" data-t="nav.arch"></a><a href="#iter-sec" data-t="nav.iter"></a></div>
   <div class="tog">
-    <div class="lang"><button class="pill" id="langb" type="button" aria-haspopup="listbox" aria-expanded="false"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="6.3"/><path d="M1.8 8h12.4M8 1.7c1.8 1.8 2.7 3.9 2.7 6.3S9.8 12.5 8 14.3M8 1.7C6.2 3.5 5.3 5.6 5.3 8s.9 4.5 2.7 6.3"/></svg><span id="langn"></span><span aria-hidden="true">▾</span></button><ul class="menu" id="langl" role="listbox" hidden></ul></div>
+    <div class="lang"><button class="pill" id="langb" type="button" data-a="lang" aria-label="Language" aria-haspopup="listbox" aria-expanded="false"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="6.3"/><path d="M1.8 8h12.4M8 1.7c1.8 1.8 2.7 3.9 2.7 6.3S9.8 12.5 8 14.3M8 1.7C6.2 3.5 5.3 5.6 5.3 8s.9 4.5 2.7 6.3"/></svg><span id="langn"></span><span aria-hidden="true">▾</span></button><ul class="menu" id="langl" role="listbox" hidden></ul></div>
     <button class="pill ic" id="theme" type="button" aria-label="Theme"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg></button>
     <a target="_blank" rel="noopener" class="pill ic gh" href="https://github.com/ArtoriaShu/ParcelZip" aria-label="GitHub"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.73.5.5 5.74.5 12.03c0 5.1 3.29 9.42 7.86 10.95.58.1.79-.25.79-.56v-2c-3.2.7-3.87-1.37-3.87-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.04-.72.08-.7.08-.7 1.15.08 1.76 1.19 1.76 1.19 1.03 1.76 2.69 1.25 3.35.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.53 11.53 0 0 0 23.5 12.03C23.5 5.74 18.27.5 12 .5z"/></svg></a>
     <a class="nbtn" href="#download" data-t="nav.dl"></a>
@@ -1046,6 +1080,7 @@ a[href="#map-sec"],a[href="#flow-sec"],a[href="#arch-sec"],a[href="#iter-sec"],.
 </section>
 </div></header>
 
+<main id="main" tabindex="-1">
 <section class="band fit" id="feat-sec"><div class="w">
   <div class="sec-h rv"><div><span class="eb"><b class="m">01</b><span data-t="nav.feat"></span></span><h2 data-t="feat.h"></h2><p data-t="feat.p"></p></div></div>
   <div class="fx3"><article class="fx" style="--i:0"><div class="fxv fxv1" aria-hidden="true"><div class="v1f"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v14H4z"/><path d="M8 5v14M16 5v14M4 9h4M4 15h4M16 9h4M16 15h4"/></svg><b class="m">Trip.mp4</b><span class="m">1.68 GB</span></div><div class="v1b m"><span class="v1mp4">MP4</span><span class="v1zip"><span>ZIP64 · 781 MB</span></span><i class="v1eocd"></i><i class="v1beam"></i></div><div class="v1a"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></svg><i data-t="fxv.open"></i></span><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0 5 5L13 18a2.1 2.1 0 1 1-3-3l6.7-6.7a4 4 0 0 0-2-2z"/></svg><i data-t="sc.a2"></i></span><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5 19 6v5.5c0 4.2-2.9 7.6-7 9-4.1-1.4-7-4.8-7-9V6z"/><path d="m8.8 12 2.2 2.2 4.2-4.4"/></svg><i data-t="sc.a3"></i></span></div></div><div class="fxt"><span class="fxe m">Beyond Extensions</span><h3 data-t="fx1.t"></h3><p data-t="fx1.d"></p><ul><li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg><span data-t="fx1.b1"></span></li><li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg><span data-t="fx1.b2"></span></li><li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg><span data-t="fx1.b3"></span></li></ul></div></article><article class="fx" style="--i:1"><div class="fxv fxv2" aria-hidden="true"><div class="n n1"><span class="nl m"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v14H4z"/><path d="M8 5v14M16 5v14M4 9h4M4 15h4M16 9h4M16 15h4"/></svg>Trip.mp4</span><div class="n n2"><span class="nl m"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7.5 12 4l8 3.5v9L12 20l-8-3.5z"/><path d="M4 7.5 12 11l8-3.5M12 11v9"/></svg>payload.zip<em>AES-256</em></span><div class="n n3"><span class="nl m"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7.5 12 4l8 3.5v9L12 20l-8-3.5z"/><path d="M4 7.5 12 11l8-3.5M12 11v9"/></svg>inner.7z<em>LZMA2</em></span><div class="n n4"><svg class="n4c" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg><b class="m">412</b><span data-t="fxv.files"></span></div></div></div></div></div><div class="fxt"><span class="fxe m">Beyond Layers</span><h3 data-t="fx2.t"></h3><p data-t="fx2.d"></p><ul><li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg><span data-t="fx2.b1"></span></li><li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg><span data-t="fx2.b2"></span></li><li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg><span data-t="fx2.b3"></span></li></ul></div></article><article class="fx" style="--i:2"><div class="fxv fxv3" aria-hidden="true"><div class="pw"><div class="pl"><i class="psel"></i><div><i class="pi"></i><span class="m">IMG_0412.CR3</span><b>RAW</b></div><div><i class="pi"></i><span class="m">Viewer.swift</span><b>SWIFT</b></div><div><i class="pi"></i><span class="m">report.pdf</span><b>PDF</b></div><div><i class="pi"></i><span class="m">ep01.ass</span><b>ASS</b></div></div><div class="pp"><div class="pv pv1"><svg viewBox="0 0 120 80" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="fxsky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2B4C7E"/><stop offset="1" stop-color="#E8A87C"/></linearGradient></defs><rect width="120" height="80" fill="url(#fxsky)"/><circle cx="84" cy="27" r="11" fill="#FBE9D0"/><path d="M0 80 32 42l18 20 14-14 56 32z" fill="#1F2F4A"/><path d="M0 80 22 60l14 10 20-16 64 26z" fill="#2C3F5E"/></svg></div><div class="pv pv2 m"><i style="--w:46%;--c:#CF222E"></i><i style="--w:72%;--c:#8250DF;--x:10%"></i><i style="--w:58%;--c:#0A3069;--x:10%"></i><i style="--w:30%;--c:#6E7781"></i><i style="--w:64%;--c:#CF222E;--x:10%"></i><i style="--w:40%;--c:#0550AE;--x:20%"></i></div><div class="pv pv3"><span class="m">00:02:14</span><p>Where does this path lead?</p><p>Past the last box.</p></div></div></div></div><div class="fxt"><span class="fxe m">Beyond Archives</span><h3 data-t="fx3.t"></h3><p data-t="fx3.d"></p><ul><li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg><span data-t="fx3.b1"></span></li><li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg><span data-t="fx3.b2"></span></li><li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg><span data-t="fx3.b3"></span></li></ul></div></article></div>
@@ -1155,7 +1190,7 @@ a[href="#map-sec"],a[href="#flow-sec"],a[href="#arch-sec"],a[href="#iter-sec"],.
 <section class="band alt fit" id="flow-sec"><div class="w">
   <div class="sec-h rv"><div><span class="eb"><b class="m">03</b><span data-t="nav.flow"></span></span><h2 data-t="flow.h"></h2><p data-t="flow.p"></p></div><div class="tog" id="plat"><button class="pill" type="button" data-p="mac">macOS</button><button class="pill" type="button" data-p="win">Windows</button></div></div>
   <div class="scen rv" id="scen"></div>
-  <div class="box rv"><div class="fscroll"><svg id="flow" viewBox="0 0 1480 560" role="img" aria-label="Interaction flow"></svg></div><div class="fbar"><div class="steps" id="steps"></div><div class="fdesc" id="fdesc"></div></div><div class="mflow" id="mflow"></div></div>
+  <div class="box rv"><div class="fscroll"><svg id="flow" viewBox="0 0 1480 560" role="img" data-a="nav.flow" aria-label="Interaction flow"></svg></div><div class="fbar"><div class="steps" id="steps"></div><div class="fdesc" id="fdesc"></div></div><div class="mflow" id="mflow"></div></div>
 </div></section>
 
 <section class="band fit" id="arch-sec"><div class="w">
@@ -1193,7 +1228,7 @@ a[href="#map-sec"],a[href="#flow-sec"],a[href="#arch-sec"],a[href="#iter-sec"],.
   </div>
   <div class="pm rv">
     <div class="pm-h"><h3 data-t="dl.pm.h"></h3><div class="seg" role="tablist" id="pmt"><button type="button" role="tab" id="tab-brew" data-p="brew" aria-controls="pm-brew">Homebrew <em class="live">macOS</em></button><button type="button" role="tab" id="tab-scoop" data-p="scoop" aria-controls="pm-scoop">Scoop <em class="live">Windows</em></button><button type="button" role="tab" id="tab-winget" data-p="winget" aria-controls="pm-winget">winget <em data-t="dl.review"></em></button></div></div>
-    <div class="pm-p" id="pm-brew" role="tabpanel" aria-labelledby="tab-brew"><p class="pm-note"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg><span data-t="dl.brew.trust"></span></p><ol class="st2"><li><span class="n">1</span><div><span class="lbl" data-t="dl.step.trust"></span><div class="cmd"><code class="m" id="c1t">brew trust artoriashu/tap</code><button class="cp" type="button" data-copy="c1t" data-a="ui.copy" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button></div></div></li><li><span class="n">2</span><div><span class="lbl" data-t="dl.step.install"></span><div class="cmd"><code class="m" id="c1">brew install --cask artoriashu/tap/parcelzip &amp;&amp; xattr -dr com.apple.quarantine /Applications/ParcelZip.app</code><button class="cp" type="button" data-copy="c1" data-a="ui.copy" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button></div></div></li></ol><div class="pm-f"><span class="lbl" data-t="dl.up"></span><div class="cmd"><code class="m" id="c1u">brew upgrade --cask parcelzip</code><button class="cp" type="button" data-copy="c1u" data-a="ui.copy" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button></div><a class="pm-src" href="https://github.com/ArtoriaShu/homebrew-tap" target="_blank" rel="noopener"><span data-t="dl.src"></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg></a></div></div><div class="pm-p" id="pm-scoop" role="tabpanel" aria-labelledby="tab-scoop"><p class="pm-note"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg><span data-t="dl.scoop.note"></span></p><ol class="st2"><li><span class="n">1</span><div><span class="lbl" data-t="dl.step.tap"></span><div class="cmd"><code class="m" id="c2a">scoop bucket add artoriashu https://github.com/ArtoriaShu/scoop-bucket</code><button class="cp" type="button" data-copy="c2a" data-a="ui.copy" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button></div></div></li><li><span class="n">2</span><div><span class="lbl" data-t="dl.step.install"></span><div class="cmd"><code class="m" id="c2b">scoop install artoriashu/parcelzip</code><button class="cp" type="button" data-copy="c2b" data-a="ui.copy" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button></div></div></li></ol><div class="pm-f"><span class="lbl" data-t="dl.up"></span><div class="cmd"><code class="m" id="c2c">scoop update parcelzip</code><button class="cp" type="button" data-copy="c2c" data-a="ui.copy" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button></div><a class="pm-src" href="https://github.com/ArtoriaShu/scoop-bucket" target="_blank" rel="noopener"><span data-t="dl.src"></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg></a></div></div><div class="pm-p soon" id="pm-winget" role="tabpanel" aria-labelledby="tab-winget"><p class="pm-note soon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span id="wgmsg" aria-live="polite"></span></p><ol class="st2"><li><span class="n">1</span><div><span class="lbl" data-t="dl.step.wait"></span><div class="wgline" id="wg"><ol class="wg-t"><li class="ok"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 12.5 4 4 8-9"/></svg></i><span data-t="dl.wg.s1"></span></li><li class="ok"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 12.5 4 4 8-9"/></svg></i><span data-t="dl.wg.s2"></span></li><li class="now"><button type="button" class="wg-box" id="wgbox" data-a="dl.wg.poke"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 20 7.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5 12 12l8-4.5M12 12v9M8 5.2l8 4.6"/></svg></button><span data-t="dl.wg.s3"></span></li><li><i></i><span data-t="dl.wg.s4"></span></li></ol></div></div></li><li><span class="n">2</span><div><span class="lbl" data-t="dl.step.install"></span><div class="cmd"><code class="m" id="c3">winget install ArtoriaShu.ParcelZip</code><button class="cp" type="button" data-copy="c3" data-a="ui.copy" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button></div></div></li></ol><div class="pm-f"><span class="lbl" data-t="dl.up"></span><div class="cmd"><code class="m" id="c3b">winget upgrade ArtoriaShu.ParcelZip</code><button class="cp" type="button" data-copy="c3b" data-a="ui.copy" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button></div><a class="pm-src" href="https://github.com/microsoft/winget-pkgs/pull/500143" target="_blank" rel="noopener"><span data-t="dl.src.pr"></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg></a></div></div>
+    <div class="pm-p" id="pm-brew" role="tabpanel" aria-labelledby="tab-brew"><p class="pm-note"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg><span data-t="dl.brew.trust"></span></p><ol class="st2"><li><span class="n">1</span><div><span class="lbl" data-t="dl.step.trust"></span><div class="cmd"><code class="m" id="c1t">brew trust artoriashu/tap</code><button class="cp" type="button" data-copy="c1t" data-a="ui.copy" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button></div></div></li><li><span class="n">2</span><div><span class="lbl" data-t="dl.step.install"></span><div class="cmd"><code class="m" id="c1">brew install --cask artoriashu/tap/parcelzip &amp;&amp; xattr -dr com.apple.quarantine /Applications/ParcelZip.app</code><button class="cp" type="button" data-copy="c1" data-a="ui.copy" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button></div></div></li></ol><div class="pm-f"><span class="lbl" data-t="dl.up"></span><div class="cmd"><code class="m" id="c1u">brew upgrade --cask parcelzip</code><button class="cp" type="button" data-copy="c1u" data-a="ui.copy" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button></div><a class="pm-src" href="https://github.com/ArtoriaShu/homebrew-tap" target="_blank" rel="noopener"><span data-t="dl.src"></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg></a></div></div><div class="pm-p" id="pm-scoop" role="tabpanel" aria-labelledby="tab-scoop"><p class="pm-note"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg><span data-t="dl.scoop.note"></span></p><ol class="st2"><li><span class="n">1</span><div><span class="lbl" data-t="dl.step.tap"></span><div class="cmd"><code class="m" id="c2a">scoop bucket add artoriashu https://github.com/ArtoriaShu/scoop-bucket</code><button class="cp" type="button" data-copy="c2a" data-a="ui.copy" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button></div></div></li><li><span class="n">2</span><div><span class="lbl" data-t="dl.step.install"></span><div class="cmd"><code class="m" id="c2b">scoop install artoriashu/parcelzip</code><button class="cp" type="button" data-copy="c2b" data-a="ui.copy" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button></div></div></li></ol><div class="pm-f"><span class="lbl" data-t="dl.up"></span><div class="cmd"><code class="m" id="c2c">scoop update parcelzip</code><button class="cp" type="button" data-copy="c2c" data-a="ui.copy" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button></div><a class="pm-src" href="https://github.com/ArtoriaShu/scoop-bucket" target="_blank" rel="noopener"><span data-t="dl.src"></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg></a></div></div><div class="pm-p soon" id="pm-winget" role="tabpanel" aria-labelledby="tab-winget"><p class="pm-note soon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span id="wgmsg" data-t="dl.wg.m0" aria-live="polite"></span></p><ol class="st2"><li><span class="n">1</span><div><span class="lbl" data-t="dl.step.wait"></span><div class="wgline" id="wg"><ol class="wg-t"><li class="ok"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 12.5 4 4 8-9"/></svg></i><span data-t="dl.wg.s1"></span></li><li class="ok"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 12.5 4 4 8-9"/></svg></i><span data-t="dl.wg.s2"></span></li><li class="now"><button type="button" class="wg-box" id="wgbox" data-a="dl.wg.poke"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 20 7.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5 12 12l8-4.5M12 12v9M8 5.2l8 4.6"/></svg></button><span data-t="dl.wg.s3"></span></li><li><i></i><span data-t="dl.wg.s4"></span></li></ol></div></div></li><li><span class="n">2</span><div><span class="lbl" data-t="dl.step.install"></span><div class="cmd"><code class="m" id="c3">winget install ArtoriaShu.ParcelZip</code><button class="cp" type="button" data-copy="c3" data-a="ui.copy" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button></div></div></li></ol><div class="pm-f"><span class="lbl" data-t="dl.up"></span><div class="cmd"><code class="m" id="c3b">winget upgrade ArtoriaShu.ParcelZip</code><button class="cp" type="button" data-copy="c3b" data-a="ui.copy" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button></div><a class="pm-src" href="https://github.com/microsoft/winget-pkgs/pull/500143" target="_blank" rel="noopener"><span data-t="dl.src.pr"></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg></a></div></div>
   </div>
   <details class="rv"><summary data-t="dl.sums"></summary><div class="sums m">
     <div><b id="file-dmg">{{A:dmg:name}}</b><code id="sum-dmg">{{A:dmg:sha256}}</code><button class="cp" type="button" data-copy="sum-dmg" aria-describedby="file-dmg" data-a="ui.copy" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button></div>
@@ -1202,6 +1237,7 @@ a[href="#map-sec"],a[href="#flow-sec"],a[href="#arch-sec"],a[href="#iter-sec"],.
     <div><b id="file-lightweight">{{A:lightweight:name}}</b><code id="sum-lightweight">{{A:lightweight:sha256}}</code><button class="cp" type="button" data-copy="sum-lightweight" aria-describedby="file-lightweight" data-a="ui.copy" aria-label="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button></div>
   </div></details>
 </div></section>
+</main>
 
 <footer class="band"><div class="w">
   <div class="fgrid">
@@ -1212,7 +1248,7 @@ a[href="#map-sec"],a[href="#flow-sec"],a[href="#arch-sec"],a[href="#iter-sec"],.
   </div>
   <div class="fbot"><span>© 2026 ParcelZip</span><span class="m">v{{V}}</span></div>
 </div></footer>
-<div class="egg" id="egg" aria-hidden="true"><p class="egg-pk"><span>↓</span><span data-t="egg.h"></span></p><div class="egg-in"><div class="egg-st"><svg class="egb"viewBox="0 0 100 100"><g class="eb-body"><path class="eb-in" d="M16 31 50 12 84 31 50 50z"/><path class="eb-l" d="M16 31 50 50 50 88 16 69z"/><path class="eb-r" d="M50 50 84 31 84 69 50 88z"/></g><g class="eb-lid"><path class="eb-top" d="M16 31 50 12 84 31 50 50z"/><path class="eb-teeth" d="M33 21.5 67 40.5"/><path class="eb-open" pathLength="1" d="M33 21.5 67 40.5"/><rect class="eb-sl" x="-4" y="-5.5" width="8" height="11" rx="3"/></g></svg><svg class="egb"viewBox="0 0 100 100"><g class="eb-body"><path class="eb-in" d="M16 31 50 12 84 31 50 50z"/><path class="eb-l" d="M16 31 50 50 50 88 16 69z"/><path class="eb-r" d="M50 50 84 31 84 69 50 88z"/></g><g class="eb-lid"><path class="eb-top" d="M16 31 50 12 84 31 50 50z"/><path class="eb-teeth" d="M33 21.5 67 40.5"/><path class="eb-open" pathLength="1" d="M33 21.5 67 40.5"/><rect class="eb-sl" x="-4" y="-5.5" width="8" height="11" rx="3"/></g></svg><svg class="egb"viewBox="0 0 100 100"><g class="eb-body"><path class="eb-in" d="M16 31 50 12 84 31 50 50z"/><path class="eb-l" d="M16 31 50 50 50 88 16 69z"/><path class="eb-r" d="M50 50 84 31 84 69 50 88z"/></g><g class="eb-lid"><path class="eb-top" d="M16 31 50 12 84 31 50 50z"/><path class="eb-teeth" d="M33 21.5 67 40.5"/><path class="eb-open" pathLength="1" d="M33 21.5 67 40.5"/><rect class="eb-sl" x="-4" y="-5.5" width="8" height="11" rx="3"/></g></svg><span class="egg-ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m6 12.5 4 4 8-9"/></svg></span><i class="cf" style="--x:-112px;--y:-48px;--r:220deg;--c:var(--l-engine);animation-delay:0ms"></i><i class="cf" style="--x:-80px;--y:-78px;--r:-160deg;--c:var(--l-preview);animation-delay:18ms"></i><i class="cf" style="--x:-44px;--y:-92px;--r:300deg;--c:var(--l-security);animation-delay:36ms"></i><i class="cf" style="--x:-8px;--y:-100px;--r:-90deg;--c:var(--l-integration);animation-delay:54ms"></i><i class="cf" style="--x:30px;--y:-94px;--r:200deg;--c:var(--l-workspace);animation-delay:72ms"></i><i class="cf" style="--x:66px;--y:-80px;--r:-240deg;--c:var(--l-engine);animation-delay:90ms"></i><i class="cf" style="--x:100px;--y:-56px;--r:160deg;--c:var(--l-preview);animation-delay:108ms"></i><i class="cf" style="--x:124px;--y:-18px;--r:-120deg;--c:var(--l-security);animation-delay:126ms"></i><i class="cf" style="--x:-130px;--y:-6px;--r:140deg;--c:var(--l-workspace);animation-delay:144ms"></i><i class="cf" style="--x:8px;--y:-70px;--r:380deg;--c:var(--l-integration);animation-delay:162ms"></i></div><div class="egg-c m"><span>Demo_Pack.mp4</span><i>›</i><span>payload.zip</span><i>›</i><span>inner.7z</span><i>›</i><span class="egg-f">✓</span></div><p class="egg-t" data-t="egg.t"></p><p class="egg-s" data-t="egg.s"></p></div></div>
+<div class="egg" id="egg" aria-hidden="true"><p class="egg-pk"><span>↓</span><span data-t="egg.h"></span></p><div class="egg-in"><div class="egg-st"><svg class="egb" viewBox="0 0 100 100"><g class="eb-body"><path class="eb-in" d="M16 31 50 12 84 31 50 50z"/><path class="eb-l" d="M16 31 50 50 50 88 16 69z"/><path class="eb-r" d="M50 50 84 31 84 69 50 88z"/></g><g class="eb-lid"><path class="eb-top" d="M16 31 50 12 84 31 50 50z"/><path class="eb-teeth" d="M33 21.5 67 40.5"/><path class="eb-open" pathLength="1" d="M33 21.5 67 40.5"/><rect class="eb-sl" x="-4" y="-5.5" width="8" height="11" rx="3"/></g></svg><svg class="egb" viewBox="0 0 100 100"><g class="eb-body"><path class="eb-in" d="M16 31 50 12 84 31 50 50z"/><path class="eb-l" d="M16 31 50 50 50 88 16 69z"/><path class="eb-r" d="M50 50 84 31 84 69 50 88z"/></g><g class="eb-lid"><path class="eb-top" d="M16 31 50 12 84 31 50 50z"/><path class="eb-teeth" d="M33 21.5 67 40.5"/><path class="eb-open" pathLength="1" d="M33 21.5 67 40.5"/><rect class="eb-sl" x="-4" y="-5.5" width="8" height="11" rx="3"/></g></svg><svg class="egb" viewBox="0 0 100 100"><g class="eb-body"><path class="eb-in" d="M16 31 50 12 84 31 50 50z"/><path class="eb-l" d="M16 31 50 50 50 88 16 69z"/><path class="eb-r" d="M50 50 84 31 84 69 50 88z"/></g><g class="eb-lid"><path class="eb-top" d="M16 31 50 12 84 31 50 50z"/><path class="eb-teeth" d="M33 21.5 67 40.5"/><path class="eb-open" pathLength="1" d="M33 21.5 67 40.5"/><rect class="eb-sl" x="-4" y="-5.5" width="8" height="11" rx="3"/></g></svg><span class="egg-ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m6 12.5 4 4 8-9"/></svg></span><i class="cf" style="--x:-112px;--y:-48px;--r:220deg;--c:var(--l-engine);animation-delay:0ms"></i><i class="cf" style="--x:-80px;--y:-78px;--r:-160deg;--c:var(--l-preview);animation-delay:18ms"></i><i class="cf" style="--x:-44px;--y:-92px;--r:300deg;--c:var(--l-security);animation-delay:36ms"></i><i class="cf" style="--x:-8px;--y:-100px;--r:-90deg;--c:var(--l-integration);animation-delay:54ms"></i><i class="cf" style="--x:30px;--y:-94px;--r:200deg;--c:var(--l-workspace);animation-delay:72ms"></i><i class="cf" style="--x:66px;--y:-80px;--r:-240deg;--c:var(--l-engine);animation-delay:90ms"></i><i class="cf" style="--x:100px;--y:-56px;--r:160deg;--c:var(--l-preview);animation-delay:108ms"></i><i class="cf" style="--x:124px;--y:-18px;--r:-120deg;--c:var(--l-security);animation-delay:126ms"></i><i class="cf" style="--x:-130px;--y:-6px;--r:140deg;--c:var(--l-workspace);animation-delay:144ms"></i><i class="cf" style="--x:8px;--y:-70px;--r:380deg;--c:var(--l-integration);animation-delay:162ms"></i></div><div class="egg-c m"><span>Demo_Pack.mp4</span><i>›</i><span>payload.zip</span><i>›</i><span>inner.7z</span><i>›</i><span class="egg-f">✓</span></div><p class="egg-t" data-t="egg.t"></p><p class="egg-s" data-t="egg.s"></p></div></div>
 
 <div class="gkt" id="gkt" role="dialog" aria-labelledby="gkt-h" hidden><button class="gkt-x" id="gktx" type="button" data-a="gk.close" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button><b id="gkt-h" data-t="gk.t"></b><ol><li data-t="gk.s1"></li><li data-t="gk.s2"></li><li data-t="gk.s3"></li></ol><a href="#gk" id="gktm" data-t="gk.more"></a></div>
 <script>
@@ -1235,18 +1271,18 @@ const onLang=[];
 /* ---------- static data ---------- */
 /* Release timeline. To add a release: append its version before null, add its change types to ITT and its date key to ITD,
    and add its entry to it[] in every src/i18n/*.json (before the trailing "Next" entry). */
-const VER=['1.0','1.1','1.2','1.3.0','1.3.3','1.3.4','1.3.5','1.3.6','1.3.7','1.3.8','1.3.9','1.4.0','1.4.1','1.5.0','1.5.1','1.5.2','1.5.3','1.5.4','1.5.5','1.5.6',null];
+const VER=['1.0','1.1','1.2','1.3.0','1.3.3','1.3.4','1.3.5','1.3.6','1.3.7','1.3.8','1.3.9','1.4.0','1.4.1','1.5.0','1.5.1','1.5.2','1.5.3','1.5.4','1.5.5','1.5.6','1.6.0',null];
 const LAST=VER.length-1,CUR=LAST-1;
 const LANES=[['engine','L'],['integration','L'],['security','L'],['preview','R'],['workspace','R'],['delivery','R']];
 const F=[['e7z','engine',0,'mw'],['fastzip','engine',5,'mw'],['polyglot','engine',0,'mw'],['nested','engine',0,'mw'],['smart','engine',0,'mw'],['repair','engine',0,'mw'],['encoding','engine',0,'mw'],['create','engine',0,'mw'],['sfx','engine',9,'mw'],
  ['finder','integration',0,'m'],['explorer','integration',2,'w'],['ipc','integration',0,'mw'],['assoc','integration',11,'mw'],
  ['slip','security',2,'mw'],['pwd','security',0,'mw'],['bomb','security',2,'mw'],['motw','security',4,'mw'],['hmac','security',4,'mw'],
- ['inspect','preview',0,'mw'],['ql','preview',0,'m'],['raw','preview',1,'mw'],['lyrics','preview',2,'mw'],['film','preview',2,'mw'],['hl','preview',13,'mw'],['office','preview',3,'mw'],['cache','preview',0,'mw'],
- ['panes','workspace',0,'mw'],['crumb','workspace',0,'mw'],['hud','workspace',0,'mw'],['dbl','workspace',3,'mw'],['i18n','workspace',0,'mw'],['theme','workspace',3,'mw'],
+ ['inspect','preview',0,'mw'],['ql','preview',0,'m'],['raw','preview',1,'mw'],['lyrics','preview',2,'mw'],['film','preview',2,'mw'],['hl','preview',13,'mw'],['office','preview',3,'mw'],['cache','preview',0,'mw'],['gallery','preview',20,'mw'],
+ ['panes','workspace',0,'mw'],['crumb','workspace',0,'mw'],['hud','workspace',0,'mw'],['dbl','workspace',3,'mw'],['i18n','workspace',0,'mw'],['theme','workspace',3,'mw'],['advsearch','workspace',20,'mw'],['tasks','workspace',20,'mw'],
  ['pkgs','delivery',1,'mw'],['ci','delivery',6,'mw'],['bench','delivery',6,'mw'],['notary','delivery',6,'m'],['pm','delivery',9,'mw']
 ].map(([id,lane,v,pl])=>({id,lane,v,pl}));
-const ITT=[['add','add','add','add','imp','ref','add'],['imp','add','add','add','add'],['add','add','add','add','add','add'],['ref','add','add','add','fix','fix'],['add','add','fix','fix','imp'],['perf','add','add','perf'],['add','add','add','add','fix'],['fix','fix','add','fix'],['perf','perf','imp'],['add','add','imp','add','fix','imp'],['imp','imp','imp','perf','add','fix','imp'],['add','add','add','imp','imp','fix'],['fix','fix','fix','fix','imp'],['add','imp','add','add','add','fix'],['imp','imp','add','add'],['imp','imp','add','fix','fix','fix'],['fix','fix','fix'],['fix'],['fix','fix','fix'],['fix','fix','fix'],['add','add','add','add']];
-const ITD=['dec7','dec7','dec7','dec7','dec7','dec8','dec8','dec8','dec8','dec8','dec8','dec9','dec9','dec10','dec10','dec11','dec11','dec11','dec11','dec12','prog'];
+const ITT=[['add','add','add','add','imp','ref','add'],['imp','add','add','add','add'],['add','add','add','add','add','add'],['ref','add','add','add','fix','fix'],['add','add','fix','fix','imp'],['perf','add','add','perf'],['add','add','add','add','fix'],['fix','fix','add','fix'],['perf','perf','imp'],['add','add','imp','add','fix','imp'],['imp','imp','imp','perf','add','fix','imp'],['add','add','add','imp','imp','fix'],['fix','fix','fix','fix','imp'],['add','imp','add','add','add','fix'],['imp','imp','add','add'],['imp','imp','add','fix','fix','fix'],['fix','fix','fix'],['fix'],['fix','fix','fix'],['fix','fix','fix'],['add','add','add','add','imp','fix'],['add','add','add','add']];
+const ITD=['dec7','dec7','dec7','dec7','dec7','dec8','dec8','dec8','dec8','dec8','dec8','dec9','dec9','dec10','dec10','dec11','dec11','dec11','dec11','dec12','dec13','prog'];
 const TYC={add:'--t-add',imp:'--t-imp',fix:'--t-fix',ref:'--t-ref',perf:'--t-perf'};
 const FN=[
  ['ctx',20,44,210,50,'entry'],['dbl',20,140,210,50,'entry'],['open',20,260,210,50,'entry'],['set',20,380,210,50,'entry'],['new',20,500,210,50,'entry'],
@@ -1273,11 +1309,13 @@ const gLast=g=>{const r=gRel(g);return r[r.length-1]},gLabel=g=>GN[g]==='next'?t
 function setLang(l){
   lang=l;D=I18N[l];root.lang=D.html;
   try{localStorage.setItem('pz-lang',l)}catch(e){}
+  document.title='ParcelZip — '+t('hero.tag');
   $('#langn').textContent=D.name;
   $$('[data-t]').forEach(e=>e.textContent=t(e.dataset.t));
   $$('[data-h]').forEach(e=>e.innerHTML=t(e.dataset.h));
   $$('[data-a]').forEach(e=>e.setAttribute('aria-label',t(e.dataset.a)));
-  $('#badget').textContent=fmt('hero.badge',{v:VER[CUR],t:(D.it?.[CUR]??I18N.en.it[CUR]).t});$('.badge').hidden=VER[CUR]!==REL.v;
+  $('#theme').setAttribute('aria-label',pick('f','theme')[0]);
+  const relIdx=VER.indexOf(REL.v);if(relIdx>=0)$('#badget').textContent=fmt('hero.badge',{v:VER[relIdx],t:(D.it?.[relIdx]??I18N.en.it[relIdx]).t});$('.badge').hidden=relIdx<0;
   $('#langl').innerHTML=LANGS.map(c=>`<li><button type="button" role="option" data-l="${c}" aria-selected="${c===l}">${esc(I18N[c].name)}</button></li>`).join('');
   $$('#langl button').forEach(b=>b.onclick=()=>{closeMenu();setLang(b.dataset.l)});
   os();onLang.forEach(f=>f());root.classList.remove('i18n-wait');
@@ -1291,7 +1329,7 @@ const mb=$('#menub'),mn=$('#mnav');
 function navMenu(o){mn.hidden=!o;mb.setAttribute('aria-expanded',o)}
 mb.onclick=()=>navMenu(mn.hidden);
 $$('#mnav a').forEach(a=>a.addEventListener('click',()=>navMenu(false)));
-$('#theme').onclick=()=>{const cur=root.dataset.theme||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');root.dataset.theme=cur==='dark'?'light':'dark'};
+$('#theme').onclick=()=>{const cur=root.dataset.theme||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');const next=cur==='dark'?'light':'dark';root.dataset.theme=next;try{localStorage.setItem('pz-theme',next)}catch(e){}};
 
 /* ---------- OS + copy ---------- */
 /* Which download fits this visitor: 'win', 'mac' (Apple silicon or unknown), 'intel' (Intel Mac),
@@ -1319,7 +1357,7 @@ $$('[data-copy]').forEach(b=>{const ic=b.innerHTML;let tm;b.onclick=async()=>{co
 }}});
 
 /* ---------- package-manager tabs ---------- */
-function pmSet(p,focus){$$('#pmt [role=tab]').forEach(b=>{const on=b.dataset.p===p;b.setAttribute('aria-selected',on);b.tabIndex=on?0:-1;if(on&&focus)b.focus()});$$('.pm-p').forEach(x=>{const off=x.id!=='pm-'+p;x.classList.toggle('off',off);x.inert=off;x.setAttribute('aria-hidden',off)})}
+function pmSet(p,focus){$$('#pmt [role=tab]').forEach(b=>{const on=b.dataset.p===p;b.setAttribute('aria-selected',on);b.tabIndex=on?0:-1;if(on&&focus)b.focus()});$$('.pm-p').forEach(x=>{const off=x.id!=='pm-'+p;x.classList.toggle('off',off);x.inert=off;x.setAttribute('aria-hidden',off)});requestAnimationFrame(cmdFade)}
 $$('#pmt [role=tab]').forEach((b,i,all)=>{b.onclick=()=>pmSet(b.dataset.p);b.onkeydown=e=>{const k={ArrowRight:1,ArrowLeft:-1}[e.key];if(k){e.preventDefault();pmSet(all[(i+k+all.length)%all.length].dataset.p,true)}}});
 pmSet(isWin?'scoop':'brew');
 /* The three package-manager tabs share one height. Their note line is the only part whose length
@@ -1371,9 +1409,11 @@ const FILM={zh:{lo:'assets/film/promo-zh-1080.mp4',hi:'assets/film/promo-zh-1440
 const PQ=matchMedia('(min-width:761px) and (min-height:560px)');
 const c01=x=>Math.min(1,Math.max(0,x)),ss=x=>{x=c01(x);return x*x*(3-2*x)},stick=()=>parseFloat(getComputedStyle(hs).top)||0;
 const IC={play:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 12 7-12 7z" fill="currentColor"/></svg>',pause:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 5v14m7-14v14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>'};
-let pin=false,p=0,ratio=0,src='',userPaused=false,complete=false,req=false,raf=0,ovk='';
-const load=hi=>{const s=hi?film().hi:film().lo;if(src===s||(src===film().hi&&!hi))return;const at=v.currentTime||0,go=!v.paused;src=s;v.preload='auto';v.src=s;
-  if(at)v.addEventListener('loadedmetadata',()=>{v.currentTime=at;if(go)v.play().catch(()=>{})},{once:true})};
+let pin=false,p=0,ratio=0,src='',userPaused=false,complete=false,req=false,raf=0,ovk='',pendingSeek=null,scrubbing=false;
+const seekTo=sec=>{if(v.readyState>=1){pendingSeek=null;v.currentTime=sec}else{pendingSeek=sec}};
+const load=hi=>{const s=hi?film().hi:film().lo;if(src===s||(src===film().hi&&!hi))return;const at=pendingSeek??(v.currentTime||0),go=!v.paused;src=s;v.preload='auto';v.src=s;
+  if(at||go)v.addEventListener('loadedmetadata',()=>{const target=pendingSeek??at;pendingSeek=null;if(target)v.currentTime=target;if(go)v.play().catch(()=>{})},{once:true})};
+v.addEventListener('loadedmetadata',()=>{if(pendingSeek!=null){const target=pendingSeek;pendingSeek=null;v.currentTime=target}});
 const isFull=()=>document.fullscreenElement===fr||v.webkitDisplayingFullscreen;
 // Start as soon as the incoming picture is readable. A lower exit threshold avoids
 // repeated pauses on small trackpad reversals and lets the controls work mid-transition.
@@ -1388,7 +1428,7 @@ function over(k){ovk=k||'';ov.classList.toggle('on',!!k);ov.tabIndex=k?0:-1;if(k
 const CH=[0,9.6,31.47,37.47],chap=$('#chap');
 const dur=()=>Number.isFinite(v.duration)?v.duration:48.73;
 function chapBuild(){chap.innerHTML=CH.map((s,i)=>`<li><button type="button" data-i="${i}"><small class="m">${String(i+1).padStart(2,'0')} / ${m2(Math.round(s)).padStart(5,'0')}</small><b>${esc(t('film.c'+(i+1)))}</b></button></li>`).join('');
-  $$('button',chap).forEach(b=>b.onclick=()=>{const i=+b.dataset.i;setComplete(false);userPaused=false;load();v.currentTime=CH[i];chapSync();v.play().then(()=>over()).catch(()=>over('play'))});chapSync()}
+  $$('button',chap).forEach(b=>b.onclick=()=>{const i=+b.dataset.i;setComplete(false);userPaused=false;load();seekTo(CH[i]);chapSync();v.play().then(()=>over()).catch(()=>over('play'))});chapSync()}
 function chapSync(){const now=v.currentTime||0,i=complete?-1:CH.reduce((k,s,j)=>now>=s?j:k,0),end=CH[i+1]??dur();
   $$('button',chap).forEach((b,j)=>{b.classList.toggle('on',j===i);b.style.setProperty('--c',j===i?c01((now-CH[i])/(end-CH[i])).toFixed(4):0)})}
 let craf=0,lastTick=0;
@@ -1408,7 +1448,7 @@ function setComplete(done){
   clearTimeout(hideT);
   fr.classList.toggle('idle',done&&!fctl.querySelector(':focus-visible'));
 }
-const showCtl=ms=>{fr.classList.remove('idle');clearTimeout(hideT);if(ms)hideT=setTimeout(()=>{if(!v.paused&&!inCtl)fr.classList.add('idle')},ms)};
+const showCtl=ms=>{fr.classList.remove('idle');clearTimeout(hideT);if(ms)hideT=setTimeout(()=>{if(!v.paused&&!inCtl&&!scrubbing)fr.classList.add('idle')},ms)};
 function hoverCtl(e){
   if(e.pointerType!=='mouse')return;
   overFr=true;
@@ -1466,13 +1506,19 @@ replay.onclick=()=>{if(replay.matches(':focus-visible'))fplay.focus({preventScro
 ov.onclick=fplay.onclick=toggle;
 {let touch=false;v.addEventListener('pointerdown',e=>{touch=e.pointerType!=='mouse'});
   v.onclick=()=>{if(touch&&!v.paused&&fr.classList.contains('idle')){showCtl(3000);return}toggle()}}
-seek.oninput=()=>{if(complete)userPaused=true;setComplete(false);load();v.currentTime=+seek.value;sync()};
+seek.addEventListener('pointerdown',()=>{scrubbing=true;showCtl()});
+const endScrub=()=>{if(!scrubbing)return;scrubbing=false;if(!v.paused&&!inCtl&&!overFr)showCtl(2500)};
+seek.addEventListener('pointerup',endScrub);seek.addEventListener('pointercancel',endScrub);
+seek.oninput=()=>{if(complete)userPaused=true;setComplete(false);load();seekTo(+seek.value);sync()};
 ffull.onclick=async()=>{try{if(isFull()){await document.exitFullscreen?.()}else if(fr.requestFullscreen){await fr.requestFullscreen()}else if(v.webkitEnterFullscreen){load(true);v.webkitEnterFullscreen()}}catch(e){}};
 document.addEventListener('fullscreenchange',()=>{if(isFull())load(true);reconcile()});v.addEventListener('webkitendfullscreen',reconcile);
 document.addEventListener('visibilitychange',reconcile);
-hint.onclick=()=>scrollTo({top:story.getBoundingClientRect().top+scrollY-stick()+story.offsetHeight-hs.offsetHeight,behavior:ANIM?'smooth':'auto'});
+const scrollToFilm=smooth=>{if(pin)scrollTo({top:story.getBoundingClientRect().top+scrollY-stick()+story.offsetHeight-hs.offsetHeight,behavior:smooth&&ANIM?'smooth':'auto'});else fl.scrollIntoView({behavior:smooth&&ANIM?'smooth':'auto',block:'start'})};
+hint.onclick=()=>scrollToFilm(true);
+addEventListener('hashchange',()=>{if(location.hash==='#film')scrollToFilm(true)});
 onLang.push(()=>{chapBuild();sync();if(ovk)over(ovk)});
-chapBuild();layout();sync()}
+chapBuild();layout();sync();
+if(location.hash==='#film')requestAnimationFrame(()=>scrollToFilm(false))}
 
 /* ---------- features: start each card's scene when it scrolls in, replay on hover ---------- */
 {const cards=$$('.fx');const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){const c=e.target;c.classList.add('in');setTimeout(()=>c.classList.add('go'),250+(+c.style.getPropertyValue('--i')||0)*160);io.unobserve(c)}}),{threshold:.35});cards.forEach(c=>{if(ANIM)io.observe(c);else c.classList.add('in','go');c.addEventListener('mouseenter',()=>{if(!c.classList.contains('go')||c._t)return;c.classList.add('re');void c.offsetWidth;c.classList.remove('re');c._t=setTimeout(()=>c._t=0,2600)})})}
@@ -1708,7 +1754,7 @@ onLang.push(buildShot);
 /* ---------- feature map: one core chip, six traces; stations sit in release order, so traces grow with the timeline ---------- */
 const CORE=new Set(['e7z','polyglot','finder','explorer','slip','inspect','panes','pkgs']);
 // Cross-trace links only where one feature really drives another (see the feature copy)
-const LINKS=[['polyglot','finder'],['ipc','hmac'],['smart','dbl'],['bomb','inspect'],['i18n','finder'],['i18n','explorer']];
+const LINKS=[['polyglot','finder'],['ipc','hmac'],['smart','dbl'],['bomb','inspect'],['i18n','finder'],['i18n','explorer'],['nested','advsearch'],['gallery','film']];
 const relOf=id=>LINKS.flatMap(([a,b])=>a===id?[b]:b===id?[a]:[]);
 const FL=id=>F.find(f=>f.id===id);
 const LINE=Object.fromEntries(LANES.map(([l])=>[l,F.filter(f=>f.lane===l).sort((a,b)=>a.v-b.v)]));
@@ -2078,7 +2124,9 @@ function wire(id){
   // packets carry the changes into the result twice after a release is shown, then stop; nothing runs off screen
   const sec=box.closest('section'),pk=fans.map((d,i)=>{const pp=document.createElementNS('http://www.w3.org/2000/svg','path');pp.setAttribute('d',d);const c=document.createElementNS('http://www.w3.org/2000/svg','circle');c.setAttribute('r','3.5');c.setAttribute('class','pk');c.setAttribute('cx','-20');sv.appendChild(c);return{pp,len:pp.getTotalLength(),c,t0:performance.now()+900+(i%2?650:0)+Math.floor(i/2)*55}});
   let on=false;const f=now=>{if(id!==itRun){pk.forEach(x=>x.c.remove());return}if(sec?.classList.contains('idle')||document.hidden){on=false;return}
-    pk.forEach(x=>{const el=now-x.t0;if(el<0)return;const q=(el%2600)/650;if(q>=1){x.c.setAttribute('cx','-20');return}const pt=x.pp.getPointAtLength(x.len*q);x.c.setAttribute('cx',pt.x);x.c.setAttribute('cy',pt.y)});requestAnimationFrame(f)};
+    let alive=false;
+    pk.forEach(x=>{const el=now-x.t0;if(el<0){alive=true;return}if(el>=5200){x.c.setAttribute('cx','-20');return}alive=true;const q=(el%2600)/650;if(q>=1){x.c.setAttribute('cx','-20');return}const pt=x.pp.getPointAtLength(x.len*q);x.c.setAttribute('cx',pt.x);x.c.setAttribute('cy',pt.y)});
+    if(alive)requestAnimationFrame(f);else{on=false;itWake=null}};
   itWake=()=>{if(!on){on=true;requestAnimationFrame(f)}};itWake();
 }
 new IntersectionObserver(es=>{if(es[0].isIntersecting)setTimeout(()=>itWake?.(),0)},{rootMargin:'80px 0px'}).observe($('#iter-sec'));
@@ -2107,7 +2155,7 @@ onLang.push(()=>{
   if(releaseWidth!==undefined)sizeReleases();
 });
 
-/* ---------- easter egg:/* ---------- easter egg: pull past the bottom ---------- */
+/* ---------- easter egg: pull past the bottom ---------- */
 {/* bottom easter egg: keep scrolling past the end to "extract the last layer".
    Arms whenever the page is at its end (momentum included), peeks a sliver as a hint, and gets out of the way on any reverse move. */
 const egg=$('#egg'),chips=$$('.egg-c span',egg),PEEK=.19,EB=$$('.egb',egg),SC=[1,.84,.7],R=v=>Math.max(0,Math.min(1,v));let p=0,done=false,raf=0,idle=0,hold=0,peekT=0,ty=null,floor=0;
@@ -2136,7 +2184,7 @@ addEventListener('wheel',e=>{const d=e.deltaY*(e.deltaMode===1?16:e.deltaMode===
   // a separate notch always counts for a fair share (wheels report anything from 4 to 120 per notch); a continuous swipe counts its distance
   push(gap>50?Math.max(d/320,.22):d/320)},{passive:true});
 addEventListener('keydown',e=>{if(e.key==='Escape'&&p>0){close();return}
-  if(['ArrowDown','PageDown','End',' '].includes(e.key)&&atBottom()&&!e.target.closest?.('input,textarea,select,button,[role=tab]'))push(.34);
+  if(['ArrowDown','PageDown','End',' '].includes(e.key)&&atBottom()&&!e.target.closest?.('input,textarea,select,button,[role=tab],summary,a'))push(.34);
   else if(['ArrowUp','PageUp','Home'].includes(e.key)&&p>0)close()});
 egg.addEventListener('click',close);
 addEventListener('touchstart',e=>{ty=atBottom()&&!done?e.touches[0].clientY:null},{passive:true});

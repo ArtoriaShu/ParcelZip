@@ -24,7 +24,7 @@
   "sc.a2": "Quitar disfraz",
   "sc.a3": "Probar CRC",
   "shot.alt": "Espacio de trabajo de ParcelZip en tres paneles",
-  "map.h": "37 funciones en seis áreas",
+  "map.h": "40 funciones en seis áreas",
   "map.p": "Arrastra la línea de tiempo para ver qué hacía cada versión. Elige un elemento para ver los detalles.",
   "map.asof": "En {v} · {n} funciones",
   "map.planned": "Previsto",
@@ -227,7 +227,7 @@
   "hero.note.intel": "Por ahora, la versión para Mac necesita un Mac con chip de Apple.",
   "hero.note.mobile": "ParcelZip es una aplicación de escritorio. Descárgala en un Mac o un PC con Windows.",
   "hero.note.other": "Este sistema aún no es compatible. ParcelZip funciona en macOS y Windows.",
-  "next.state": "En desarrollo · Aún no disponible",
+  "next.state": "Demo interactiva · Iconos, galería y búsqueda",
   "next.h": "Encuentra fotos en archivos comprimidos",
   "next.grid": "Iconos grandes",
   "next.gridText": "Las carpetas con imágenes se muestran automáticamente en cuadrícula. Ajusta el tamaño de las miniaturas con el deslizador.",
@@ -235,13 +235,14 @@
   "next.galleryText": "Elige una miniatura para ampliar la foto. Usa las flechas para recorrer las imágenes del archivo.",
   "next.search": "Búsqueda en archivos anidados",
   "next.searchText": "Busca por nombre dentro de archivos comprimidos anidados y consulta la ruta completa de cada resultado.",
-  "next.demo": "Vista previa interactiva en desarrollo",
+  "next.demo": "Vista previa interactiva de exploración de archivos",
   "next.prev": "Imagen anterior",
   "next.forward": "Imagen siguiente",
   "next.size": "Tamaño de miniatura",
   "next.empty": "No hay archivos coincidentes",
   "iter.previous": "Versión anterior",
-  "iter.next": "Versión siguiente"
+  "iter.next": "Versión siguiente",
+  "d.dec13": "13 dic."
  },
  "lanes": {
   "engine": "Motor",
@@ -399,6 +400,18 @@
   "assoc": [
    "Asociaciones de archivos",
    "Muestra qué app abre cada formato de archivo y cambia la predeterminada tras una confirmación; en Windows, los formatos ocupados por otras apps abren la página de Configuración adecuada."
+  ],
+  "gallery": [
+   "Iconos grandes y galería",
+   "Las carpetas de imágenes cambian automáticamente a cuadrícula redimensionable y galería, con miniaturas opcionales para archivos sólidos."
+  ],
+  "advsearch": [
+   "Búsqueda avanzada y anidada",
+   "Filtra por extensión, tamaño y fecha en hasta 4 niveles de archivos anidados y salta directamente a la carpeta original."
+  ],
+  "tasks": [
+   "Tareas y extracción selectiva",
+   "Extrae solo los elementos seleccionados, comprueba el espacio libre de destino y temporal y cancela trabajos en cola."
   ]
  },
  "n": {
@@ -559,7 +572,7 @@
   "w-ipc": "Instancia única por tubería con nombre",
   "w-web": "Ventana Win32 sin marco con UI HTML/JS",
   "w-hud": "Progreso sin ventana",
-  "w-bridge": "48 tipos de mensaje, estado",
+  "w-bridge": "67 tipos de mensaje, estado",
   "w-core": "Los mismos servicios en C#, más saneado de rutas y vista de Office",
   "w-fast": "ZIP multihilo",
   "w-7z": "Binarios oficiales de 7-Zip",
@@ -944,10 +957,31 @@
    ]
   },
   {
+   "t": "Iconos grandes, galería, búsqueda anidada y tareas",
+   "s": "Las carpetas de imágenes se abren en cuadrícula ajustable y galería, la búsqueda avanzada analiza hasta 4 niveles anidados y el centro de tareas suma extracción selectiva y control de espacio libre.",
+   "b": [
+    "Solo vista de lista",
+    "Filtro limitado a la carpeta actual",
+    "Solo extracción completa"
+   ],
+   "c": [
+    "Vistas automáticas de Iconos grandes y Galería con control de tamaño",
+    "Búsqueda avanzada y anidada en hasta 4 niveles",
+    "Centro de tareas, extracción selectiva y control de espacio destino/temp",
+    "Archivos recientes opcionales y comprobación manual de actualizaciones",
+    "Animaciones suaves de paneles y diseño alineado en ambas plataformas",
+    "Origen de descarga reforzado, contraseñas largas por stdin y correcciones de arrastre"
+   ],
+   "a": [
+    "Explora fotos dentro de archivos como una galería",
+    "Búsqueda entre niveles y extracción precisa"
+   ]
+  },
+  {
    "t": "Próxima versión",
    "s": "En curso: este sitio y los gestores de paquetes. Homebrew y Scoop ya están disponibles; winget está en revisión.",
    "b": [
-    "1.5.6"
+    "1.6.0"
    ],
    "c": [
     "Sitio web",

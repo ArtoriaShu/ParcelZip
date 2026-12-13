@@ -126,7 +126,7 @@ public static class OfficeDocumentPreviewer
     private static OfficePreviewResult RenderDocx(string filePath)
     {
         using var zip = OpenZipShared(filePath);
-        var docEntry = zip.GetEntry("word/document.xml");
+        var docEntry = FindZipEntry(zip, "word/document.xml");
         if (docEntry is null) return new OfficePreviewResult(string.Empty, string.Empty, string.Empty, false);
 
         var xdoc = LoadXmlSafe(docEntry);
@@ -831,7 +831,7 @@ public static class OfficeDocumentPreviewer
     private static OfficePreviewResult RenderOdt(string filePath)
     {
         using var zip = OpenZipShared(filePath);
-        var entry = zip.GetEntry("content.xml");
+        var entry = FindZipEntry(zip, "content.xml");
         if (entry is null) return new OfficePreviewResult(string.Empty, string.Empty, string.Empty, false);
         var xdoc = LoadXmlSafe(entry);
         XNamespace text = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
@@ -860,7 +860,7 @@ public static class OfficeDocumentPreviewer
     private static OfficePreviewResult RenderOds(string filePath)
     {
         using var zip = OpenZipShared(filePath);
-        var entry = zip.GetEntry("content.xml");
+        var entry = FindZipEntry(zip, "content.xml");
         if (entry is null) return new OfficePreviewResult(string.Empty, string.Empty, string.Empty, false);
         var xdoc = LoadXmlSafe(entry);
         XNamespace table = "urn:oasis:names:tc:opendocument:xmlns:table:1.0";
@@ -918,7 +918,7 @@ public static class OfficeDocumentPreviewer
     private static OfficePreviewResult RenderOdp(string filePath)
     {
         using var zip = OpenZipShared(filePath);
-        var entry = zip.GetEntry("content.xml");
+        var entry = FindZipEntry(zip, "content.xml");
         if (entry is null) return new OfficePreviewResult(string.Empty, string.Empty, string.Empty, false);
         var xdoc = LoadXmlSafe(entry);
         XNamespace draw = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0";
@@ -930,19 +930,29 @@ public static class OfficeDocumentPreviewer
         var plain = new StringBuilder();
         for (int i = 0; i < pages.Count; i++)
         {
-            var lines = pages[i].Descendants(text + "p").Select(p => p.Value.Trim()).Where(s => s.Length > 0).ToList();
+            if (html.Length >= MaxOutputChars || plain.Length >= MaxOutputChars)
+            {
+                html.Append("<div class=\"office-muted\">… (Presentation truncated for preview)</div>");
+                break;
+            }
+            var lines = pages[i].Descendants(text + "p")
+                .Select(p => TruncateCellText(p.Value.Trim()))
+                .Where(s => s.Length > 0)
+                .Take(200)
+                .ToList();
             html.Append($"<div class=\"slide-card\"><div class=\"slide-badge\">Slide {i + 1} / {pages.Count}</div>");
             if (lines.Count > 0)
             {
                 html.Append($"<h3 class=\"slide-title\">{WebUtility.HtmlEncode(lines[0])}</h3>");
-                plain.AppendLine($"--- Slide {i + 1}: {lines[0]} ---");
+                if (plain.Length < MaxOutputChars) plain.AppendLine($"--- Slide {i + 1}: {lines[0]} ---");
                 if (lines.Count > 1)
                 {
                     html.Append("<ul class=\"slide-list\">");
                     for (int k = 1; k < lines.Count; k++)
                     {
+                        if (html.Length >= MaxOutputChars) break;
                         html.Append($"<li>{WebUtility.HtmlEncode(lines[k])}</li>");
-                        plain.AppendLine(lines[k]);
+                        if (plain.Length < MaxOutputChars) plain.AppendLine(lines[k]);
                     }
                     html.Append("</ul>");
                 }

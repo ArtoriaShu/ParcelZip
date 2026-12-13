@@ -306,9 +306,10 @@ public final class FastZipExtractor: @unchecked Sendable {
                 var uniqueDirPaths = Set<String>()
                 var sortedRelDirs: [String] = []
                 for rel in dirEntries.keys {
+                    guard let comps = SmartExtractService.safeUTF8PathComponents(of: rel) else { continue }
                     var accum: [String] = []
-                    for comp in rel.split(separator: "/") {
-                        accum.append(String(comp))
+                    for comp in comps {
+                        accum.append(comp)
                         let joined = accum.joined(separator: "/")
                         if uniqueDirPaths.insert(joined).inserted {
                             sortedRelDirs.append(joined)
@@ -325,7 +326,7 @@ public final class FastZipExtractor: @unchecked Sendable {
                         }
                     }
                 }
-                sortedRelDirs.sort { $0.count < $1.count }
+                sortedRelDirs.sort { $0.utf8.count < $1.utf8.count }
 
                 for relDir in sortedRelDirs {
                     try SmartExtractService.checkCancellation(effectiveHandle)
@@ -466,6 +467,9 @@ public final class FastZipExtractor: @unchecked Sendable {
 
                 reportProgress(item: "", addedBytes: 0, force: true)
                 return true
+            } catch let posix as POSIXError where posix.code == .EEXIST {
+                rollbackAttemptOwned()
+                return false
             } catch {
                 rollbackAttemptOwned()
                 throw error
@@ -1327,18 +1331,23 @@ public final class FastZipExtractor: @unchecked Sendable {
         let pbkdfStatus: Int32 = pwBytes.withUnsafeBufferPointer { pwPtr in
             salt.withUnsafeBufferPointer { saltPtr in
                 derived.withUnsafeMutableBufferPointer { outPtr in
-                    let pwBase = pwPtr.baseAddress.map { UnsafeRawPointer($0).assumingMemoryBound(to: CChar.self) }
-                    return CCKeyDerivationPBKDF(
-                        CCPBKDFAlgorithm(kCCPBKDF2),
-                        pwBase,
-                        pwBytes.count,
-                        saltPtr.baseAddress,
-                        salt.count,
-                        CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA1),
-                        1000,
-                        outPtr.baseAddress,
-                        derivedLen
-                    )
+                    let outBase = outPtr.baseAddress
+                    let saltBase = saltPtr.baseAddress
+                    let callPBKDF: (UnsafePointer<CChar>?) -> Int32 = { pwBase in
+                        CCKeyDerivationPBKDF(
+                            CCPBKDFAlgorithm(kCCPBKDF2),
+                            pwBase,
+                            pwBytes.count,
+                            saltBase,
+                            salt.count,
+                            CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA1),
+                            1000,
+                            outBase,
+                            derivedLen
+                        )
+                    }
+                    guard let base = pwPtr.baseAddress else { return callPBKDF(nil) }
+                    return base.withMemoryRebound(to: CChar.self, capacity: pwBytes.count) { callPBKDF($0) }
                 }
             }
         }
@@ -1373,6 +1382,11 @@ public final class FastZipExtractor: @unchecked Sendable {
         defer { CCCryptorRelease(cryptor) }
 
         var hmacCtx = CCHmacContext()
+        defer {
+            withUnsafeMutableBytes(of: &hmacCtx) { ptr in
+                if let base = ptr.baseAddress, ptr.count > 0 { _ = memset_s(base, ptr.count, 0, ptr.count) }
+            }
+        }
         derived.withUnsafeBufferPointer { ptr in
             CCHmacInit(&hmacCtx, CCHmacAlgorithm(kCCHmacAlgSHA1), ptr.baseAddress!.advanced(by: keyLen), keyLen)
         }

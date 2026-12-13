@@ -1611,7 +1611,72 @@ struct ParcelZipVerifier {
             // expected
         }
 
-        print("  Legacy CJK ZIP, .tar.gz/.tar.bz2/.tar.xz, split .001, NotAnArchive, salvage pruning & ZIP password guard verified ✓")
+        // 5b. ArchiveRepairService must preserve com.apple.quarantine on Mode 1 (strip) and Mode 2 (salvage)
+        let qValue = Data("0083;65f00000;Safari;12345678-1234-1234-1234-1234567890AB".utf8)
+        let qDisguised = regDir.appendingPathComponent("quarantined_disguised.jpg")
+        let qInnerZip = regDir.appendingPathComponent("q_inner.zip")
+        let qSample = regDir.appendingPathComponent("q_sample.txt")
+        try "quarantine-check".write(to: qSample, atomically: true, encoding: .utf8)
+        _ = try await engine.createArchive(
+            sources: [qSample],
+            options: CompressionOptions(outputURL: qInnerZip, format: .zip, level: .store)
+        )
+        var qBlob = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01])
+        qBlob.append(try Data(contentsOf: qInnerZip))
+        try qBlob.write(to: qDisguised)
+        let setQRes = qValue.withUnsafeBytes { buf in
+            setxattr(qDisguised.path, "com.apple.quarantine", buf.baseAddress, buf.count, 0, XATTR_NOFOLLOW)
+        }
+        try assert(setQRes == 0, "Failed to stamp com.apple.quarantine onto test disguised file")
+        let qRepaired = regDir.appendingPathComponent("quarantined_repaired.zip")
+        let qStripReport = try await ArchiveRepairService.shared.stripDisguiseAndRepair(
+            sourceURL: qDisguised,
+            destinationURL: qRepaired
+        )
+        try assert(qStripReport.succeeded, "Quarantined stripDisguiseAndRepair should succeed")
+        try assert(DownloadProvenance.quarantineValue(of: qRepaired) != nil, "stripDisguiseAndRepair must preserve com.apple.quarantine")
+
+        // Stamp quarantine onto corruptZip from step 4 and re-salvage into a fresh folder
+        let setQCorrupt = qValue.withUnsafeBytes { buf in
+            setxattr(corruptZip.path, "com.apple.quarantine", buf.baseAddress, buf.count, 0, XATTR_NOFOLLOW)
+        }
+        try assert(setQCorrupt == 0, "Failed to stamp com.apple.quarantine onto corruptZip")
+        let qSalvageOut = regDir.appendingPathComponent("q_salvage_out", isDirectory: true)
+        let qSalvageReport = try await ArchiveRepairService.shared.salvageDamagedArchive(
+            sourceURL: corruptZip,
+            destinationDirectory: qSalvageOut
+        )
+        try assert(qSalvageReport.salvagedFileCount == 1, "Quarantined salvage should recover 1 file")
+        try assert(
+            DownloadProvenance.quarantineValue(of: qSalvageOut.appendingPathComponent("good.txt")) != nil,
+            "salvageDamagedArchive must preserve com.apple.quarantine on recovered files"
+        )
+
+        // 5c. Long single-line password (> 512 bytes) uses stdin transport and round-trips cleanly
+        let longPw = String(repeating: "PzLongSecret9!", count: 50) // 700 ASCII bytes
+        let longPw7z = regDir.appendingPathComponent("long_pw.7z")
+        _ = try await engine.createArchive(
+            sources: [qSample],
+            options: CompressionOptions(outputURL: longPw7z, format: .sevenZip, level: .store, password: longPw, encryptFileNames: true)
+        )
+        let (_, longEntries) = try await engine.listArchive(at: longPw7z, password: longPw)
+        try assert(longEntries.contains(where: { $0.name == "q_sample.txt" }), "Long stdin password must list header-encrypted 7z")
+        let longExtractDir = regDir.appendingPathComponent("long_pw_out", isDirectory: true)
+        let longPublished = try await SmartExtractService.shared.extract(
+            archiveURL: longPw7z,
+            mode: .smart,
+            destinationOverrideParent: longExtractDir,
+            password: longPw
+        )
+        let longExtractedFile = fm.fileExists(atPath: longPublished.appendingPathComponent("q_sample.txt").path)
+            ? longPublished.appendingPathComponent("q_sample.txt")
+            : longPublished
+        try assert(
+            try String(contentsOf: longExtractedFile, encoding: .utf8) == "quarantine-check",
+            "Long stdin password extraction content mismatch"
+        )
+
+        print("  Legacy CJK ZIP, .tar.gz/.tar.bz2/.tar.xz, split .001, NotAnArchive, salvage pruning, quarantine repair & long stdin password verified ✓")
     }
 
     // MARK: - Optional User-Supplied Real Sample Test (no hardcoded private paths or sizes)

@@ -11,6 +11,8 @@ public struct SidebarTreeView: View {
     /// Collapsed folders by path. Everything starts expanded, matching the
     /// previous behavior; reset whenever a different tree is loaded.
     @State private var collapsedPaths: Set<String> = []
+    @State private var cachedRows: [SidebarRow] = []
+    @State private var cachedRootID: ObjectIdentifier?
 
     public var body: some View {
         VStack(spacing: 0) {
@@ -27,7 +29,7 @@ public struct SidebarTreeView: View {
                     // Flattened so LazyVStack only builds rows that are on screen,
                     // even for archives with thousands of folders.
                     LazyVStack(alignment: .leading, spacing: 1) {
-                        ForEach(visibleRows(from: root)) { row in
+                        ForEach(cachedRows) { row in
                             DirectoryRowView(
                                 node: row.node,
                                 depth: row.depth,
@@ -38,15 +40,22 @@ public struct SidebarTreeView: View {
                                 onToggle: { toggleExpansion(of: row.node.fullPath) },
                                 onSelect: { viewModel.navigateToDirectory(row.node.fullPath) }
                             )
-                            .transition(.opacity.combined(with: .offset(y: -6)))
+                            .transition(PZMotion.reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -6)))
                         }
                     }
                     .padding(.vertical, 8)
                     .padding(.horizontal, 6)
                     .animation(PZMotion.snappy, value: viewModel.selectedDirectoryPath)
                 }
+                .onAppear {
+                    rebuildRowsIfNeeded(root: root, force: true)
+                }
                 .onChange(of: ObjectIdentifier(root)) { _, _ in
                     collapsedPaths.removeAll()
+                    rebuildRowsIfNeeded(root: root, force: true)
+                }
+                .onChange(of: collapsedPaths) { _, _ in
+                    rebuildRowsIfNeeded(root: root, force: true)
                 }
             } else {
                 Spacer()
@@ -57,6 +66,13 @@ public struct SidebarTreeView: View {
         }
         .background(.ultraThinMaterial)
         .animation(PZMotion.smooth, value: viewModel.isInsideNestedArchive)
+    }
+
+    private func rebuildRowsIfNeeded(root: ArchiveDirectoryNode, force: Bool) {
+        let rootID = ObjectIdentifier(root)
+        if !force && cachedRootID == rootID { return }
+        cachedRootID = rootID
+        cachedRows = visibleRows(from: root)
     }
 
     private func visibleRows(from root: ArchiveDirectoryNode) -> [SidebarRow] {
@@ -158,34 +174,42 @@ private struct DirectoryRowView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(node.name)
+                .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
             } else {
                 Spacer().frame(width: 14)
             }
 
-            Image(systemName: isRoot ? "archivebox.fill" : (isSelected ? "folder.fill" : "folder"))
-                .font(.system(size: 13))
-                .foregroundStyle(isRoot ? Color.accentColor : Color.blue.opacity(0.85))
-                .contentTransition(.symbolEffect(.replace))
+            HStack(spacing: 5) {
+                Image(systemName: isRoot ? "archivebox.fill" : (isSelected ? "folder.fill" : "folder"))
+                    .font(.system(size: 13))
+                    .foregroundStyle(isRoot ? Color.accentColor : Color.blue.opacity(0.85))
+                    .contentTransition(PZMotion.reduceMotion ? .identity : .symbolEffect(.replace))
 
-            Text(node.name)
-                .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
-                .foregroundStyle(isSelected ? AnyShapeStyle(.primary) : AnyShapeStyle(.primary.opacity(0.9)))
-                .lineLimit(1)
-                .truncationMode(.middle)
+                Text(node.name)
+                    .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
+                    .foregroundStyle(isSelected ? AnyShapeStyle(.primary) : AnyShapeStyle(.primary.opacity(0.9)))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
 
-            Spacer(minLength: 4)
+                Spacer(minLength: 4)
 
-            Text("\(node.totalFileCount)")
-                .font(.system(size: 10.5).monospacedDigit())
-                .foregroundStyle(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-                .padding(.horizontal, 5)
-                .padding(.vertical, 1)
-                .background(
-                    (isSelected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.06)),
-                    in: Capsule()
-                )
+                Text("\(node.totalFileCount)")
+                    .font(.system(size: 10.5).monospacedDigit())
+                    .foregroundStyle(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(
+                        (isSelected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.06)),
+                        in: Capsule()
+                    )
+            }
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onSelect)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         }
-        .padding(.leading, CGFloat(depth * 14))
+        .padding(.leading, CGFloat(min(depth, 7) * 14))
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
         .contentShape(Rectangle())
@@ -206,8 +230,6 @@ private struct DirectoryRowView: View {
         .onHover { hovering in
             withAnimation(PZMotion.hover) { isHovering = hovering }
         }
-        .onTapGesture(perform: onSelect)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityElement(children: .contain)
     }
 }

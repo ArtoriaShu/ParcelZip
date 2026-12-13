@@ -24,7 +24,7 @@
   "sc.a2": "Strip disguise",
   "sc.a3": "Test CRC",
   "shot.alt": "ParcelZip three-pane workspace",
-  "map.h": "37 capabilities, six areas",
+  "map.h": "40 capabilities, six areas",
   "map.p": "Drag the timeline to see what each release could do. Pick any item for details.",
   "map.asof": "As of {v} · {n} features",
   "map.planned": "Planned",
@@ -227,7 +227,7 @@
   "hero.note.intel": "The Mac version currently needs an Apple silicon Mac.",
   "hero.note.mobile": "ParcelZip is a desktop app. Download it on a Mac or Windows PC.",
   "hero.note.other": "This system isn’t supported yet. ParcelZip runs on macOS and Windows.",
-  "next.state": "In development · Not yet released",
+  "next.state": "Interactive showcase · Icons, gallery & search",
   "next.h": "Find photos inside archives",
   "next.grid": "Large icons",
   "next.gridText": "Image folders switch to a thumbnail grid automatically. Drag the slider to resize the icons.",
@@ -235,13 +235,14 @@
   "next.galleryText": "Select a thumbnail to see it at a larger size. Use the arrows to browse photos inside the archive.",
   "next.search": "Nested search",
   "next.searchText": "Search by filename across nested archives and see the full path to each match.",
-  "next.demo": "Interactive development preview",
+  "next.demo": "Interactive archive browsing preview",
   "next.prev": "Previous image",
   "next.forward": "Next image",
   "next.size": "Thumbnail size",
   "next.empty": "No matching files",
   "iter.previous": "Previous release",
-  "iter.next": "Next release"
+  "iter.next": "Next release",
+  "d.dec13": "Dec 13"
  },
  "lanes": {
   "engine": "Engine",
@@ -399,6 +400,18 @@
   "assoc": [
    "File associations",
    "See which app opens each archive format and switch defaults with one confirmation; on Windows, formats owned by other apps open the right Settings page."
+  ],
+  "gallery": [
+   "Icons and gallery",
+   "Image folders switch to a thumbnail grid automatically with a continuous size slider, gallery browsing, and opt-in solid archive thumbnails."
+  ],
+  "advsearch": [
+   "Nested and advanced search",
+   "Filter by extension, size and date across up to 4 nested archive levels, and jump straight to the original folder."
+  ],
+  "tasks": [
+   "Tasks and partial extract",
+   "Extract only selected entries, inspect destination and temp disk headroom, and cancel queued jobs."
   ]
  },
  "n": {
@@ -559,7 +572,7 @@
   "w-ipc": "Named-pipe single instance",
   "w-web": "Frameless Win32 window with an HTML/JS UI",
   "w-hud": "Progress for headless extract",
-  "w-bridge": "48 message types, state hub",
+  "w-bridge": "67 message types, state hub",
   "w-core": "Same services in C#, plus path sanitizer and Office preview",
   "w-fast": "Multi-threaded ZIP",
   "w-7z": "Official 7-Zip binaries",
@@ -944,10 +957,31 @@
    ]
   },
   {
+   "t": "Icons, gallery, nested search and tasks",
+   "s": "Image folders automatically open in an adjustable thumbnail grid and gallery, advanced search scans nested archives up to 4 levels deep, and the Tasks center adds partial extraction and disk headroom checks.",
+   "b": [
+    "List view only",
+    "Current-folder filter only",
+    "All-or-nothing extraction"
+   ],
+   "c": [
+    "Auto Icons & Gallery views with continuous size slider",
+    "Advanced & nested search across up to 4 archive layers",
+    "Tasks center, selected extraction & destination/temp space checks",
+    "Opt-in recent archives & manual update check",
+    "Smooth pane animations & aligned layouts on both platforms",
+    "Hardened provenance, long stdin passwords & drag-export fixes"
+   ],
+   "a": [
+    "Visual photo browsing inside archives",
+    "Cross-layer search & granular extraction"
+   ]
+  },
+  {
    "t": "Next",
    "s": "In the works: this website and package managers. Homebrew and Scoop are live; winget is under review.",
    "b": [
-    "1.5.6"
+    "1.6.0"
    ],
    "c": [
     "Website",

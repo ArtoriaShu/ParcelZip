@@ -47,6 +47,7 @@
   }
 
   function applyStaticI18n() {
+    if (currentLang) document.documentElement.lang = currentLang;
     document.querySelectorAll('[data-i18n]').forEach((el) => {
       const key = el.getAttribute('data-i18n');
       if (key) el.textContent = t(key);
@@ -66,6 +67,9 @@
     if (searchInput) {
       searchInput.placeholder = t('筛选文件名… (⌘F)').replace('⌘', 'Ctrl+');
     }
+    renderWelcomeRecentStrip();
+    const recentDd = document.getElementById('recent-dropdown');
+    if (recentDd && !recentDd.classList.contains('hidden')) renderRecentDropdown();
   }
 
   // =========================================================================
@@ -563,11 +567,21 @@
 
     for (const [pane, splitter, visible] of panes) {
       if (!animate && pane._pzAnim && visible === pane._pzShown) continue;
+      // When animating a pane closed, keep it mounted until animatePane's onfinish hides it so
+      // we never flash display:none (which resets scroll positions and reloads iframes).
+      if (animate && !visible && from && panes.some(([p]) => p === pane)) {
+        const idx = panes.findIndex(([p]) => p === pane);
+        if (from[idx]?.wasShown) {
+          stopPaneAnimation(pane);
+          pane._pzShown = false;
+          continue;
+        }
+      }
       setPaneShown(pane, splitter, visible);
     }
     if (from) {
-      // Measure both final widths before animating either pane. A preset can change both at once.
-      const widths = panes.map(([pane]) => paneWidthNow(pane));
+      // Measure final widths before animating either pane (a closing pane targets 0).
+      const widths = panes.map(([pane, , visible]) => (visible ? paneWidthNow(pane) : 0));
       panes.forEach(([pane, splitter, visible], i) => animatePane(pane, splitter, visible, from[i], widths[i]));
     }
 
@@ -713,8 +727,12 @@
     const workspaceShown = !document.getElementById('workspace')?.classList.contains('hidden');
     const r = workspaceShown ? dom.filelistPane.getBoundingClientRect() : null;
     if (r && r.width > 0) {
-      stack.style.left = `${Math.round(r.left + r.width / 2)}px`;
-      stack.style.setProperty('--float-max', `${Math.max(260, Math.round(r.width - 24))}px`);
+      const vw = window.innerWidth || 800;
+      const maxW = Math.min(vw - 32, Math.max(260, Math.round(r.width - 24)));
+      const half = Math.ceil(maxW / 2);
+      const center = Math.max(half + 16, Math.min(vw - half - 16, Math.round(r.left + r.width / 2)));
+      stack.style.left = `${center}px`;
+      stack.style.setProperty('--float-max', `${maxW}px`);
     } else {
       stack.style.left = '';
       stack.style.removeProperty('--float-max');
@@ -748,10 +766,20 @@
 
   let lastDirKey = '';
   let entryPositions = new Map();
-  const fileRowHeight = 32;
+  const fileRowHeight = 30;
+  const LIST_TOP_PADDING = 4;
   const fileRowOverscan = 10;
-  let renderedRows = { entries: null, first: -1, end: -1 };
+  let renderedRows = { entries: null, first: -1, end: -1, columns: 1, mode: 'list', side: 128 };
   let fileListUpdate = 0;
+
+  function getThumbCached(id) {
+    if (!appState.thumbCache.has(id)) return undefined;
+    const val = appState.thumbCache.get(id);
+    // True LRU promotion on read
+    appState.thumbCache.delete(id);
+    appState.thumbCache.set(id, val);
+    return val;
+  }
 
   function findArchiveEntry(id) {
     return appState.archive.entries?.[entryPositions.get(id)];
@@ -798,6 +826,7 @@
     document.getElementById('view-toggle').classList.toggle('active', !!st.imageScope);
     if (st.isOpen && !st.isNested && st.archivePath && oldArchivePath !== st.archivePath && viewPref('remember','0') === '1') {
       saveViewPref('recent', JSON.stringify([st.archivePath,...recentPaths().filter(p => p !== st.archivePath)].slice(0,10)));
+      renderWelcomeRecentStrip();
     }
     const archiveChanged = oldArchivePath !== st.archivePath;
     const directoryChanged = archiveChanged || oldDirectory !== st.currentDirectoryPath;
@@ -1029,6 +1058,7 @@
         menu.appendChild(item);
       });
       document.body.appendChild(menu);
+      positionFixedMenu(menu, r, false);
       setTimeout(() => document.addEventListener('click', closeCrumbMenu, { once: true }), 0);
     });
   }
@@ -1199,7 +1229,8 @@
     ancestors.forEach((crumb, depth) => {
       const row = document.createElement('div');
       row.className = 'tree-row tree-ancestor';
-      row.style.paddingLeft = `${8 + depth * 14}px`;
+      row.tabIndex = 0;
+      row.style.paddingLeft = `${8 + Math.min(depth, 7) * 14}px`;
       row.setAttribute('role', 'treeitem');
       row.setAttribute('aria-expanded', 'true');
       row.innerHTML = `<span class="tree-caret expanded"><svg width="10" height="10" viewBox="0 0 10 10" fill="none"><path d="M3.2 2L6.8 5L3.2 8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span>`
@@ -1217,10 +1248,12 @@
 
       const row = document.createElement('div');
       row.className = 'tree-row';
+      row.tabIndex = 0;
       if ((node.fullPath || '') === currentDir) row.classList.add('active');
-      row.style.paddingLeft = `${8 + depth * 14}px`;
+      row.style.paddingLeft = `${8 + Math.min(depth, 7) * 14}px`;
       row.dataset.path = node.fullPath || '';
       row.dataset.depth = String(depth);
+      row.dataset.hasChildren = hasChildren ? '1' : '0';
       row.setAttribute('role', 'treeitem');
       row.setAttribute('aria-expanded', String(isExpanded));
 
@@ -1399,60 +1432,198 @@
     catch { return []; }
   }
 
-  function recentDialog() {
-    const remember = viewPref('remember','0') === '1';
+  function renderWelcomeRecentStrip() {
+    const splitCard = document.getElementById('welcome-split-card');
+    const splitList = document.getElementById('welcome-split-list');
+    const classicCard = document.querySelector('#welcome-view .welcome-card');
+    const features = document.querySelector('#welcome-view .welcome-features');
+    if (!splitCard || !splitList || !classicCard || !features) return;
+
+    const remember = viewPref('remember', '0') === '1';
+    const showOnWelcome = viewPref('welcomeRecent', '0') === '1';
+    const paths = remember ? recentPaths().slice(0, 8) : [];
+    const showSplit = remember && showOnWelcome && paths.length > 0;
+
+    splitCard.classList.toggle('hidden', !showSplit);
+    classicCard.classList.toggle('hidden', showSplit);
+    features.classList.toggle('hidden', showSplit);
+
+    if (!showSplit) {
+      splitList.innerHTML = '';
+      return;
+    }
+
+    const mediaRe = /\.(mp4|m4v|mov|mkv|avi|webm|jpg|jpeg|png|gif|webp)$/i;
+    const iconZip = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 3h7l4.5 4.5V21h-11.5z"/><path d="M13.5 3v4.5H18"/><path d="M10.5 11h1M10.5 14h1M10.5 17h1"/></svg>`;
+    const iconMedia = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="M8 5.5v13M16 5.5v13M3.5 10h4.5M3.5 14h4.5M16 10h4.5M16 14h4.5"/></svg>`;
+
+    splitList.innerHTML = paths.map((path, i) => {
+      const idx = Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/'));
+      const name = idx >= 0 ? path.slice(idx + 1) : path;
+      const dir = idx > 0 ? path.slice(0, idx) : '';
+      const isMedia = mediaRe.test(name);
+      return `<div class="welcome-rec-row" data-reopen="${i}" title="${escapeHtml(path)}">
+        <span class="welcome-rec-ic ${isMedia ? 'is-media' : ''}">${isMedia ? iconMedia : iconZip}</span>
+        <div class="welcome-rec-meta">
+          <div class="welcome-rec-name">${escapeHtml(name)}</div>
+          <div class="welcome-rec-dir">${escapeHtml(dir)}</div>
+        </div>
+        <button type="button" class="welcome-rec-rm" data-forget="${i}" aria-label="${escapeHtml(t('移除记录'))}">×</button>
+      </div>`;
+    }).join('');
+
+    splitList.querySelectorAll('[data-reopen]').forEach((row) => {
+      row.onclick = () => invokeHost('openArchivePath', { path: paths[Number(row.dataset.reopen)] }).catch(handleHostError);
+    });
+    splitList.querySelectorAll('[data-forget]').forEach((b) => {
+      b.onclick = (e) => {
+        e.stopPropagation();
+        const all = recentPaths();
+        const target = paths[Number(b.dataset.forget)];
+        saveViewPref('recent', JSON.stringify(all.filter(p => p !== target)));
+        renderWelcomeRecentStrip();
+      };
+    });
+  }
+
+  function closeRecentDropdown() {
+    const dd = document.getElementById('recent-dropdown');
+    const btn = document.getElementById('btn-recent');
+    if (dd) dd.classList.add('hidden');
+    if (btn) {
+      btn.setAttribute('aria-expanded', 'false');
+      btn.classList.remove('active');
+    }
+  }
+
+  function renderRecentDropdown() {
+    const dd = document.getElementById('recent-dropdown');
+    if (!dd) return;
+    const remember = viewPref('remember', '0') === '1';
+    const showOnWelcome = viewPref('welcomeRecent', '0') === '1';
     const paths = remember ? recentPaths() : [];
-    showModal('recent','modal-sm',`
-      <div class="modal-body">
-        <label><input id="remember" type="checkbox" ${remember ? 'checked' : ''}> ${escapeHtml(t('记录最近打开'))}</label>
-        ${paths.map((path,i) => `<div class="view-line"><button data-reopen="${i}" class="path-result">${escapeHtml(path)}</button>
-          <button data-forget="${i}" style="flex:none" aria-label="${escapeHtml(t('移除记录'))}">×</button></div>`).join('')}
-      </div><div class="modal-footer">
-        <button class="btn" id="clear-recent" ${paths.length ? '' : 'disabled'}>${escapeHtml(t('清空记录'))}</button>
-        <button class="btn" id="recent-close">${escapeHtml(t('关闭'))}</button></div>`);
-    document.getElementById('remember').onchange = e => {
-      saveViewPref('remember', e.target.checked ? '1' : '0');
-      if (!e.target.checked) saveViewPref('recent','[]');
-      recentDialog();
-    };
-    document.querySelectorAll('[data-forget]').forEach(b => b.onclick = () => {
-      paths.splice(Number(b.dataset.forget),1);
-      saveViewPref('recent', JSON.stringify(paths));
-      recentDialog();
+    const checkSvg = `<svg class="recent-dd-chk" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 4.8"/></svg>`;
+    const fileSvg = `<svg class="recent-dd-chk recent-dd-file-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2h4.6L12.5 5.4V13a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z"/><path d="M9 2v3.5h3.5"/></svg>`;
+    const emptyChk = `<span class="recent-dd-chk"></span>`;
+
+    let html = `
+      <button type="button" class="dropdown-item recent-dd-toggle" data-recent-act="remember" role="menuitemcheckbox" aria-checked="${remember ? 'true' : 'false'}">
+        ${remember ? checkSvg : emptyChk}
+        <span class="dropdown-title">${escapeHtml(t('记录最近打开'))}</span>
+      </button>`;
+    if (remember) {
+      html += `
+      <button type="button" class="dropdown-item recent-dd-toggle" data-recent-act="welcome" role="menuitemcheckbox" aria-checked="${showOnWelcome ? 'true' : 'false'}">
+        ${showOnWelcome ? checkSvg : emptyChk}
+        <span class="dropdown-title">${escapeHtml(t('在欢迎页显示最近打开'))}</span>
+      </button>`;
+      if (paths.length) {
+        html += `<div class="dropdown-sep"></div>`;
+        html += paths.map((path, i) => {
+          const idx = Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/'));
+          const name = idx >= 0 ? path.slice(idx + 1) : path;
+          const dir = idx > 0 ? path.slice(0, idx) : '';
+          return `<div class="dropdown-item recent-dd-file" data-reopen="${i}" role="menuitem" title="${escapeHtml(path)}">
+            ${fileSvg}
+            <div class="recent-dd-meta">
+              <span class="recent-dd-name">${escapeHtml(name)}</span>
+              ${dir ? `<span class="recent-dd-dir">${escapeHtml(dir)}</span>` : ''}
+            </div>
+            <button type="button" class="recent-dd-rm" data-forget="${i}" aria-label="${escapeHtml(t('移除记录'))}">×</button>
+          </div>`;
+        }).join('');
+      }
+      html += `<div class="dropdown-sep"></div>
+      <button type="button" class="dropdown-item recent-dd-clear" data-recent-act="clear" role="menuitem" ${paths.length ? '' : 'disabled'}>
+        ${emptyChk}
+        <span class="dropdown-title">${escapeHtml(t('清空记录'))}</span>
+      </button>`;
+    }
+    dd.innerHTML = html;
+
+    dd.querySelector('[data-recent-act="remember"]')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const next = !remember;
+      saveViewPref('remember', next ? '1' : '0');
+      if (!next) saveViewPref('recent', '[]');
+      renderWelcomeRecentStrip();
+      renderRecentDropdown();
     });
-    document.querySelectorAll('[data-reopen]').forEach(b => b.onclick = () => {
-      closeModal();
-      invokeHost('openArchivePath', {path:paths[Number(b.dataset.reopen)]}).catch(handleHostError);
+    dd.querySelector('[data-recent-act="welcome"]')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      saveViewPref('welcomeRecent', !showOnWelcome ? '1' : '0');
+      renderWelcomeRecentStrip();
+      renderRecentDropdown();
     });
-    document.getElementById('clear-recent').onclick = () => { saveViewPref('recent','[]'); recentDialog(); };
-    document.getElementById('recent-close').onclick = () => closeModal();
+    dd.querySelector('[data-recent-act="clear"]')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      saveViewPref('recent', '[]');
+      renderWelcomeRecentStrip();
+      renderRecentDropdown();
+    });
+    dd.querySelectorAll('[data-reopen]').forEach((row) => {
+      row.addEventListener('click', () => {
+        closeRecentDropdown();
+        invokeHost('openArchivePath', { path: paths[Number(row.dataset.reopen)] }).catch(handleHostError);
+      });
+    });
+    dd.querySelectorAll('[data-forget]').forEach((b) => {
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        paths.splice(Number(b.dataset.forget), 1);
+        saveViewPref('recent', JSON.stringify(paths));
+        renderWelcomeRecentStrip();
+        renderRecentDropdown();
+      });
+    });
+  }
+
+  function recentDialog(e) {
+    if (e) e.stopPropagation();
+    const dd = document.getElementById('recent-dropdown');
+    const btn = document.getElementById('btn-recent');
+    if (!dd || !btn) return;
+    const willOpen = dd.classList.contains('hidden');
+    closeAllPopovers();
+    if (willOpen) {
+      renderRecentDropdown();
+      dd.classList.remove('hidden');
+      positionFixedMenu(dd, btn.getBoundingClientRect(), false);
+      btn.setAttribute('aria-expanded', 'true');
+      btn.classList.add('active');
+    }
   }
 
   function advancedSearch() {
     const label = key => escapeHtml(t(key));
-    showModal('findFiles','modal-wide',`
+    showModal('findFiles', 'modal-wide', `
+      <div class="modal-header">
+        <h2 class="modal-title">${label('高级搜索')}</h2>
+        <button class="modal-close" type="button" data-close="1" aria-label="${label('关闭')}">✕</button>
+      </div>
       <div class="modal-body">
-        <h3>${label('高级搜索')}</h3>
         <form id="advanced-form">
-          <select name="scope">${['当前目录','整个压缩包','包含内层包'].map((key,i) => `<option value="${i}" ${i===1?'selected':''}>${label(key)}</option>`).join('')}</select>
+          <select name="scope">${['当前目录', '整个压缩包', '包含内层包'].map((key, i) => `<option value="${i}" ${i === 1 ? 'selected' : ''}>${label(key)}</option>`).join('')}</select>
           <input name="query" placeholder="${label('查找文件名')}">
           <input name="ext" placeholder="${label('扩展名')}">
           <input name="minMB" type="number" min="0" step="any" placeholder="${label('最小大小 (MB)')}">
           <label>${label('修改于此日期之后')}<input name="since" type="date"></label>
-          <button class="btn btn-primary">${label('搜索')}</button>
+          <button type="submit" class="btn btn-primary">${label('搜索')}</button>
         </form>
         <p id="search-summary"></p><div id="search-hits"></div>
-      </div><div class="modal-footer"><button id="find-close" class="btn">${label('关闭')}</button></div>`,
-      () => invokeHost('stopSearch').catch(()=>{}));
+      </div>
+      <div class="modal-footer"><button id="find-close" type="button" class="btn btn-secondary">${label('关闭')}</button></div>`,
+      () => invokeHost('stopSearch').catch(() => {}));
     const form = document.getElementById('advanced-form');
     const summary = document.getElementById('search-summary');
     const results = document.getElementById('search-hits');
+    dom.modalContainer.querySelectorAll('[data-close="1"]').forEach((b) => b.addEventListener('click', () => closeModal()));
     document.getElementById('find-close').onclick = () => closeModal();
     form.onsubmit = async e => {
       e.preventDefault();
       const values = Object.fromEntries(new FormData(form));
       values.scope = Number(values.scope);
-      const submit = form.querySelector('button');
+      const submit = form.querySelector('button[type="submit"]');
       submit.disabled = true;
       results.replaceChildren();
       summary.textContent = t('搜索中…');
@@ -1463,24 +1634,28 @@
         if (data.timedOut) messages.push(t('搜索超时，已保留找到的结果'));
         if (data.partial) messages.push(t('跳过加密包 %d · 读取失败 %d · 达到限制 %d', data.encrypted, data.failed, data.limited));
         summary.textContent = messages.join(' · ');
-        data.hits.forEach((path,index) => {
+        data.hits.forEach((path, index) => {
           const b = document.createElement('button');
+          b.type = 'button';
           b.className = 'path-result';
           b.textContent = path.join('  ›  ');
           b.onclick = async () => {
             closeModal(false);
             try {
-              const id = await invokeHost('locateFile',{index});
+              const id = await invokeHost('locateFile', { index });
               if (id && entryPositions.has(id)) {
-                selectSingleEntry(id,entryPositions.get(id));
+                selectSingleEntry(id, entryPositions.get(id));
                 scrollEntryRowIntoView(id);
               }
-            } catch(err) { handleHostError(err); }
+            } catch (err) { handleHostError(err); }
           };
           results.append(b);
         });
-      } catch(err) { summary.textContent = err.message; }
-      finally { submit.disabled = false; }
+      } catch (err) {
+        if (form.isConnected) summary.textContent = err.message;
+      } finally {
+        if (submit.isConnected) submit.disabled = false;
+      }
     };
   }
 
@@ -1495,37 +1670,49 @@
       if (!panel.matches(':popover-open')) return;
       try {
         const jobs = await invokeHost('browserJobs');
-        const rows = jobs;
-        if (liveProgress && !rows.some(row => ['queued','running','password'].includes(row.state))) rows.unshift({name:liveProgress.title,state:'running'});
+        if (!panel.matches(':popover-open')) return;
+        const rows = Array.isArray(jobs) ? jobs : [];
+        if (liveProgress && !rows.some(row => ['queued', 'running', 'password'].includes(row.state))) rows.unshift({ name: liveProgress.title, state: 'running' });
         const frag = document.createDocumentFragment();
-        rows.forEach(row => {
-          const line = document.createElement('div');
-          line.className = 'view-line';
-          const text = document.createElement('span');
-          let state = row.error || t(states[row.state]);
-          const fraction = row.id ? row.fraction : liveProgress?.fraction;
-          if (row.state === 'running' && fraction != null && fraction >= 0) {
-            state = fraction >= 1 ? t('正在完成写入…') : Math.round(fraction * 100)+'%';
-          }
-          text.textContent = row.name + ' · ' + state;
-          line.append(text);
-          const button = (label,method,params) => {
-            const b = document.createElement('button');
-            b.textContent = t(label);
-            b.onclick = () => {
-              b.blur();
-              invokeHost(method,params).then(refresh).catch(handleHostError);
+        if (rows.length === 0) {
+          const empty = document.createElement('div');
+          empty.className = 'job-empty-hint';
+          empty.textContent = t('暂无任务记录');
+          frag.append(empty);
+        } else {
+          rows.forEach(row => {
+            const line = document.createElement('div');
+            line.className = 'view-line';
+            const text = document.createElement('span');
+            let state = row.error || t(states[row.state]);
+            const fraction = row.id ? row.fraction : liveProgress?.fraction;
+            if (row.state === 'running' && fraction != null && fraction >= 0) {
+              state = fraction >= 1 ? t('正在完成写入…') : Math.round(fraction * 100) + '%';
+            }
+            text.textContent = row.name + ' · ' + state;
+            line.append(text);
+            const actions = document.createElement('span');
+            actions.className = 'job-row-actions';
+            const button = (label, method, params) => {
+              const b = document.createElement('button');
+              b.type = 'button';
+              b.textContent = t(label);
+              b.onclick = () => {
+                b.blur();
+                invokeHost(method, params).then(refresh).catch(handleHostError);
+              };
+              actions.append(b);
             };
-            line.append(b);
-          };
-          if (row.output) button('定位','revealInExplorer',{path:row.output});
-          if (row.state === 'failed' && row.canRetry) button('重试','retryJob',{id:row.id});
-          if (['running','queued','password'].includes(row.state)) button('取消',row.id?'stopJob':'cancelTask',{id:row.id});
-          frag.append(line);
-        });
+            if (row.output) button('定位', 'revealInExplorer', { path: row.output });
+            if (row.state === 'failed' && row.canRetry) button('重试', 'retryJob', { id: row.id });
+            if (['running', 'queued', 'password'].includes(row.state)) button('取消', row.id ? 'stopJob' : 'cancelTask', { id: row.id });
+            if (actions.childNodes.length) line.append(actions);
+            frag.append(line);
+          });
+        }
         if (!list.contains(document.activeElement)) list.replaceChildren(frag);
-        poll = setTimeout(refresh, 650);
-      } catch(e) { handleHostError(e); }
+        if (panel.matches(':popover-open')) poll = setTimeout(refresh, 650);
+      } catch (e) { handleHostError(e); }
     };
     document.getElementById('jobs-clear').onclick = () => {
       invokeHost('clearJobs').then(refresh).catch(handleHostError);
@@ -1577,7 +1764,16 @@
   }
 
   function bindViewControls() {
-    document.getElementById('recent-button').onclick = recentDialog;
+    const recentBtn = document.getElementById('btn-recent');
+    if (recentBtn) recentBtn.onclick = recentDialog;
+    document.getElementById('welcome-split-open-btn')?.addEventListener('click', () => document.getElementById('welcome-open-btn')?.click());
+    document.getElementById('welcome-split-new-btn')?.addEventListener('click', () => document.getElementById('welcome-new-btn')?.click());
+    document.getElementById('welcome-split-repair-btn')?.addEventListener('click', () => document.getElementById('welcome-repair-btn')?.click());
+    document.getElementById('welcome-split-clear')?.addEventListener('click', () => {
+      saveViewPref('recent', '[]');
+      renderWelcomeRecentStrip();
+    });
+    renderWelcomeRecentStrip();
     document.getElementById('advanced-search').onclick = () => {
       document.getElementById('view-panel').hidePopover();
       advancedSearch();
@@ -1586,6 +1782,7 @@
     document.getElementById('solid-thumbs').onchange = async event => {
       const enabled = event.target.checked;
       cancelPendingThumbnails();
+      if (enabled) appState.thumbFailed.clear();
       try {
         await invokeHost('solidThumbnails', {enabled});
         if (enabled) scheduleVisibleThumbnailLoad(true);
@@ -1593,23 +1790,37 @@
     };
     document.getElementById('image-scope').onchange = e => invokeHost('setImageScope', {scope:Number(e.target.value)}).catch(handleHostError);
     document.getElementById('gallery-rotate').onclick = () => {
-      const img = dom.previewStage.querySelector('.preview-img');
-      if (!img) return;
-      const angle = ((parseInt(img.style.rotate) || 0) + 90) % 360;
-      img.style.rotate = angle + 'deg';
-      img.classList.toggle('sideways', angle % 180 !== 0);
+      if (inlineZoomCtrl) inlineZoomCtrl.rotateBy(90);
     };
-    document.getElementById('gallery-details').onclick = () => dom.workspace.classList.toggle('hide-gallery-details');
+    const detailsBtn = document.getElementById('gallery-details');
+    const syncDetailsBtn = () => {
+      const shown = !dom.workspace.classList.contains('hide-gallery-details');
+      detailsBtn?.classList.toggle('active', shown);
+      detailsBtn?.setAttribute('aria-pressed', String(shown));
+    };
+    syncDetailsBtn();
+    detailsBtn.onclick = () => {
+      dom.workspace.classList.toggle('hide-gallery-details');
+      syncDetailsBtn();
+    };
     const toggle = document.getElementById('view-toggle');
     const panel = document.getElementById('view-panel');
     toggle.onclick = () => {
       const rect = toggle.getBoundingClientRect();
-      panel.style.top = rect.bottom + 5 + 'px';
-      panel.style.left = Math.max(4, Math.min(innerWidth - 306, rect.right - 150)) + 'px';
+      const panelW = Math.min(312, window.innerWidth - 16);
+      panel.style.top = `${Math.max(8, Math.min(window.innerHeight - 120, Math.round(rect.bottom + 5)))}px`;
+      panel.style.left = `${Math.max(8, Math.min(window.innerWidth - panelW - 8, Math.round(rect.right - panelW / 2)))}px`;
       panel.togglePopover();
     };
     panel.ontoggle = event => toggle.setAttribute('aria-expanded', event.newState === 'open');
-    panel.addEventListener('keydown', e => e.stopPropagation());
+    panel.addEventListener('keydown', e => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        panel.hidePopover();
+        toggle.focus();
+      }
+      e.stopPropagation();
+    });
     const policy = document.getElementById('layout-policy');
     policy.value = viewPref('policy', 'auto');
     policy.onchange = () => {
@@ -1620,15 +1831,25 @@
     const scale = document.getElementById('tile-scale');
     scale.value = viewPref('side', '128');
     browserView.side = scale.valueAsNumber;
+    const saveSideDebounced = debounce((val) => saveViewPref('side', val), 160);
     scale.oninput = () => {
       const previousPixels = gridPixels();
       browserView.side = scale.valueAsNumber;
-      if (previousPixels !== gridPixels()) {
+      const bucketChanged = previousPixels !== gridPixels();
+      if (bucketChanged) {
         cancelPendingThumbnails();
         appState.thumbCache.clear();
+        appState.thumbFailed.clear();
       }
-      saveViewPref('side', browserView.side);
-      switchView('grid', true);
+      saveSideDebounced(browserView.side);
+      document.querySelectorAll('[data-px]').forEach(b => b.setAttribute('aria-pressed', Number(b.dataset.px) === browserView.side));
+      if (browserView.mode === 'grid') {
+        renderedRows.entries = null;
+        renderFileList();
+        if (bucketChanged) scheduleVisibleThumbnailLoad();
+      } else {
+        switchView('grid', true);
+      }
     };
     panel.querySelectorAll('[data-px]').forEach(b => b.onclick = () => {
       scale.value = b.dataset.px;
@@ -1653,26 +1874,45 @@
     document.body.append(box);
     body.setPointerCapture(event.pointerId);
     const start = event.clientY + body.scrollTop;
+    let dragged = false;
     let raf = 0;
     function move(e) {
       cancelAnimationFrame(raf);
       if (appState.archive.entries !== entries) return;
+      if (!dragged && Math.hypot(e.clientX - event.clientX, e.clientY - event.clientY) < 4) return;
+      dragged = true;
       const { columns, height } = gridMetrics();
       const x = Math.max(bounds.left, Math.min(bounds.right, e.clientX));
       const y = Math.max(bounds.top, Math.min(bounds.bottom, e.clientY));
       const dir = y < bounds.top + 16 ? -1 : y > bounds.bottom - 16 ? 1 : 0;
-      if (dir) { body.scrollTop += 10 * dir; raf = requestAnimationFrame(() => move(e)); }
+      const maxScroll = Math.max(0, body.scrollHeight - body.clientHeight);
+      if ((dir < 0 && body.scrollTop > 0) || (dir > 0 && body.scrollTop < maxScroll)) {
+        body.scrollTop += 10 * dir;
+        raf = requestAnimationFrame(() => move(e));
+      }
       const left = Math.min(event.clientX, x), right = Math.max(event.clientX, x);
       const top = Math.min(start - body.scrollTop, y), bottom = Math.max(start - body.scrollTop, y);
-      Object.assign(box.style, { left:left+'px', top:Math.max(top,bounds.top)+'px', width:(right-left)+'px',
-        height:(Math.min(bounds.bottom,bottom)-Math.max(top,bounds.top))+'px' });
+      Object.assign(box.style, {
+        left: left + 'px',
+        top: Math.max(top, bounds.top) + 'px',
+        width: (right - left) + 'px',
+        height: Math.max(0, Math.min(bounds.bottom, bottom) - Math.max(top, bounds.top)) + 'px'
+      });
       const width = (body.clientWidth - 12) / columns;
-      const rowAt = v => Math.max(0, Math.floor((v - bounds.top + body.scrollTop - 4) / height));
+      const contentTop = top - bounds.top + body.scrollTop - LIST_TOP_PADDING;
+      const contentBottom = bottom - bounds.top + body.scrollTop - LIST_TOP_PADDING;
       const ids = new Set(initial);
-      for (let r = rowAt(top); r <= rowAt(bottom); r++) {
-        for (let c = 0; c < columns; c++) {
-          const entry = entries[r * columns + c], edge = bounds.left + 6 + c * width;
-          if (entry && edge + 4 < right && edge + width - 4 > left) ids.add(entry.id);
+      if (contentBottom > 0) {
+        const rStart = Math.max(0, Math.floor(contentTop / height));
+        const rEnd = Math.max(0, Math.floor(contentBottom / height));
+        for (let r = rStart; r <= rEnd; r++) {
+          const rowTopY = r * height + 4;
+          const rowBotY = (r + 1) * height - 4;
+          if (rowBotY <= contentTop || rowTopY >= contentBottom) continue;
+          for (let c = 0; c < columns; c++) {
+            const entry = entries[r * columns + c], edge = bounds.left + 6 + c * width;
+            if (entry && edge + 4 < right && edge + width - 4 > left) ids.add(entry.id);
+          }
         }
       }
       appState.selectedIds = ids;
@@ -1685,9 +1925,60 @@
       cancelAnimationFrame(raf);
       body.removeEventListener('pointermove', move);
       box.remove();
+      if (!dragged && !event.ctrlKey && appState.selectedIds.size > 0) {
+        appState.selectedIds.clear();
+        appState.primarySelectedId = null;
+        appState.lastClickedIndex = -1;
+        updateSelectionUI();
+        clearPreview();
+        return;
+      }
       if (appState.primarySelectedId) loadEntryPreview(appState.primarySelectedId);
       else clearPreview();
-    }, {once:true});
+    }, { once: true });
+  }
+
+  function createFileRowElement(entry, index, total, grid) {
+    const row = document.createElement('div');
+    row.className = 'file-row' + (entry.isDirectory ? ' is-dir' : '');
+    const selected = appState.selectedIds.has(entry.id);
+    if (selected) row.classList.add('selected');
+    row.id = `file-row-${index}`;
+    row.dataset.id = entry.id;
+    row.dataset.index = String(index);
+    row.dataset.mode = grid ? 'grid' : 'list';
+    row.setAttribute('role', 'option');
+    row.setAttribute('aria-selected', String(selected));
+    row.setAttribute('aria-posinset', String(index + 1));
+    row.setAttribute('aria-setsize', String(total));
+    row.draggable = true;
+
+    const lockBadge = entry.isEncrypted
+      ? `<svg class="icon-xs file-badge-lock" viewBox="0 0 16 16" fill="none" title="${escapeHtml(t('已加密'))}"><rect x="3.5" y="7" width="9" height="6.5" rx="1.6" stroke="currentColor" stroke-width="1.35"/><path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7" stroke="currentColor" stroke-width="1.35"/></svg>`
+      : '';
+    const nestedBadge = entry.isKnownArchive
+      ? `<span class="file-badge-nested">${escapeHtml(t('归档'))}</span>`
+      : '';
+
+    row.title = entry.normalizedPath || entry.name;
+    row.innerHTML = grid ? `
+      <div class="tile-face">${getEntryIconSvg(entry)}</div>
+      <div class="tile-name">${lockBadge}${escapeHtml(entry.name)} ${nestedBadge}</div>` : `
+      <div class="file-cell file-cell-name">
+        ${getEntryIconSvg(entry)}
+        <span class="file-name-text" title="${escapeHtml(entry.name)}">${escapeHtml(entry.name)}</span>
+        ${lockBadge}
+        ${nestedBadge}
+      </div>
+      <div class="file-cell file-cell-num cell-size">${escapeHtml(entry.formattedSize || '—')}</div>
+      <div class="file-cell file-cell-num cell-ratio"${entry.isDirectory ? '' : ` title="${escapeHtml(t('压缩后：%@', entry.formattedPackedSize || '—'))}"`}>${escapeHtml(entry.formattedRatio || '—')}</div>
+      <div class="file-cell file-cell-meta cell-kind">${escapeHtml(entry.kindLabel || '')}</div>
+      <div class="file-cell file-cell-meta cell-modified">${escapeHtml(entry.formattedModified || '—')}</div>
+    `;
+
+    const content = grid && getThumbCached(entry.id);
+    if (content) fillFilmstripTile(row.querySelector('.tile-face'), entry, content);
+    return row;
   }
 
   function renderFileList() {
@@ -1695,19 +1986,26 @@
     const body = dom.filelistBody;
     const { grid, columns, height } = gridMetrics();
     const visible = Math.ceil(body.clientHeight / height);
-    const top = Math.min(Math.floor(body.scrollTop / height), Math.max(0, Math.ceil(entries.length / columns) - visible));
+    const effectiveScroll = Math.max(0, body.scrollTop - LIST_TOP_PADDING);
+    const top = Math.min(Math.floor(effectiveScroll / height), Math.max(0, Math.ceil(entries.length / columns) - visible));
     const margin = grid ? 1 : fileRowOverscan;
     const first = Math.max(0, top - margin) * columns;
     const end = Math.min(entries.length, (top + visible + margin + 1) * columns);
-    if (renderedRows.entries === entries && renderedRows.first === first && renderedRows.end === end && renderedRows.columns === columns) return;
-    renderedRows = { entries, first, end, columns };
+    const modeKey = grid ? 'grid' : 'list';
+    if (renderedRows.entries === entries && renderedRows.first === first && renderedRows.end === end &&
+        renderedRows.columns === columns && renderedRows.mode === modeKey && (!grid || renderedRows.side === browserView.side)) {
+      return;
+    }
+
     if (grid) {
       body.style.setProperty('--cols', columns);
       body.style.setProperty('--tile', browserView.side + 'px');
     }
 
     if (!entries.length) {
+      renderedRows = { entries, first: 0, end: 0, columns, mode: modeKey, side: browserView.side };
       body.replaceChildren();
+      body.classList.add('hidden');
       dom.filelistEmpty.classList.remove('hidden');
       dom.filelistEmptyText.textContent = dom.searchInput.value.trim()
         ? t('查找文件名') + ': 0'
@@ -1715,13 +2013,24 @@
       return;
     }
 
+    body.classList.remove('hidden');
     dom.filelistEmpty.classList.add('hidden');
-    const frag = document.createDocumentFragment();
 
+    // Reuse existing DOM nodes for overlapping rows (O3) so scrolling eliminates GC churn and grid flicker.
+    const canReuse = renderedRows.entries === entries && renderedRows.mode === modeKey;
+    const existingById = new Map();
+    if (canReuse) {
+      for (const node of body.children) {
+        if (node.dataset && node.dataset.id) existingById.set(node.dataset.id, node);
+      }
+    }
+    renderedRows = { entries, first, end, columns, mode: modeKey, side: browserView.side };
+
+    const frag = document.createDocumentFragment();
     function addSpacer(rows) {
+      if (!rows) return;
       const spacer = document.createElement('div');
       spacer.setAttribute('aria-hidden', 'true');
-      if (!rows) return;
       spacer.style.gridColumn = '1 / -1';
       spacer.style.height = `${Math.ceil(rows / columns) * height}px`;
       frag.appendChild(spacer);
@@ -1729,63 +2038,17 @@
     addSpacer(first);
     for (let index = first; index < end; index++) {
       const entry = entries[index];
-      const row = document.createElement('div');
-      row.className = 'file-row' + (entry.isDirectory ? ' is-dir' : '');
-      if (appState.selectedIds.has(entry.id)) row.classList.add('selected');
-      row.dataset.id = entry.id;
-      row.dataset.index = String(index);
-      row.setAttribute('role', 'option');
-      row.setAttribute('aria-selected', String(appState.selectedIds.has(entry.id)));
-      row.setAttribute('aria-posinset', String(index + 1));
-      row.setAttribute('aria-setsize', String(entries.length));
-      row.draggable = true;
-
-      const lockBadge = entry.isEncrypted
-        ? `<svg class="icon-xs file-badge-lock" viewBox="0 0 16 16" fill="none" title="${escapeHtml(t('已加密'))}"><rect x="3.5" y="7" width="9" height="6.5" rx="1.6" stroke="currentColor" stroke-width="1.35"/><path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7" stroke="currentColor" stroke-width="1.35"/></svg>`
-        : '';
-
-      const nestedBadge = entry.isKnownArchive
-        ? `<span class="file-badge-nested">${escapeHtml(t('归档'))}</span>`
-        : '';
-
-      row.title = entry.normalizedPath || entry.name;
-      row.innerHTML = grid ? `
-        <div class="tile-face">${getEntryIconSvg(entry)}</div>
-        <div class="tile-name">${lockBadge}${escapeHtml(entry.name)} ${nestedBadge}</div>` : `
-        <div class="file-cell file-cell-name">
-          ${getEntryIconSvg(entry)}
-          <span class="file-name-text" title="${escapeHtml(entry.name)}">${escapeHtml(entry.name)}</span>
-          ${lockBadge}
-          ${nestedBadge}
-        </div>
-        <div class="file-cell file-cell-num cell-size">${escapeHtml(entry.formattedSize || '—')}</div>
-        <div class="file-cell file-cell-num cell-ratio"${entry.isDirectory ? '' : ` title="${escapeHtml(t('压缩后：%@', entry.formattedPackedSize || '—'))}"`}>${escapeHtml(entry.formattedRatio || '—')}</div>
-        <div class="file-cell file-cell-meta cell-kind">${escapeHtml(entry.kindLabel || '')}</div>
-        <div class="file-cell file-cell-meta cell-modified">${escapeHtml(entry.formattedModified || '—')}</div>
-      `;
-
-      const content = grid && appState.thumbCache.get(entry.id);
-      if (content) fillFilmstripTile(row.querySelector('.tile-face'), entry, content);
-      row.addEventListener('click', (e) => handleRowClick(e, entry, index));
-      row.addEventListener('dblclick', (e) => {
-        e.preventDefault();
-        handleRowDoubleClick(entry);
-      });
-      row.addEventListener('contextmenu', (e) => {
-        e.preventDefault();
-        if (!appState.selectedIds.has(entry.id)) {
-          selectSingleEntry(entry.id, index, true);
-        }
-        openContextMenu(e.clientX, e.clientY, entry);
-      });
-      row.addEventListener('dragstart', (e) => {
-        e.preventDefault();
-        if (!appState.selectedIds.has(entry.id)) {
-          selectSingleEntry(entry.id, index, false);
-        }
-        triggerDragOut();
-      });
-
+      let row = existingById.get(entry.id);
+      if (row) {
+        const selected = appState.selectedIds.has(entry.id);
+        row.id = `file-row-${index}`;
+        row.dataset.index = String(index);
+        row.classList.toggle('selected', selected);
+        row.setAttribute('aria-selected', String(selected));
+        row.setAttribute('aria-posinset', String(index + 1));
+      } else {
+        row = createFileRowElement(entry, index, entries.length, grid);
+      }
       frag.appendChild(row);
     }
 
@@ -1899,6 +2162,12 @@
       row.classList.toggle('selected', sel);
       row.setAttribute('aria-selected', String(sel));
     });
+    const activeIdx = entryPositions.get(appState.primarySelectedId);
+    if (activeIdx !== undefined) {
+      dom.filelistBody.setAttribute('aria-activedescendant', `file-row-${activeIdx}`);
+    } else {
+      dom.filelistBody.removeAttribute('aria-activedescendant');
+    }
 
     syncFilmstripSelection(!fromFilmstrip);
 
@@ -1931,7 +2200,7 @@
     const revision = ++selectionSizeRevision;
     const st = appState.archive;
     setRollingText(dom.statusSummary, st.isOpen
-      ? (st.statusSummary || t('共 %d 个文件 · %@', (st.entries || []).length, ''))
+      ? (st.statusSummary || t('共 %d 项', (st.entries || []).length))
       : 'ParcelZip');
 
     if (st.isOpen && appState.selectedIds.size > 0) {
@@ -2018,12 +2287,12 @@
       this.labelEl = labelEl;
       this.mode = 'fit'; // 'fit' | 'zoom'
       this.scale = 1;
+      this.rotation = 0;
       this.panX = 0;
       this.panY = 0;
       this.isPanning = false;
       this.startX = 0;
       this.startY = 0;
-
       this._onWheel = this._onWheel.bind(this);
       this._onDblClick = this._onDblClick.bind(this);
       this._onMouseDown = this._onMouseDown.bind(this);
@@ -2037,12 +2306,20 @@
     }
 
     getFitScale() {
-      const natW = this.img.naturalWidth || 1;
-      const natH = this.img.naturalHeight || 1;
+      const sideways = this.rotation % 180 !== 0;
+      const natW = (sideways ? this.img.naturalHeight : this.img.naturalWidth) || 1;
+      const natH = (sideways ? this.img.naturalWidth : this.img.naturalHeight) || 1;
       const rect = this.viewport.getBoundingClientRect();
       const availW = Math.max(1, rect.width - 24);
       const availH = Math.max(1, rect.height - 24);
       return Math.min(1, availW / natW, availH / natH);
+    }
+
+    rotateBy(deg) {
+      this.rotation = (this.rotation + deg + 360) % 360;
+      this.panX = 0;
+      this.panY = 0;
+      this.update();
     }
 
     setFit() {
@@ -2076,13 +2353,23 @@
     }
 
     update() {
+      const rot = this.rotation ? ` rotate(${this.rotation}deg)` : '';
+      this.img.classList.toggle('sideways', this.rotation % 180 !== 0);
       if (this.mode === 'fit') {
         this.viewport.classList.remove('zoomed', 'panning');
-        this.img.style.transform = '';
+        if (this.rotation % 180 !== 0) {
+          const rect = this.viewport.getBoundingClientRect();
+          const curW = this.img.offsetWidth || 1;
+          const curH = this.img.offsetHeight || 1;
+          const fit = Math.min(1, (Math.max(1, rect.width - 24)) / curH, (Math.max(1, rect.height - 24)) / curW);
+          this.img.style.transform = `scale(${fit})${rot}`;
+        } else {
+          this.img.style.transform = rot.trim();
+        }
         setStableLabel(this.labelEl, t('适应'), ZOOM_LABEL_VARIANTS());
       } else {
         this.viewport.classList.add('zoomed');
-        this.img.style.transform = `translate3d(${this.panX}px, ${this.panY}px, 0) scale(${this.scale})`;
+        this.img.style.transform = `translate3d(${this.panX}px, ${this.panY}px, 0) scale(${this.scale})${rot}`;
         setStableLabel(this.labelEl, `${Math.round(this.scale * 100)}%`, ZOOM_LABEL_VARIANTS());
       }
     }
@@ -2178,7 +2465,7 @@
   // Code and text previews: line numbers, plus syntax colours when the file type is known
   // (shared/vendor/highlight/parcel-highlight.js, the same entry point the macOS app runs).
   function renderCodeTableHtml(text, fileName = '') {
-    const source = String(text ?? '').replace(/\r\n/g, '\n');
+    const source = String(text ?? '').replace(/\r\n?/g, '\n');
     const highlighted = window.ParcelHighlight ? window.ParcelHighlight.highlight(source, fileName) : null;
     const lines = highlighted ? splitHighlightedLines(highlighted.html) : source.split('\n').map(escapeHtml);
     // The preview byte limit still allows hundreds of thousands of short lines.
@@ -2189,25 +2476,32 @@
       const count = Math.min(blockSize, lines.length - i);
       const numbers = count === 1 ? i + 1 : Array.from({ length: count }, (_, j) => i + j + 1).join('\n');
       const body = count === 1 ? lines[i] : lines.slice(i, i + count).join('\n');
-      const trailingBlank = !lines[i + count - 1] ? '&nbsp;' : '';
       if (blockSize > 1) {
-        rows.push(`<div class="code-slice" style="--slice-h:${count * 21}px"><div class="code-line-num">${numbers}</div><div class="code-line-text">${body}${trailingBlank}</div></div>`);
+        const trailingBreak = !lines[i + count - 1] ? '\n' : '';
+        rows.push(`<div class="code-slice" style="--slice-h:${count * 21}px"><div class="code-line-num">${numbers}</div><div class="code-line-text">${body}${trailingBreak}</div></div>`);
         continue;
       }
-      rows.push(`<tr><td class="code-line-num">${numbers}</td><td class="code-line-text">${body}${trailingBlank}</td></tr>`);
+      rows.push(`<tr><td class="code-line-num">${numbers}</td><td class="code-line-text">${body}</td></tr>`);
     }
     const lang = highlighted ? ` data-language="${escapeHtml(highlighted.language)}"` : '';
     // Fixed gutter width from the digit count, so the viewer's background can paint the gutter down
     // to the bottom of the pane (as on macOS) instead of stopping after the last line.
     const gutter = Math.max(44, Math.ceil(String(lines.length).length * 7.5 + 22));
     if (blockSize > 1) {
-      // Markup and escaped entities have no bearing on the length of a displayed line.
-      let width = 0, start = 0;
-      for (let i = 0; i <= source.length; i++) {
-        if (i !== source.length && source[i] !== '\n') continue;
-        width = Math.max(width, i - start);
-        start = i + 1;
+      // Account for wide CJK glyphs (2ch) and tabs (4ch) so horizontal scroll width doesn't jump.
+      let width = 0, cur = 0;
+      for (let i = 0; i < source.length; i++) {
+        const ch = source.charCodeAt(i);
+        if (ch === 10) {
+          if (cur > width) width = cur;
+          cur = 0;
+        } else if (ch === 9) {
+          cur += 4;
+        } else {
+          cur += ch > 0x2E7F ? 2 : 1;
+        }
       }
+      if (cur > width) width = cur;
       return `<div class="text-viewer${highlighted ? ' is-highlighted' : ''}"${lang} style="--gutter-w:${gutter}px"><div class="code-table code-blocks" style="min-width:calc(${width}ch + var(--gutter-w) + 28px)">${rows.join('')}</div></div>`;
     }
     const tableClass = 'code-table';
@@ -2351,22 +2645,23 @@
         let s = escapeHtml(part);
         // Safe links [label](url) — protect rendered <a> tags with placeholders so URLs containing
         // underscores, asterisks, or tildes are never corrupted by inline emphasis regexes below.
+        const applyEmphasis = (str) => str
+          .replace(/\*\*\*([^*]+)\*\*\*/g, '<strong><em>$1</em></strong>')
+          .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+          .replace(/__([^_]+)__/g, '<strong>$1</strong>')
+          .replace(/\*([^*\n]+)\*/g, '<em>$1</em>')
+          .replace(/~~([^~]+)~~/g, '<del>$1</del>');
         const linkPlaceholders = [];
         s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, label, url) => {
-          const decodedUrl = url.replace(/&amp;/g, '&');
+          const decodedUrl = url.replace(/&amp;/g, '&').replace(/&#39;/g, "'");
           if (/^(https?:|mailto:)/i.test(decodedUrl)) {
             const token = `\u0000LINK${linkPlaceholders.length}\u0000`;
-            linkPlaceholders.push(`<a href="${escapeHtml(decodedUrl)}" target="_blank" rel="noopener noreferrer">${label}</a>`);
+            linkPlaceholders.push(`<a href="${escapeHtml(decodedUrl)}" target="_blank" rel="noopener noreferrer">${applyEmphasis(label)}</a>`);
             return token;
           }
-          return `${label} (${url})`;
+          return `${applyEmphasis(label)} (${url})`;
         });
-        // Bold + Italic
-        s = s.replace(/\*\*\*([^*]+)\*\*\*/g, '<strong><em>$1</em></strong>');
-        s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-        s = s.replace(/__([^_]+)__/g, '<strong>$1</strong>');
-        s = s.replace(/\*([^*\n]+)\*/g, '<em>$1</em>');
-        s = s.replace(/~~([^~]+)~~/g, '<del>$1</del>');
+        s = applyEmphasis(s);
         if (linkPlaceholders.length > 0) {
           s = s.replace(/\u0000LINK(\d+)\u0000/g, (_, idx) => linkPlaceholders[Number(idx)] || '');
         }
@@ -2440,7 +2735,7 @@
         }
         const ths = headers.map((h) => `<th>${formatInline(h)}</th>`).join('');
         const trs = bodyRows.map((row) => `<tr>${row.map((c) => `<td>${formatInline(c)}</td>`).join('')}</tr>`).join('');
-        out.push(`<table><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table>`);
+        out.push(`<div class="md-table-wrap"><table><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table></div>`);
         continue;
       }
 
@@ -2597,6 +2892,7 @@
     dom.previewTitle.textContent = t('快速预览');
     dom.previewSubtitle.textContent = '';
     dom.previewZoomControls.classList.add('hidden');
+    document.getElementById('gallery-rotate')?.classList.add('hidden');
     dom.btnPreviewModeToggle.classList.add('hidden');
     dom.btnPreviewCopy.classList.add('hidden');
     dom.btnPreviewLightbox.classList.add('hidden');
@@ -2639,6 +2935,7 @@
       dom.previewTitle.textContent = entry.name;
       dom.previewSubtitle.textContent = entry.kindLabel || t('文件夹');
       dom.previewZoomControls.classList.add('hidden');
+    document.getElementById('gallery-rotate')?.classList.add('hidden');
       dom.btnPreviewModeToggle.classList.add('hidden');
       dom.btnPreviewCopy.classList.add('hidden');
       dom.btnPreviewLightbox.classList.add('hidden');
@@ -2678,6 +2975,7 @@
     renderPreviewMetadataFooter(entry, keepResolution);
     dom.previewTitle.textContent = entry.name;
     dom.previewSubtitle.textContent = [entry.kindLabel, entry.formattedSize].filter(Boolean).join(' · ');
+    pauseHiddenPreview();
 
     // Stale-while-revalidate: keep current preview visible during fast switches;
     // only show a subtle loading indicator if extraction takes > 150ms.
@@ -2759,6 +3057,7 @@
       }
       appState.previewData = null;
       dom.previewZoomControls.classList.add('hidden');
+    document.getElementById('gallery-rotate')?.classList.add('hidden');
       dom.btnPreviewModeToggle.classList.add('hidden');
       dom.btnPreviewCopy.classList.add('hidden');
       dom.btnPreviewLightbox.classList.add('hidden');
@@ -2889,6 +3188,7 @@
   let activePreviewFontUrl = '';
   let activePreviewFontFamily = '';
   function releasePreviewFontFace() {
+    fontPreviewCounter++;
     if (activePreviewFontFace) {
       try { document.fonts.delete(activePreviewFontFace); } catch {}
       activePreviewFontFace = null;
@@ -2897,7 +3197,7 @@
     activePreviewFontFamily = '';
   }
   function renderFontStage(targetStage, data) {
-    const sampleDefault = 'The quick brown fox jumps over the lazy dog. 0123456789\n敏捷的棕色狐狸跳过懒狗 · 素纸墨线包裹';
+    const sampleDefault = t('The quick brown fox jumps over the lazy dog. 0123456789\n敏捷的棕色狐狸跳过懒狗 · 素纸墨线包裹');
     const fontUrl = String(data.url || '');
     let family = activePreviewFontFamily;
     if (fontUrl !== activePreviewFontUrl || !family) {
@@ -2979,6 +3279,7 @@
       dom.previewSubtitle.textContent = metaParts.join(' · ');
 
       dom.previewZoomControls.classList.toggle('hidden', kind !== 'image');
+      document.getElementById('gallery-rotate')?.classList.toggle('hidden', kind !== 'image');
       dom.btnPreviewModeToggle.classList.toggle('hidden', !hasToggle);
       if (hasToggle) {
         // Icon like the macOS inspector: </> shows the source, the page glyph returns to the rendered view.
@@ -3093,6 +3394,7 @@
         if (!isLightbox) {
           if (inlineZoomCtrl) { inlineZoomCtrl.destroy(); inlineZoomCtrl = null; }
           dom.previewZoomControls.classList.add('hidden');
+    document.getElementById('gallery-rotate')?.classList.add('hidden');
         } else {
           if (lightboxZoomCtrl) { lightboxZoomCtrl.destroy(); lightboxZoomCtrl = null; }
           dom.lightboxZoomControls.classList.add('hidden');
@@ -3152,7 +3454,7 @@
         targetStage.innerHTML = `
           <div class="preview-card">
             <h3 class="preview-card-title">${escapeHtml(data.name || '')}</h3>
-            <p class="preview-card-desc">${escapeHtml(t('系统内置播放器暂不支持此媒体格式或编码，可使用默认应用打开或空格快速查看。'))}</p>
+            <p class="preview-card-desc">${escapeHtml(t('系统内置播放器暂不支持此媒体格式或编码，请使用默认应用打开。'))}</p>
             <div class="preview-card-actions">
               ${data.canDrillIn ? `<button class="btn btn-primary btn-sm" data-act="drill" type="button">${escapeHtml(t('打开内层压缩包'))}</button>` : ''}
               <button class="btn ${data.canDrillIn ? 'btn-secondary' : 'btn-primary'} btn-sm" data-act="external" type="button">${escapeHtml(t('使用外部应用打开'))}</button>
@@ -3195,7 +3497,7 @@
         targetStage.innerHTML = `
           <div class="preview-card">
             <h3 class="preview-card-title">${escapeHtml(data.name || '')}</h3>
-            <p class="preview-card-desc">${escapeHtml(t('系统内置播放器暂不支持此媒体格式或编码，可使用默认应用打开或空格快速查看。'))}</p>
+            <p class="preview-card-desc">${escapeHtml(t('系统内置播放器暂不支持此媒体格式或编码，请使用默认应用打开。'))}</p>
             <div class="preview-card-actions">
               <button class="btn btn-primary btn-sm" data-act="external" type="button">${escapeHtml(t('使用外部应用打开'))}</button>
               <button class="btn btn-secondary btn-sm" data-act="extract" type="button">${escapeHtml(t('提取到…'))}</button>
@@ -3571,29 +3873,38 @@
     const children = [];
     const duration = content?.duration;
     if (duration) content = content.url;
-    const isSnippet = !!(content && typeof content === 'object' && P);
+    const isSnippet = !!(content && typeof content === 'object' && typeof content.snippet === 'string');
     btn.classList.toggle('film-thumb-text', isSnippet);
     if (isSnippet) {
-      const metrics = P.thumbnailMetrics(btn.classList.contains('tile-face') ? browserView.side : FILMSTRIP_THUMB_SIZE);
-      const layout = P.thumbnailLayout(content.snippet, metrics.width, metrics.height);
-      const joined = layout.lines.join('\n');
-      const highlighted = joined ? P.highlight(joined, entry.name) : null;
       const snap = document.createElement('span');
       snap.className = 'film-snippet';
-      snap.style.fontSize = `${layout.fontSize}px`;
-      snap.innerHTML = highlighted ? highlighted.html : escapeHtml(joined);
+      if (P) {
+        const metrics = P.thumbnailMetrics(btn.classList.contains('tile-face') ? browserView.side : FILMSTRIP_THUMB_SIZE);
+        const layout = P.thumbnailLayout(content.snippet, metrics.width, metrics.height);
+        const joined = layout.lines.join('\n');
+        const highlighted = joined ? P.highlight(joined, entry.name) : null;
+        snap.style.fontSize = `${layout.fontSize}px`;
+        snap.innerHTML = highlighted ? highlighted.html : escapeHtml(joined);
+      } else {
+        snap.style.fontSize = '8px';
+        snap.textContent = content.snippet.split(/\r?\n/).slice(0, 10).join('\n');
+      }
       children.push(snap);
     } else if (typeof content === 'string') {
       const im = document.createElement('img');
       im.src = content;
       im.alt = entry.name;
       im.decoding = 'async';
-      children.push(im);
       if (duration && btn.classList.contains('tile-face')) {
+        const box = document.createElement('div');
+        box.className = 'tile-media-box';
         const badge = document.createElement('span');
         badge.className = 'tile-duration';
         badge.textContent = duration;
-        children.push(badge);
+        box.append(im, badge);
+        children.push(box);
+      } else {
+        children.push(im);
       }
     } else if (!allFiles) {
       const ph = document.createElement('span');
@@ -3626,7 +3937,7 @@
     btn.setAttribute('aria-setsize', String(totalCount));
     btn.title = imgEntry.name;
 
-    fillFilmstripTile(btn, imgEntry, appState.thumbCache.get(imgEntry.id));
+    fillFilmstripTile(btn, imgEntry, getThumbCached(imgEntry.id));
 
     btn.addEventListener('click', () => {
       const idx = entryPositions.get(imgEntry.id) ?? -1;
@@ -3927,13 +4238,26 @@
   // =========================================================================
   // 13. Full-Window Spacebar Lightbox
   // =========================================================================
-  function getLightboxCandidateEntries() {
+  let lightboxFilesCache = { entriesRef: null, dirKey: '', list: [], positions: new Map() };
+  function getLightboxCandidateData() {
     const current = findArchiveEntry(appState.primarySelectedId);
     if (current && current.fileType === 'image') {
-      const { images } = syncFilmstripModel();
-      if (images.length > 0) return images;
+      const { images, positions } = syncFilmstripModel();
+      if (images.length > 0) return { list: images, positions };
     }
-    return (appState.archive.entries || []).filter((e) => !e.isDirectory);
+    const entries = appState.archive.entries || [];
+    if (lightboxFilesCache.entriesRef !== entries || lightboxFilesCache.dirKey !== lastDirKey) {
+      const list = [];
+      const positions = new Map();
+      for (let i = 0; i < entries.length; i++) {
+        if (!entries[i].isDirectory) {
+          positions.set(entries[i].id, list.length);
+          list.push(entries[i]);
+        }
+      }
+      lightboxFilesCache = { entriesRef: entries, dirKey: lastDirKey, list, positions };
+    }
+    return { list: lightboxFilesCache.list, positions: lightboxFilesCache.positions };
   }
 
   function renderLightboxFilmstrip() {
@@ -3944,12 +4268,38 @@
     }
   }
 
+  let lightboxPrevFocus = null;
+  let modalPrevFocus = null;
+
+  function trapFocusInContainer(container, e) {
+    if (e.key !== 'Tab' || !container) return;
+    const focusables = [...container.querySelectorAll('button, [href], input, select, textarea, summary, [tabindex]:not([tabindex="-1"])')]
+      .filter((n) => !n.disabled && n.offsetParent !== null && !n.classList.contains('hidden'));
+    if (!focusables.length) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (!container.contains(document.activeElement)) {
+      e.preventDefault();
+      first.focus();
+    } else if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  }
+
   function openLightbox() {
     if (!appState.archive.isOpen || !appState.primarySelectedId) return;
     const entry = findArchiveEntry(appState.primarySelectedId);
     if (!entry || entry.isDirectory) return;
 
+    closeAllPopovers();
+    pauseHiddenPreview();
+    lightboxPrevFocus = document.activeElement;
     appState.lightboxOpen = true;
+    document.body.classList.add('lightbox-open');
     revealAnimated(dom.lightbox);
     updateLightboxHeader();
     const { images, positions } = syncFilmstripModel();
@@ -3972,6 +4322,7 @@
       dom.lightboxStage.innerHTML = `<div class="preview-loading" style="color:#fff"><div class="spinner"></div><span>${escapeHtml(t('正在加载预览…'))}</span></div>`;
       loadEntryPreview(entry.id);
     }
+    requestAnimationFrame(() => dom.lbClose?.focus({ preventScroll: true }));
   }
 
   function renderLightboxContent(data) {
@@ -3980,8 +4331,8 @@
   }
 
   function updateLightboxHeader() {
-    const list = getLightboxCandidateEntries();
-    const idx = list.findIndex((e) => e.id === appState.primarySelectedId);
+    const { list, positions } = getLightboxCandidateData();
+    const idx = positions.get(appState.primarySelectedId) ?? -1;
     const cur = idx >= 0 ? list[idx] : null;
     dom.lightboxName.textContent = cur ? cur.name : '';
     dom.lightboxCounter.textContent = idx >= 0 ? `${idx + 1} / ${list.length}` : '';
@@ -4004,9 +4355,9 @@
   }
 
   function stepLightbox(delta) {
-    const list = getLightboxCandidateEntries();
+    const { list, positions } = getLightboxCandidateData();
     if (list.length <= 1) return;
-    const idx = list.findIndex((e) => e.id === appState.primarySelectedId);
+    const idx = positions.get(appState.primarySelectedId) ?? -1;
     const nextIdx = idx < 0 ? 0 : (idx + delta + list.length) % list.length;
     const nextEntry = list[nextIdx];
     const fullIdx = entryPositions.get(nextEntry.id) ?? -1;
@@ -4018,6 +4369,7 @@
   function closeLightbox() {
     if (!appState.lightboxOpen) return;
     appState.lightboxOpen = false;
+    document.body.classList.remove('lightbox-open');
     if (lightboxZoomCtrl) {
       lightboxZoomCtrl.destroy();
       lightboxZoomCtrl = null;
@@ -4026,6 +4378,11 @@
     hideAnimated(dom.lightbox, () => {
       dom.lightboxStage.innerHTML = '';
     });
+    const prev = lightboxPrevFocus;
+    lightboxPrevFocus = null;
+    if (prev && prev.isConnected && typeof prev.focus === 'function') {
+      try { prev.focus({ preventScroll: true }); } catch {}
+    }
     if (browserView.mode === 'grid') {
       scrollEntryRowIntoView(appState.primarySelectedId);
       scheduleVisibleThumbnailLoad();
@@ -4187,15 +4544,17 @@
   // 16. Modal Infrastructure & All Modals
   // =========================================================================
   function showModal(type, sizeClass, html, onClose) {
-    closeContextMenu();
-    closeDropdowns();
+    closeAllPopovers();
     // Cleanly settle any previously active modal (e.g. pending password TCS) before replacing
     if (appState.activeModal && typeof appState.activeModal.onClose === 'function') {
       const prevClose = appState.activeModal.onClose;
       appState.activeModal = null;
       try { prevClose(); } catch { }
+    } else {
+      modalPrevFocus = document.activeElement;
     }
     appState.activeModal = { type, onClose };
+    document.body.classList.add('modal-open');
     // Like macOS, the task card does not show behind the password dialog.
     document.body.classList.toggle('password-prompt-open', type === 'password');
     dom.modalContainer.className = 'modal-dialog' + (sizeClass ? ` ${sizeClass}` : '');
@@ -4203,6 +4562,13 @@
     dom.modalContainer.innerHTML = html;
     dom.modalBackdrop.classList.remove('shake');
     revealAnimated(dom.modalBackdrop);
+    requestAnimationFrame(() => {
+      if (!appState.activeModal) return;
+      const target = dom.modalContainer.querySelector('[autofocus], input:not([type="hidden"]):not(:disabled), select:not(:disabled), textarea:not(:disabled), button:not(:disabled)');
+      if (target && !dom.modalContainer.contains(document.activeElement)) {
+        try { target.focus({ preventScroll: true }); } catch {}
+      }
+    });
   }
 
   function shakeModal() {
@@ -4216,7 +4582,7 @@
   function closeModal(invokeCancelCallback = true) {
     const active = appState.activeModal;
     appState.activeModal = null;
-    document.body.classList.remove('password-prompt-open');
+    document.body.classList.remove('modal-open', 'password-prompt-open');
     // Keep the outgoing dialog on screen for its exit animation, but make it
     // inert immediately so no stray keypress or click can reach it.
     if (dom.modalContainer.contains(document.activeElement)) document.activeElement.blur();
@@ -4225,6 +4591,11 @@
       dom.modalContainer.innerHTML = '';
       dom.modalContainer.inert = false;
     });
+    const prev = modalPrevFocus;
+    modalPrevFocus = null;
+    if (prev && prev.isConnected && typeof prev.focus === 'function') {
+      try { prev.focus({ preventScroll: true }); } catch {}
+    }
     if (invokeCancelCallback && active && typeof active.onClose === 'function') {
       active.onClose();
     }
@@ -4333,6 +4704,7 @@
       let result;
       try { result = await send(opts); }
       catch (err) { result = { status: 'error', message: err.message }; }
+      if (!result || typeof result !== 'object') result = { status: 'error', message: retryMessage };
       if (appState.activeModal !== modal || settled) return;
       if (result.status === 'accepted' || result.status === 'cancelled') {
         settled = true;
@@ -4536,28 +4908,30 @@
     sfxCheck.addEventListener('change', syncFormatOptions);
     splitInput.addEventListener('input', syncFormatOptions);
 
+    const createModalRef = appState.activeModal;
     async function addPicked(folder) {
       try {
         const res = await invokeHost('pickFilesForCreate', { folder });
+        if (appState.activeModal !== createModalRef) return;
         const picked = (res && Array.isArray(res.paths)) ? res.paths : [];
         for (const p of picked) {
           if (p && !sources.includes(p)) sources.push(p);
         }
         if (picked.length) {
           const outInput = document.getElementById('create-outdir');
-          if (!outInput.value.trim()) {
+          if (outInput && !outInput.value.trim()) {
             const first = picked[0].replace(/\\/g, '/');
             const dir = first.slice(0, first.lastIndexOf('/'));
             if (dir) outInput.value = picked[0].includes('\\') ? dir.replace(/\//g, '\\') : dir;
           }
           const nameInput = document.getElementById('create-name');
-          if (!nameInput.value.trim() || nameInput.value === 'Archive') {
+          if (nameInput && (!nameInput.value.trim() || nameInput.value === 'Archive')) {
             nameInput.value = getFileStem(fileBaseName(picked[0])) || 'Archive';
           }
         }
         renderSources();
       } catch (e) {
-        handleHostError(e);
+        if (appState.activeModal === createModalRef) handleHostError(e);
       }
     }
 
@@ -4566,8 +4940,10 @@
     document.getElementById('create-pick-dir').addEventListener('click', async () => {
       try {
         const res = await invokeHost('pickFolder');
-        if (res && res.path) document.getElementById('create-outdir').value = res.path;
-      } catch (e) { handleHostError(e); }
+        if (appState.activeModal !== createModalRef) return;
+        const outInput = document.getElementById('create-outdir');
+        if (res && res.path && outInput) outInput.value = res.path;
+      } catch (e) { if (appState.activeModal === createModalRef) handleHostError(e); }
     });
 
     dom.modalContainer.querySelectorAll('[data-close="1"]').forEach((b) => b.addEventListener('click', () => closeModal()));
@@ -4801,6 +5177,7 @@
           return;
         }
         const runBtn = document.getElementById('repair-run-btn');
+        const repairModalRef = appState.activeModal;
         runBtn.disabled = true;
         setStableLabel(runBtn, t('正在执行修复…'), [t('开始修复')]);
         try {
@@ -4810,8 +5187,10 @@
             outputPath,
             password
           });
+          if (appState.activeModal !== repairModalRef) return;
           renderRepairResult(lastReport, password);
         } catch (err) {
+          if (appState.activeModal !== repairModalRef) return;
           errEl.textContent = err.message || String(err);
           errEl.classList.remove('hidden');
           runBtn.disabled = false;
@@ -4973,14 +5352,17 @@
     `, destroyAssocPanel);
     dom.modalContainer.querySelectorAll('[data-close="1"]').forEach((b) => b.addEventListener('click', () => closeModal()));
 
+    const settingsModalRef = appState.activeModal;
     try {
       const res = await invokeHost('getSettings');
+      if (appState.activeModal !== settingsModalRef) return;
       if (res && res.settings) {
         settingsData = { ...settingsData, ...res.settings };
         appState.settings = { ...appState.settings, ...res.settings };
       }
       if (res && res.shellStatus) shellStatus = res.shellStatus;
     } catch {}
+    if (appState.activeModal !== settingsModalRef) return;
 
     async function patchSettings(partial) {
       settingsData = { ...settingsData, ...partial };
@@ -5563,11 +5945,44 @@
   // =========================================================================
   // 17. Event Bindings & Keyboard Shortcuts
   // =========================================================================
+  function positionFixedMenu(menu, anchorRect, alignRight = false) {
+    if (!menu || !anchorRect) return;
+    menu.style.left = '0px';
+    menu.style.top = '0px';
+    menu.style.right = 'auto';
+    const mw = menu.offsetWidth || 210;
+    const mh = menu.offsetHeight || 200;
+    const vw = window.innerWidth || 800;
+    const vh = window.innerHeight || 600;
+    let left = alignRight ? (anchorRect.right - mw) : anchorRect.left;
+    left = Math.max(8, Math.min(vw - mw - 8, Math.round(left)));
+    let top = anchorRect.bottom + 5;
+    if (top + mh > vh - 8 && anchorRect.top - mh - 5 >= 8) {
+      top = anchorRect.top - mh - 5;
+    }
+    top = Math.max(8, Math.min(vh - Math.min(mh, vh - 16) - 8, Math.round(top)));
+    menu.style.left = `${left}px`;
+    menu.style.top = `${top}px`;
+  }
+
   function closeDropdowns() {
     dom.extractDropdown.classList.add('hidden');
     dom.btnExtractMenu.setAttribute('aria-expanded', 'false');
     document.getElementById('preview-more-menu')?.classList.add('hidden');
     document.getElementById('btn-preview-more')?.setAttribute('aria-expanded', 'false');
+    closeRecentDropdown();
+    closeCrumbMenu();
+  }
+
+  function closeAllPopovers() {
+    closeDropdowns();
+    closeContextMenu();
+    for (const id of ['view-panel', 'job-panel']) {
+      const p = document.getElementById(id);
+      if (p && p.matches && p.matches(':popover-open')) {
+        try { p.hidePopover(); } catch {}
+      }
+    }
   }
 
   const sendSearch = debounce((q) => {
@@ -5577,6 +5992,90 @@
   function bindEvents() {
     bindJobs();
     bindViewControls();
+    window.addEventListener('resize', () => closeAllPopovers());
+
+    // Event delegation for virtualized file rows (O3)
+    const resolveRowTarget = (target) => {
+      const row = target?.closest?.('.file-row');
+      if (!row || !dom.filelistBody.contains(row)) return null;
+      const index = Number(row.dataset.index);
+      const entry = findArchiveEntry(row.dataset.id) || (appState.archive.entries || [])[index];
+      return entry ? { row, entry, index } : null;
+    };
+    dom.filelistBody.addEventListener('click', (e) => {
+      const hit = resolveRowTarget(e.target);
+      if (!hit) return;
+      handleRowClick(e, hit.entry, hit.index);
+    });
+    dom.filelistBody.addEventListener('dblclick', (e) => {
+      const hit = resolveRowTarget(e.target);
+      if (!hit) return;
+      e.preventDefault();
+      handleRowDoubleClick(hit.entry);
+    });
+    dom.filelistBody.addEventListener('contextmenu', (e) => {
+      const hit = resolveRowTarget(e.target);
+      if (!hit) return;
+      e.preventDefault();
+      if (!appState.selectedIds.has(hit.entry.id)) {
+        selectSingleEntry(hit.entry.id, hit.index, true);
+      }
+      openContextMenu(e.clientX, e.clientY, hit.entry);
+    });
+    dom.filelistBody.addEventListener('dragstart', (e) => {
+      const hit = resolveRowTarget(e.target);
+      if (!hit) return;
+      e.preventDefault();
+      if (!appState.selectedIds.has(hit.entry.id)) {
+        selectSingleEntry(hit.entry.id, hit.index, false);
+      }
+      triggerDragOut();
+    });
+
+    // Sidebar directory tree keyboard navigation
+    dom.dirTree.addEventListener('keydown', (e) => {
+      const row = e.target?.closest?.('.tree-row');
+      if (!row) return;
+      const rows = [...dom.dirTree.querySelectorAll('.tree-row')];
+      const idx = rows.indexOf(row);
+      if (idx < 0) return;
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        rows[Math.min(rows.length - 1, idx + 1)]?.focus();
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        rows[Math.max(0, idx - 1)]?.focus();
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        const path = row.dataset.path;
+        if (row.dataset.hasChildren === '1' && !appState.expandedDirs.has(path)) {
+          appState.expandedDirs.add(path);
+          pendingTreeToggle = { path, expanding: true };
+          renderSidebarTree();
+          dom.dirTree.querySelector(`.tree-row[data-path="${CSS.escape(path)}"]`)?.focus();
+        } else if (idx + 1 < rows.length) {
+          rows[idx + 1].focus();
+        }
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        const path = row.dataset.path;
+        if (row.dataset.hasChildren === '1' && appState.expandedDirs.has(path)) {
+          collapseTreeNode(row, path);
+        } else {
+          const depth = Number(row.dataset.depth || 0);
+          for (let j = idx - 1; j >= 0; j--) {
+            if (Number(rows[j].dataset.depth || 0) < depth) {
+              rows[j].focus();
+              break;
+            }
+          }
+        }
+      } else if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        row.click();
+      }
+    });
+
     dom.filelistBody.addEventListener('scroll', scheduleFileListUpdate, { passive: true });
     if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => {
       // The header sits outside the scrolling rows. Match their usable width even
@@ -5609,11 +6108,11 @@
     // Frameless Titlebar Drag & Double-Click Maximize
     dom.titlebar.addEventListener('mousedown', (e) => {
       if (e.button !== 0) return;
-      if (e.target.closest('button, input, select, a, .crumb-btn')) return;
+      if (e.target.closest('button, input, select, a, .crumb-btn, .dropdown-menu')) return;
       invokeHost('windowStartDrag').catch(() => {});
     });
     dom.titlebar.addEventListener('dblclick', (e) => {
-      if (e.target.closest('button, input, select, a, .crumb-btn')) return;
+      if (e.target.closest('button, input, select, a, .crumb-btn, .dropdown-menu')) return;
       invokeHost('windowToggleMaximize').catch(() => {});
     });
 
@@ -5697,6 +6196,7 @@
       }
       moreMenu.classList.toggle('hidden', !willOpen);
       moreBtn.setAttribute('aria-expanded', String(willOpen));
+      if (willOpen) positionFixedMenu(moreMenu, moreBtn.getBoundingClientRect(), true);
     });
     moreMenu?.querySelectorAll('[data-more]').forEach((item) => item.addEventListener('click', () => {
       closeDropdowns();
@@ -5730,11 +6230,17 @@
       e.stopPropagation();
       const willOpen = dom.extractDropdown.classList.contains('hidden');
       closeContextMenu();
-      dom.extractDropdown.classList.toggle('hidden', !willOpen);
-      dom.btnExtractMenu.setAttribute('aria-expanded', String(willOpen));
+      document.getElementById('preview-more-menu')?.classList.add('hidden');
+      document.getElementById('btn-preview-more')?.setAttribute('aria-expanded', 'false');
       const st = appState.archive;
       document.getElementById('extract-destination').textContent = [st.archiveDirectory,
         st.canQuickRecursiveUnpack && t('仅含一个内层包时会逐层展开，最终大小未知')].filter(Boolean).join('\n');
+      dom.extractDropdown.classList.toggle('hidden', !willOpen);
+      dom.btnExtractMenu.setAttribute('aria-expanded', String(willOpen));
+      if (willOpen) {
+        const wrapRect = document.getElementById('extract-split-wrap')?.getBoundingClientRect() || dom.btnExtractMenu.getBoundingClientRect();
+        positionFixedMenu(dom.extractDropdown, wrapRect, false);
+      }
     });
     dom.extractDropdown.querySelectorAll('[data-extract]').forEach((item) => {
       item.addEventListener('click', () => {
@@ -5838,7 +6344,7 @@
 
     // Global clicks dismiss popovers
     document.addEventListener('click', (e) => {
-      if (!e.target.closest('#extract-split-wrap') && !e.target.closest('.preview-more-wrap')) closeDropdowns();
+      if (!e.target.closest('#extract-split-wrap') && !e.target.closest('.preview-more-wrap') && !e.target.closest('#recent-menu-wrap')) closeDropdowns();
       if (!e.target.closest('#context-menu')) closeContextMenu();
     });
     dom.modalBackdrop.addEventListener('mousedown', (e) => {
@@ -5850,18 +6356,35 @@
       const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : '';
       const isTyping = tag === 'input' || tag === 'textarea' || tag === 'select' || (e.target && e.target.isContentEditable);
 
+      // Focus trap for active modal or lightbox
+      if (e.key === 'Tab') {
+        if (appState.activeModal) { trapFocusInContainer(dom.modalContainer, e); return; }
+        if (appState.lightboxOpen) { trapFocusInContainer(dom.lightbox, e); return; }
+      }
+
       // Escape closes top-most overlay
       if (e.key === 'Escape') {
+        const moreMenu = document.getElementById('preview-more-menu');
+        const hasCrumb = !!document.querySelector('.crumb-menu');
+        const openPopover = ['view-panel', 'job-panel'].map(id => document.getElementById(id)).find(p => p && p.matches && p.matches(':popover-open'));
         if (!dom.contextMenu.classList.contains('hidden')) { closeContextMenu(); return; }
-        if (!dom.extractDropdown.classList.contains('hidden')) { closeDropdowns(); return; }
+        const recentDd = document.getElementById('recent-dropdown');
+        if (!dom.extractDropdown.classList.contains('hidden') || (moreMenu && !moreMenu.classList.contains('hidden')) || (recentDd && !recentDd.classList.contains('hidden')) || hasCrumb) {
+          closeDropdowns();
+          return;
+        }
+        if (openPopover) { try { openPopover.hidePopover(); } catch {} return; }
         if (appState.activeModal) { closeModal(true); return; }
         if (appState.lightboxOpen) { closeLightbox(); return; }
-        if (e.target === dom.searchInput && dom.searchInput.value) {
-          sendSearch.cancel();
-          dom.searchInput.value = '';
-          dom.btnSearchClear.classList.add('hidden');
-          invokeHost('setSearch', { query: '' }).catch(() => {});
+        if (e.target === dom.searchInput) {
+          if (dom.searchInput.value) {
+            sendSearch.cancel();
+            dom.searchInput.value = '';
+            dom.btnSearchClear.classList.add('hidden');
+            invokeHost('setSearch', { query: '' }).catch(() => {});
+          }
           dom.searchInput.blur();
+          dom.filelistBody?.focus({ preventScroll: true });
         }
         return;
       }
@@ -5908,7 +6431,7 @@
           if (appState.archive.isOpen) togglePreviewPane();
           return;
         }
-        if (k === 'a' && !isTyping && appState.archive.isOpen && !appState.activeModal) {
+        if (k === 'a' && !isTyping && appState.archive.isOpen && !appState.activeModal && !appState.lightboxOpen && !e.target?.closest?.('#preview-pane')) {
           e.preventDefault();
           appState.selectedIds.clear();
           (appState.archive.entries || []).forEach((ent) => appState.selectedIds.add(ent.id));
@@ -5921,7 +6444,7 @@
 
       // Lightbox navigation
       if (appState.lightboxOpen) {
-        if (e.key === ' ' || e.code === 'Space') {
+        if ((e.key === ' ' || e.code === 'Space') && tag !== 'video' && tag !== 'audio' && tag !== 'button') {
           e.preventDefault();
           closeLightbox();
           return;
@@ -5941,37 +6464,51 @@
 
       if (isTyping || !appState.archive.isOpen) return;
 
-      // Alt+ArrowUp: navigate up
-      if (e.altKey && e.key === 'ArrowUp') {
+      const isInteractiveControl = tag === 'button' || tag === 'a' || tag === 'summary' || tag === 'video' || tag === 'audio';
+      const inListContext = !isInteractiveControl && (!e.target || e.target === document.body || e.target === dom.filelistBody || !!e.target.closest?.('#filelist-body'));
+
+      // Alt+ArrowUp or Backspace: navigate up
+      if ((e.altKey && e.key === 'ArrowUp') || (e.key === 'Backspace' && !e.ctrlKey && !e.metaKey && !e.altKey && inListContext)) {
         e.preventDefault();
         if (appState.archive.canNavigateUp) invokeHost('navigateUp').catch(handleHostError);
         return;
       }
 
-      // Space: open Lightbox
-      if (e.key === ' ' || e.code === 'Space') {
-        if (appState.primarySelectedId) {
+      // Space: open Lightbox (only from file list / gallery, never hijacking buttons or media controls)
+      if ((e.key === ' ' || e.code === 'Space') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const allowSpace = inListContext || (browserView.mode === 'gallery' && !isInteractiveControl);
+        if (allowSpace && appState.primarySelectedId) {
           e.preventDefault();
           openLightbox();
         }
         return;
       }
 
-      if (browserView.mode === 'gallery' && ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)) {
+      if (browserView.mode === 'gallery' && !isInteractiveControl && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
         e.preventDefault();
-        stepPreviewEntry(['ArrowLeft','ArrowUp'].includes(e.key) ? -1 : 1);
+        stepPreviewEntry(['ArrowLeft', 'ArrowUp'].includes(e.key) ? -1 : 1);
         return;
       }
-      // ArrowUp / ArrowDown: file list navigation + instant image flip
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || (browserView.mode === 'grid' && ['ArrowLeft','ArrowRight'].includes(e.key))) {
+
+      // File list navigation: Arrows, Home, End, PageUp, PageDown
+      const isNavKey = e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End' ||
+        e.key === 'PageUp' || e.key === 'PageDown' || (browserView.mode === 'grid' && ['ArrowLeft', 'ArrowRight'].includes(e.key));
+      if (isNavKey && inListContext) {
         e.preventDefault();
         const entries = appState.archive.entries || [];
         if (!entries.length) return;
+        const { columns, height } = gridMetrics();
+        const pageStep = Math.max(1, Math.floor(dom.filelistBody.clientHeight / height)) * columns;
         let idx = entryPositions.get(appState.primarySelectedId) ?? -1;
-        if (idx < 0) {
-          idx = e.key === 'ArrowDown' ? 0 : entries.length - 1;
+        if (e.key === 'Home') {
+          idx = 0;
+        } else if (e.key === 'End') {
+          idx = entries.length - 1;
+        } else if (idx < 0) {
+          idx = (e.key === 'ArrowDown' || e.key === 'ArrowRight' || e.key === 'PageDown') ? 0 : entries.length - 1;
         } else {
-          idx = Math.max(0, Math.min(entries.length - 1, idx + ({ArrowDown: gridMetrics().columns, ArrowUp: -gridMetrics().columns, ArrowRight: 1, ArrowLeft: -1})[e.key]));
+          const deltaMap = { ArrowDown: columns, ArrowUp: -columns, ArrowRight: 1, ArrowLeft: -1, PageDown: pageStep, PageUp: -pageStep };
+          idx = Math.max(0, Math.min(entries.length - 1, idx + (deltaMap[e.key] || 0)));
         }
         const target = entries[idx];
         handleRowClick(e, target, idx);
@@ -5980,9 +6517,9 @@
       }
 
       // Enter
-      if (e.key === 'Enter' && appState.primarySelectedId) {
+      if (e.key === 'Enter' && inListContext && appState.primarySelectedId) {
         e.preventDefault();
-        const entry = (appState.archive.entries || []).find((x) => x.id === appState.primarySelectedId);
+        const entry = findArchiveEntry(appState.primarySelectedId);
         if (entry) handleRowDoubleClick(entry);
         return;
       }
@@ -5990,13 +6527,13 @@
       // F2 Rename
       if (e.key === 'F2' && appState.archive.isEditable && appState.selectedIds.size === 1) {
         e.preventDefault();
-        const entry = (appState.archive.entries || []).find((x) => x.id === appState.primarySelectedId);
+        const entry = findArchiveEntry(appState.primarySelectedId);
         if (entry) openRenameModal(entry);
         return;
       }
 
       // Delete
-      if (e.key === 'Delete' && appState.archive.isEditable && appState.selectedIds.size > 0) {
+      if (e.key === 'Delete' && inListContext && appState.archive.isEditable && appState.selectedIds.size > 0) {
         e.preventDefault();
         openDeleteConfirmModal(Array.from(appState.selectedIds));
       }
@@ -6086,7 +6623,12 @@
 
   function setupFileDropBridge() {
     let dragDepth = 0;
+    const clearDrag = () => {
+      dragDepth = 0;
+      document.body.classList.remove('is-file-dragover');
+    };
     window.addEventListener('dragenter', (e) => {
+      if (appState.activeModal) return;
       if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) {
         e.preventDefault();
         dragDepth++;
@@ -6094,6 +6636,7 @@
       }
     });
     window.addEventListener('dragover', (e) => {
+      if (appState.activeModal) return;
       if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) {
         e.preventDefault();
         e.dataTransfer.dropEffect = 'copy';
@@ -6103,10 +6646,12 @@
       dragDepth = Math.max(0, dragDepth - 1);
       if (dragDepth === 0) document.body.classList.remove('is-file-dragover');
     });
+    window.addEventListener('blur', clearDrag);
+    window.addEventListener('dragend', clearDrag);
+    window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && dragDepth > 0) clearDrag(); });
     window.addEventListener('drop', (e) => {
       e.preventDefault();
-      dragDepth = 0;
-      document.body.classList.remove('is-file-dragover');
+      clearDrag();
       if (appState.activeModal) return;
       const files = e.dataTransfer && e.dataTransfer.files ? Array.from(e.dataTransfer.files) : [];
       // A dropped file must never end up hidden behind the first-run onboarding.

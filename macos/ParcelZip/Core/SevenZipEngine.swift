@@ -101,7 +101,7 @@ public final class SevenZipEngine: @unchecked Sendable {
             return (cached.metadata, cached.entries)
         }
         let detection = Self.detectForRead(url, explicitType: explicitType)
-        let switches = ["l", "-slt"] + Self.codePageArguments(codePage)
+        let switches = ["l", "-slt", "-spd"] + Self.codePageArguments(codePage)
         let result = try readArchive(password: password, explicitType: explicitType, detection: detection, handle: handle) {
             switches + $0 + ["--", url.standardizedFileURL.path]
         }
@@ -162,15 +162,17 @@ public final class SevenZipEngine: @unchecked Sendable {
         from url: URL, entries: [String]?, destination: URL, password: String? = nil,
         codePage: CodePageOption = .auto, explicitType: DetectedArchiveType? = nil,
         skipMacJunk: Bool = true, keepDirectoryStructure: Bool = true, totalExpectedBytes: UInt64 = 0,
-        taskHandle: ArchiveTaskHandle? = nil, onProgress: (@Sendable (ArchiveTaskProgress) -> Void)? = nil
+        taskHandle: ArchiveTaskHandle? = nil, propagateProvenance: Bool = true,
+        onProgress: (@Sendable (ArchiveTaskProgress) -> Void)? = nil
     ) async throws {
         try await ArchiveProcess.perform(handle: taskHandle) { handle in
             // nil selects the full archive. An explicit empty selection has no work.
             guard entries?.isEmpty != true else { return }
             let list = try entries.map(Self.makeListFile)
             defer { if let list { try? FileManager.default.removeItem(at: list) } }
-            // Only mark trees this call created, never pre-existing unrelated files in the destination.
-            let destinationWasEmpty = ((try? FileManager.default.contentsOfDirectory(atPath: destination.path)) ?? []).isEmpty
+            let existingTopLevel = propagateProvenance
+                ? Set((try? FileManager.default.contentsOfDirectory(atPath: destination.path)) ?? [])
+                : []
             let progress = ArchiveProgressReporter(title: L10n.s("正在解压"), totalBytes: totalExpectedBytes, callback: onProgress)
             let result = try self.extraction(
                 from: url, destination: destination, password: password, codePage: codePage,
@@ -178,9 +180,14 @@ public final class SevenZipEngine: @unchecked Sendable {
                 skipMacJunk: skipMacJunk, list: list, handle: handle, progress: progress
             )
             try result.checkSuccess(password: password)
-            if destinationWasEmpty {
-                let extracted = (try? FileManager.default.contentsOfDirectory(at: destination, includingPropertiesForKeys: nil)) ?? []
-                try DownloadProvenance.propagate(from: url, to: extracted, taskHandle: handle)
+            if propagateProvenance {
+                let current = (try? FileManager.default.contentsOfDirectory(at: destination, includingPropertiesForKeys: nil)) ?? []
+                let newlyExtracted = existingTopLevel.isEmpty
+                    ? current
+                    : current.filter { !existingTopLevel.contains($0.lastPathComponent) }
+                if !newlyExtracted.isEmpty {
+                    try DownloadProvenance.propagate(from: url, to: newlyExtracted, taskHandle: handle)
+                }
             }
             progress.finish()
         }
@@ -193,14 +200,19 @@ public final class SevenZipEngine: @unchecked Sendable {
     ) throws -> ArchiveProcessResult {
         try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
         let detection = Self.detectForRead(url, explicitType: explicitType)
+        let path = url.standardizedFileURL.path
+        let hasWildcard = path.contains("*") || path.contains("?")
         var switches = [command, "-y", "-mmt=on", "-bsp1", "-o\(destination.standardizedFileURL.path)"] + Self.codePageArguments(codePage)
-        if skipMacJunk { switches += Self.macJunkExclusions }
+        if skipMacJunk && list == nil && !hasWildcard { switches += Self.macJunkExclusions }
         if logEntries { switches.append("-bb1") }
-        if list != nil { switches += ["-spd", "-ssc", "-scsUTF-8"] }
+        if list != nil {
+            switches += ["-spd", "-ssc", "-scsUTF-8"]
+        } else if hasWildcard || !skipMacJunk {
+            switches.append("-spd")
+        }
         return try readArchive(password: password, explicitType: explicitType, detection: detection,
                                handle: handle, progress: progress) { flags in
             let arguments = switches + flags
-            let path = url.standardizedFileURL.path
             if let list { return arguments + [path, "@\(list.standardizedFileURL.path)"] }
             return arguments + ["--", path]
         }
@@ -288,7 +300,7 @@ public final class SevenZipEngine: @unchecked Sendable {
             let detection = Self.detectForRead(url, explicitType: explicitType)
             let result = try self.readArchive(password: password, explicitType: explicitType, detection: detection,
                                               handle: handle, progress: progress) {
-                ["t", "-y", "-mmt=on", "-bsp1", "-bb1"] + $0 + ["--", url.standardizedFileURL.path]
+                ["t", "-y", "-mmt=on", "-bsp1", "-bb1", "-spd"] + $0 + ["--", url.standardizedFileURL.path]
             }
             try result.checkPassword(password)
             let lines = result.stdout.split(separator: "\n")
@@ -320,8 +332,10 @@ public final class SevenZipEngine: @unchecked Sendable {
                requestedOutput.pathExtension.lowercased() != "exe" {
                 requestedOutput = requestedOutput.deletingPathExtension().appendingPathExtension("exe")
             }
+            let outputParent = requestedOutput.deletingLastPathComponent()
+            try fileManager.createDirectory(at: outputParent, withIntermediateDirectories: true)
             let temporary = try fileManager.url(for: .itemReplacementDirectory, in: .userDomainMask,
-                                                appropriateFor: requestedOutput.deletingLastPathComponent(), create: true)
+                                                appropriateFor: outputParent, create: true)
             defer { try? fileManager.removeItem(at: temporary) }
             let output = temporary.appendingPathComponent(requestedOutput.lastPathComponent)
             let progress = ArchiveProgressReporter(title: L10n.s("正在压缩"), callback: onProgress)
@@ -450,18 +464,26 @@ public final class SevenZipEngine: @unchecked Sendable {
                 suffix += 1
                 continue
             }
-            var published: [URL] = []
+            var published: [(source: URL, target: URL)] = []
             do {
                 for volume in volumeSuffixes {
                     try handle.checkCancellation()
                     let source = stagedParent.appendingPathComponent(staged.lastPathComponent + volume)
                     let target = parent.appendingPathComponent(candidate + volume)
                     try publishNewFile(source, to: target)
-                    published.append(target)
+                    published.append((source, target))
                 }
                 return parent.appendingPathComponent(candidate + (isSplit ? ".001" : ""))
+            } catch let posix as POSIXError where posix.code == .EEXIST {
+                for pair in published.reversed() {
+                    if rename(pair.target.path, pair.source.path) != 0 {
+                        try? fileManager.removeItem(at: pair.target)
+                    }
+                }
+                suffix += 1
+                continue
             } catch {
-                for target in published { try? fileManager.removeItem(at: target) }
+                for pair in published.reversed() { try? fileManager.removeItem(at: pair.target) }
                 throw error
             }
         }
@@ -494,9 +516,8 @@ public final class SevenZipEngine: @unchecked Sendable {
             if targetSubdirectory.isEmpty {
                 try self.addSources(files, to: archiveURL, switches: [], password: password, handle: handle, progress: progress)
             } else {
-                let components = targetSubdirectory.split(separator: "/")
-                guard !targetSubdirectory.hasPrefix("/"), !components.isEmpty,
-                      components.allSatisfy({ $0 != "." && $0 != ".." }) else {
+                guard let components = SmartExtractService.safeUTF8PathComponents(of: targetSubdirectory),
+                      !components.isEmpty else {
                     throw ArchiveEngineError.unsupportedOperation(L10n.f("无效的压缩包目录「%@」。", targetSubdirectory))
                 }
                 let staging = try ArchiveProcess.makeTemporaryDirectory()
@@ -505,9 +526,21 @@ public final class SevenZipEngine: @unchecked Sendable {
                 let target = staging.appendingPathComponent(folder, isDirectory: true)
                 try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
                 var stagedPaths: [String] = []
+                var usedNames: Set<String> = []
                 for file in files {
                     try handle.checkCancellation()
-                    let name = file.lastPathComponent
+                    let rawName = file.lastPathComponent
+                    var name = rawName
+                    if usedNames.contains(name.lowercased()) {
+                        let ext = file.pathExtension
+                        let stem = ext.isEmpty ? rawName : (rawName as NSString).deletingPathExtension
+                        var idx = 2
+                        repeat {
+                            name = ext.isEmpty ? "\(stem) (\(idx))" : "\(stem) (\(idx)).\(ext)"
+                            idx += 1
+                        } while usedNames.contains(name.lowercased())
+                    }
+                    usedNames.insert(name.lowercased())
                     try FileManager.default.createSymbolicLink(at: target.appendingPathComponent(name), withDestinationURL: file)
                     stagedPaths.append("\(folder)/\(name)")
                 }
@@ -575,8 +608,17 @@ public final class SevenZipEngine: @unchecked Sendable {
         let sharedParent = sources.allSatisfy { $0.deletingLastPathComponent().standardizedFileURL == parent } ? parent : nil
         let paths = sources.map { sharedParent == nil ? $0.standardizedFileURL.path : $0.lastPathComponent }
         let transport = PasswordTransport.forWrite(password)
-        let arguments = ["a", "-y", "-bsp1", "-spd"] + switches + transport.flags
-        let result = try run(arguments + ["--", output.standardizedFileURL.path] + paths, handle: handle,
+        let outputPath = output.standardizedFileURL.path
+        let hasWildcardExclusions = switches.contains { $0.hasPrefix("-xr!") && ($0.contains("*") || $0.contains("?")) }
+        let anyWildcardPath = outputPath.contains("*") || outputPath.contains("?") ||
+            paths.contains { $0.contains("*") || $0.contains("?") }
+        // 7-Zip's -spd disables wildcards in -xr! switches as well; keep -spd whenever any literal
+        // source/output path contains '*'/'?' or when no wildcard exclusions are requested.
+        let useSpd = anyWildcardPath || !hasWildcardExclusions
+        var arguments = ["a", "-y", "-bsp1"]
+        if useSpd { arguments.append("-spd") }
+        arguments += switches + transport.flags
+        let result = try run(arguments + ["--", outputPath] + paths, handle: handle,
                              currentDirectory: sharedParent, progress: progress, stdinPassword: transport.stdin)
         try result.checkSuccess(password: password)
     }
@@ -646,15 +688,41 @@ public final class SevenZipEngine: @unchecked Sendable {
                                           maxOutputBytes: maxOutputBytes, progress: progress)
         }
         // Secrets travel over stdin (7-Zip's interactive prompt), never the command line that `ps` and other local
-        // processes can read. The payload is tiny, so it fits in the pipe buffer before the process starts.
+        // processes can read. Writing on a background thread supports arbitrarily long single-line passwords without
+        // deadlocking the pipe buffer.
         let input = Pipe()
-        defer { try? input.fileHandleForReading.close() }
-        try input.fileHandleForWriting.write(contentsOf: Data(stdinPassword.utf8))
-        try input.fileHandleForWriting.close()
-        return try ArchiveProcess.run(binaryURL, arguments: arguments, handle: handle,
-                                      currentDirectory: currentDirectory, input: input.fileHandleForReading,
-                                      output: output, maxOutputBytes: maxOutputBytes, progress: progress)
-            .withoutPasswordPrompts()
+        let payload = Data(stdinPassword.utf8)
+        let writerHandle = input.fileHandleForWriting
+        let readerHandle = input.fileHandleForReading
+        defer { try? readerHandle.close() }
+        return try ArchiveProcess.run(
+            binaryURL, arguments: arguments, handle: handle,
+            currentDirectory: currentDirectory, input: readerHandle,
+            afterLaunch: {
+                DispatchQueue.global(qos: .userInitiated).async {
+                    defer { try? writerHandle.close() }
+                    let fd = writerHandle.fileDescriptor
+                    var noSigPipe: Int32 = 1
+                    _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+                    payload.withUnsafeBytes { raw in
+                        guard let base = raw.baseAddress else { return }
+                        var offset = 0
+                        while offset < raw.count {
+                            let written = Darwin.write(fd, base.advanced(by: offset), raw.count - offset)
+                            if written > 0 {
+                                offset += written
+                            } else if written < 0 && errno == EINTR {
+                                continue
+                            } else {
+                                break
+                            }
+                        }
+                    }
+                }
+            },
+            output: output, maxOutputBytes: maxOutputBytes, progress: progress
+        )
+        .withoutPasswordPrompts()
     }
 
     // MARK: - Technical listing
@@ -684,6 +752,41 @@ public final class SevenZipEngine: @unchecked Sendable {
         return filename
     }
 
+    private struct RawEntryRecord {
+        var path: String = ""
+        var size: String?
+        var packedSize: String?
+        var block: String?
+        var folder: String?
+        var attributes: String?
+        var mode: String?
+        var modified: String?
+        var encrypted: String?
+        var crc: String?
+        var method: String?
+        var characteristics: String?
+        var hasAnyField: Bool = false
+
+        mutating func set(_ key: Substring, _ value: String) {
+            hasAnyField = true
+            switch key {
+            case "Path": path = value
+            case "Size": size = value
+            case "Packed Size": packedSize = value
+            case "Block": block = value
+            case "Folder": folder = value
+            case "Attributes": attributes = value
+            case "Mode": mode = value
+            case "Modified": modified = value
+            case "Encrypted": encrypted = value
+            case "CRC": crc = value
+            case "Method": method = value
+            case "Characteristics": characteristics = value
+            default: break
+            }
+        }
+    }
+
     private static func parseListing(
         _ output: String, archiveURL: URL, codePage: CodePageOption
     ) -> (properties: [String: String], entries: [ArchiveEntry], isSplitVolume: Bool, hasZip64Entry: Bool) {
@@ -692,8 +795,8 @@ public final class SevenZipEngine: @unchecked Sendable {
         var properties: [String: String] = [:]
         var isSplitVolume = false
         var hasZip64Entry = false
-        var fields: [String: String] = [:]
-        var rawRecords: [(fields: [String: String], path: String, isUTF8Declared: Bool)] = []
+        var current = RawEntryRecord()
+        var rawRecords: [(record: RawEntryRecord, path: String, isUTF8Declared: Bool)] = []
         let lines = output.split(separator: "\n", omittingEmptySubsequences: false)
         let slashes = CharacterSet(charactersIn: "/")
         let dateParser = DateFormatter()
@@ -712,11 +815,11 @@ public final class SevenZipEngine: @unchecked Sendable {
         }
 
         func finishRawEntry() {
-            defer { fields.removeAll(keepingCapacity: true) }
-            guard !fields.isEmpty else { return }
+            defer { current = RawEntryRecord() }
+            guard current.hasAnyField else { return }
             let path: String
-            if let existing = fields["Path"], !existing.isEmpty {
-                path = existing
+            if !current.path.isEmpty {
+                path = current.path
             } else if rawRecords.isEmpty,
                       let archiveType = properties["Type"]?.lowercased(),
                       singleStreamArchiveTypes.contains(archiveType) {
@@ -724,12 +827,12 @@ public final class SevenZipEngine: @unchecked Sendable {
             } else {
                 return
             }
-            let characteristics = fields["Characteristics"] ?? ""
+            let characteristics = current.characteristics ?? ""
             if characteristics.localizedCaseInsensitiveContains("Zip64") {
                 hasZip64Entry = true
             }
             let isUTF8Declared = characteristics.localizedCaseInsensitiveContains("UTF")
-            rawRecords.append((fields: fields, path: path, isUTF8Declared: isUTF8Declared))
+            rawRecords.append((record: current, path: path, isUTF8Declared: isUTF8Declared))
         }
 
         var lineIndex = 0
@@ -743,7 +846,7 @@ public final class SevenZipEngine: @unchecked Sendable {
                 if section == .metadata {
                     properties[block.key] = block.value
                 } else if section == .entries {
-                    fields[block.key] = block.value
+                    current.set(Substring(block.key), block.value)
                 }
                 continue
             }
@@ -764,7 +867,7 @@ public final class SevenZipEngine: @unchecked Sendable {
             } else if line.isEmpty {
                 finishRawEntry()
             } else if let delimiter = line.range(of: " = ") {
-                fields[String(line[..<delimiter.lowerBound])] = String(line[delimiter.upperBound...])
+                current.set(line[..<delimiter.lowerBound], String(line[delimiter.upperBound...]))
             }
         }
         recordMetadataSplitState()
@@ -785,15 +888,15 @@ public final class SevenZipEngine: @unchecked Sendable {
             resolvedEncoding = nil
         }
 
-        let displayPaths: [String] = rawRecords.map { record in
-            if let encoding = resolvedEncoding, !record.isUTF8Declared {
-                let raw = LegacyCodePageDecoder.rawBytes(fromSevenZipPath: record.path)
+        let displayPaths: [String] = rawRecords.map { item in
+            if let encoding = resolvedEncoding, !item.isUTF8Declared {
+                let raw = LegacyCodePageDecoder.rawBytes(fromSevenZipPath: item.path)
                 if raw.contains(where: { $0 >= 0x80 }),
                    let decoded = LegacyCodePageDecoder.decode(raw, encoding: encoding) {
                     return decoded
                 }
             }
-            return record.path
+            return item.path
         }
 
         // Reserve real paths so a generated suffix cannot shadow an entry named e.g. "image#2".
@@ -801,25 +904,26 @@ public final class SevenZipEngine: @unchecked Sendable {
         var entries: [ArchiveEntry] = []
         entries.reserveCapacity(rawRecords.count)
         var seenCounts: [String: Int] = [:]
+        seenCounts.reserveCapacity(rawRecords.count)
         // 7-Zip reports a shared (solid) block's whole packed size on its first file and leaves the others blank,
         // so no file in such a block has a size of its own. A block holding a single file reports a real one.
-        let sharedBlocks = Set(rawRecords.compactMap { record -> String? in
-            guard let block = record.fields["Block"], !block.isEmpty,
-                  UInt64(record.fields["Packed Size"] ?? "") == nil,
-                  UInt64(record.fields["Size"] ?? "") ?? 0 > 0 else { return nil }
+        let sharedBlocks = Set(rawRecords.compactMap { item -> String? in
+            guard let block = item.record.block, !block.isEmpty,
+                  UInt64(item.record.packedSize ?? "") == nil,
+                  UInt64(item.record.size ?? "") ?? 0 > 0 else { return nil }
             return block
         })
 
-        for (index, record) in rawRecords.enumerated() {
-            let f = record.fields
-            let path = record.path
+        for (index, item) in rawRecords.enumerated() {
+            let f = item.record
+            let path = item.path
             let displayPath = displayPaths[index]
-            let attributes = f["Attributes"] ?? f["Mode"]
-            let isDirectory = f["Folder"].map { $0 == "+" } ?? (
+            let attributes = f.attributes ?? f.mode
+            let isDirectory = f.folder.map { $0 == "+" } ?? (
                 attributes?.split(separator: " ").first?.first == "D" || attributes?.hasPrefix("d") == true ||
                     path.hasSuffix("/")
             )
-            let modifiedText = f["Modified"]
+            let modifiedText = f.modified
             if modifiedText != previousDateText {
                 previousDateText = modifiedText
                 previousDate = modifiedText.flatMap { value -> Date? in
@@ -840,17 +944,17 @@ public final class SevenZipEngine: @unchecked Sendable {
                 }
             }
             seenCounts[normalized] = count
-            let entrySize = UInt64(f["Size"] ?? "")
-            let listedPacked = UInt64(f["Packed Size"] ?? "")
+            let entrySize = UInt64(f.size ?? "")
+            let listedPacked = UInt64(f.packedSize ?? "")
             if entrySize ?? 0 > UInt64(UInt32.max) || listedPacked ?? 0 > UInt64(UInt32.max) {
                 hasZip64Entry = true
             }
             entries.append(ArchiveEntry(
                 id: uniqueID, path: path, displayPath: displayPath, isDirectory: isDirectory,
-                size: entrySize, packedSize: f["Block"].map(sharedBlocks.contains) == true ? nil : listedPacked,
+                size: entrySize, packedSize: f.block.map(sharedBlocks.contains) == true ? nil : listedPacked,
                 modifiedDate: previousDate,
-                isEncrypted: f["Encrypted"] == "+", crc: f["CRC"].flatMap { $0.isEmpty ? nil : $0 },
-                method: f["Method"].flatMap { $0.isEmpty ? nil : $0 }, attributes: attributes
+                isEncrypted: f.encrypted == "+", crc: f.crc.flatMap { $0.isEmpty ? nil : $0 },
+                method: f.method.flatMap { $0.isEmpty ? nil : $0 }, attributes: attributes
             ))
         }
 
@@ -898,7 +1002,6 @@ struct PasswordTransport: Equatable {
     let flags: [String]
     let stdin: String?
 
-    private static let maxStdinBytes = 2_048 // stays far below the pipe buffer, so writing never blocks
     private static let promptRepeats = 4     // update commands may prompt more than once (open + write)
 
     static func forRead(_ password: String?) -> PasswordTransport {
@@ -912,11 +1015,11 @@ struct PasswordTransport: Equatable {
     }
 
     private static func make(_ password: String, flags: [String]) -> PasswordTransport {
-        let stdin = String(repeating: password + "\n", count: promptRepeats)
         let singleLine = !password.contains("\n") && !password.contains("\r")
-        guard singleLine, stdin.utf8.count <= maxStdinBytes else {
+        guard singleLine else {
             return PasswordTransport(flags: ["-p\(password)"], stdin: nil)
         }
+        let stdin = String(repeating: password + "\n", count: promptRepeats)
         return PasswordTransport(flags: flags, stdin: stdin)
     }
 }
@@ -1039,8 +1142,8 @@ enum ArchiveProcess {
 
     static func run(
         _ executable: URL, arguments: [String], handle: ArchiveTaskHandle,
-        currentDirectory: URL? = nil, input: FileHandle = .nullDevice, output: FileHandle? = nil,
-        maxOutputBytes: UInt64? = nil, progress: ArchiveProgressReporter? = nil
+        currentDirectory: URL? = nil, input: FileHandle = .nullDevice, afterLaunch: (() -> Void)? = nil,
+        output: FileHandle? = nil, maxOutputBytes: UInt64? = nil, progress: ArchiveProgressReporter? = nil
     ) throws -> ArchiveProcessResult {
         try handle.checkCancellation()
         let process = Process()
@@ -1054,6 +1157,7 @@ enum ArchiveProcess {
         process.standardOutput = stdout ?? (output as Any)
         process.standardError = stderr
         try process.run()
+        afterLaunch?()
         handle.attach(process: process)
         try? stdout?.fileHandleForWriting.close()
         try? stderr.fileHandleForWriting.close()
@@ -1082,6 +1186,7 @@ enum ArchiveProcess {
                     if overflow || next > limit {
                         exceededLimit = true
                         if process.isRunning { process.terminate() }
+                        try? reader.close()
                         break
                     }
                     try destination.write(contentsOf: chunk)
@@ -1111,7 +1216,8 @@ enum ArchiveProcess {
         }
 
         var output: String {
-            String(decoding: captured, as: UTF8.self).replacingOccurrences(of: "\r\n", with: "\n")
+            let text = String(decoding: captured, as: UTF8.self)
+            return captured.contains(0x0D) ? text.replacingOccurrences(of: "\r\n", with: "\n") : text
         }
 
         func drain(from file: FileHandle) {

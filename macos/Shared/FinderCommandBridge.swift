@@ -32,17 +32,40 @@ public enum FinderCommandAuthenticator {
         }
         let secret = Data(bytes)
         let file = SharedConstants.ipcSecretFileURL
+        let hex = secret.map { String(format: "%02x", $0) }.joined()
         let fd = open(file.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
-        guard fd >= 0 else { return errno == EEXIST ? readSecret() : nil }
-        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        if fd >= 0 {
+            let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+            do {
+                try handle.write(contentsOf: Data(hex.utf8))
+                try handle.close()
+                return secret
+            } catch {
+                try? handle.close()
+                _ = unlink(file.path)
+                return nil
+            }
+        }
+        guard errno == EEXIST else { return nil }
+        if let valid = readSecret(), valid.count == 32 {
+            return valid
+        }
+        // Self-heal a corrupted or 0-byte secret file atomically via temp file + rename.
+        let temp = file.deletingLastPathComponent().appendingPathComponent(".ipc_secret.\(UUID().uuidString)")
+        let tmpFd = open(temp.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard tmpFd >= 0 else { return nil }
+        let tmpHandle = FileHandle(fileDescriptor: tmpFd, closeOnDealloc: true)
         do {
-            let hex = secret.map { String(format: "%02x", $0) }.joined()
-            try handle.write(contentsOf: Data(hex.utf8))
-            try handle.close()
+            try tmpHandle.write(contentsOf: Data(hex.utf8))
+            try tmpHandle.close()
+            guard rename(temp.path, file.path) == 0 else {
+                _ = unlink(temp.path)
+                return readSecret()
+            }
             return secret
         } catch {
-            try? handle.close()
-            _ = unlink(file.path)
+            try? tmpHandle.close()
+            _ = unlink(temp.path)
             return nil
         }
     }

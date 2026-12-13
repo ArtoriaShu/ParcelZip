@@ -214,21 +214,89 @@ public static class ArchiveCommentService
             int commentLength = BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(position + 20));
             int recordEnd = position + EocdFixedSize + commentLength;
             var location = new ZipEocdLocation(tailStart + position, commentLength);
-            if (!IsPlausibleEocd(bytes, position, location.Offset)) continue;
+            if (!IsPlausibleEocd(stream, bytes, position, tailStart, location.Offset)) continue;
             if (recordEnd == bytes.Length) return location;
             if (!requireExactEnd && fallback is null && recordEnd <= bytes.Length) fallback = location;
         }
         return fallback;
     }
 
-    private static bool IsPlausibleEocd(byte[] bytes, int position, long absoluteOffset)
+    private static bool IsPlausibleEocd(Stream stream, byte[] bytes, int position, long tailStart, long absoluteOffset)
     {
+        ushort diskNumber = BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(position + 4));
+        ushort centralDirectoryDisk = BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(position + 6));
+        if (!((diskNumber == 0 && centralDirectoryDisk == 0) || (diskNumber == 0xFFFF && centralDirectoryDisk == 0xFFFF)))
+            return false;
+
         ushort entriesOnDisk = BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(position + 8));
         ushort totalEntries = BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(position + 10));
-        uint centralDirectorySize = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(position + 12));
+        uint centralDirectorySize32 = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(position + 12));
         if (entriesOnDisk != 0xFFFF && totalEntries != 0xFFFF && entriesOnDisk > totalEntries) return false;
-        // ZIP64 archives store 0xFFFFFFFF placeholders here; polyglots shift offsets, so only the size is bounded.
-        if (centralDirectorySize != 0xFFFF_FFFF && centralDirectorySize > absoluteOffset) return false;
+
+        long anchor = absoluteOffset;
+        ulong cdSize = centralDirectorySize32;
+        ulong entryCount = totalEntries;
+
+        // Handle ZIP64 End of Central Directory Locator (PK\x06\x07) immediately preceding EOCD
+        if (position >= 20 &&
+            bytes[position - 20] == 0x50 && bytes[position - 19] == 0x4B &&
+            bytes[position - 18] == 0x06 && bytes[position - 17] == 0x07)
+        {
+            long locatorOffset = absoluteOffset - 20;
+            uint locatorDisk = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(position - 16));
+            uint totalDisks = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(position - 4));
+            if (locatorDisk != 0 || totalDisks > 1) return false;
+
+            long z64Offset = locatorOffset - 56;
+            if (z64Offset < 0) return false;
+            Span<byte> z64 = stackalloc byte[56];
+            if (!TryReadAt(stream, z64Offset, z64) ||
+                z64[0] != 0x50 || z64[1] != 0x4B || z64[2] != 0x06 || z64[3] != 0x06)
+            {
+                ulong storedZ64 = BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(position - 12));
+                if (storedZ64 > (ulong)(locatorOffset - 56) ||
+                    !TryReadAt(stream, (long)storedZ64, z64) ||
+                    z64[0] != 0x50 || z64[1] != 0x4B || z64[2] != 0x06 || z64[3] != 0x06)
+                {
+                    return false;
+                }
+                z64Offset = (long)storedZ64;
+            }
+            anchor = z64Offset;
+            entryCount = BinaryPrimitives.ReadUInt64LittleEndian(z64.Slice(32, 8));
+            cdSize = BinaryPrimitives.ReadUInt64LittleEndian(z64.Slice(40, 8));
+        }
+        else if (diskNumber != 0 || centralDirectoryDisk != 0 || centralDirectorySize32 == 0xFFFF_FFFF || totalEntries == 0xFFFF)
+        {
+            return false;
+        }
+
+        if (cdSize > (ulong)anchor) return false;
+        if (entryCount == 0 && cdSize == 0) return true;
+        if (cdSize < 46) return false;
+
+        long cdOffset = anchor - (long)cdSize;
+        Span<byte> cdSig = stackalloc byte[4];
+        if (cdOffset >= tailStart && cdOffset + 4 <= tailStart + bytes.Length)
+        {
+            int rel = (int)(cdOffset - tailStart);
+            return bytes[rel] == 0x50 && bytes[rel + 1] == 0x4B && bytes[rel + 2] == 0x01 && bytes[rel + 3] == 0x02;
+        }
+        return TryReadAt(stream, cdOffset, cdSig) &&
+               cdSig[0] == 0x50 && cdSig[1] == 0x4B && cdSig[2] == 0x01 && cdSig[3] == 0x02;
+    }
+
+    private static bool TryReadAt(Stream stream, long offset, Span<byte> buffer)
+    {
+        if (offset < 0 || offset + buffer.Length > stream.Length) return false;
+        stream.Seek(offset, SeekOrigin.Begin);
+        int readTotal = 0;
+        while (readTotal < buffer.Length)
+        {
+            int n = stream.Read(buffer[readTotal..]);
+            if (n <= 0) return false;
+            readTotal += n;
+        }
         return true;
     }
 

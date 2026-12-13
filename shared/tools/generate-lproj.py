@@ -4060,7 +4060,7 @@ TRANSLATIONS.update({
         "This font format requires opening with the default app or Quick Look.",
         "此字體格式需使用預設應用程式或系統快速查看預覽。",
         "このフォント形式はデフォルトアプリまたはクイックルックでプレビューできます。",
-        "이 글꼴 형식은 기본 앱 또는 빠른 보기로 미리 볼 수 있습니다.",
+        "이 글꼴 형식은 기본 앱 또는 훑어보기로 미리 볼 수 있습니다.",
         "Dieses Schriftformat erfordert die Standard-App oder Übersicht.",
         "Ce format de police nécessite l'application par défaut ou Coup d'œil.",
         "Este formato de fuente requiere la app predeterminada o Vista rápida.",
@@ -4646,7 +4646,7 @@ TRANSLATIONS.update({
         "ウインドウ全体でプレビュー",
         "전체 창 미리보기",
         "Vorschau im ganzen Fenster",
-        "Aperçu plein fenêtre",
+        "Aperçu en pleine fenêtre",
         "Vista previa a ventana completa",
     ),
     "全窗口预览 (空格)": (
@@ -4655,7 +4655,7 @@ TRANSLATIONS.update({
         "ウインドウ全体でプレビュー (スペース)",
         "전체 창 미리보기(스페이스)",
         "Vorschau im ganzen Fenster (Leertaste)",
-        "Aperçu plein fenêtre (Espace)",
+        "Aperçu en pleine fenêtre (Espace)",
         "Vista previa a ventana completa (Espacio)",
     ),
     "修复此压缩包…": (
@@ -4738,6 +4738,24 @@ TRANSLATIONS.update({
         "Als Video oder Bild getarnte Archive im Kontextmenü erkennen",
         "Détecter dans le menu contextuel les archives déguisées en vidéo ou image",
         "Detectar en el menú contextual archivos camuflados como vídeo o imagen",
+    ),
+    "默认关闭，避免访达在「下载」「桌面」「文稿」中触发系统访问提示。关闭时仍可通过右键「ParcelZip → 用 ParcelZip 打开」或拖入窗口打开伪装压缩包。": (
+        "Off by default to avoid macOS folder-access prompts in Downloads, Desktop, or Documents. You can still open disguised archives via ParcelZip → Open with ParcelZip or by dropping them onto the window.",
+        "預設關閉，避免訪達在「下載」「桌面」「文件」中觸發系統存取提示。關閉時仍可透過右鍵「ParcelZip → 用 ParcelZip 開啟」或拖入視窗開啟偽裝壓縮檔。",
+        "ダウンロード・デスクトップ・書類でのシステムアクセス許可ダイアログを避けるため既定でオフです。オフでも右クリックの「ParcelZip → ParcelZip で開く」やドラッグ＆ドロップで偽装アーカイブを開けます。",
+        "다운로드·데스크탑·문서 폴더에서 시스템 접근 권한 팝업을 피하기 위해 기본 꺼짐 상태입니다. 꺼져 있어도 우클릭 'ParcelZip → ParcelZip으로 열기' 또는 창으로 끌어다 놓아 위장 압축 파일을 열 수 있습니다.",
+        "Standardmäßig aus, um macOS-Ordnerzugriffsabfragen in Downloads, Schreibtisch oder Dokumente zu vermeiden. Getarnte Archive lassen sich weiterhin über ParcelZip → Mit ParcelZip öffnen oder per Drag-and-Drop öffnen.",
+        "Désactivé par défaut pour éviter les demandes d’accès macOS dans Téléchargements, Bureau ou Documents. Vous pouvez toujours ouvrir les archives déguisées via ParcelZip → Ouvrir avec ParcelZip ou par glisser-déposer.",
+        "Desactivado por defecto para evitar avisos de acceso de macOS en Descargas, Escritorio o Documentos. Aún puedes abrir archivos camuflados desde ParcelZip → Abrir con ParcelZip o arrastrándolos a la ventana.",
+    ),
+    "在欢迎页显示最近打开": (
+        "Show recent list on welcome screen",
+        "在歡迎頁顯示最近開啟",
+        "ようこそ画面に履歴を表示",
+        "시작 화면에 최근 목록 표시",
+        "Verlauf auf der Startseite anzeigen",
+        "Afficher l’historique sur l’accueil",
+        "Mostrar recientes en la bienvenida",
     ),
     "嵌套压缩包逐层解压": (
         "Nested Archive Extraction",
@@ -4835,7 +4853,7 @@ TRANSLATIONS.update({
         "スペースキーでウインドウ全体のプレビューを使用（オフでクイックルック）",
         "스페이스 바로 전체 창 미리보기 사용(끄면 훑어보기 사용)",
         "Leertaste öffnet Vorschau im ganzen Fenster (aus: Übersicht)",
-        "Espace ouvre l’aperçu plein fenêtre (désactivé : Coup d’œil)",
+        "Espace ouvre l’aperçu en pleine fenêtre (désactivé : Coup d’œil)",
         "Espacio abre la vista previa a ventana completa (desactivado: Vista rápida)",
     ),
     "按 ↑↓ 切换文件，按空格键快速查看": (
@@ -4846,6 +4864,15 @@ TRANSLATIONS.update({
         "↑↓ wechselt die Datei, Leertaste zeigt die Vorschau",
         "↑↓ pour changer de fichier, Espace pour l’aperçu",
         "↑↓ para cambiar de archivo, Espacio para la vista previa",
+    ),
+    "暂无任务记录": (
+        "No task history",
+        "暫無任務記錄",
+        "タスク履歴はありません",
+        "작업 기록이 없습니다",
+        "Kein Aufgabenverlauf",
+        "Aucun historique de tâches",
+        "Sin historial de tareas",
     ),
     "支持常见压缩格式，也能直接打开嵌在视频或图片中的压缩包": (
         "Opens all common archive formats, including archives embedded in video or image files",
@@ -5269,8 +5296,8 @@ def unescape_swift_literal(raw: str) -> str:
 
 
 def extract_format_types(fmt: str) -> list[str]:
-    """Return ordered list of printf conversion specs (supporting positional %1$@)."""
-    raw_matches = list(FMT_SPEC_RE.finditer(fmt))
+    """Return ordered list of printf conversion specs (supporting positional %1$@, ignoring literal %%)."""
+    raw_matches = list(FMT_SPEC_RE.finditer(fmt.replace("%%", "")))
     if not raw_matches:
         return []
     has_positional = any(m.group(1) is not None for m in raw_matches)

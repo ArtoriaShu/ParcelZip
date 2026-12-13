@@ -205,6 +205,7 @@
 "在文件上点右键即可解压或压缩。勾选并点击「启用并继续」后才会启用，可随时在设置中关闭。" = "Haz clic derecho en un archivo para extraerlo o comprimirlo. No se activa nada hasta marcarlo y pulsar «Activar y continuar»; puedes desactivarlo en Ajustes.";
 "在文件上点右键即可解压或压缩。勾选并点击「启用并继续」后才会注册，可随时在设置中关闭。" = "Haz clic derecho en un archivo para extraerlo o comprimirlo. No se registra nada hasta marcarlo y pulsar «Activar y continuar»; puedes desactivarlo en Ajustes.";
 "在新窗口中打开…" = "Abrir en una ventana nueva…";
+"在欢迎页显示最近打开" = "Mostrar recientes en la bienvenida";
 "在访达中快速压缩和解压" = "Comprimir y extraer desde Finder";
 "在访达中显示" = "Mostrar en el Finder";
 "在访达中显示全部结果" = "Mostrar todo en el Finder";
@@ -440,6 +441,7 @@
 "智能解压（下拉查看精确目标路径与更多模式）" = "Extracción inteligente (despliega para ver destino exacto y más modos)";
 "智能解压（隐藏压缩包）" = "Extracción inteligente (Archivo oculto)";
 "智能选择" = "Automático";
+"暂无任务记录" = "Sin historial de tareas";
 "更多" = "Más";
 "更多 ParcelZip 操作" = "Más acciones de ParcelZip";
 "更改…" = "Cambiar…";
@@ -759,6 +761,7 @@
 "首次启动引导" = "Configuración inicial";
 "高压缩率" = "Máxima";
 "高级搜索" = "Búsqueda avanzada";
+"默认关闭，避免访达在「下载」「桌面」「文稿」中触发系统访问提示。关闭时仍可通过右键「ParcelZip → 用 ParcelZip 打开」或拖入窗口打开伪装压缩包。" = "Desactivado por defecto para evitar avisos de acceso de macOS en Descargas, Escritorio o Documentos. Aún puedes abrir archivos camuflados desde ParcelZip → Abrir con ParcelZip o arrastrándolos a la ventana.";
 "默认右侧预览宽度" = "Ancho predeterminado de la vista previa";
 "默认打开方式与临时缓存" = "App predeterminada y caché temporal";
 "默认用 ParcelZip 打开：%@" = "Se abren por defecto con ParcelZip: %@";

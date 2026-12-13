@@ -1,5 +1,4 @@
 using System.Text.Json;
-using Microsoft.Win32;
 using ParcelZip.Core.Constants;
 using ParcelZip.Core.Localization;
 using ParcelZip.Core.Services;
@@ -141,14 +140,7 @@ public sealed partial class WebBridge
     private static async Task<object> BuildIntegrationDtoAsync()
     {
         var status = await ShellIntegrationService.GetStatusAsync();
-        bool classic = false;
-        try
-        {
-            using var key = Registry.CurrentUser.OpenSubKey(@"Software\Classes\*\shell\ParcelZip");
-            classic = key is not null;
-        }
-        catch { }
-        string mode = !status.IsEnabled ? "none" : classic ? "classic" : "modern";
+        string mode = !status.IsEnabled ? "none" : status.IsModern ? "modern" : "classic";
         bool isWin11 = Environment.OSVersion.Version.Build >= 22000;
         var style = AppSettingsStore.Shared.ExplorerMenuStyle == ExplorerMenuStyle.Flat ? "flat" : "submenu";
         return new

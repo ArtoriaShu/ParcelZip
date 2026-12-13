@@ -245,7 +245,9 @@ public struct SandboxedHTMLPreviewView: NSViewRepresentable {
             )
         }
         let csp = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:;\">"
-        let wrapped = "<!DOCTYPE html><html><head><meta charset=\"utf-8\">\(csp)<style>body{font-family:-apple-system,sans-serif;padding:16px;line-height:1.6;}</style></head><body>\(sanitized)</body></html>"
+        let colorScheme = "<meta name=\"color-scheme\" content=\"light dark\">"
+        let baseCSS = ":root{color-scheme:light dark;}body{font-family:-apple-system,sans-serif;padding:16px;line-height:1.6;}@media(prefers-color-scheme:dark){body{background:#1e1e1e;color:#e5e5e7;}a{color:#58a6ff;}pre,code{background:#2c2c2e;}}"
+        let wrapped = "<!DOCTYPE html><html><head><meta charset=\"utf-8\">\(colorScheme)\(csp)<style>\(baseCSS)</style></head><body>\(sanitized)</body></html>"
         webView.loadHTMLString(wrapped, baseURL: nil)
     }
 
@@ -352,16 +354,27 @@ public struct RTFPreviewView: NSViewRepresentable {
                    options: [.documentType: NSAttributedString.DocumentType.rtf],
                    documentAttributes: nil
                ) {
+                // RTF files commonly specify explicit black foreground colors for paper; render on light paper.
+                textView.backgroundColor = .white
+                textView.enclosingScrollView?.backgroundColor = .white
+                textView.enclosingScrollView?.appearance = NSAppearance(named: .aqua)
                 textView.textStorage?.setAttributedString(attr)
             } else if let data = rawData, let plain = String(data: data, encoding: .utf8) {
+                textView.backgroundColor = .textBackgroundColor
+                textView.enclosingScrollView?.backgroundColor = .textBackgroundColor
+                textView.enclosingScrollView?.appearance = nil
                 let clean = NSAttributedString(
                     string: plain,
                     attributes: [.font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular), .foregroundColor: NSColor.labelColor]
                 )
                 textView.textStorage?.setAttributedString(clean)
             } else {
+                textView.backgroundColor = .textBackgroundColor
+                textView.enclosingScrollView?.backgroundColor = .textBackgroundColor
+                textView.enclosingScrollView?.appearance = nil
                 textView.textStorage?.setAttributedString(NSAttributedString(string: ""))
             }
+            textView.scroll(.zero)
         }
     }
 }
@@ -416,7 +429,8 @@ public struct FontPreviewView: View {
                     }
                 }
 
-                TextField(L10n.s("输入自定义预览文字…"), text: $customSampleText)
+                TextField(L10n.s("输入自定义预览文字…"), text: $customSampleText, axis: .vertical)
+                    .lineLimit(1...3)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 12))
 

@@ -91,20 +91,27 @@ public static class DownloadProvenance
         try
         {
             var path = WindowsPathSanitizer.ToLongPath(file);
+            var attrs = File.GetAttributes(path);
+            bool wasReadOnly = (attrs & FileAttributes.ReadOnly) != 0;
+            if (wasReadOnly)
+            {
+                File.SetAttributes(path, attrs & ~FileAttributes.ReadOnly);
+            }
             var modifiedUtc = File.GetLastWriteTimeUtc(path);
-            var writer = new FileStream(path + ZoneStream, FileMode.Create,
-                FileAccess.Write, FileShare.None);
             try
             {
-                using (writer)
-                {
-                    writer.Write(zone);
-                }
+                using var writer = new FileStream(path + ZoneStream, FileMode.Create,
+                    FileAccess.Write, FileShare.None);
+                writer.Write(zone);
             }
             finally
             {
                 // NTFS updates the file's modification time when the alternate stream is written.
-                File.SetLastWriteTimeUtc(path, modifiedUtc);
+                try { File.SetLastWriteTimeUtc(path, modifiedUtc); } catch { }
+                if (wasReadOnly)
+                {
+                    try { File.SetAttributes(path, attrs); } catch { }
+                }
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)

@@ -43,10 +43,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // Allow the default scene and any cold-launch Finder open-file event to settle before showing the empty welcome window.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
-            self.finishedLaunching = true
-            self.connectWindowRouting()
-            if !self.suppressEmptyLaunchWindow, !self.holdingWindowForOnboarding {
-                self.revealHiddenLaunchWindow()
+            MainActor.assumeIsolated {
+                self.finishedLaunching = true
+                self.connectWindowRouting()
+                if !self.suppressEmptyLaunchWindow, !self.holdingWindowForOnboarding {
+                    self.revealHiddenLaunchWindow()
+                }
             }
         }
         if !FileManager.default.fileExists(atPath: SharedConstants.sharedPrefsFileURL.path) {
@@ -100,6 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        AppCoordinator.shared.cancelActiveBackgroundTask()
         DistributedNotificationCenter.default().removeObserver(self)
         NestedWorkspaceManager.shared.releaseAllScratchDirectories()
     }

@@ -104,9 +104,9 @@ struct PZPressableButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? pressedScale : 1)
+            .scaleEffect(configuration.isPressed && !PZMotion.reduceMotion ? pressedScale : 1)
             .opacity(configuration.isPressed ? 0.85 : 1)
-            .animation(.snappy(duration: 0.16), value: configuration.isPressed)
+            .animation(PZMotion.reduceMotion ? .linear(duration: 0.01) : .snappy(duration: 0.16), value: configuration.isPressed)
     }
 }
 
@@ -239,7 +239,9 @@ struct PZBadge: View {
             }
             Text(text)
                 .font(.system(size: 10, weight: .semibold))
+                .lineLimit(1)
         }
+        .fixedSize(horizontal: true, vertical: false)
         .foregroundStyle(tint)
         .padding(.horizontal, 6)
         .padding(.vertical, 2)

@@ -9,12 +9,12 @@
 **Open nested archives, preview what’s inside, and drag out just the files you need.**
 
 <p>
-  <a href="https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.5.6/ParcelZip-1.5.6-arm64.dmg"><img src="docs/images/download-mac.svg" width="224" alt="Download for macOS 14+ · Apple silicon · DMG" /></a>
+  <a href="https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.0/ParcelZip-1.6.0-arm64.dmg"><img src="docs/images/download-mac.svg" width="224" alt="Download for macOS 14+ · Apple silicon · DMG" /></a>
   &nbsp;
-  <a href="https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.5.6/ParcelZip-1.5.6-windows-x64-setup.exe"><img src="docs/images/download-win.svg" width="224" alt="Download for Windows 10/11 · x64 · EXE" /></a>
+  <a href="https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.0/ParcelZip-1.6.0-windows-x64-setup.exe"><img src="docs/images/download-win.svg" width="224" alt="Download for Windows 10/11 · x64 · EXE" /></a>
 </p>
 
-[Website](https://artoriashu.github.io/ParcelZip/)　·　[Watch the demo](https://artoriashu.github.io/ParcelZip/#film)　·　[Release notes](https://github.com/ArtoriaShu/ParcelZip/releases/tag/v1.5.6)　·　[简体中文](README.zh-CN.md)
+[Website](https://artoriashu.github.io/ParcelZip/)　·　[Watch the demo](https://artoriashu.github.io/ParcelZip/#film)　·　[Release notes](https://github.com/ArtoriaShu/ParcelZip/releases/tag/v1.6.0)　·　[简体中文](README.zh-CN.md)
 
 <sub>Free and open source · 8 languages · 7-Zip 26.02</sub>
 
@@ -24,8 +24,8 @@
 
 | System | Recommended | Portable |
 | --- | --- | --- |
-| macOS 14+ · Apple silicon | [Disk image](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.5.6/ParcelZip-1.5.6-arm64.dmg) with Finder extension | — |
-| Windows 10/11 · x64 | [Installer](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.5.6/ParcelZip-1.5.6-windows-x64-setup.exe) with .NET included | [Self-contained ZIP](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.5.6/ParcelZip-1.5.6-windows-x64-portable.zip) · [Lightweight ZIP](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.5.6/ParcelZip-1.5.6-windows-x64-lightweight.zip) |
+| macOS 14+ · Apple silicon | [Disk image](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.0/ParcelZip-1.6.0-arm64.dmg) with Finder extension | — |
+| Windows 10/11 · x64 | [Installer](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.0/ParcelZip-1.6.0-windows-x64-setup.exe) with .NET included | [Self-contained ZIP](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.0/ParcelZip-1.6.0-windows-x64-portable.zip) · [Lightweight ZIP](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.0/ParcelZip-1.6.0-windows-x64-lightweight.zip) |
 
 The lightweight ZIP requires .NET 10 Desktop Runtime. [All releases and SHA-256 checksums](https://github.com/ArtoriaShu/ParcelZip/releases).
 
@@ -42,13 +42,32 @@ Enable the Finder extension during onboarding or in Settings. You can skip file 
 
 </details>
 
+<details>
+<summary><strong>Install with Homebrew or Scoop</strong></summary>
+
+macOS (Homebrew):
+
+```bash
+brew trust artoriashu/tap
+brew install --cask artoriashu/tap/parcelzip && xattr -dr com.apple.quarantine /Applications/ParcelZip.app
+```
+
+Windows (Scoop):
+
+```powershell
+scoop bucket add artoriashu https://github.com/ArtoriaShu/scoop-bucket
+scoop install artoriashu/parcelzip
+```
+
+</details>
+
 ## Find a file inside an archive
 
 Open a ZIP hidden in a video or image without renaming it. Double-click an inner archive to go deeper. Press **Space** to see the selected file, then drag it to Finder or Explorer.
 
 <img src="site/src/assets/workspace-en.svg" width="100%" alt="Folder tree, file list and image preview" />
 
-**[New in v1.5.6](https://github.com/ArtoriaShu/ParcelZip/releases/tag/v1.5.6)**  After you unlock an inner archive during extraction, the selected image refreshes automatically. Going back and reopening that layer in the same document reuses its password.
+**[New in v1.6.0](https://github.com/ArtoriaShu/ParcelZip/releases/tag/v1.6.0)**  Icon Grid and Gallery views with thumbnails, cross-layer nested archive search, a Background Jobs center with disk headroom checks, opt-in recent archives with an anchored dropdown and split welcome card option, plus macOS FinderSync sidebar/TCC fixes and Windows taskbar icon & security hardening.
 
 ## Work with archives
 
@@ -109,15 +128,16 @@ Passwords are reused in memory for the open document. Extracted files inherit th
 | Move in Icons / multi-select | Arrow keys / `⌘` click | Arrow keys / `Ctrl` click |
 | Navigate files / flip images | `↑` `↓` / `←` `→` | `↑` `↓` / `←` `→` |
 | Toggle Fit / `1:1` actual size | Double-click image | Double-click / Scroll wheel |
+| Open folder / nested archive | `Return` / Double-click | `Enter` / Double-click |
 | Go up folder / parent nested layer | `⌘ ↑` | `Backspace` / `Alt + ↑` |
 | Filter filenames / Open Settings | `⌘ F` / `⌘ ,` | `Ctrl + F` / `Ctrl + ,` |
 | Toggle directory tree / preview pane | `⌥ ⌘ S` / `⌥ ⌘ P` | `Ctrl + Alt + S` / `Ctrl + Alt + P` |
 | Extract single file or folder | Drag to Finder / Desktop | Drag to Explorer / Desktop |
-| Rename / Delete entry (editable) | `Return` / `⌘ Delete` | `F2` / `Delete` |
+| Rename / Delete entry (editable) | Context menu / `⌘ Delete` | `F2` / `Delete` |
 
 </details>
 
-## Browsing and extraction in the development build (unreleased)
+## Visual browsing, nested search, and tasks
 
 Use **View** beside the filename filter to switch between Details, Icons and Gallery. Automatic mode chooses Icons for folders with at least four files when 70% or more are images. You can also fix a layout or remember your last choice. Icons has four sizes and a slider. Its preview pane starts collapsed.
 
@@ -129,7 +149,7 @@ Use **View** beside the filename filter to switch between Details, Icons and Gal
 
 ## Development
 
-<details open>
+<details>
 <summary><strong>Build from source and package releases</strong></summary>
 
 - **macOS**: macOS 14.0+ on Apple Silicon (`arm64`); Xcode required only for source builds.
@@ -160,12 +180,12 @@ CODE_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" DEVELOPMENT_TE
 ```powershell
 git clone https://github.com/ArtoriaShu/ParcelZip.git
 cd ParcelZip
-powershell -ExecutionPolicy Bypass -File windows\scripts\build-release.ps1 -Version 1.5.6 -IncludeFrameworkDependent
+powershell -ExecutionPolicy Bypass -File windows\scripts\build-release.ps1 -Version 1.6.0 -IncludeFrameworkDependent
 ```
 
 </details>
 
-<details open>
+<details>
 <summary><strong>Tests, acceptance checks and benchmarks</strong></summary>
 
 The [acceptance guide](docs/ACCEPTANCE.md) and [case list](docs/acceptance.tsv) (in Chinese) cover desktop workflows, cross-platform archive exchange, evidence collection and retesting.
@@ -188,7 +208,7 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for opt-in 10k / 100k directory and
 
 </details>
 
-<details open>
+<details>
 <summary><strong>Repository layout</strong></summary>
 
 ```text

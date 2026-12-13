@@ -1,22 +1,23 @@
 @preconcurrency import AppKit
+import Darwin
 @preconcurrency import FinderSync
 
 final class FinderSync: FIFinderSync {
+    private static let disguisedCandidateExtensions: Set<String> = [
+        "", "mp4", "m4v", "mov", "mkv", "avi", "webm", "flv", "wmv", "ts",
+        "jpg", "jpeg", "png", "gif", "webp", "bmp", "tif", "tiff", "heic", "heif", "avif",
+        "mp3", "flac", "wav", "m4a", "ogg", "aac", "pdf", "bin", "dat",
+    ]
+
     override init() {
         super.init()
-        updateDirectories()
-        let center = NSWorkspace.shared.notificationCenter
-        for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
-            center.addObserver(self, selector: #selector(updateDirectories), name: name, object: nil)
-        }
-    }
-
-    @objc private func updateDirectories() {
-        let volumes = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: nil,
-                                                             options: [.skipHiddenVolumes]) ?? []
-        var directories: Set<URL> = [SharedConstants.realUserHomeDirectoryURL(), URL(fileURLWithPath: "/Volumes", isDirectory: true)]
-        directories.formUnion(volumes.filter { $0.path != "/" })
-        FIFinderSyncController.default().directoryURLs = directories
+        // Monitor parent directories rather than individual mounted volume roots (/Volumes/<Vol>)
+        // or the exact Home folder URL. macOS Finder treats any exact URL in `directoryURLs` as a
+        // cloud-sync root and replaces its sidebar icon with ParcelZip's app icon.
+        FIFinderSyncController.default().directoryURLs = [
+            URL(fileURLWithPath: "/Users", isDirectory: true),
+            URL(fileURLWithPath: "/Volumes", isDirectory: true),
+        ]
     }
 
     private struct Action {
@@ -29,6 +30,36 @@ final class FinderSync: FIFinderSync {
     // captured when this menu was built, even after Finder changes selection.
     private var menuActions: [[Int: Action]] = []
     private var nextTag = 0
+    // Avoid repeatedly triggering macOS TCC folder prompts if the user denied access for a protected folder.
+    private var deniedProtectedRoots: Set<String> = []
+
+    private func protectedRoot(for url: URL) -> String? {
+        let home = SharedConstants.realUserHomeDirectoryURL().standardizedFileURL.path
+        let path = url.standardizedFileURL.path
+        for folder in ["Downloads", "Desktop", "Documents"] {
+            let root = "\(home)/\(folder)"
+            if path == root || path.hasPrefix(root + "/") {
+                return root
+            }
+        }
+        return nil
+    }
+
+    private func canReadWithoutRepeatingTCCDenial(_ url: URL) -> Bool {
+        let root = protectedRoot(for: url)
+        if let root, deniedProtectedRoots.contains(root) {
+            return false
+        }
+        let fd = Darwin.open(url.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
+        if fd >= 0 {
+            Darwin.close(fd)
+            return true
+        }
+        if let root, errno == EPERM || errno == EACCES {
+            deniedProtectedRoots.insert(root)
+        }
+        return false
+    }
 
     override func menu(for menuKind: FIMenuKind) -> NSMenu? {
         let controller = FIFinderSyncController.default()
@@ -46,18 +77,26 @@ final class FinderSync: FIFinderSync {
         var disguised = false
         var probes = 0
         for url in urls {
-            let resolved = url.resolvingSymlinksInPath()
-            let known = SharedConstants.isKnownArchiveURL(url) || SharedConstants.isKnownArchiveURL(resolved)
-            guard known || (prefs.detectDisguisedArchivesInMenu && probes < 5 && !url.hasDirectoryPath),
-                  (try? resolved.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
-            if known {
+            guard !url.hasDirectoryPath else { continue }
+            if SharedConstants.isKnownArchiveURL(url) {
                 archiveURLs.append(url)
-            } else {
-                probes += 1
-                if PolyglotDetector.quickDetect(url: resolved)?.isDisguised == true {
-                    archiveURLs.append(url)
-                    disguised = true
-                }
+                continue
+            }
+            guard prefs.detectDisguisedArchivesInMenu,
+                  probes < 5,
+                  Self.disguisedCandidateExtensions.contains(url.pathExtension.lowercased()) else {
+                continue
+            }
+            let resolved = url.resolvingSymlinksInPath()
+            if SharedConstants.isKnownArchiveURL(resolved) {
+                archiveURLs.append(url)
+                continue
+            }
+            guard canReadWithoutRepeatingTCCDenial(resolved) else { continue }
+            probes += 1
+            if PolyglotDetector.quickDetect(url: resolved)?.isDisguised == true {
+                archiveURLs.append(url)
+                disguised = true
             }
         }
         let archives = Self.primaryVolumes(in: archiveURLs).map(\.path)
@@ -75,7 +114,12 @@ final class FinderSync: FIFinderSync {
             (L10n.s("无损仅存储打包 (.zip)"), .compressStoreZip), (L10n.s("添加到压缩包…"), .addToArchive)
         ]
         var groups: [[Action]] = []
-        if !archives.isEmpty { groups.append(archive.map { Action(title: $0.0, kind: $0.1, paths: archives) }) }
+        if !archives.isEmpty {
+            groups.append(archive.map { Action(title: $0.0, kind: $0.1, paths: archives) })
+        } else if menuKind == .contextualMenuForItems, urls.count == 1, !urls[0].hasDirectoryPath {
+            // Allow opening potential disguised files on demand without reading file bytes while building the menu.
+            groups.append([Action(title: L10n.s("用 ParcelZip 打开"), kind: .open, paths: allPaths)])
+        }
         if disguised || archiveURLs.count < urls.count {
             groups.append(compression.map { Action(title: $0.0, kind: $0.1, paths: allPaths) })
         }

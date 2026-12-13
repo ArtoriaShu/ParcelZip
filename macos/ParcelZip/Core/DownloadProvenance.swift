@@ -8,7 +8,20 @@ enum DownloadProvenance {
     static let quarantineAttribute = "com.apple.quarantine"
 
     /// Returns the quarantine attribute value of `url`, or nil when the file is not quarantined.
+    /// Checks the link itself first (without following), then falls back to the resolved target
+    /// so opening or extracting a downloaded archive through a symlink keeps Gatekeeper provenance.
     static func quarantineValue(of url: URL) -> Data? {
+        if let direct = readQuarantineRaw(of: url) {
+            return direct
+        }
+        let resolved = url.resolvingSymlinksInPath()
+        if resolved.path != url.path {
+            return readQuarantineRaw(of: resolved)
+        }
+        return nil
+    }
+
+    private static func readQuarantineRaw(of url: URL) -> Data? {
         url.withUnsafeFileSystemRepresentation { path -> Data? in
             guard let path else { return nil }
             let size = getxattr(path, quarantineAttribute, nil, 0, 0, XATTR_NOFOLLOW)

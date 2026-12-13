@@ -98,7 +98,7 @@ Before tagging `vX.Y.Z`, update all 9 version locations (and increment `CFBundle
 - `windows/ParcelZip.ShellExt/SparsePackage/AppxManifest.xml` (`Identity Version`)
 - `windows/scripts/ParcelZip.iss` (`MyAppVersion`)
 - `windows/scripts/build-release.ps1` (default `$Version`)
-- `README.md` & `README.zh-CN.md` (Windows build command example)
+- `README.md` & `README.zh-CN.md` (download/release URLs and Windows build command example)
 
 ### Build, Verification & Upload Flow
 
@@ -121,7 +121,7 @@ Before tagging `vX.Y.Z`, update all 9 version locations (and increment `CFBundle
 
 - CI builds and tests use job-local outputs. When a workflow needs a temporary Actions artifact, upload each output once and set `retention-days: 1` on its `actions/upload-artifact` step. Publish official installers, portable packages, and checksums through GitHub Releases.
 - GitHub Actions runs macOS CI on **`macos-15` (Xcode 16.4 / Swift 6.1 / macOS 15.5 SDK)**, which is older than newer local Xcode installs. Keep Swift 6 concurrency compatible with macOS 15.5 SDK (e.g., do not assume `NSImage` is `Sendable` without boxing, and keep `@preconcurrency import AppKit` where needed for SDK delegate signatures).
-- When adding `.c`/`.h` sources under `macos/`, wire them into `macos/scripts/generate-xcodeproj.py`, `macos/scripts/run-tests.sh`, and `macos/scripts/run-perf-benchmark.sh`, and regenerate `macos/ParcelZip.xcodeproj`.
+- When adding `.c`/`.h` sources under `macos/`, wire them into `macos/scripts/generate-xcodeproj.py`, `macos/scripts/run-tests.sh`, `macos/scripts/run-perf-benchmark.sh`, and `shared/acceptance/roundtrip.py`, and regenerate `macos/ParcelZip.xcodeproj`.
 - Keep Windows Release builds at **0 warnings, 0 errors** (`dotnet build windows/ParcelZip.sln -c Release -p:Platform=x64`).
 - Every user-visible string must exist in all 8 languages. After adding `L10n.s/f` (Swift), `L10n.S/F` (C#) or `t('…')` (WebUI) keys, run `python3 shared/tools/generate-lproj.py` and `python3 windows/scripts/generate-win-assets.py --l10n-only` and commit the regenerated catalogs; CI fails on missing translations or stale catalogs.
 - Never pass archive passwords on the 7-Zip command line. Use `PasswordTransport` (stdin) in `SevenZipEngine` on both platforms; argv is only a fallback for passwords that contain line breaks.

@@ -8,7 +8,7 @@ using ParcelZip.Core.Localization;
 
 namespace ParcelZip.Core.Services;
 
-public sealed record ShellExtensionStatus(bool IsEnabled, string StatusMessage, bool SparsePackageAvailable);
+public sealed record ShellExtensionStatus(bool IsEnabled, string StatusMessage, bool SparsePackageAvailable, bool IsModern = false);
 
 /// <summary>
 /// Manages per-user Windows file associations (HKCU), URL protocol registration (parcelzip://),
@@ -72,7 +72,8 @@ public static class ShellIntegrationService
                 return new ShellExtensionStatus(
                     IsEnabled: true,
                     StatusMessage: L10n.S("Windows 11 现代右键菜单已启用。"),
-                    SparsePackageAvailable: sparseAvailable);
+                    SparsePackageAvailable: sparseAvailable,
+                    IsModern: true);
             }
 
             if (classicRegistered)
@@ -100,6 +101,7 @@ public static class ShellIntegrationService
 
                 var dllPath = FindShellExtensionDllPath();
                 var externalLocation = Path.GetDirectoryName(Path.GetFullPath(appExePath))!;
+                EnsureSparsePackageAssetsInExternalLocation(externalLocation);
                 bool modernRegistered = false;
 
                 // 1. Prefer loose manifest registration first (works immediately on Win11 Developer Mode
@@ -282,12 +284,65 @@ public static class ShellIntegrationService
         try { Registry.CurrentUser.DeleteSubKeyTree($@"Software\Classes\CLSID\{ShellExtClsid}", throwOnMissingSubKey: false); } catch { }
     }
 
+    private static readonly string[] ClassicFlatFileVerbs =
+    [
+        "ParcelZip_01_open",
+        "ParcelZip_02_smart_extract",
+        "ParcelZip_03_extract_folder",
+        "ParcelZip_04_compress_zip",
+        "ParcelZip_05_compress_7z",
+        "ParcelZip_06_add_archive"
+    ];
+
+    private static readonly string[] ClassicFlatDirVerbs =
+    [
+        "ParcelZip_01_compress_zip",
+        "ParcelZip_02_compress_7z",
+        "ParcelZip_03_add_archive"
+    ];
+
+    /// <summary>
+    /// Refreshes classic per-user context menu entries when the user switches menu style or display language
+    /// (only when classic menu is currently registered and the modern Win11 sparse package is not installed).
+    /// </summary>
+    public static void RefreshClassicContextMenuIfRegistered(string appExePath)
+    {
+        try
+        {
+            if (CheckClassicContextMenuRegistered() && !CheckSparsePackageInstalled())
+            {
+                RegisterClassicContextMenuPerUser(appExePath);
+                SHChangeNotify(ShcneAssocChanged, ShcnfIdList, IntPtr.Zero, IntPtr.Zero);
+            }
+        }
+        catch { }
+    }
+
     private static void RegisterClassicContextMenuPerUser(string appExePath)
     {
         appExePath = Path.GetFullPath(appExePath);
         var iconSpec = $"\"{appExePath}\",0";
+        var prefs = SharedExplorerPreferences.Load();
+        bool flat = prefs.MenuStyle == ExplorerMenuStyle.Flat;
 
-        // Files: extract + preview + compress actions
+        UnregisterClassicContextMenuPerUser();
+
+        if (flat)
+        {
+            AddClassicTopVerb(@"Software\Classes\*\shell\ParcelZip_01_open", L10n.S("用 ParcelZip 打开"), iconSpec, $"\"{appExePath}\" --command open \"%1\"");
+            AddClassicTopVerb(@"Software\Classes\*\shell\ParcelZip_02_smart_extract", L10n.S("智能解压到此处"), iconSpec, $"\"{appExePath}\" --command smart_extract \"%1\"");
+            AddClassicTopVerb(@"Software\Classes\*\shell\ParcelZip_03_extract_folder", L10n.S("解压到同名文件夹"), iconSpec, $"\"{appExePath}\" --command extract_to_folder \"%1\"");
+            AddClassicTopVerb(@"Software\Classes\*\shell\ParcelZip_04_compress_zip", L10n.S("压缩为 .zip"), iconSpec, $"\"{appExePath}\" --command compress_zip \"%1\"");
+            AddClassicTopVerb(@"Software\Classes\*\shell\ParcelZip_05_compress_7z", L10n.S("压缩为 .7z"), iconSpec, $"\"{appExePath}\" --command compress_7z \"%1\"");
+            AddClassicTopVerb(@"Software\Classes\*\shell\ParcelZip_06_add_archive", L10n.S("添加到压缩包…"), iconSpec, $"\"{appExePath}\" --command add_to_archive \"%1\"");
+
+            AddClassicTopVerb(@"Software\Classes\Directory\shell\ParcelZip_01_compress_zip", L10n.S("压缩为 .zip"), iconSpec, $"\"{appExePath}\" --command compress_zip \"%1\"");
+            AddClassicTopVerb(@"Software\Classes\Directory\shell\ParcelZip_02_compress_7z", L10n.S("压缩为 .7z"), iconSpec, $"\"{appExePath}\" --command compress_7z \"%1\"");
+            AddClassicTopVerb(@"Software\Classes\Directory\shell\ParcelZip_03_add_archive", L10n.S("添加到压缩包…"), iconSpec, $"\"{appExePath}\" --command add_to_archive \"%1\"");
+            return;
+        }
+
+        // Files: extract + preview + compress actions (submenu)
         using (var fileKey = Registry.CurrentUser.CreateSubKey(@"Software\Classes\*\shell\ParcelZip"))
         {
             fileKey.SetValue("MUIVerb", "ParcelZip");
@@ -303,7 +358,6 @@ public static class ShellIntegrationService
         }
 
         // Directories: compress actions only (never show Extract on a plain folder)
-        UnregisterClassicDirectorySubverbs();
         using (var dirKey = Registry.CurrentUser.CreateSubKey(@"Software\Classes\Directory\shell\ParcelZip"))
         {
             dirKey.SetValue("MUIVerb", "ParcelZip");
@@ -316,9 +370,13 @@ public static class ShellIntegrationService
         }
     }
 
-    private static void UnregisterClassicDirectorySubverbs()
+    private static void AddClassicTopVerb(string subKeyPath, string label, string iconSpec, string command)
     {
-        try { Registry.CurrentUser.DeleteSubKeyTree(@"Software\Classes\Directory\shell\ParcelZip", throwOnMissingSubKey: false); } catch { }
+        using var verb = Registry.CurrentUser.CreateSubKey(subKeyPath);
+        verb.SetValue("MUIVerb", label);
+        verb.SetValue("Icon", iconSpec);
+        using var cmd = verb.CreateSubKey("command");
+        cmd.SetValue(null, command);
     }
 
     private static void AddClassicSubVerb(RegistryKey parent, string subName, string label, string command)
@@ -333,12 +391,43 @@ public static class ShellIntegrationService
     {
         try { Registry.CurrentUser.DeleteSubKeyTree(@"Software\Classes\*\shell\ParcelZip", throwOnMissingSubKey: false); } catch { }
         try { Registry.CurrentUser.DeleteSubKeyTree(@"Software\Classes\Directory\shell\ParcelZip", throwOnMissingSubKey: false); } catch { }
+        foreach (var verb in ClassicFlatFileVerbs)
+        {
+            try { Registry.CurrentUser.DeleteSubKeyTree($@"Software\Classes\*\shell\{verb}", throwOnMissingSubKey: false); } catch { }
+        }
+        foreach (var verb in ClassicFlatDirVerbs)
+        {
+            try { Registry.CurrentUser.DeleteSubKeyTree($@"Software\Classes\Directory\shell\{verb}", throwOnMissingSubKey: false); } catch { }
+        }
     }
 
     private static bool CheckClassicContextMenuRegistered()
     {
         using var classic = Registry.CurrentUser.OpenSubKey(@"Software\Classes\*\shell\ParcelZip");
-        return classic is not null;
+        if (classic is not null) return true;
+        using var flat = Registry.CurrentUser.OpenSubKey(@"Software\Classes\*\shell\ParcelZip_01_open");
+        return flat is not null;
+    }
+
+    private static void EnsureSparsePackageAssetsInExternalLocation(string externalLocation)
+    {
+        try
+        {
+            var sourceAssetsDir = Path.Combine(externalLocation, "ShellExt", "SparsePackage", "Assets");
+            if (!Directory.Exists(sourceAssetsDir)) return;
+            var targetAssetsDir = Path.Combine(externalLocation, "Assets");
+            Directory.CreateDirectory(targetAssetsDir);
+            foreach (var name in new[] { "Square44x44Logo.png", "Square150x150Logo.png", "StoreLogo.png" })
+            {
+                var src = Path.Combine(sourceAssetsDir, name);
+                var dst = Path.Combine(targetAssetsDir, name);
+                if (File.Exists(src) && !File.Exists(dst))
+                {
+                    File.Copy(src, dst, overwrite: false);
+                }
+            }
+        }
+        catch { }
     }
 
     private static bool CheckSparsePackageInstalled()

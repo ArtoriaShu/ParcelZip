@@ -25,6 +25,7 @@ public struct MarkdownPreviewView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(14)
         }
+        .background(Color(nsColor: .textBackgroundColor))
         .environment(\.openURL, OpenURLAction { url in
             if let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
                 return .systemAction
@@ -38,7 +39,7 @@ public struct MarkdownPreviewView: View {
         switch block.kind {
         case .heading(let level, let text):
             VStack(alignment: .leading, spacing: 4) {
-                inlineText(text)
+                inlineText(text, precomputed: block.inlineAttributed)
                     .font(headingFont(for: level))
                     .foregroundStyle(.primary)
                 if level <= 2 {
@@ -49,7 +50,7 @@ public struct MarkdownPreviewView: View {
             .padding(.top, level == 1 ? 4 : 2)
 
         case .paragraph(let text):
-            inlineText(text)
+            inlineText(text, precomputed: block.inlineAttributed)
                 .font(.system(size: 12.5))
                 .lineSpacing(3)
                 .foregroundStyle(.primary)
@@ -76,6 +77,7 @@ public struct MarkdownPreviewView: View {
                 }
             }
             .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .strokeBorder(Color.primary.opacity(0.09), lineWidth: 1)
@@ -86,12 +88,13 @@ public struct MarkdownPreviewView: View {
                 RoundedRectangle(cornerRadius: 2)
                     .fill(Color.accentColor.opacity(0.65))
                     .frame(width: 3)
-                inlineText(text)
+                inlineText(text, precomputed: block.inlineAttributed)
                     .font(.system(size: 12.5))
                     .foregroundStyle(.secondary)
                     .lineSpacing(3)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .fixedSize(horizontal: false, vertical: true)
             .padding(.vertical, 4)
             .padding(.horizontal, 8)
             .background(Color.accentColor.opacity(0.05), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
@@ -105,7 +108,7 @@ public struct MarkdownPreviewView: View {
                         .font(.system(size: 12, weight: .semibold).monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
-                inlineText(text)
+                inlineText(text, precomputed: block.inlineAttributed)
                     .font(.system(size: 12.5))
                     .lineSpacing(2.5)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -116,8 +119,9 @@ public struct MarkdownPreviewView: View {
             ScrollView(.horizontal, showsIndicators: true) {
                 Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 0) {
                     GridRow {
-                        ForEach(Array(headers.enumerated()), id: \.offset) { _, cell in
-                            inlineText(cell)
+                        ForEach(Array(headers.enumerated()), id: \.offset) { colIdx, cell in
+                            let pre = (colIdx < block.tableHeaderAttributed.count) ? block.tableHeaderAttributed[colIdx] : nil
+                            inlineText(cell, precomputed: pre)
                                 .font(.system(size: 11.5, weight: .semibold))
                                 .frame(minWidth: 72, maxWidth: 240, alignment: .leading)
                                 .padding(.horizontal, 10)
@@ -131,8 +135,10 @@ public struct MarkdownPreviewView: View {
 
                     ForEach(Array(rows.enumerated()), id: \.offset) { idx, row in
                         GridRow {
-                            ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
-                                inlineText(cell)
+                            ForEach(Array(row.enumerated()), id: \.offset) { colIdx, cell in
+                                let pre = (idx < block.tableRowsAttributed.count && colIdx < block.tableRowsAttributed[idx].count)
+                                    ? block.tableRowsAttributed[idx][colIdx] : nil
+                                inlineText(cell, precomputed: pre)
                                     .font(.system(size: 11.5))
                                     .frame(minWidth: 72, maxWidth: 240, alignment: .leading)
                                     .padding(.horizontal, 10)
@@ -149,6 +155,7 @@ public struct MarkdownPreviewView: View {
                     }
                 }
                 .background(Color.primary.opacity(0.02), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
@@ -171,12 +178,11 @@ public struct MarkdownPreviewView: View {
         }
     }
 
-    private func inlineText(_ source: String) -> Text {
-        let options = AttributedString.MarkdownParsingOptions(
-            interpretedSyntax: .inlineOnlyPreservingWhitespace,
-            failurePolicy: .returnPartiallyParsedIfPossible
-        )
-        if let attr = try? AttributedString(markdown: source, options: options) {
+    private func inlineText(_ source: String, precomputed: AttributedString?) -> Text {
+        if let precomputed {
+            return Text(precomputed)
+        }
+        if let attr = MarkdownBlockParser.parseInline(source) {
             return Text(attr)
         }
         return Text(source)
@@ -198,9 +204,35 @@ public struct MarkdownBlock: Identifiable, Sendable {
 
     public let id: Int
     public let kind: Kind
+    public let inlineAttributed: AttributedString?
+    public let tableHeaderAttributed: [AttributedString?]
+    public let tableRowsAttributed: [[AttributedString?]]
+
+    public init(
+        id: Int,
+        kind: Kind,
+        inlineAttributed: AttributedString? = nil,
+        tableHeaderAttributed: [AttributedString?] = [],
+        tableRowsAttributed: [[AttributedString?]] = []
+    ) {
+        self.id = id
+        self.kind = kind
+        self.inlineAttributed = inlineAttributed
+        self.tableHeaderAttributed = tableHeaderAttributed
+        self.tableRowsAttributed = tableRowsAttributed
+    }
 }
 
 public enum MarkdownBlockParser {
+    public nonisolated static func parseInline(_ source: String) -> AttributedString? {
+        guard !source.isEmpty else { return nil }
+        let options = AttributedString.MarkdownParsingOptions(
+            interpretedSyntax: .inlineOnlyPreservingWhitespace,
+            failurePolicy: .returnPartiallyParsedIfPossible
+        )
+        return try? AttributedString(markdown: source, options: options)
+    }
+
     public nonisolated static func parse(_ source: String) -> [MarkdownBlock] {
         let normalized = source
             .replacingOccurrences(of: "\r\n", with: "\n")
@@ -211,7 +243,26 @@ public enum MarkdownBlockParser {
         var i = 0
 
         func append(_ kind: MarkdownBlock.Kind) {
-            result.append(MarkdownBlock(id: nextID, kind: kind))
+            let inlineAttr: AttributedString?
+            var headerAttrs: [AttributedString?] = []
+            var rowAttrs: [[AttributedString?]] = []
+            switch kind {
+            case .heading(_, let text), .paragraph(let text), .blockquote(let text), .listItem(_, _, _, let text):
+                inlineAttr = parseInline(text)
+            case .table(let headers, let rows):
+                inlineAttr = nil
+                headerAttrs = headers.map { parseInline($0) }
+                rowAttrs = rows.map { $0.map { parseInline($0) } }
+            case .codeBlock, .divider:
+                inlineAttr = nil
+            }
+            result.append(MarkdownBlock(
+                id: nextID,
+                kind: kind,
+                inlineAttributed: inlineAttr,
+                tableHeaderAttributed: headerAttrs,
+                tableRowsAttributed: rowAttrs
+            ))
             nextID += 1
         }
 

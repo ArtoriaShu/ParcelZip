@@ -252,9 +252,10 @@ public sealed class ArchiveEntry : IEquatable<ArchiveEntry>
         var parts = unified.Split('/', StringSplitOptions.RemoveEmptyEntries);
         Name = parts.Length > 0 ? parts[^1] : unified;
         ParentPath = parts.Length > 1 ? string.Join("/", parts[..^1]) : string.Empty;
+        FileExtension = System.IO.Path.GetExtension(Name).TrimStart('.').ToLowerInvariant();
     }
 
-    public string FileExtension => System.IO.Path.GetExtension(Name).TrimStart('.').ToLowerInvariant();
+    public string FileExtension { get; }
     public bool IsCameraRawFile => CameraRawExtensions.Contains(FileExtension);
     public bool IsSvgFile => FileExtension is "svg" or "svgz";
     public bool IsAnimatedImageCandidate => AnimatedExtensions.Contains(FileExtension);
@@ -433,11 +434,97 @@ public sealed class NaturalStringComparer : IComparer<string?>
         if (ReferenceEquals(x, y)) return 0;
         if (x is null) return -1;
         if (y is null) return 1;
+        if (TryCompareAsciiFast(x, y, out int fast))
+        {
+            return fast;
+        }
         if (OperatingSystem.IsWindows())
         {
             return StrCmpLogicalW(x, y);
         }
         return StringComparer.CurrentCultureIgnoreCase.Compare(x, y);
+    }
+
+    /// <summary>
+    /// Fast managed natural comparison for ASCII alphanumeric runs so sorting 100k+ entries avoids
+    /// per-comparison P/Invoke marshaling while preserving exact StrCmpLogicalW order for punctuation / Unicode.
+    /// </summary>
+    private static bool TryCompareAsciiFast(string x, string y, out int result)
+    {
+        int ix = 0, iy = 0;
+        int lx = x.Length, ly = y.Length;
+        while (ix < lx && iy < ly)
+        {
+            char cx = x[ix];
+            char cy = y[iy];
+            if (cx >= 128 || cy >= 128)
+            {
+                result = 0;
+                return false;
+            }
+            bool dx = cx is >= '0' and <= '9';
+            bool dy = cy is >= '0' and <= '9';
+            if (dx && dy)
+            {
+                int sx = ix, sy = iy;
+                while (ix < lx && x[ix] is >= '0' and <= '9') ix++;
+                while (iy < ly && y[iy] is >= '0' and <= '9') iy++;
+                int nx = sx, ny = sy;
+                while (nx < ix && x[nx] == '0') nx++;
+                while (ny < iy && y[ny] == '0') ny++;
+                int sigX = ix - nx;
+                int sigY = iy - ny;
+                if (sigX != sigY)
+                {
+                    result = sigX < sigY ? -1 : 1;
+                    return true;
+                }
+                for (int k = 0; k < sigX; k++)
+                {
+                    char a = x[nx + k], b = y[ny + k];
+                    if (a != b)
+                    {
+                        result = a < b ? -1 : 1;
+                        return true;
+                    }
+                }
+                // Equal numeric value: StrCmpLogicalW breaks ties by leading-zero count (more zeros first)
+                int lenX = ix - sx;
+                int lenY = iy - sy;
+                if (lenX != lenY)
+                {
+                    result = lenX > lenY ? -1 : 1;
+                    return true;
+                }
+                continue;
+            }
+            if (cx == cy)
+            {
+                ix++;
+                iy++;
+                continue;
+            }
+            char ux = cx is >= 'a' and <= 'z' ? (char)(cx - 32) : cx;
+            char uy = cy is >= 'a' and <= 'z' ? (char)(cy - 32) : cy;
+            if (ux == uy)
+            {
+                ix++;
+                iy++;
+                continue;
+            }
+            bool ax = ux is >= 'A' and <= 'Z';
+            bool ay = uy is >= 'A' and <= 'Z';
+            if ((ax || dx) && (ay || dy))
+            {
+                result = ux < uy ? -1 : 1;
+                return true;
+            }
+            // Fall back to StrCmpLogicalW for punctuation precedence differences
+            result = 0;
+            return false;
+        }
+        result = lx == ly ? 0 : (lx < ly ? -1 : 1);
+        return true;
     }
 }
 

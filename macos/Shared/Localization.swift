@@ -3,6 +3,7 @@ import Foundation
 public enum L10n {
     private static let lock = NSLock()
     private nonisolated(unsafe) static var cachedLanguage: AppLanguage = SharedFinderPreferences.load().appLanguage
+    private nonisolated(unsafe) static var cachedSystemLanguageCode: String?
     private nonisolated(unsafe) static var cachedBundles: [String: Bundle] = [:]
 
     public static let supportedLanguageCodes: [String] = [
@@ -16,6 +17,7 @@ public enum L10n {
     public static func setLanguage(_ language: AppLanguage) {
         lock.withLock {
             cachedLanguage = language
+            cachedSystemLanguageCode = nil
         }
     }
 
@@ -29,23 +31,30 @@ public enum L10n {
         if let explicit = lang.lprojCode {
             return explicit
         }
+        if preference == nil, let cached = lock.withLock({ cachedSystemLanguageCode }) {
+            return cached
+        }
         // Resolve from macOS preferred languages
+        var resolved = "en"
         for preferred in Locale.preferredLanguages {
             let lower = preferred.lowercased()
             if lower.hasPrefix("zh-hant") || lower.hasPrefix("zh-tw") || lower.hasPrefix("zh-hk") || lower.hasPrefix("zh-mo") {
-                return "zh-Hant"
+                resolved = "zh-Hant"; break
             }
             if lower.hasPrefix("zh") {
-                return "zh-Hans"
+                resolved = "zh-Hans"; break
             }
-            if lower.hasPrefix("ja") { return "ja" }
-            if lower.hasPrefix("ko") { return "ko" }
-            if lower.hasPrefix("de") { return "de" }
-            if lower.hasPrefix("fr") { return "fr" }
-            if lower.hasPrefix("es") { return "es" }
-            if lower.hasPrefix("en") { return "en" }
+            if lower.hasPrefix("ja") { resolved = "ja"; break }
+            if lower.hasPrefix("ko") { resolved = "ko"; break }
+            if lower.hasPrefix("de") { resolved = "de"; break }
+            if lower.hasPrefix("fr") { resolved = "fr"; break }
+            if lower.hasPrefix("es") { resolved = "es"; break }
+            if lower.hasPrefix("en") { resolved = "en"; break }
         }
-        return "en"
+        if preference == nil {
+            lock.withLock { cachedSystemLanguageCode = resolved }
+        }
+        return resolved
     }
 
     public static var currentLocale: Locale {

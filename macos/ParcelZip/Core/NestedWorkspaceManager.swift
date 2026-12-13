@@ -60,19 +60,29 @@ public final class NestedWorkspaceManager: @unchecked Sendable {
         let directory = url.resolvingSymlinksInPath().standardizedFileURL
         let root = rootDirectory.resolvingSymlinksInPath().standardizedFileURL
         guard directory.deletingLastPathComponent().path == root.path else { return }
-        lock.withLock {
-            let registeredURL = rootDirectory.appendingPathComponent(directory.lastPathComponent, isDirectory: true)
-            if Self.isDirectory(rootDirectory) {
+        let registeredURL = rootDirectory.appendingPathComponent(directory.lastPathComponent, isDirectory: true)
+        let shouldRemove = lock.withLock { () -> Bool in
+            activeDirectories.remove(registeredURL)
+            return Self.isDirectory(rootDirectory)
+        }
+        guard shouldRemove else { return }
+        if Thread.isMainThread {
+            DispatchQueue.global(qos: .utility).async {
                 try? FileManager.default.removeItem(at: registeredURL)
             }
-            activeDirectories.remove(registeredURL)
+        } else {
+            try? FileManager.default.removeItem(at: registeredURL)
         }
     }
 
     public func releaseAllScratchDirectories() {
-        lock.withLock {
-            try? FileManager.default.removeItem(at: rootDirectory)
+        let toRemove = lock.withLock { () -> [URL] in
+            let dirs = Array(activeDirectories)
             activeDirectories.removeAll()
+            return dirs
+        }
+        for dir in toRemove {
+            try? FileManager.default.removeItem(at: dir)
         }
     }
 
@@ -141,6 +151,7 @@ public final class NestedWorkspaceManager: @unchecked Sendable {
             } catch ArchiveEngineError.passwordRequired, ArchiveEngineError.wrongPassword {
                 // A password from another layer may have been tried automatically.
             }
+            try SmartExtractService.checkCancellation(taskHandle)
             let (result, password) = try await runVerifiedPasswordAttempt(perform) {
                 await passwordProvider(name, false, $0)
             }
@@ -249,6 +260,11 @@ public final class NestedWorkspaceManager: @unchecked Sendable {
                 currentURL = primaryURL
                 layers.append(primaryName)
                 layerPath = childPath
+                // Previous layer's scratch directory is no longer needed once the child layer is extracted.
+                while cleanupDirs.count > 1 {
+                    let old = cleanupDirs.removeFirst()
+                    releaseScratchDirectory(old)
+                }
                 try await ensureLayerPasswordVerified(for: currentURL, layerName: primaryName, layerEntries: entries, layerMetadata: currentMetadata)
                 continue
             }
@@ -303,6 +319,10 @@ public final class NestedWorkspaceManager: @unchecked Sendable {
             currentURL = extracted
             layers.append(entry.name)
             layerPath = childPath
+            while cleanupDirs.count > 1 {
+                let old = cleanupDirs.removeFirst()
+                releaseScratchDirectory(old)
+            }
             try await ensureLayerPasswordVerified(for: currentURL, layerName: entry.name, layerEntries: entries, layerMetadata: currentMetadata)
         }
 

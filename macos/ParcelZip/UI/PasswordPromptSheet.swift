@@ -108,6 +108,7 @@ public struct PasswordPromptSheet: View {
                         .pzHoverHighlight()
                 }
                 .buttonStyle(.pzPressable)
+                .accessibilityLabel(revealPassword ? L10n.s("隐藏密码") : L10n.s("显示密码"))
                 .help(revealPassword ? L10n.s("隐藏密码") : L10n.s("显示密码"))
             }
             .disabled(submission != nil)
@@ -188,20 +189,23 @@ public struct PasswordPromptSheet: View {
         rejectedPassword = false
         verificationError = nil
         submission = Task { @MainActor in
-            defer { submission = nil }
             do {
                 try await onSubmit(entered, reuse)
+                submission = nil
             } catch ArchiveEngineError.passwordRequired, ArchiveEngineError.wrongPassword {
+                submission = nil
                 guard !Task.isCancelled else { return }
                 rejectedPassword = true
-                isFocused = true
+                Task { @MainActor in isFocused = true }
                 shakePasswordField()
             } catch is CancellationError {
+                submission = nil
                 return
             } catch {
+                submission = nil
                 guard !Task.isCancelled else { return }
                 verificationError = error.localizedDescription
-                isFocused = true
+                Task { @MainActor in isFocused = true }
             }
         }
     }

@@ -16,6 +16,7 @@ public struct MainWindowView: View {
     @State private var isSidebarVisible: Bool = AppSettings.shared.showSidebarByDefault
     @State private var splitProportionRequest: SplitProportionRequest?
     @FocusState private var isSearchFocused: Bool
+    @FocusState private var isGalleryFocused: Bool
 
     private var hostedWindow: NSWindow? { windowBox.window }
 
@@ -40,7 +41,6 @@ public struct MainWindowView: View {
                 }
             }
             .animation(PZMotion.smooth, value: viewModel.isArchiveOpen)
-            .id(settings.appLanguage)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
                 handleDropProviders(providers)
@@ -367,6 +367,7 @@ public struct MainWindowView: View {
                     .frame(maxWidth: 520)
                     .fixedSize(horizontal: false, vertical: true)
                     .pzFloatingSurface(Capsule())
+                    .allowsHitTesting(false)
                     .id(toast)
                     .transition(PZMotion.floatingTransition)
             }
@@ -422,11 +423,21 @@ public struct MainWindowView: View {
                     } else if viewModel.layout == .gallery {
                         PreviewInspectorView(viewModel: viewModel)
                             .focusable()
+                            .focusEffectDisabled()
+                            .focused($isGalleryFocused)
+                            .onAppear { isGalleryFocused = true }
                             .onMoveCommand { direction in
                                 if direction == .left || direction == .up { viewModel.selectPreviousPreviewItem() }
                                 else { viewModel.selectNextPreviewItem() }
                             }
-                            .onKeyPress(.space) { viewModel.toggleLightboxForSelected(); return .handled }
+                            .onKeyPress(.space) {
+                                if AppSettings.shared.useLightboxOnSpacebar {
+                                    viewModel.toggleLightboxForSelected()
+                                } else {
+                                    Task { await viewModel.toggleQuickLookForSelected() }
+                                }
+                                return .handled
+                            }
                     } else {
                         ArchiveFileListView(viewModel: viewModel)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -506,28 +517,246 @@ public struct MainWindowView: View {
     @State private var showTasks = false
     @State private var searching = false
     @AppStorage("recordRecent") private var recordRecent = false
+    @AppStorage("showRecentOnWelcome") private var showRecentOnWelcome = false
     @AppStorage("recentArchives") private var recentData = Data()
     private var recent: [String] { (try? JSONDecoder().decode([String].self, from: recentData)) ?? [] }
+    private var showSplitWelcome: Bool { recordRecent && showRecentOnWelcome && !recent.isEmpty }
+    @State private var hoveredRecentPath: String?
 
-    private var recentMenu: some View {
-        Menu(L10n.s("最近打开")) {
+    private var recentToolbarMenu: some View {
+        Menu {
             Toggle(L10n.s("记录最近打开"), isOn: $recordRecent)
             if recordRecent {
-                ForEach(recent, id: \.self) { path in
-                    Menu(path) {
-                        Button(L10n.s("打开压缩包…")) {
+                Toggle(L10n.s("在欢迎页显示最近打开"), isOn: $showRecentOnWelcome)
+                if !recent.isEmpty {
+                    Divider()
+                    ForEach(recent, id: \.self) { path in
+                        Button(URL(fileURLWithPath: path).lastPathComponent) {
                             Task { await viewModel.openArchive(url: URL(fileURLWithPath: path)) }
-                        }
-                        Button(L10n.s("移除记录")) {
-                            recentData = (try? JSONEncoder().encode(recent.filter { $0 != path })) ?? Data()
                         }
                     }
                 }
-                Button(L10n.s("清空记录")) { recentData = Data() }.disabled(recent.isEmpty)
+                Divider()
+                Button(L10n.s("清空记录")) { recentData = Data() }
+                    .disabled(recent.isEmpty)
+            }
+        } label: {
+            Label(L10n.s("最近打开"), systemImage: "clock")
+        }
+        .menuIndicator(.hidden)
+        .help(L10n.s("最近打开"))
+        .onChange(of: recordRecent) { _, enabled in if !enabled { recentData = Data() } }
+    }
+
+    private func abbreviatedParentDirectory(for path: String) -> String {
+        let dir = URL(fileURLWithPath: path).deletingLastPathComponent().path
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        if dir == home { return "~" }
+        if dir.hasPrefix(home + "/") {
+            return "~" + dir.dropFirst(home.count)
+        }
+        return dir
+    }
+
+    private func isDisguisedMediaExtension(_ path: String) -> Bool {
+        let ext = URL(fileURLWithPath: path).pathExtension.lowercased()
+        return ["mp4", "m4v", "mov", "mkv", "avi", "webm", "jpg", "jpeg", "png", "gif", "webp"].contains(ext)
+    }
+
+    private var welcomeSplitCard: some View {
+        HStack(spacing: 0) {
+            VStack(spacing: 16) {
+                welcomeEmblem(size: 84)
+                    .pzEntrance(delay: 0.02)
+
+                VStack(spacing: 5) {
+                    Text("ParcelZip")
+                        .font(.system(size: 22, weight: .bold, design: .rounded))
+                        .tracking(-0.3)
+                    Text(L10n.s("拖入 .mp4、.jpg 等文件即可识别"))
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                .pzEntrance(delay: 0.06)
+
+                welcomeStatusBlock
+
+                VStack(spacing: 8) {
+                    Button {
+                        viewModel.openArchiveViaPanel()
+                    } label: {
+                        Label(L10n.s("打开压缩包…"), systemImage: "folder.badge.plus")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .pzWelcomeButtonHover(prominent: true)
+
+                    Button {
+                        viewModel.openCreateArchiveSheet()
+                    } label: {
+                        Label(L10n.s("新建压缩包…"), systemImage: "plus.rectangle.on.folder")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+                    .pzWelcomeButtonHover()
+
+                    Button {
+                        viewModel.openRepairSheetViaPanel()
+                    } label: {
+                        Label(L10n.s("修复压缩包"), systemImage: "wrench.and.screwdriver")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+                    .pzWelcomeButtonHover()
+                }
+                .padding(.top, 2)
+                .pzEntrance(delay: 0.1)
+            }
+            .padding(.horizontal, 28)
+            .padding(.vertical, 32)
+            .frame(width: 286)
+
+            Divider()
+
+            VStack(spacing: 0) {
+                HStack(spacing: 6) {
+                    Label(L10n.s("最近打开"), systemImage: "clock")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button(L10n.s("清空记录")) {
+                        withAnimation(PZMotion.smooth) { recentData = Data() }
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .pzHoverHighlight(cornerRadius: 6)
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 15)
+                .padding(.bottom, 11)
+
+                Divider()
+
+                ScrollView(.vertical, showsIndicators: false) {
+                    LazyVStack(spacing: 3) {
+                        ForEach(Array(recent.prefix(8)), id: \.self) { path in
+                            let name = URL(fileURLWithPath: path).lastPathComponent
+                            let parent = abbreviatedParentDirectory(for: path)
+                            let isMedia = isDisguisedMediaExtension(path)
+                            let isHovered = hoveredRecentPath == path
+                            HStack(spacing: 11) {
+                                Image(systemName: isMedia ? "film.stack" : "doc.zipper")
+                                    .font(.system(size: 14, weight: .medium))
+                                    .foregroundStyle(isMedia ? Color.orange : Color.accentColor)
+                                    .frame(width: 32, height: 32)
+                                    .background(
+                                        (isMedia ? Color.orange : Color.accentColor).opacity(0.11),
+                                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    )
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(name)
+                                        .font(.system(size: 12.5, weight: .medium))
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                    Text(parent)
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(.tertiary)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+
+                                Button {
+                                    withAnimation(PZMotion.snappy) {
+                                        recentData = (try? JSONEncoder().encode(recent.filter { $0 != path })) ?? Data()
+                                    }
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 22, height: 22)
+                                        .background(Color.primary.opacity(isHovered ? 0.08 : 0), in: Circle())
+                                }
+                                .buttonStyle(.plain)
+                                .opacity(isHovered ? 1 : 0)
+                                .help(L10n.s("移除记录"))
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(Color.primary.opacity(isHovered ? 0.06 : 0))
+                            )
+                            .contentShape(Rectangle())
+                            .onHover { over in hoveredRecentPath = over ? path : (hoveredRecentPath == path ? nil : hoveredRecentPath) }
+                            .onTapGesture {
+                                Task { await viewModel.openArchive(url: URL(fileURLWithPath: path)) }
+                            }
+                            .help(path)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 10)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(nsColor: .windowBackgroundColor).opacity(0.45))
+        }
+        .frame(maxWidth: 740)
+        .frame(minHeight: 344, maxHeight: 410)
+        .background(
+            RoundedRectangle(cornerRadius: PZRadius.hero, style: .continuous)
+                .fill(Color(nsColor: .controlBackgroundColor))
+        )
+        .clipShape(RoundedRectangle(cornerRadius: PZRadius.hero, style: .continuous))
+        .overlay(welcomeCardBorder)
+        .shadow(color: .black.opacity(0.05), radius: 1, x: 0, y: 1)
+        .shadow(color: (isDropTargeted ? Color.accentColor : Color.black).opacity(isDropTargeted ? 0.22 : 0.08),
+                radius: isDropTargeted ? 30 : 24, x: 0, y: isDropTargeted ? 8 : 12)
+        .scaleEffect(isDropTargeted && !PZMotion.reduceMotion ? 1.015 : 1)
+        .pzEntrance(delay: 0, offset: 14)
+    }
+
+    private var welcomeStatusBlock: some View {
+        Group {
+            if viewModel.isLoadingArchive {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(L10n.s("正在解析压缩包结构…"))
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.top, 4)
+                .transition(.opacity)
+            } else if let err = viewModel.loadErrorMessage {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                        .symbolEffect(.bounce, value: err)
+                    Text(err)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(Color.orange.opacity(0.22), lineWidth: 0.5)
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.96)))
             }
         }
-        .onChange(of: recordRecent) { _, enabled in if !enabled { recentData = Data() } }
-        .fixedSize()
+        .animation(PZMotion.snappy, value: viewModel.isLoadingArchive)
+        .animation(PZMotion.snappy, value: viewModel.loadErrorMessage)
     }
 
     @AppStorage("iconSide") private var iconSide = 128.0
@@ -536,8 +765,10 @@ public struct MainWindowView: View {
     private var browserControls: some View {
         HStack(spacing: 6) {
             if viewModel.layout == .grid {
-                Slider(value: $iconSide, in: 64...256, step: 1)
-                    .frame(width: 84).accessibilityLabel(L10n.s("图标大小"))
+                Slider(value: $iconSide, in: 64...256)
+                    .controlSize(.small)
+                    .frame(width: 84)
+                    .accessibilityLabel(L10n.s("图标大小"))
             }
             if viewModel.imageScope > 0 {
                 Button { viewModel.imageScope = 0 } label: {
@@ -569,11 +800,11 @@ public struct MainWindowView: View {
                 }
                 Button(L10n.s("高级搜索")) { searching = true }
                 Menu(L10n.s("排序")) {
-                    Button(L10n.s("名称")) { sortBy(.name) }
-                    Button(L10n.s("原始大小")) { sortBy(.size) }
-                    Button(L10n.s("类型")) { sortBy(.kind) }
-                    Button(L10n.s("修改时间")) { sortBy(.modifiedDate) }
-                    Button(L10n.s("压缩率")) { sortBy(.ratio) }
+                    sortMenuButton(L10n.s("名称"), column: .name)
+                    sortMenuButton(L10n.s("原始大小"), column: .size)
+                    sortMenuButton(L10n.s("类型"), column: .kind)
+                    sortMenuButton(L10n.s("修改时间"), column: .modifiedDate)
+                    sortMenuButton(L10n.s("压缩率"), column: .ratio)
                 }
                 Picker(L10n.s("默认视图"), selection: $layoutPolicy) {
                     Text(L10n.s("智能选择")).tag("auto")
@@ -582,13 +813,33 @@ public struct MainWindowView: View {
                     Text(L10n.s("记住上次视图")).tag("last")
                 }
             } label: {
-                Label(L10n.s("视图"), systemImage: viewModel.layout == .list ? "list.bullet" : "square.grid.2x2")
+                let icon = switch viewModel.layout {
+                case .list: "list.bullet"
+                case .grid: "square.grid.2x2"
+                case .gallery: "rectangle.stack"
+                }
+                Label(L10n.s("视图"), systemImage: icon)
                     .labelStyle(.iconOnly)
             }
-            .fixedSize().help(L10n.s("视图"))
+            .fixedSize()
+            .pzHelp(L10n.s("视图"))
+            .accessibilityLabel(L10n.s("视图"))
             .onChange(of: layoutPolicy) { _, _ in
                 viewModel.restoreLayout(reset: true)
                 viewModel.refreshPreviewForSelection()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func sortMenuButton(_ title: String, column: ArchiveSortColumn) -> some View {
+        Button {
+            sortBy(column)
+        } label: {
+            if viewModel.sortColumn == column {
+                Label(title, systemImage: viewModel.sortAscending ? "chevron.up" : "chevron.down")
+            } else {
+                Text(title)
             }
         }
     }
@@ -939,6 +1190,7 @@ public struct MainWindowView: View {
                 Text(L10n.f("共 %d 个文件 · %@", viewModel.totalFileCount, viewModel.totalUncompressedSize.map(formatByteCount) ?? "—"))
                     .font(.system(size: 11.5).monospacedDigit())
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
                     .contentTransition(.numericText())
                     .animation(PZMotion.snappy, value: viewModel.totalFileCount)
             }
@@ -950,35 +1202,40 @@ public struct MainWindowView: View {
                     Label(viewModel.archiveComment != nil ? L10n.s("注释") : L10n.s("添加注释"),
                           systemImage: viewModel.archiveComment != nil ? "text.bubble.fill" : "text.bubble")
                         .font(.system(size: 11, weight: viewModel.archiveComment != nil ? .semibold : .regular))
+                        .lineLimit(1)
                 }
                 .buttonStyle(.link)
+                .fixedSize()
                 .pzHelp(viewModel.archiveComment != nil ? L10n.s("查看压缩包注释") : L10n.s("为当前 ZIP 添加注释"))
             }
 
-            if !viewModel.selectedEntries.isEmpty {
+            if !viewModel.selectedEntryIDs.isEmpty {
+                let selectedCount = viewModel.selectedEntryIDs.count
                 HStack(spacing: 12) {
                     Divider().frame(height: 12)
-                    Text(L10n.f("已选 %d 项（%@）", viewModel.selectedEntries.count, viewModel.selectedTotalSize.map(formatByteCount) ?? "—"))
+                    Text(L10n.f("已选 %d 项（%@）", selectedCount, viewModel.selectedTotalSize.map(formatByteCount) ?? "—"))
                         .font(.system(size: 11.5).monospacedDigit())
                         .foregroundStyle(.primary)
+                        .lineLimit(1)
                         .contentTransition(.numericText())
-                    Button(L10n.f("提取所选（%d）", viewModel.selectedEntries.count)) {
+                    Button(L10n.f("提取所选（%d）", selectedCount)) {
                         viewModel.extractToChosenFolder(selectedOnly: true)
-                    }.buttonStyle(.link).lineLimit(1)
+                    }.buttonStyle(.link).lineLimit(1).fixedSize()
                 }
-                .transition(.opacity.combined(with: .move(edge: .leading)))
+                .transition(PZMotion.reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .leading)))
             }
 
             Spacer()
             Button { showTasks.toggle() } label: {
                 Label(L10n.s("任务中心"), systemImage: "list.bullet.rectangle")
+                    .lineLimit(1)
             }.buttonStyle(.link).fixedSize()
             .popover(isPresented: $showTasks) { BrowserTasksPanel(model: viewModel) }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
         .background(.bar)
-        .animation(PZMotion.snappy, value: viewModel.selectedEntries.count)
+        .animation(PZMotion.snappy, value: viewModel.selectedEntryIDs.count)
         .animation(PZMotion.smooth, value: viewModel.isLoadingArchive)
     }
 
@@ -988,111 +1245,84 @@ public struct MainWindowView: View {
         VStack(spacing: 22) {
             Spacer(minLength: 0)
 
-            VStack(spacing: 18) {
-                welcomeEmblem
-                    .pzEntrance(delay: 0.02)
+            if showSplitWelcome {
+                welcomeSplitCard
+            } else {
+                VStack(spacing: 18) {
+                    welcomeEmblem(size: 104)
+                        .pzEntrance(delay: 0.02)
 
-                VStack(spacing: 7) {
-                    Text(L10n.s("欢迎使用 ParcelZip"))
-                        .font(.system(size: 26, weight: .bold, design: .rounded))
-                        .tracking(-0.3)
-                    Text(L10n.s("原生 macOS 压缩管理器，可直接打开嵌在视频或图片中的压缩包"))
-                        .font(.system(size: 13.5))
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                }
-                .pzEntrance(delay: 0.08)
+                    VStack(spacing: 7) {
+                        Text(L10n.s("欢迎使用 ParcelZip"))
+                            .font(.system(size: 26, weight: .bold, design: .rounded))
+                            .tracking(-0.3)
+                        Text(L10n.s("原生 macOS 压缩管理器，可直接打开嵌在视频或图片中的压缩包"))
+                            .font(.system(size: 13.5))
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
+                    .pzEntrance(delay: 0.08)
 
-                Group {
-                    if viewModel.isLoadingArchive {
-                        HStack(spacing: 8) {
-                            ProgressView().controlSize(.small)
-                            Text(L10n.s("正在解析压缩包结构…"))
-                                .font(.system(size: 12.5))
-                                .foregroundStyle(.secondary)
+                    welcomeStatusBlock
+
+                    HStack(spacing: 10) {
+                        Button {
+                            viewModel.openArchiveViaPanel()
+                        } label: {
+                            Label(L10n.s("打开压缩包…"), systemImage: "folder.badge.plus")
+                                .frame(minWidth: 130)
                         }
-                        .padding(.top, 4)
-                        .transition(.opacity)
-                    } else if let err = viewModel.loadErrorMessage {
-                        HStack(spacing: 8) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(.orange)
-                                .symbolEffect(.bounce, value: err)
-                            Text(err)
-                                .font(.system(size: 12.5))
-                                .foregroundStyle(.secondary)
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                        .pzWelcomeButtonHover(prominent: true)
+
+                        Button {
+                            viewModel.openCreateArchiveSheet()
+                        } label: {
+                            Label(L10n.s("新建压缩包…"), systemImage: "plus.rectangle.on.folder")
+                                .frame(minWidth: 130)
                         }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .strokeBorder(Color.orange.opacity(0.22), lineWidth: 0.5)
-                        )
-                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                        .buttonStyle(.bordered)
+                        .controlSize(.large)
+                        .pzWelcomeButtonHover()
+
+                        Button {
+                            viewModel.openRepairSheetViaPanel()
+                        } label: {
+                            Label(L10n.s("修复压缩包"), systemImage: "wrench.and.screwdriver")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.large)
+                        .pzWelcomeButtonHover()
                     }
+                    .padding(.top, 4)
+                    .pzEntrance(delay: 0.14)
                 }
-                .animation(PZMotion.snappy, value: viewModel.isLoadingArchive)
-                .animation(PZMotion.snappy, value: viewModel.loadErrorMessage)
+                .padding(.horizontal, 36)
+                .padding(.vertical, 34)
+                .frame(maxWidth: 600)
+                .background(
+                    RoundedRectangle(cornerRadius: PZRadius.hero, style: .continuous)
+                        .fill(Color(nsColor: .controlBackgroundColor))
+                )
+                .overlay(welcomeCardBorder)
+                .shadow(color: .black.opacity(0.05), radius: 1, x: 0, y: 1)
+                .shadow(color: (isDropTargeted ? Color.accentColor : Color.black).opacity(isDropTargeted ? 0.22 : 0.08),
+                        radius: isDropTargeted ? 30 : 24, x: 0, y: isDropTargeted ? 8 : 12)
+                .scaleEffect(isDropTargeted && !PZMotion.reduceMotion ? 1.015 : 1)
+                .pzEntrance(delay: 0, offset: 14)
 
-                HStack(spacing: 10) {
-                    Button {
-                        viewModel.openArchiveViaPanel()
-                    } label: {
-                        Label(L10n.s("打开压缩包…"), systemImage: "folder.badge.plus")
-                            .frame(minWidth: 130)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                    .pzWelcomeButtonHover(prominent: true)
-
-                    Button {
-                        viewModel.openCreateArchiveSheet()
-                    } label: {
-                        Label(L10n.s("新建压缩包…"), systemImage: "plus.rectangle.on.folder")
-                            .frame(minWidth: 130)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)
-                    .pzWelcomeButtonHover()
-
-                    Button {
-                        viewModel.openRepairSheetViaPanel()
-                    } label: {
-                        Label(L10n.s("修复压缩包"), systemImage: "wrench.and.screwdriver")
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)
-                    .pzWelcomeButtonHover()
+                HStack(spacing: 12) {
+                    featureChip(icon: "film.stack", tint: .orange, title: L10n.s("识别伪装压缩包"), detail: L10n.s("拖入 .mp4、.jpg 等文件即可识别"))
+                        .pzEntrance(delay: 0.2)
+                    featureChip(icon: "eye", tint: .accentColor, title: L10n.s("包内图片预览"), detail: L10n.s("大型压缩包内的图片也能即时预览"))
+                        .pzEntrance(delay: 0.25)
+                    featureChip(icon: "square.stack.3d.down.right", tint: .green, title: L10n.s("嵌套压缩包逐层解压"), detail: L10n.s("多层嵌套一次解压，自动清理临时文件"))
+                        .pzEntrance(delay: 0.3)
                 }
-                .padding(.top, 4)
-                .pzEntrance(delay: 0.14)
-                recentMenu
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 820)
             }
-            .padding(.horizontal, 36)
-            .padding(.vertical, 34)
-            .frame(maxWidth: 600)
-            .background(
-                RoundedRectangle(cornerRadius: PZRadius.hero, style: .continuous)
-                    .fill(Color(nsColor: .controlBackgroundColor))
-            )
-            .overlay(welcomeCardBorder)
-            .shadow(color: .black.opacity(0.05), radius: 1, x: 0, y: 1)
-            .shadow(color: (isDropTargeted ? Color.accentColor : Color.black).opacity(isDropTargeted ? 0.22 : 0.08),
-                    radius: isDropTargeted ? 30 : 24, x: 0, y: isDropTargeted ? 8 : 12)
-            .scaleEffect(isDropTargeted && !PZMotion.reduceMotion ? 1.015 : 1)
-            .pzEntrance(delay: 0, offset: 14)
-
-            HStack(spacing: 12) {
-                featureChip(icon: "film.stack", tint: .orange, title: L10n.s("识别伪装压缩包"), detail: L10n.s("拖入 .mp4、.jpg 等文件即可识别"))
-                    .pzEntrance(delay: 0.2)
-                featureChip(icon: "eye", tint: .accentColor, title: L10n.s("包内图片预览"), detail: L10n.s("大型压缩包内的图片也能即时预览"))
-                    .pzEntrance(delay: 0.25)
-                featureChip(icon: "square.stack.3d.down.right", tint: .green, title: L10n.s("嵌套压缩包逐层解压"), detail: L10n.s("多层嵌套一次解压，自动清理临时文件"))
-                    .pzEntrance(delay: 0.3)
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: 760)
 
             Text(L10n.s("松开鼠标即可打开压缩包或添加到归档"))
                 .font(.system(size: 11.5))
@@ -1105,15 +1335,16 @@ public struct MainWindowView: View {
         .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(welcomeBackdrop)
+        .animation(PZMotion.smooth, value: showSplitWelcome)
     }
 
     /// The app icon itself (the brand cube), as in onboarding and on the Windows welcome card; a drop
     /// target lifts it and pins an arrow badge to its corner.
-    private var welcomeEmblem: some View {
+    private func welcomeEmblem(size: CGFloat = 104) -> some View {
         Image(nsImage: NSApp.applicationIconImage)
             .resizable()
             .interpolation(.high)
-            .frame(width: 104, height: 104)
+            .frame(width: size, height: size)
             .overlay(alignment: .bottomTrailing) {
                 if isDropTargeted {
                     Image(systemName: "arrow.down")
@@ -1121,7 +1352,7 @@ public struct MainWindowView: View {
                         .foregroundStyle(.white)
                         .frame(width: 30, height: 30)
                         .background(Circle().fill(Color.accentColor))
-                        .overlay(Circle().strokeBorder(Color(nsColor: .windowBackgroundColor), lineWidth: 3))
+                        .overlay(Circle().strokeBorder(Color(nsColor: .controlBackgroundColor), lineWidth: 3))
                         .shadow(color: Color.accentColor.opacity(0.35), radius: 7, y: 3)
                         .offset(x: -6, y: -6)
                         .transition(.scale(scale: 0.6).combined(with: .opacity))
@@ -1239,6 +1470,8 @@ public struct MainWindowView: View {
                 Label(L10n.s("新建"), systemImage: "plus.rectangle.on.folder")
             }
             .help(L10n.s("创建新压缩包 (⌘N)"))
+
+            recentToolbarMenu
         }
 
         if viewModel.isArchiveOpen {
@@ -1259,7 +1492,7 @@ public struct MainWindowView: View {
                     }
                     Divider()
                     Button(L10n.s("解压到指定目录…")) { viewModel.extractToChosenFolder(selectedOnly: false) }
-                    if !viewModel.selectedEntries.isEmpty {
+                    if !viewModel.selectedEntryIDs.isEmpty {
                         Button(L10n.s("仅提取选中项到…")) { viewModel.extractToChosenFolder(selectedOnly: true) }
                     }
                 } label: {
@@ -1268,8 +1501,8 @@ public struct MainWindowView: View {
                 } primaryAction: {
                     viewModel.smartExtractCurrentArchive()
                 }
-                // AppKit caches the split button's menu after its first opening.
-                .id(viewModel.selectedEntryIDs.isEmpty)
+                // AppKit caches the split button's menu after its first opening; invalidate on every dynamic input.
+                .id("\(viewModel.selectedEntryIDs.isEmpty)-\(viewModel.archiveListingID)-\(viewModel.singleNestedCandidate?.id ?? "")-\(viewModel.smartExtractMenuTitle)-\(settings.appLanguage.rawValue)")
                 .help(L10n.s("智能解压（下拉查看精确目标路径与更多模式）"))
             }
 
@@ -1303,7 +1536,7 @@ public struct MainWindowView: View {
                 } label: {
                     Label(L10n.s("删除"), systemImage: "trash")
                 }
-                .disabled(!viewModel.isEditableArchive || viewModel.selectedEntries.isEmpty)
+                .disabled(!viewModel.isEditableArchive || viewModel.selectedEntryIDs.isEmpty)
                 .help(L10n.s("删除选中条目"))
             }
 
@@ -1550,6 +1783,7 @@ private struct IntegrityReportSheet: View {
         .padding(20)
         .frame(width: 440)
         .onAppear { didAppear = true }
+        .onExitCommand(perform: onClose)
     }
 }
 
@@ -1579,13 +1813,13 @@ private struct RenameEntrySheet: View {
                 .textFieldStyle(.roundedBorder)
                 .focused($focused)
                 .onSubmit {
-                    if isValidName { onCommit(name) }
+                    if isValidName { onCommit(name.trimmingCharacters(in: .whitespacesAndNewlines)) }
                 }
             HStack {
                 Spacer()
                 Button(L10n.s("取消"), role: .cancel, action: onCancel)
                     .keyboardShortcut(.cancelAction)
-                Button(L10n.s("重命名")) { onCommit(name) }
+                Button(L10n.s("重命名")) { onCommit(name.trimmingCharacters(in: .whitespacesAndNewlines)) }
                     .keyboardShortcut(.defaultAction)
                     .buttonStyle(.borderedProminent)
                     .disabled(!isValidName)

@@ -39,10 +39,16 @@ public final class FileAssociationModel: ObservableObject {
     @Published public private(set) var banner: Banner?
 
     public let formats: [ArchiveFormatEntry]
-    private var activationObserver: NSObjectProtocol?
+    private nonisolated(unsafe) var activationObserver: NSObjectProtocol?
 
     public init() {
         formats = ArchiveFormatCatalog.formats(infoDictionary: Bundle.main.infoDictionary ?? [:])
+    }
+
+    deinit {
+        if let activationObserver {
+            NotificationCenter.default.removeObserver(activationObserver)
+        }
     }
 
     public var associatedCount: Int { items.filter { $0.state == .associated }.count }
@@ -103,7 +109,10 @@ public final class FileAssociationModel: ObservableObject {
             healthy = defaultURL.standardizedFileURL.resolvingSymlinksInPath()
                 == Bundle.main.bundleURL.standardizedFileURL.resolvingSymlinksInPath()
         }
-        let name = defaultURL.map { FileManager.default.displayName(atPath: $0.path).replacingOccurrences(of: ".app", with: "") }
+        let name = defaultURL.map { url -> String in
+            let display = FileManager.default.displayName(atPath: url.path)
+            return display.hasSuffix(".app") ? String(display.dropLast(4)) : display
+        }
         return AssociationStatusItem(format: format, state: state, defaultAppName: name, registrationHealthy: healthy)
     }
 
@@ -144,17 +153,21 @@ public final class FileAssociationModel: ObservableObject {
                 outcomes[format.id] = .needsUserAction
                 continue
             }
+            let confirmed: (ArchiveFormatEntry) -> Bool = { entry in
+                let q = Self.query(entry)
+                return q.state == .associated && q.registrationHealthy
+            }
             switch await requestDefaultApplication(appURL: appURL, type: type, timeout: Self.requestTimeout) {
             case .done:
-                outcomes[format.id] = Self.query(format).state == .associated ? .defaultConfirmed : .needsUserAction
+                outcomes[format.id] = confirmed(format) ? .defaultConfirmed : .needsUserAction
             case .timedOut:
                 systemStoppedAnswering = true
-                outcomes[format.id] = Self.query(format).state == .associated ? .defaultConfirmed : .needsUserAction
+                outcomes[format.id] = confirmed(format) ? .defaultConfirmed : .needsUserAction
             case .cancelled:
                 // The user kept the current app in the system prompt; read back in case it still changed.
-                outcomes[format.id] = Self.query(format).state == .associated ? .defaultConfirmed : .cancelled
+                outcomes[format.id] = confirmed(format) ? .defaultConfirmed : .cancelled
             case .failed(_, _, let message):
-                outcomes[format.id] = Self.query(format).state == .associated ? .defaultConfirmed : .failed
+                outcomes[format.id] = confirmed(format) ? .defaultConfirmed : .failed
                 details[format.id] = message
             }
         }
@@ -237,7 +250,16 @@ private final class DefaultRequestResumeOnce: @unchecked Sendable {
 func requestDefaultApplication(appURL: URL, type: UTType, timeout: Duration) async -> DefaultRequestResult {
     await withCheckedContinuation { continuation in
         let once = DefaultRequestResumeOnce(continuation)
+        let timeoutTask = Task {
+            do {
+                try await Task.sleep(for: timeout)
+                once.resume(.timedOut)
+            } catch {
+                // Cancelled once setDefaultApplication finished.
+            }
+        }
         NSWorkspace.shared.setDefaultApplication(at: appURL, toOpen: type) { @Sendable error in
+            timeoutTask.cancel()
             if let error {
                 let ns = error as NSError
                 let underlying = ns.userInfo[NSUnderlyingErrorKey] as? NSError
@@ -250,10 +272,6 @@ func requestDefaultApplication(appURL: URL, type: UTType, timeout: Duration) asy
             } else {
                 once.resume(.done)
             }
-        }
-        Task {
-            try? await Task.sleep(for: timeout)
-            once.resume(.timedOut)
         }
     }
 }

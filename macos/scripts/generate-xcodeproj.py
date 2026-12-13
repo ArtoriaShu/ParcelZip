@@ -105,13 +105,14 @@ def generate():
                                     SWIFT_ACTIVE_COMPILATION_CONDITIONS="$(inherited) DEBUG", ENABLE_TESTABILITY="YES")
                 else:
                     settings.update(SWIFT_COMPILATION_MODE="wholemodule", SWIFT_OPTIMIZATION_LEVEL="-O",
+                                    GCC_OPTIMIZATION_LEVEL="3",
                                     DEBUG_INFORMATION_FORMAT="dwarf-with-dsym")
             configs.append(add(f"config:{owner}:{variant}", "XCBuildConfiguration", buildSettings=settings, name=variant))
         return add("configuration-list:" + owner, "XCConfigurationList", buildConfigurations=configs,
                    defaultConfigurationIsVisible=0, defaultConfigurationName="Release")
 
     config = config_list("Project", dict(ARCHS="arm64", SDKROOT="macosx", MACOSX_DEPLOYMENT_TARGET="14.0",
-                                        SWIFT_VERSION="6.0", SWIFT_STRICT_CONCURRENCY="targeted",
+                                        SWIFT_VERSION="6.0",
                                         CLANG_ENABLE_MODULES="YES", CLANG_ENABLE_OBJC_ARC="YES"))
     project_id = identifier("project")
     ext_target = identifier("target:" + EXT)

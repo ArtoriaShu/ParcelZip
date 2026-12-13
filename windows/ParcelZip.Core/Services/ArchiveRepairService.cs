@@ -99,6 +99,7 @@ public sealed class ArchiveRepairService
 
                 handle.CheckCancellation();
                 File.Move(WindowsPathSanitizer.ToLongPath(repaired), WindowsPathSanitizer.ToLongPath(fullDest), overwrite: true);
+                DownloadProvenance.Propagate(fullSource, [fullDest], handle);
                 onProgress?.Invoke(new ArchiveTaskProgress(L10n.S("正在修复压缩包"), 1.0));
 
                 var summary = reconstructed
@@ -200,6 +201,7 @@ public sealed class ArchiveRepairService
                             {
                                 var recoveredZip = Path.Combine(tempDir, "recovered.zip");
                                 PureZipReconstructor.Reconstruct(fullSource, recoveredZip, handle, onProgress);
+                                ClearDirectoryContents(stageDir, handle);
                                 var recoveredRes = engine.ExtractSync(
                                     recoveredZip, stageDir, password, codePage, explicitType: DetectedArchiveType.Zip,
                                     command: "x", skipMacJunk: false, listFile: null, logEntries: true,
@@ -231,7 +233,11 @@ public sealed class ArchiveRepairService
                 PruneDamagedStagedFiles(stageDir, intact, damaged, result.Succeeded, handle);
 
                 // Publish sanitized salvaged items out of stageDir into fullDestDir without ever overwriting fullSource
-                PublishSalvagedDirectory(stageDir, fullDestDir, fullSource, handle);
+                var published = PublishSalvagedDirectory(stageDir, fullDestDir, fullSource, handle);
+                if (published.Count > 0)
+                {
+                    DownloadProvenance.Propagate(fullSource, published, handle);
+                }
 
                 if (!result.Succeeded && damaged.Count == 0 && intact.Count == 0)
                 {
@@ -437,11 +443,26 @@ public sealed class ArchiveRepairService
         }
     }
 
-    private static void PublishSalvagedDirectory(
+    private static void ClearDirectoryContents(string directory, ArchiveTaskHandle handle)
+    {
+        var longDir = WindowsPathSanitizer.ToLongPath(directory);
+        if (!Directory.Exists(longDir)) return;
+        foreach (var child in Directory.EnumerateFileSystemEntries(longDir).ToArray())
+        {
+            handle.CheckCancellation();
+            if (Directory.Exists(child))
+                WindowsPathSanitizer.SafeDeleteDirectory(WindowsPathSanitizer.StripLongPathPrefix(child));
+            else
+                WindowsPathSanitizer.SafeDeleteFile(WindowsPathSanitizer.StripLongPathPrefix(child));
+        }
+    }
+
+    private static List<string> PublishSalvagedDirectory(
         string stageDir, string fullDestDir, string fullSource, ArchiveTaskHandle handle)
     {
+        var published = new List<string>();
         var longStage = WindowsPathSanitizer.ToLongPath(stageDir);
-        if (!Directory.Exists(longStage)) return;
+        if (!Directory.Exists(longStage)) return published;
 
         foreach (var child in Directory.EnumerateFileSystemEntries(longStage))
         {
@@ -466,12 +487,14 @@ public sealed class ArchiveRepairService
                 {
                     if (isDir) Directory.Move(child, longDest);
                     else File.Move(child, longDest);
+                    published.Add(dest);
                     break;
                 }
                 candidateName = $"{stem} ({idx}){ext}";
                 idx++;
             }
         }
+        return published;
     }
 
     internal static void CheckOutputSpace(ulong requiredBytes, string destinationPath)

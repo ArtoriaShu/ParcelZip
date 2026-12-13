@@ -20,7 +20,27 @@ public sealed class CompactExtractHudForm : Form
     private readonly ProgressBar _progressBar;
     private readonly Button _cancelButton;
     private readonly Action _onCancel;
+    private readonly List<IDisposable> _ownedGdi = new();
     private bool _completedProgrammatically;
+
+    private T Own<T>(T resource) where T : IDisposable
+    {
+        _ownedGdi.Add(resource);
+        return resource;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            for (int i = _ownedGdi.Count - 1; i >= 0; i--)
+            {
+                try { _ownedGdi[i].Dispose(); } catch { }
+            }
+            _ownedGdi.Clear();
+        }
+        base.Dispose(disposing);
+    }
 
     public CompactExtractHudForm(string initialTitle, string initialItem, Action onCancel)
     {
@@ -35,14 +55,14 @@ public sealed class CompactExtractHudForm : Form
         TopMost = true;
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(440, 128);
-        Font = new Font("Segoe UI", 9.5f);
+        Font = Own(new Font("Segoe UI", 9.5f));
         BackColor = isDark ? Color.FromArgb(30, 30, 34) : Color.White;
         ForeColor = isDark ? Color.FromArgb(242, 242, 245) : Color.FromArgb(24, 24, 28);
 
         var icoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico");
         if (File.Exists(icoPath))
         {
-            try { Icon = new Icon(icoPath); } catch { }
+            try { Icon = Own(new Icon(icoPath)); } catch { }
         }
 
         var secondaryColor = isDark ? Color.FromArgb(168, 170, 178) : Color.FromArgb(100, 104, 114);
@@ -52,14 +72,14 @@ public sealed class CompactExtractHudForm : Form
             Location = new Point(16, 20),
             Size = new Size(36, 36),
             SizeMode = PictureBoxSizeMode.Zoom,
-            Image = Icon?.ToBitmap()
+            Image = Icon is { } ic ? Own(ic.ToBitmap()) : null
         };
 
         _titleLabel = new Label
         {
             Location = new Point(64, 18),
             Size = new Size(300, 22),
-            Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+            Font = Own(new Font("Segoe UI", 10f, FontStyle.Bold)),
             Text = initialTitle,
             AutoEllipsis = true,
             ForeColor = ForeColor
@@ -70,7 +90,7 @@ public sealed class CompactExtractHudForm : Form
             Location = new Point(366, 20),
             Size = new Size(58, 20),
             TextAlign = ContentAlignment.MiddleRight,
-            Font = new Font("Segoe UI", 9f),
+            Font = Own(new Font("Segoe UI", 9f)),
             ForeColor = secondaryColor,
             Text = ""
         };
@@ -89,7 +109,7 @@ public sealed class CompactExtractHudForm : Form
         {
             Location = new Point(64, 72),
             Size = new Size(276, 20),
-            Font = new Font("Segoe UI", 8.5f),
+            Font = Own(new Font("Segoe UI", 8.5f)),
             ForeColor = secondaryColor,
             AutoEllipsis = true,
             Text = initialItem
@@ -194,8 +214,28 @@ public sealed class CompactPasswordDialog : Form
 {
     private readonly TextBox _passwordBox;
     private readonly CheckBox? _rememberCheck;
+    private readonly List<IDisposable> _ownedGdi = new();
     private string? _acceptedPassword;
     private bool _skipped;
+
+    private T Own<T>(T resource) where T : IDisposable
+    {
+        _ownedGdi.Add(resource);
+        return resource;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            for (int i = _ownedGdi.Count - 1; i >= 0; i--)
+            {
+                try { _ownedGdi[i].Dispose(); } catch { }
+            }
+            _ownedGdi.Clear();
+        }
+        base.Dispose(disposing);
+    }
 
     public CompactPasswordDialog(
         string title, string subtitle, bool isRetry, bool showRemember, bool showSkip,
@@ -211,21 +251,21 @@ public sealed class CompactPasswordDialog : Form
         TopMost = true;
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(430, showRemember ? 218 : 192);
-        Font = new Font("Segoe UI", 9.5f);
+        Font = Own(new Font("Segoe UI", 9.5f));
         BackColor = isDark ? Color.FromArgb(30, 30, 34) : Color.White;
         ForeColor = isDark ? Color.FromArgb(242, 242, 245) : Color.FromArgb(24, 24, 28);
 
         var icoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico");
         if (File.Exists(icoPath))
         {
-            try { Icon = new Icon(icoPath); } catch { }
+            try { Icon = Own(new Icon(icoPath)); } catch { }
         }
 
         var titleLbl = new Label
         {
             Location = new Point(18, 16),
             Size = new Size(394, 22),
-            Font = new Font("Segoe UI", 10.5f, FontStyle.Bold),
+            Font = Own(new Font("Segoe UI", 10.5f, FontStyle.Bold)),
             Text = title,
             ForeColor = isRetry ? Color.FromArgb(220, 68, 55) : ForeColor
         };
@@ -234,7 +274,7 @@ public sealed class CompactPasswordDialog : Form
         {
             Location = new Point(18, 42),
             Size = new Size(394, 20),
-            Font = new Font("Segoe UI", 9f),
+            Font = Own(new Font("Segoe UI", 9f)),
             ForeColor = isDark ? Color.FromArgb(168, 170, 178) : Color.FromArgb(100, 104, 114),
             AutoEllipsis = true,
             Text = subtitle
@@ -264,7 +304,7 @@ public sealed class CompactPasswordDialog : Form
                 Location = new Point(18, nextY),
                 Size = new Size(394, 22),
                 Text = L10n.S("本次批量任务会话内复用此密码（不持久化保存）"),
-                Font = new Font("Segoe UI", 8.75f)
+                Font = Own(new Font("Segoe UI", 8.75f))
             };
             Controls.Add(_rememberCheck);
             nextY += 30;
@@ -395,6 +435,27 @@ public sealed class CompactPasswordDialog : Form
 /// </summary>
 public sealed class CompactBatchResultsDialog : Form
 {
+    private readonly List<IDisposable> _ownedGdi = new();
+
+    private T Own<T>(T resource) where T : IDisposable
+    {
+        _ownedGdi.Add(resource);
+        return resource;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            for (int i = _ownedGdi.Count - 1; i >= 0; i--)
+            {
+                try { _ownedGdi[i].Dispose(); } catch { }
+            }
+            _ownedGdi.Clear();
+        }
+        base.Dispose(disposing);
+    }
+
     public CompactBatchResultsDialog(string title, IReadOnlyList<BatchItemResult> items)
     {
         bool isDark = CompactExtractHudForm.ResolveIsDarkTheme(AppSettingsStore.Shared.AppTheme);
@@ -407,14 +468,14 @@ public sealed class CompactBatchResultsDialog : Form
         TopMost = true;
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(500, 320);
-        Font = new Font("Segoe UI", 9.5f);
+        Font = Own(new Font("Segoe UI", 9.5f));
         BackColor = isDark ? Color.FromArgb(30, 30, 34) : Color.White;
         ForeColor = isDark ? Color.FromArgb(242, 242, 245) : Color.FromArgb(24, 24, 28);
 
         var icoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico");
         if (File.Exists(icoPath))
         {
-            try { Icon = new Icon(icoPath); } catch { }
+            try { Icon = Own(new Icon(icoPath)); } catch { }
         }
 
         var list = new ListView

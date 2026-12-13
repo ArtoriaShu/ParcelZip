@@ -4,6 +4,8 @@
 #include <shobjidl_core.h>
 #include <shlwapi.h>
 #include <objbase.h>
+#include <sddl.h>
+#include <aclapi.h>
 #include <atomic>
 #include <memory>
 #include <string>
@@ -14,6 +16,7 @@
 #include "VolumeDeduplicator.hpp"
 #include "SharedPrefsReader.hpp"
 
+#pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "shlwapi.lib")
@@ -72,17 +75,78 @@ std::string EscapeJsonString(std::string_view s) {
     return out;
 }
 
-bool TrySendViaNamedPipe(const std::string& action, const std::vector<std::wstring>& paths) {
-    // Use FILE_FLAG_OVERLAPPED + bounded 400ms timeout so a busy ParcelZip.exe can NEVER freeze explorer.exe!
-    HANDLE hPipe = CreateFileW(
-        L"\\\\.\\pipe\\ParcelZip.SingleInstance.CommandPipe.v1",
-        GENERIC_WRITE,
-        0,
+bool GetCurrentUserSid(std::vector<BYTE>& outSidBuf, std::wstring& outSidString) {
+    HANDLE hToken = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &hToken)) return false;
+    DWORD needed = 0;
+    GetTokenInformation(hToken, TokenUser, nullptr, 0, &needed);
+    if (needed == 0) {
+        CloseHandle(hToken);
+        return false;
+    }
+    std::vector<BYTE> tokenBuf(needed);
+    BOOL ok = GetTokenInformation(hToken, TokenUser, tokenBuf.data(), needed, &needed);
+    CloseHandle(hToken);
+    if (!ok) return false;
+
+    auto* user = reinterpret_cast<TOKEN_USER*>(tokenBuf.data());
+    if (!user->User.Sid || !IsValidSid(user->User.Sid)) return false;
+    DWORD sidLen = GetLengthSid(user->User.Sid);
+    outSidBuf.resize(sidLen);
+    memcpy(outSidBuf.data(), user->User.Sid, sidLen);
+
+    LPWSTR strSid = nullptr;
+    if (!ConvertSidToStringSidW(user->User.Sid, &strSid) || !strSid) return false;
+    outSidString.assign(strSid);
+    LocalFree(strSid);
+    return true;
+}
+
+bool VerifyPipeOwnedByCurrentUser(HANDLE hPipe, PSID expectedSid) {
+    if (!expectedSid || !IsValidSid(expectedSid)) return false;
+    PSID ownerSid = nullptr;
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    DWORD status = GetSecurityInfo(
+        hPipe,
+        SE_KERNEL_OBJECT,
+        OWNER_SECURITY_INFORMATION,
+        &ownerSid,
         nullptr,
-        OPEN_EXISTING,
-        FILE_FLAG_OVERLAPPED,
-        nullptr);
+        nullptr,
+        nullptr,
+        &sd);
+    bool match = (status == ERROR_SUCCESS && ownerSid && EqualSid(ownerSid, expectedSid) != FALSE);
+    if (sd) LocalFree(sd);
+    return match;
+}
+
+bool TrySendViaNamedPipe(const std::string& action, const std::vector<std::wstring>& paths) {
+    std::vector<BYTE> userSidBuf;
+    std::wstring userSidStr;
+    if (!GetCurrentUserSid(userSidBuf, userSidStr)) return false;
+    std::wstring pipeName = L"\\\\.\\pipe\\ParcelZip.SingleInstance.CommandPipe.v1." + userSidStr;
+
+    // Use FILE_FLAG_OVERLAPPED + bounded 400ms timeout so a busy ParcelZip.exe can NEVER freeze explorer.exe!
+    HANDLE hPipe = INVALID_HANDLE_VALUE;
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        hPipe = CreateFileW(
+            pipeName.c_str(),
+            GENERIC_WRITE | READ_CONTROL,
+            0,
+            nullptr,
+            OPEN_EXISTING,
+            FILE_FLAG_OVERLAPPED,
+            nullptr);
+        if (hPipe != INVALID_HANDLE_VALUE) break;
+        if (GetLastError() != ERROR_PIPE_BUSY || attempt == 2) return false;
+        WaitNamedPipeW(pipeName.c_str(), 150);
+    }
     if (hPipe == INVALID_HANDLE_VALUE) return false;
+
+    if (!VerifyPipeOwnedByCurrentUser(hPipe, reinterpret_cast<PSID>(userSidBuf.data()))) {
+        CloseHandle(hPipe);
+        return false;
+    }
 
     std::string json = "{\"action\":\"" + EscapeJsonString(action) + "\",\"paths\":[";
     for (size_t i = 0; i < paths.size(); ++i) {
@@ -441,8 +505,9 @@ public:
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE EnumSubCommands(IEnumExplorerCommand** ppEnum) override {
+        if (!ppEnum) return E_POINTER;
+        *ppEnum = nullptr;
         try {
-            if (!ppEnum) return E_POINTER;
             auto prefs = parcelzip::shell::LoadShellPreferences(g_hModule);
             auto langCode = parcelzip::shell::ResolveLanguageCode(prefs.language);
             const auto& str = parcelzip::l10n::ForLanguage(langCode);

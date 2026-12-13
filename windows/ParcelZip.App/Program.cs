@@ -21,6 +21,8 @@ internal static class Program
             ShellIntegrationService.UnregisterFileAssociationsPerUser();
             PreviewCacheManager.Shared.ClearCache();
             NestedWorkspaceManager.Shared.ClearInactiveScratchDirectories();
+            WindowsPathSanitizer.SafeDeleteDirectory(Path.Combine(SharedConstants.SharedConfigDirectory, "WebView2Data"));
+            WindowsPathSanitizer.SafeDeleteDirectory(Path.Combine(Path.GetTempPath(), "ParcelZip", "type-icons"));
             return;
         }
 
@@ -49,7 +51,22 @@ internal static class Program
 
         Task.Run(() => NestedWorkspaceManager.Shared.SweepAbandonedWorkspacesOnLaunch());
 
-        Application.Run(new ParcelZipAppContext(initialCommand));
+        bool mutexReleased = false;
+        void ReleaseMutexEarly()
+        {
+            if (mutexReleased) return;
+            mutexReleased = true;
+            try { instanceMutex.ReleaseMutex(); } catch { }
+        }
+
+        try
+        {
+            Application.Run(new ParcelZipAppContext(initialCommand, ReleaseMutexEarly));
+        }
+        finally
+        {
+            ReleaseMutexEarly();
+        }
     }
 }
 
@@ -60,14 +77,16 @@ public sealed class ParcelZipAppContext : ApplicationContext
     private readonly List<HostWindow> _windows = new();
     private readonly SingleInstanceIpc _ipc = new();
     private readonly Control _marshalControl = new();
+    private readonly Action? _onReleaseInstanceMutex;
     private bool _userOpenedWindow;
     private int _activeHeadlessOps;
     private CancellationTokenSource? _headlessExitCts;
     private bool _isShuttingDown;
 
-    public ParcelZipAppContext(ExplorerCommandPayload? initialCommand)
+    public ParcelZipAppContext(ExplorerCommandPayload? initialCommand, Action? onReleaseInstanceMutex = null)
     {
         Instance = this;
+        _onReleaseInstanceMutex = onReleaseInstanceMutex;
         // Force creation of a hidden message-only HWND on the WinForms STA thread so IPC and async
         // continuations can safely marshal onto the UI thread even during headless direct-extract runs.
         _ = _marshalControl.Handle;
@@ -218,6 +237,7 @@ public sealed class ParcelZipAppContext : ApplicationContext
         _headlessExitCts?.Cancel();
         _headlessExitCts?.Dispose();
         _ipc.Dispose();
+        _onReleaseInstanceMutex?.Invoke();
         if (!_marshalControl.IsDisposed) _marshalControl.Dispose();
         PreviewCacheManager.Shared.ClearCache();
         NestedWorkspaceManager.Shared.ReleaseAllScratchDirectories();
@@ -386,6 +406,7 @@ public sealed class ParcelZipAppContext : ApplicationContext
         _headlessExitCts?.Cancel();
         _activeHeadlessOps++;
         CompactExtractHudForm? hud = null;
+        bool hudClosed = false;
         ArchiveTaskProgress? latestProgress = null;
         var taskHandle = new ArchiveTaskHandle();
         var results = new List<BatchItemResult>();
@@ -396,7 +417,7 @@ public sealed class ParcelZipAppContext : ApplicationContext
         {
             MarshalToUi(() =>
             {
-                if (revealGuard.IsCancellationRequested) return;
+                if (hudClosed || revealGuard.IsCancellationRequested) return;
                 if (hud is null || hud.IsDisposed)
                 {
                     var initialTitle = latestProgress?.Title ?? L10n.S("正在解压");
@@ -405,6 +426,16 @@ public sealed class ParcelZipAppContext : ApplicationContext
                     hud.Show();
                     if (latestProgress is not null) hud.UpdateProgress(latestProgress);
                 }
+            });
+        }
+
+        void CloseHudOnUi()
+        {
+            MarshalToUi(() =>
+            {
+                hudClosed = true;
+                hud?.CloseCleanly();
+                hud = null;
             });
         }
 
@@ -542,7 +573,7 @@ public sealed class ParcelZipAppContext : ApplicationContext
 
         HeadlessFinished:
             slowRevealCts.Cancel();
-            hud?.CloseCleanly();
+            CloseHudOnUi();
 
             var succeededOutputs = results.Where(r => r.Succeeded && !string.IsNullOrEmpty(r.OutputPath)).Select(r => r.OutputPath!).ToList();
             if (succeededOutputs.Count > 0 && AppSettingsStore.Shared.RevealInExplorerAfterExtract)
@@ -559,7 +590,7 @@ public sealed class ParcelZipAppContext : ApplicationContext
         finally
         {
             slowRevealCts.Cancel();
-            hud?.CloseCleanly();
+            CloseHudOnUi();
             MarshalToUi(() =>
             {
                 _activeHeadlessOps = Math.Max(0, _activeHeadlessOps - 1);

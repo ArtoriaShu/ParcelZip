@@ -140,7 +140,8 @@ public sealed class NestedWorkspaceManager
         try
         {
             using var proc = System.Diagnostics.Process.GetProcessById(pid);
-            return !proc.HasExited;
+            if (proc.HasExited) return false;
+            return string.Equals(proc.ProcessName, "ParcelZip", StringComparison.OrdinalIgnoreCase);
         }
         catch (ArgumentException)
         {
@@ -205,6 +206,7 @@ public sealed class NestedWorkspaceManager
         var entryPaths = new List<string>();
         var verified = new Dictionary<int, string>();
         var cleanupDirs = new List<string>();
+        string? previousLayerScratch = null;
 
         async Task<(ArchiveMetadata Metadata, List<ArchiveEntry> Entries)> ListLayerAsync(string path, string name)
         {
@@ -318,6 +320,12 @@ public sealed class NestedWorkspaceManager
                         break;
                     }
 
+                    if (previousLayerScratch is not null)
+                    {
+                        ReleaseScratchDirectory(previousLayerScratch);
+                        cleanupDirs.Remove(previousLayerScratch);
+                    }
+                    previousLayerScratch = scratch;
                     currentPath = primaryExtracted;
                     layers.Add(primaryName);
                     continue;
@@ -380,6 +388,12 @@ public sealed class NestedWorkspaceManager
                     break;
                 }
 
+                if (previousLayerScratch is not null)
+                {
+                    ReleaseScratchDirectory(previousLayerScratch);
+                    cleanupDirs.Remove(previousLayerScratch);
+                }
+                previousLayerScratch = scratchDir;
                 currentPath = extracted;
                 layers.Add(entry.Name);
             }

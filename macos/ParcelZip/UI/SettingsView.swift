@@ -5,6 +5,7 @@ public struct SettingsView: View {
     @StateObject private var associations = FileAssociationModel()
     @State private var selectedTab: Int = 0
     @State private var cacheClearedFeedback: Bool = false
+    @State private var cacheFeedbackTask: Task<Void, Never>?
 
     public init() {}
 
@@ -104,6 +105,9 @@ public struct SettingsView: View {
 
                 Toggle(L10n.s("在右键菜单中识别伪装成视频或图片的压缩包"), isOn: $settings.detectDisguisedInFinderMenu)
                     .help(L10n.s("检查 .mp4、.jpg、.png 等文件末尾的数据，发现隐藏的压缩包时在右键菜单中显示解压和浏览选项。"))
+                Text(L10n.s("默认关闭，避免访达在「下载」「桌面」「文稿」中触发系统访问提示。关闭时仍可通过右键「ParcelZip → 用 ParcelZip 打开」或拖入窗口打开伪装压缩包。"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
@@ -160,6 +164,7 @@ public struct SettingsView: View {
                     }
                     Slider(value: $settings.defaultPreviewWidthFraction, in: 0.20...0.72, step: 0.02)
                         .labelsHidden()
+                        .accessibilityLabel(L10n.s("默认右侧预览宽度"))
                     HStack {
                         Text(L10n.s("列表更宽"))
                         Spacer()
@@ -191,13 +196,9 @@ public struct SettingsView: View {
 
             Section(L10n.s("预览与嵌套临时缓存")) {
                 HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L10n.s("预览与嵌套临时缓存"))
-                            .font(.system(size: 13))
-                        Text(L10n.s("一次性清理包内看图缓存与嵌套压缩包临时解压目录"))
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                    }
+                    Text(L10n.s("一次性清理包内看图缓存与嵌套压缩包临时解压目录"))
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
                     Spacer()
                     Button {
                         PreviewCacheManager.shared.clearCache()
@@ -205,14 +206,24 @@ public struct SettingsView: View {
                         PreviewDisplayImageCache.shared.clear()
                         NestedWorkspaceManager.shared.clearInactiveScratchDirectories()
                         cacheClearedFeedback = true
+                        cacheFeedbackTask?.cancel()
+                        cacheFeedbackTask = Task {
+                            try? await Task.sleep(for: .seconds(2.5))
+                            guard !Task.isCancelled else { return }
+                            cacheClearedFeedback = false
+                        }
                     } label: {
-            PZStableLabel(cacheClearedFeedback ? L10n.s("已全部清理") : L10n.s("立即清理"),
-                          variants: [L10n.s("已全部清理"), L10n.s("立即清理")])
-        }
+                        PZStableLabel(cacheClearedFeedback ? L10n.s("已全部清理") : L10n.s("立即清理"),
+                                      variants: [L10n.s("已全部清理"), L10n.s("立即清理")])
+                    }
                 }
             }
         }
         .formStyle(.grouped)
+        .onDisappear {
+            cacheFeedbackTask?.cancel()
+            cacheFeedbackTask = nil
+        }
     }
 }
 

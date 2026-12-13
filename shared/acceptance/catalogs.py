@@ -33,6 +33,20 @@ def main() -> int:
                     errors.append(key)
             print("FAIL" if errors else "PASS", platform, language, len(table), "keys", errors)
             failed |= bool(errors)
+
+    # Also verify ShellExt LocalizedMenuStrings.hpp matches all SHELL_MENU_KEYS across 8 languages
+    hpp_path = win["SHELLEXT_DIR"] / "LocalizedMenuStrings.hpp"
+    hpp_text = hpp_path.read_text(encoding="utf-8")
+    hpp_errors = []
+    lang_idx = {"en": 0, "zh-Hant": 1, "ja": 2, "ko": 3, "de": 4, "fr": 5, "es": 6}
+    for language in languages:
+        for _, zh_key in win["SHELL_MENU_KEYS"]:
+            expected = zh_key if language == "zh-Hans" else win_source[zh_key][lang_idx[language]]
+            escaped = f'L"{win["cpp_escape_wide"](expected)}"'
+            if escaped not in hpp_text:
+                hpp_errors.append(f"{language}:{zh_key}")
+    print("FAIL" if hpp_errors else "PASS", "shellext", "all", len(win["SHELL_MENU_KEYS"]) * len(languages), "entries", hpp_errors)
+    failed |= bool(hpp_errors)
     return int(failed)
 
 

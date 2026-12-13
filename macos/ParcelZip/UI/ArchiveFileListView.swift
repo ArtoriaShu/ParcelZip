@@ -102,6 +102,14 @@ public struct ArchiveFileListView: NSViewRepresentable {
                     column.title = newTitle
                 }
             }
+            let desiredKey = viewModel.sortColumn.rawValue
+            let desiredAsc = viewModel.sortAscending
+            let currentFirst = tableView.sortDescriptors.first
+            if currentFirst?.key != desiredKey || currentFirst?.ascending != desiredAsc {
+                coordinator.isSyncingSortFromSwiftUI = true
+                tableView.sortDescriptors = [NSSortDescriptor(key: desiredKey, ascending: desiredAsc)]
+                coordinator.isSyncingSortFromSwiftUI = false
+            }
             if languageChanged {
                 coordinator.lastLanguage = settings.appLanguage
                 tableView.headerView?.needsDisplay = true
@@ -145,6 +153,7 @@ public struct ArchiveFileListView: NSViewRepresentable {
         var gridPassword: String?
         public var isUpdatingSelectionFromTable = false
         public var isSyncingSelectionFromSwiftUI = false
+        public var isSyncingSortFromSwiftUI = false
         public var lastLanguage: AppLanguage = AppSettings.shared.appLanguage
 
         private var location: ArchiveDocumentViewModel.ScrollKey?
@@ -220,11 +229,16 @@ public struct ArchiveFileListView: NSViewRepresentable {
         }
 
         public func tableView(_ tableView: NSTableView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) {
-            guard let first = tableView.sortDescriptors.first,
+            guard !isSyncingSortFromSwiftUI,
+                  let first = tableView.sortDescriptors.first,
                   let key = first.key,
                   let col = ArchiveSortColumn(rawValue: key) else { return }
-            viewModel.sortColumn = col
-            viewModel.sortAscending = first.ascending
+            if viewModel.sortColumn != col {
+                viewModel.sortColumn = col
+            }
+            if viewModel.sortAscending != first.ascending {
+                viewModel.sortAscending = first.ascending
+            }
         }
 
         /// Native drag-out single-file / folder extraction via NSFilePromiseProvider with immutable DragPromiseSnapshot!
@@ -419,7 +433,8 @@ public struct ArchiveFileListView: NSViewRepresentable {
             menu.removeAllItems()
             if let tableView {
                 let clicked = tableView.clickedRow
-                if clicked >= 0 && clicked < entries.count && !tableView.selectedRowIndexes.contains(clicked) {
+                guard clicked >= 0 && clicked < entries.count else { return }
+                if !tableView.selectedRowIndexes.contains(clicked) {
                     tableView.selectRowIndexes(IndexSet(integer: clicked), byExtendingSelection: false)
                 }
             }
@@ -525,10 +540,11 @@ private final class ParcelTableView: NSTableView {
     var onNavigateUp: (() -> Void)?
 
     override func keyDown(with event: NSEvent) {
+        let noActionModifiers = event.modifierFlags.intersection([.command, .option, .control]).isEmpty
         switch event.keyCode {
-        case 49: // Spacebar
+        case 49 where noActionModifiers: // Spacebar
             onSpacebar?()
-        case 36, 76: // Return / Enter
+        case 36 where noActionModifiers, 76 where noActionModifiers: // Return / Enter
             onReturnKey?()
         case 126: // Up arrow
             if event.modifierFlags.contains(.command) {
@@ -548,10 +564,39 @@ private final class ParcelTableView: NSTableView {
     }
 }
 
+@MainActor
+enum ArchiveIconCache {
+    private static var cache: [String: NSImage] = [:]
+
+    static func icon(for entry: ArchiveEntry) -> NSImage {
+        let key = entry.isDirectory ? "__folder__" : (entry.fileExtension.isEmpty ? "__data__" : entry.fileExtension)
+        if let hit = cache[key] { return hit }
+        let image: NSImage
+        if entry.isDirectory {
+            image = NSWorkspace.shared.icon(for: .folder)
+        } else if let ut = UTType(filenameExtension: entry.fileExtension) {
+            image = NSWorkspace.shared.icon(for: ut)
+        } else {
+            image = NSWorkspace.shared.icon(for: .data)
+        }
+        if cache.count >= 256 {
+            cache.removeAll(keepingCapacity: true)
+        }
+        cache[key] = image
+        return image
+    }
+}
+
 private final class NameTableCellView: NSTableCellView {
     private let iconView = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "")
     private let lockBadge = NSImageView()
+    private var lockWidthConstraint: NSLayoutConstraint!
+    private var titleTrailingConstraint: NSLayoutConstraint!
+
+    override var backgroundStyle: NSView.BackgroundStyle {
+        didSet { updateLockBadgeTint() }
+    }
 
     init(identifier: NSUserInterfaceItemIdentifier) {
         super.init(frame: .zero)
@@ -573,6 +618,12 @@ private final class NameTableCellView: NSTableCellView {
         addSubview(titleLabel)
         addSubview(lockBadge)
 
+        self.imageView = iconView
+        self.textField = titleLabel
+
+        lockWidthConstraint = lockBadge.widthAnchor.constraint(equalToConstant: 0)
+        titleTrailingConstraint = titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: lockBadge.leadingAnchor, constant: 0)
+
         NSLayoutConstraint.activate([
             iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
             iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -581,11 +632,11 @@ private final class NameTableCellView: NSTableCellView {
 
             titleLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 7),
             titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
-            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: lockBadge.leadingAnchor, constant: -6),
+            titleTrailingConstraint,
 
             lockBadge.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
             lockBadge.centerYAnchor.constraint(equalTo: centerYAnchor),
-            lockBadge.widthAnchor.constraint(equalToConstant: 12),
+            lockWidthConstraint,
             lockBadge.heightAnchor.constraint(equalToConstant: 12)
         ])
     }
@@ -594,16 +645,16 @@ private final class NameTableCellView: NSTableCellView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    private func updateLockBadgeTint() {
+        lockBadge.contentTintColor = backgroundStyle == .emphasized ? .white : .systemOrange
+    }
+
     func configure(with entry: ArchiveEntry) {
         titleLabel.stringValue = entry.name
         lockBadge.isHidden = !entry.isEncrypted
-
-        if entry.isDirectory {
-            iconView.image = NSWorkspace.shared.icon(for: .folder)
-        } else if let ut = UTType(filenameExtension: entry.fileExtension) {
-            iconView.image = NSWorkspace.shared.icon(for: ut)
-        } else {
-            iconView.image = NSWorkspace.shared.icon(for: .data)
-        }
+        lockWidthConstraint.constant = entry.isEncrypted ? 12 : 0
+        titleTrailingConstraint.constant = entry.isEncrypted ? -6 : 0
+        updateLockBadgeTint()
+        iconView.image = ArchiveIconCache.icon(for: entry)
     }
 }

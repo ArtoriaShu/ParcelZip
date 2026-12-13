@@ -148,12 +148,13 @@ public final class AppSettings: ObservableObject {
     }
 
     public func applyAppearance() {
-        let target: NSAppearance? = switch appTheme {
-        case .system: nil
-        case .light: NSAppearance(named: .aqua)
-        case .dark: NSAppearance(named: .darkAqua)
-        }
+        let theme = appTheme
         DispatchQueue.main.async {
+            let target: NSAppearance? = switch theme {
+            case .system: nil
+            case .light: NSAppearance(named: .aqua)
+            case .dark: NSAppearance(named: .darkAqua)
+            }
             NSApp?.appearance = target
         }
     }

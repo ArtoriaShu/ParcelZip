@@ -67,6 +67,7 @@ final class PreviewDisplayImageCache: @unchecked Sendable {
 public struct PreviewInspectorView: View {
     @ObservedObject public var viewModel: ArchiveDocumentViewModel
     @ObservedObject private var settings = AppSettings.shared
+    @Environment(\.displayScale) private var displayScale
     public let isExpandedLayout: Bool
     public let onToggleExpandedLayout: () -> Void
     public let onSelectProportion: (CGFloat) -> Void
@@ -147,15 +148,10 @@ public struct PreviewInspectorView: View {
         VStack(spacing: 0) {
             headerBar
             Divider()
-            GeometryReader { proxy in
-                let size = proxy.size
-                let sideways = turns % 2 != 0
-                contentArea
-                    .frame(width: sideways ? size.height : size.width, height: sideways ? size.width : size.height)
-                    .rotationEffect(.degrees(Double(turns) * 90))
-                    .position(x: size.width / 2, y: size.height / 2)
-                    .pzRevealOnChange(of: contentRevealKey)
-            }.clipped()
+            contentArea
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
+                .pzRevealOnChange(of: contentRevealKey)
             if viewModel.filmstripEntriesInCurrentView.count >= 2 && !viewModel.isLightboxPresented {
                 Divider()
                 ImageFilmstripBar(viewModel: viewModel, darkAppearance: false)
@@ -259,11 +255,28 @@ public struct PreviewInspectorView: View {
             Spacer(minLength: 4)
             if viewModel.layout == .gallery {
                 if viewModel.primarySelectedEntry?.isImageFile == true {
-                    Button { turns = (turns + 1) % 4 } label: { Image(systemName: "rotate.right") }
-                        .help(L10n.s("旋转"))
+                    Button {
+                        withPZAnimation(PZMotion.snappy) { turns = (turns + 1) % 4 }
+                    } label: {
+                        Image(systemName: "rotate.right")
+                            .frame(width: 22, height: 22)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .pzHelp(L10n.s("旋转"))
+                    .accessibilityLabel(L10n.s("旋转"))
                 }
-                Button { showDetails.toggle() } label: { Image(systemName: "info.circle") }
-                    .help(L10n.s("显示详情"))
+                Button {
+                    withPZAnimation(PZMotion.snappy) { showDetails.toggle() }
+                } label: {
+                    Image(systemName: showDetails ? "info.circle.fill" : "info.circle")
+                        .foregroundStyle(showDetails ? Color.accentColor : Color.secondary)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .pzHelp(L10n.s("显示详情"))
+                .accessibilityLabel(L10n.s("显示详情"))
             }
 
             if let entry = viewModel.primarySelectedEntry,
@@ -273,10 +286,12 @@ public struct PreviewInspectorView: View {
                 } label: {
                     Image(systemName: markdownShowSource ? "doc.richtext" : "chevron.left.forwardslash.chevron.right")
                         .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
                 .disabled(!isPreviewMatchingSelection || loadedText == nil)
                 .pzHelp(markdownShowSource ? L10n.s("切换为渲染视图") : L10n.s("切换为源码视图"))
+                .accessibilityLabel(markdownShowSource ? L10n.s("切换为渲染视图") : L10n.s("切换为源码视图"))
             }
 
             if let entry = viewModel.primarySelectedEntry,
@@ -291,10 +306,12 @@ public struct PreviewInspectorView: View {
                 } label: {
                     Image(systemName: "doc.on.doc")
                         .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
                 .disabled(!isPreviewMatchingSelection || textToCopy?.isEmpty != false)
                 .pzHelp(L10n.s("复制文本"))
+                .accessibilityLabel(L10n.s("复制文本"))
             }
 
             if let entry = viewModel.primarySelectedEntry, entry.isImageFile {
@@ -303,10 +320,12 @@ public struct PreviewInspectorView: View {
                 } label: {
                     Image(systemName: zoomActualSize ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
                         .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
                 .disabled(!isPreviewMatchingSelection || loadedImage == nil || animatedImageURL != nil)
                 .pzHelp(zoomActualSize ? L10n.s("适应窗口（双击图片也可切换）") : L10n.s("查看原图尺寸 1:1（双击图片也可切换）"))
+                .accessibilityLabel(zoomActualSize ? L10n.s("适应窗口（双击图片也可切换）") : L10n.s("查看原图尺寸 1:1（双击图片也可切换）"))
             }
 
             // Prev / Next sit right next to "…"; controls that come and go with the file type stay to
@@ -317,18 +336,22 @@ public struct PreviewInspectorView: View {
                 } label: {
                     Image(systemName: "chevron.up")
                         .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
                 .pzHelp(L10n.s("上一项 / 上一张图 (↑)"))
+                .accessibilityLabel(L10n.s("上一项 / 上一张图 (↑)"))
 
                 Button {
                     viewModel.selectNextPreviewItem()
                 } label: {
                     Image(systemName: "chevron.down")
                         .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
                 .pzHelp(L10n.s("下一项 / 下一张图 (↓)"))
+                .accessibilityLabel(L10n.s("下一项 / 下一张图 (↓)"))
             }
 
             Menu {
@@ -703,30 +726,47 @@ public struct PreviewInspectorView: View {
     }
 
     private func staticImageBody(for entry: ArchiveEntry, image img: NSImage) -> some View {
-        ZStack(alignment: .bottomTrailing) {
+        let sideways = turns % 2 != 0
+        let scale = max(displayScale, 1)
+        let actualW = (imagePixelSize?.width ?? img.size.width) / scale
+        let actualH = (imagePixelSize?.height ?? img.size.height) / scale
+        return ZStack(alignment: .bottomTrailing) {
             if zoomActualSize {
                 ScrollView([.horizontal, .vertical]) {
+                    ZStack {
+                        Image(nsImage: img)
+                            .resizable()
+                            .frame(width: actualW, height: actualH)
+                            .rotationEffect(.degrees(Double(turns) * 90))
+                    }
+                    .frame(
+                        width: sideways ? actualH : actualW,
+                        height: sideways ? actualW : actualH
+                    )
+                    .padding(12)
+                    .onTapGesture(count: 2) {
+                        zoomActualSize.toggle()
+                    }
+                }
+            } else {
+                GeometryReader { proxy in
+                    let pad: CGFloat = 20
+                    let availW = max(1, proxy.size.width - pad)
+                    let availH = max(1, proxy.size.height - pad)
                     Image(nsImage: img)
                         .resizable()
+                        .aspectRatio(contentMode: .fit)
                         .frame(
-                            width: imagePixelSize?.width ?? img.size.width,
-                            height: imagePixelSize?.height ?? img.size.height
+                            maxWidth: sideways ? availH : availW,
+                            maxHeight: sideways ? availW : availH
                         )
-                        .padding(12)
+                        .rotationEffect(.degrees(Double(turns) * 90))
+                        .frame(width: proxy.size.width, height: proxy.size.height, alignment: .center)
+                        .contentShape(Rectangle())
                         .onTapGesture(count: 2) {
                             zoomActualSize.toggle()
                         }
                 }
-            } else {
-                Image(nsImage: img)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(10)
-                    .contentShape(Rectangle())
-                    .onTapGesture(count: 2) {
-                        zoomActualSize.toggle()
-                    }
             }
 
             if let px = imagePixelSize {
@@ -893,7 +933,8 @@ public struct PreviewInspectorView: View {
             Text(label)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-                .frame(width: 62, alignment: .leading)
+                .truncationMode(.tail)
+                .frame(width: 78, alignment: .leading)
             HStack(spacing: 4) {
                 Text(value)
                     .font(monospaced ? .system(size: 11, design: .monospaced) : .system(size: 11).monospacedDigit())
@@ -1589,13 +1630,14 @@ struct AnimatedGIFNSView: NSViewRepresentable {
 
     final class Coordinator {
         var currentURL: URL?
+        var loadTask: Task<Void, Never>?
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> NSImageView {
         let view = NSImageView()
-        view.animates = true
+        view.animates = !PZMotion.reduceMotion
         view.imageScaling = .scaleProportionallyDown
         view.imageAlignment = .alignCenter
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -1606,13 +1648,27 @@ struct AnimatedGIFNSView: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: NSImageView, context: Context) {
+        let shouldAnimate = !PZMotion.reduceMotion
+        if nsView.animates != shouldAnimate {
+            nsView.animates = shouldAnimate
+        }
         guard context.coordinator.currentURL != url else { return }
         context.coordinator.currentURL = url
-        nsView.image = NSImage(contentsOf: url)
-        nsView.animates = true
+        context.coordinator.loadTask?.cancel()
+        let targetURL = url
+        context.coordinator.loadTask = Task {
+            let data = await Task.detached(priority: .userInitiated) {
+                try? Data(contentsOf: targetURL, options: .mappedIfSafe)
+            }.value
+            guard !Task.isCancelled, context.coordinator.currentURL == targetURL else { return }
+            nsView.image = data.flatMap(NSImage.init(data:))
+            nsView.animates = !PZMotion.reduceMotion
+        }
     }
 
     static func dismantleNSView(_ nsView: NSImageView, coordinator: Coordinator) {
+        coordinator.loadTask?.cancel()
+        coordinator.loadTask = nil
         nsView.animates = false
         nsView.image = nil
         coordinator.currentURL = nil

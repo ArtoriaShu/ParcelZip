@@ -7,6 +7,8 @@ on:
       - 'AGENTS.md'
       - 'README.md'
       - 'README.zh-CN.md'
+      - 'docs/*.md'
+      - 'docs/images/**'
       - 'site/**'
       - '.github/workflows/site.yml'
   pull_request:
@@ -14,6 +16,8 @@ on:
       - 'AGENTS.md'
       - 'README.md'
       - 'README.zh-CN.md'
+      - 'docs/*.md'
+      - 'docs/images/**'
       - 'site/**'
       - '.github/workflows/site.yml'
   workflow_dispatch:
@@ -44,10 +48,8 @@ jobs:
 
       - name: Validate shell script syntax
         run: |
-          bash -n macos/scripts/build-dmg.sh
-          bash -n macos/scripts/run-tests.sh
-          bash -n macos/scripts/run-perf-benchmark.sh
-          bash -n macos/scripts/fetch-7zz.sh
+          bash -n macos/scripts/*.sh
+          bash -n windows/scripts/sync-to-win.sh
 
       - name: Verify 8-language localization catalogs are complete and committed
         run: |
@@ -97,7 +99,7 @@ jobs:
         run: powershell -ExecutionPolicy Bypass -File windows\scripts\fetch-7z-win.ps1
 
       - name: Build Windows solution (Release x64)
-        run: dotnet build windows/ParcelZip.sln -c Release -p:Platform=x64
+        run: dotnet build windows/ParcelZip.sln -c Release -p:Platform=x64 -p:TreatWarningsAsErrors=true
 
       - name: Run Windows xUnit and shared corpus test suite
         run: pwsh -File windows/scripts/run-tests.ps1 -Configuration Release -SkipFetch7z -UseExistingX64Build

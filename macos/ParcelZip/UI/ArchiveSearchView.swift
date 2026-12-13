@@ -31,15 +31,42 @@ struct ArchiveSearchView: View {
                 }
                 HStack {
                     Toggle(L10n.s("修改于此日期之后"), isOn: $useDate)
-                    DatePicker("", selection: $since, displayedComponents: .date).disabled(!useDate)
+                    DatePicker("", selection: $since, displayedComponents: .date)
+                        .labelsHidden()
+                        .disabled(!useDate)
                 }
             }.disabled(search != nil)
             if !notice.isEmpty { Text(notice).foregroundStyle(.secondary) }
-            List(matches, id: \.self) { hit in
-                Button(hit.joined(separator: "  ›  ")) {
-                    dismiss()
-                    Task { await locate(hit) }
-                }.buttonStyle(.link).disabled(search != nil)
+            if ran && matches.isEmpty && search == nil {
+                VStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 22))
+                        .foregroundStyle(.tertiary)
+                    Text(L10n.f("找到 %d 项", 0))
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            } else {
+                List(matches, id: \.self) { hit in
+                    Button {
+                        dismiss()
+                        Task { await locate(hit) }
+                    } label: {
+                        Text(hit.joined(separator: "  ›  "))
+                            .font(.system(size: 12))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 3)
+                            .padding(.horizontal, 4)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .pzHoverHighlight(cornerRadius: 5)
+                    .disabled(search != nil)
+                }
             }
             HStack {
                 if search != nil { Text(L10n.s("搜索中…")) }
@@ -48,10 +75,22 @@ struct ArchiveSearchView: View {
                 Button(L10n.s("取消")) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button(L10n.s("搜索")) {
                     search = Task { await perform(); search = nil }
-                }.keyboardShortcut(.defaultAction).disabled(search != nil || (!minMB.isEmpty && (Double(minMB) ?? -1) < 0))
+                }.keyboardShortcut(.defaultAction).disabled(search != nil || !isMinMBValid)
             }
         }.padding(20).frame(width: 640, height: 490)
         .onDisappear { search?.cancel() }
+    }
+
+    private var parsedMinMB: Double? {
+        let trimmed = minMB.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return 0 }
+        let normalized = trimmed.replacingOccurrences(of: ",", with: ".")
+        guard let v = Double(normalized), v.isFinite, v >= 0 else { return nil }
+        return v
+    }
+
+    private var isMinMBValid: Bool {
+        parsedMinMB != nil
     }
 
     private func locate(_ hit: [String]) async {
@@ -60,12 +99,13 @@ struct ArchiveSearchView: View {
     }
 
     private func perform() async {
+        guard let minVal = parsedMinMB else { return }
         revision = model.archiveListingID
         matches = []
         notice = ""
         ran = true
         let result = await model.findFiles(scope: scope, query: query, ext: ext,
-            minMB: Double(minMB) ?? 0, since: useDate ? Calendar.current.startOfDay(for: since) : nil)
+            minMB: minVal, since: useDate ? Calendar.current.startOfDay(for: since) : nil)
         guard !Task.isCancelled, revision == model.archiveListingID else { return }
         matches = result.hits
         notice = result.notice
@@ -146,8 +186,10 @@ extension ArchiveDocumentViewModel {
                 do {
                     let dir = try workspace.allocateScratchDirectory(requiredBytes: size)
                     scratch.append(dir)
+                    let rawName = entry.name.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "\\", with: "_")
+                    let safeChildName = (rawName.isEmpty || rawName == "." || rawName == "..") ? "inner" : rawName
                     let child = try await SevenZipEngine.shared.extractSingleFileToTemp(
-                        from: source, entryPath: entry.path, destinationFile: dir.appendingPathComponent("inner"),
+                        from: source, entryPath: entry.path, destinationFile: dir.appendingPathComponent(safeChildName),
                         password: password, codePage: cp, explicitType: path.isEmpty ? explicitArchiveType : nil,
                         maxBytes: size, taskHandle: handle)
                     try Task.checkCancellation()

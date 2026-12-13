@@ -9,12 +9,12 @@
 **直接打开多层压缩包，预览内容，只拖出需要的文件。**
 
 <p>
-  <a href="https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.5.6/ParcelZip-1.5.6-arm64.dmg"><img src="docs/images/download-mac.svg" width="224" alt="下载 macOS 14+ · Apple silicon · DMG" /></a>
+  <a href="https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.0/ParcelZip-1.6.0-arm64.dmg"><img src="docs/images/download-mac.svg" width="224" alt="下载 macOS 14+ · Apple silicon · DMG" /></a>
   &nbsp;
-  <a href="https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.5.6/ParcelZip-1.5.6-windows-x64-setup.exe"><img src="docs/images/download-win.svg" width="224" alt="下载 Windows 10/11 · x64 · EXE" /></a>
+  <a href="https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.0/ParcelZip-1.6.0-windows-x64-setup.exe"><img src="docs/images/download-win.svg" width="224" alt="下载 Windows 10/11 · x64 · EXE" /></a>
 </p>
 
-[官网](https://artoriashu.github.io/ParcelZip/)　·　[观看演示](https://artoriashu.github.io/ParcelZip/#film)　·　[更新日志](https://github.com/ArtoriaShu/ParcelZip/releases/tag/v1.5.6)　·　[English](README.md)
+[官网](https://artoriashu.github.io/ParcelZip/)　·　[观看演示](https://artoriashu.github.io/ParcelZip/#film)　·　[更新日志](https://github.com/ArtoriaShu/ParcelZip/releases/tag/v1.6.0)　·　[English](README.md)
 
 <sub>免费开源 · 8 种界面语言 · 7-Zip 26.02</sub>
 
@@ -24,8 +24,8 @@
 
 | 系统 | 推荐下载 | 免安装版 |
 | --- | --- | --- |
-| macOS 14+ · Apple 芯片 | [DMG 镜像](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.5.6/ParcelZip-1.5.6-arm64.dmg)，含访达扩展 | — |
-| Windows 10/11 · x64 | [安装程序](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.5.6/ParcelZip-1.5.6-windows-x64-setup.exe)，自带 .NET 运行库 | [完整便携版](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.5.6/ParcelZip-1.5.6-windows-x64-portable.zip) · [轻量便携版](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.5.6/ParcelZip-1.5.6-windows-x64-lightweight.zip) |
+| macOS 14+ · Apple 芯片 | [DMG 镜像](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.0/ParcelZip-1.6.0-arm64.dmg)，含访达扩展 | — |
+| Windows 10/11 · x64 | [安装程序](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.0/ParcelZip-1.6.0-windows-x64-setup.exe)，自带 .NET 运行库 | [完整便携版](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.0/ParcelZip-1.6.0-windows-x64-portable.zip) · [轻量便携版](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.0/ParcelZip-1.6.0-windows-x64-lightweight.zip) |
 
 轻量版需要 .NET 10 桌面运行库。[查看所有版本与 SHA-256 校验值](https://github.com/ArtoriaShu/ParcelZip/releases)。
 
@@ -42,13 +42,32 @@ xattr -dr com.apple.quarantine /Applications/ParcelZip.app
 
 </details>
 
+<details>
+<summary><strong>通过 Homebrew 或 Scoop 安装</strong></summary>
+
+macOS（Homebrew）：
+
+```bash
+brew trust artoriashu/tap
+brew install --cask artoriashu/tap/parcelzip && xattr -dr com.apple.quarantine /Applications/ParcelZip.app
+```
+
+Windows（Scoop）：
+
+```powershell
+scoop bucket add artoriashu https://github.com/ArtoriaShu/scoop-bucket
+scoop install artoriashu/parcelzip
+```
+
+</details>
+
 ## 从压缩包里找到一个文件
 
 视频或图片里藏着 ZIP，直接打开即可。双击内层压缩包继续浏览，按 **空格** 查看选中的文件，再把它拖到访达或资源管理器。
 
 <img src="site/src/assets/workspace-zh.svg" width="100%" alt="目录树、文件列表和图片预览" />
 
-**[v1.5.6 更新](https://github.com/ArtoriaShu/ParcelZip/releases/tag/v1.5.6)**　解压时解锁内层压缩包，当前选中的图片会自动显示。在同一文档中返回再进入这一层，无需重复输入密码。
+**[v1.6.0 更新](https://github.com/ArtoriaShu/ParcelZip/releases/tag/v1.6.0)**　新增大图标网格与沉浸画廊视图、跨嵌套层高级搜索、后台任务中心与磁盘空间预检，以及双端可选「最近打开」锚定下拉菜单与双栏欢迎页；同步修复 macOS 访达扩展挂载卷图标覆盖与 TCC 弹窗、Windows 任务栏图标与多项安全稳定性问题。
 
 ## 浏览、解压与修复
 
@@ -109,15 +128,16 @@ xattr -dr com.apple.quarantine /Applications/ParcelZip.app
 | 网格移动 / 多选 | 方向键 / `⌘` 点选 | 方向键 / `Ctrl` 点选 |
 | 切换文件 / 灯箱翻图 | `↑` `↓` / `←` `→` | `↑` `↓` / `←` `→` |
 | 适应窗口 / `1:1` 缩放 | 双击图片 | 双击图片 / 滚轮缩放 |
+| 打开文件夹 / 内层压缩包 | `回车` / 双击 | `Enter` / 双击 |
 | 返回上级目录 / 上层嵌套包 | `⌘ ↑` | `Backspace` / `Alt + ↑` |
 | 筛选文件名 / 打开设置 | `⌘ F` / `⌘ ,` | `Ctrl + F` / `Ctrl + ,` |
 | 切换目录树 / 预览面板 | `⌥ ⌘ S` / `⌥ ⌘ P` | `Ctrl + Alt + S` / `Ctrl + Alt + P` |
 | 提取单个文件或文件夹 | 直接拖出到访达 / 桌面 | 直接拖出到资源管理器 / 桌面 |
-| 重命名 / 删除条目（可编辑包） | `回车` / `⌘ Delete` | `F2` / `Delete` |
+| 重命名 / 删除条目（可编辑包） | 右键菜单 / `⌘ Delete` | `F2` / `Delete` |
 
 </details>
 
-## 开发版的浏览与提取（尚未发布）
+## 视图浏览、跨层搜索与任务中心
 
 打开压缩包后，点搜索框旁的**视图**，可切换详细列表、大图标和画廊。默认情况下，当前目录至少有 4 个文件且图片占比达到 70% 时会切换到大图标。可以固定使用列表或大图标，也可以记住上次手动选择。大图标提供四档大小和连续滑块，首次使用时收起预览栏。
 
@@ -129,7 +149,7 @@ xattr -dr com.apple.quarantine /Applications/ParcelZip.app
 
 ## 开发与测试
 
-<details open>
+<details>
 <summary><strong>从源码构建与打包</strong></summary>
 
 - **macOS**：macOS 14.0+（Apple Silicon `arm64`），源码编译需 Xcode。
@@ -160,12 +180,12 @@ CODE_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" DEVELOPMENT_TE
 ```powershell
 git clone https://github.com/ArtoriaShu/ParcelZip.git
 cd ParcelZip
-powershell -ExecutionPolicy Bypass -File windows\scripts\build-release.ps1 -Version 1.5.6 -IncludeFrameworkDependent
+powershell -ExecutionPolicy Bypass -File windows\scripts\build-release.ps1 -Version 1.6.0 -IncludeFrameworkDependent
 ```
 
 </details>
 
-<details open>
+<details>
 <summary><strong>自动化测试、验收与基准</strong></summary>
 
 [双平台全量验收指南](docs/ACCEPTANCE.md) 和 [逐项用例](docs/acceptance.tsv) 包含桌面操作、跨平台互解、证据记录及复验方法。
@@ -188,7 +208,7 @@ pwsh -File windows/scripts/run-tests.ps1 -Configuration Release
 
 </details>
 
-<details open>
+<details>
 <summary><strong>项目目录结构</strong></summary>
 
 ```text

@@ -54,7 +54,7 @@ struct CodeTextView: NSViewRepresentable {
         // (clipping comes from sizeThatFits below: the scroll view never exceeds the pane)
         scroll.documentView = textView
 
-        let ruler = LineNumberRulerView(textView: textView)
+        let ruler = LineNumberRulerView(textView: textView, scrollView: scroll)
         // NSRulerView paints its own edge line past its bounds; since macOS 14 views no longer clip
         // by default, so that line showed through the translucent filmstrip under the preview.
         ruler.clipsToBounds = true
@@ -150,13 +150,20 @@ final class LineNumberRulerView: NSRulerView {
     private var lineStarts: [Int] = [0]
     private var lineStartsValid = false
 
-    init(textView: NSTextView) {
+    init(textView: NSTextView, scrollView: NSScrollView? = nil) {
+        let hostScroll = scrollView ?? textView.enclosingScrollView
         self.textView = textView
-        super.init(scrollView: textView.enclosingScrollView, orientation: .verticalRuler)
+        super.init(scrollView: hostScroll, orientation: .verticalRuler)
         clientView = textView
         ruleThickness = 40
+        textView.postsFrameChangedNotifications = true
+        hostScroll?.contentView.postsBoundsChangedNotifications = true
+        if let clipView = hostScroll?.contentView {
+            NotificationCenter.default.addObserver(self, selector: #selector(needsRedraw),
+                                                   name: NSView.boundsDidChangeNotification, object: clipView)
+        }
         NotificationCenter.default.addObserver(self, selector: #selector(needsRedraw),
-                                               name: NSView.boundsDidChangeNotification, object: nil)
+                                               name: NSView.frameDidChangeNotification, object: textView)
         NotificationCenter.default.addObserver(self, selector: #selector(textChanged),
                                                name: NSText.didChangeNotification, object: textView)
     }
@@ -167,11 +174,11 @@ final class LineNumberRulerView: NSRulerView {
 
     func invalidateLineStarts() {
         lineStartsValid = false
+        rebuildLineStarts()
         needsDisplay = true
     }
 
     @objc private func needsRedraw(_ note: Notification) {
-        guard let clip = note.object as? NSClipView, clip === scrollView?.contentView else { return }
         needsDisplay = true
     }
 
@@ -224,13 +231,19 @@ final class LineNumberRulerView: NSRulerView {
             if lineStarts[mid] <= charRange.location { low = mid } else { high = mid - 1 }
         }
         var line = low
+        let nsLength = (textView.string as NSString).length
+        guard nsLength > 0 else { return }
         while line < lineStarts.count, lineStarts[line] <= NSMaxRange(charRange) {
             let start = lineStarts[line]
-            let glyph = start < (textView.string as NSString).length
+            let glyph = start < nsLength
                 ? layout.glyphIndexForCharacter(at: start)
                 : max(0, layout.numberOfGlyphs - 1)
             var fragment = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
-            if start >= (textView.string as NSString).length { fragment = layout.extraLineFragmentRect }
+            if start >= nsLength { fragment = layout.extraLineFragmentRect }
+            guard fragment.height > 0 else {
+                line += 1
+                continue
+            }
             let y = fragment.minY + inset + relative.y
             let label = "\(line + 1)" as NSString
             let size = label.size(withAttributes: attributes)

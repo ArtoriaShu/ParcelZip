@@ -733,4 +733,91 @@ public sealed class CoreEngineTests : IDisposable
             new CompressionOptions { OutputPath = Path.Combine(regDir, "unicode_pw.zip"), Format = OutputArchiveFormat.Zip, Password = "密码🔑" }));
         Assert.Equal(ArchiveEngineErrorKind.UnsupportedOperation, pwEx.Kind);
     }
+
+    [Fact]
+    public async Task AuditSecurityRegressions_ReadOnlyMotw_RepairMotw_LongStdinPassword()
+    {
+        var secDir = Path.Combine(_workDir, "audit_security_reg");
+        Directory.CreateDirectory(secDir);
+        var engine = SevenZipEngine.Shared;
+        const string motw = "[ZoneTransfer]\r\nZoneId=3\r\n";
+
+        // 1. DownloadProvenance.Propagate must write :Zone.Identifier onto a ReadOnly target and preserve ReadOnly
+        var srcArchive = Path.Combine(secDir, "downloaded.zip");
+        var roTarget = Path.Combine(secDir, "readonly_extracted.txt");
+        File.WriteAllText(srcArchive, "dummy");
+        File.WriteAllText(srcArchive + ":Zone.Identifier", motw);
+        File.WriteAllText(roTarget, "payload");
+        File.SetAttributes(roTarget, File.GetAttributes(roTarget) | FileAttributes.ReadOnly);
+        try
+        {
+            DownloadProvenance.Propagate(srcArchive, [roTarget]);
+            Assert.True((File.GetAttributes(roTarget) & FileAttributes.ReadOnly) != 0);
+            Assert.Contains("ZoneId=3", File.ReadAllText(roTarget + ":Zone.Identifier"));
+        }
+        finally
+        {
+            File.SetAttributes(roTarget, FileAttributes.Normal);
+        }
+
+        // 2. ArchiveRepairService Mode 1 (strip) and Mode 2 (salvage) must preserve :Zone.Identifier
+        var sample = Path.Combine(secDir, "q_sample.txt");
+        File.WriteAllText(sample, "motw-repair-check");
+        var innerZip = Path.Combine(secDir, "inner.zip");
+        await engine.CreateArchiveAsync([sample], new CompressionOptions
+        {
+            OutputPath = innerZip,
+            Format = OutputArchiveFormat.Zip,
+            Level = CompressionLevel.Store
+        });
+        var disguisedJpg = Path.Combine(secDir, "disguised_motw.jpg");
+        using (var fs = File.Create(disguisedJpg))
+        {
+            fs.Write(new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01 });
+            fs.Write(File.ReadAllBytes(innerZip));
+        }
+        File.WriteAllText(disguisedJpg + ":Zone.Identifier", motw);
+        var repairedZip = Path.Combine(secDir, "repaired_motw.zip");
+        var stripRep = await ArchiveRepairService.Shared.StripDisguiseAndRepairAsync(disguisedJpg, repairedZip);
+        Assert.True(stripRep.Succeeded);
+        Assert.Contains("ZoneId=3", File.ReadAllText(repairedZip + ":Zone.Identifier"));
+
+        var corruptZip = Path.Combine(secDir, "corrupt_motw.zip");
+        var goodBytes = System.Text.Encoding.UTF8.GetBytes("intact-motw-12345");
+        var badBytes = System.Text.Encoding.UTF8.GetBytes("corrupt-motw-123456789");
+        using (var z = System.IO.Compression.ZipFile.Open(corruptZip, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            using (var s = z.CreateEntry("good.txt", System.IO.Compression.CompressionLevel.NoCompression).Open()) s.Write(goodBytes);
+            using (var s = z.CreateEntry("bad.txt", System.IO.Compression.CompressionLevel.NoCompression).Open()) s.Write(badBytes);
+        }
+        var raw = File.ReadAllBytes(corruptZip);
+        int idx = raw.AsSpan().IndexOf(badBytes);
+        Assert.True(idx >= 0);
+        raw[idx] ^= 0xFF;
+        File.WriteAllBytes(corruptZip, raw);
+        File.WriteAllText(corruptZip + ":Zone.Identifier", motw);
+
+        var salvageOut = Path.Combine(secDir, "salvage_motw_out");
+        var salvageRep = await ArchiveRepairService.Shared.SalvageDamagedArchiveAsync(corruptZip, salvageOut);
+        Assert.Equal(1, salvageRep.SalvagedFileCount);
+        Assert.Contains("ZoneId=3", File.ReadAllText(Path.Combine(salvageOut, "good.txt") + ":Zone.Identifier"));
+
+        // 3. Long single-line password (> 512 bytes) uses stdin transport cleanly
+        var longPw = string.Concat(Enumerable.Repeat("PzLongSecret9!", 50)); // 700 ASCII bytes
+        var longPw7z = Path.Combine(secDir, "long_pw.7z");
+        await engine.CreateArchiveAsync([sample], new CompressionOptions
+        {
+            OutputPath = longPw7z,
+            Format = OutputArchiveFormat.SevenZip,
+            Level = CompressionLevel.Store,
+            Password = longPw,
+            EncryptFileNames = true
+        });
+        var (_, entries) = await engine.ListArchiveAsync(longPw7z, longPw);
+        Assert.Contains(entries, e => e.Name == "q_sample.txt");
+        var longOut = Path.Combine(secDir, "long_pw_out");
+        var extracted = await SmartExtractService.Shared.ExtractAsync(longPw7z, ExtractMode.Smart, longOut, password: longPw);
+        var extractedFile = File.Exists(extracted) ? extracted : Path.Combine(extracted, "q_sample.txt");
+        Assert.Equal("motw-repair-check", File.ReadAllText(extractedFile));
+    }
 }

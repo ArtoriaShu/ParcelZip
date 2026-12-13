@@ -129,6 +129,10 @@ extension="Contents/PlugIns/ParcelZipFinderSync.appex"
 binary="$product/Contents/Resources/Bin/7zz"
 cp -f "$macos_root/Resources/Bin/7zz" "$binary.tmp" && mv -f "$binary.tmp" "$binary"
 chmod u+w,a+rx "$binary"
+if [[ ! -f "$product/Contents/Resources/Bin/7z.sfx" ]]; then
+    echo "ERROR: Missing bundled 7z.sfx in $product/Contents/Resources/Bin/" >&2
+    exit 1
+fi
 
 codesign_flags=(--force --sign "$identity")
 if [[ "$is_adhoc" -eq 1 ]]; then

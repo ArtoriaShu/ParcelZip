@@ -41,7 +41,13 @@ public enum SharedConstants {
 
     /// Returns the real user's home directory even when called inside a sandboxed extension.
     public static func realUserHomeDirectoryURL() -> URL {
-        if let pw = getpwuid(getuid()), let homeDir = pw.pointee.pw_dir {
+        var pw = passwd()
+        var result: UnsafeMutablePointer<passwd>?
+        var bufSize = sysconf(_SC_GETPW_R_SIZE_MAX)
+        if bufSize <= 0 { bufSize = 4096 }
+        var buffer = [CChar](repeating: 0, count: bufSize)
+        if getpwuid_r(getuid(), &pw, &buffer, buffer.count, &result) == 0,
+           let valid = result, let homeDir = valid.pointee.pw_dir {
             return URL(fileURLWithPath: String(cString: homeDir), isDirectory: true)
         }
         return FileManager.default.homeDirectoryForCurrentUser
@@ -197,30 +203,43 @@ public enum FinderMenuStyle: String, Codable, CaseIterable, Sendable {
 }
 
 public struct SharedFinderPreferences: Codable, Equatable, Sendable {
+    public static let currentPrefsVersion = 2
+
     public var menuStyle: FinderMenuStyle
     public var detectDisguisedArchivesInMenu: Bool
     public var appLanguage: AppLanguage
+    private var prefsVersion: Int
 
     public init(
         menuStyle: FinderMenuStyle = .submenu,
-        detectDisguisedArchivesInMenu: Bool = true,
-        appLanguage: AppLanguage = .system
+        detectDisguisedArchivesInMenu: Bool = false,
+        appLanguage: AppLanguage = .system,
+        prefsVersion: Int = SharedFinderPreferences.currentPrefsVersion
     ) {
         self.menuStyle = menuStyle
         self.detectDisguisedArchivesInMenu = detectDisguisedArchivesInMenu
         self.appLanguage = appLanguage
+        self.prefsVersion = prefsVersion
     }
 
     private enum CodingKeys: String, CodingKey {
         case menuStyle
         case detectDisguisedArchivesInMenu
         case appLanguage
+        case prefsVersion
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.menuStyle = try c.decodeIfPresent(FinderMenuStyle.self, forKey: .menuStyle) ?? .submenu
-        self.detectDisguisedArchivesInMenu = try c.decodeIfPresent(Bool.self, forKey: .detectDisguisedArchivesInMenu) ?? true
+        let version = try c.decodeIfPresent(Int.self, forKey: .prefsVersion) ?? 1
+        self.prefsVersion = Self.currentPrefsVersion
+        if version < 2 {
+            // Migrate legacy default-on menu probing to opt-in to avoid macOS TCC folder prompts on normal files.
+            self.detectDisguisedArchivesInMenu = false
+        } else {
+            self.detectDisguisedArchivesInMenu = try c.decodeIfPresent(Bool.self, forKey: .detectDisguisedArchivesInMenu) ?? false
+        }
         self.appLanguage = try c.decodeIfPresent(AppLanguage.self, forKey: .appLanguage) ?? .system
     }
 
@@ -232,7 +251,8 @@ public struct SharedFinderPreferences: Codable, Equatable, Sendable {
         if let defaults = UserDefaults(suiteName: SharedConstants.appBundleID),
            let raw = defaults.string(forKey: "finderMenuStyle"),
            let style = FinderMenuStyle(rawValue: raw) {
-            let detect = defaults.object(forKey: "detectDisguisedArchivesInMenu") as? Bool ?? true
+            let version = defaults.integer(forKey: "finderPrefsVersion")
+            let detect = version >= 2 ? (defaults.object(forKey: "detectDisguisedArchivesInMenu") as? Bool ?? false) : false
             let lang = defaults.string(forKey: "appLanguage").flatMap(AppLanguage.init(rawValue:)) ?? .system
             return SharedFinderPreferences(menuStyle: style, detectDisguisedArchivesInMenu: detect, appLanguage: lang)
         }
@@ -240,14 +260,17 @@ public struct SharedFinderPreferences: Codable, Equatable, Sendable {
     }
 
     public func save() {
+        var normalized = self
+        normalized.prefsVersion = Self.currentPrefsVersion
         if (try? SharedConstants.prepareSharedConfigDirectory()) != nil,
-           let data = try? JSONEncoder().encode(self) {
+           let data = try? JSONEncoder().encode(normalized) {
             try? data.write(to: SharedConstants.sharedPrefsFileURL, options: .atomic)
         }
         if let defaults = UserDefaults(suiteName: SharedConstants.appBundleID) {
             defaults.set(menuStyle.rawValue, forKey: "finderMenuStyle")
             defaults.set(detectDisguisedArchivesInMenu, forKey: "detectDisguisedArchivesInMenu")
             defaults.set(appLanguage.rawValue, forKey: "appLanguage")
+            defaults.set(Self.currentPrefsVersion, forKey: "finderPrefsVersion")
         }
     }
 }

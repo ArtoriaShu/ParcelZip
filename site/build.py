@@ -150,7 +150,7 @@ def build(release):
     html = html.replace("{{SITE}}", SITE_URL)
     html = html.replace("{{LANGS}}", json.dumps(LANGS))
     html = prefill(html, locales["en"]["ui"], release)
-    html = html.replace("{{REL}}", json.dumps(rel_js, ensure_ascii=False, separators=(",", ":")))
+    html = html.replace("{{REL}}", json.dumps(rel_js, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/"))
     html = html.replace("{{I18N}}", json.dumps(locales, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/"))
     leftover = re.findall(r"\{\{[A-Z][^}]*\}\}", html)
     if leftover:

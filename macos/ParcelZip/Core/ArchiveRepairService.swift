@@ -62,6 +62,7 @@ public final class ArchiveRepairService: @unchecked Sendable {
             }
 
             try handle.checkCancellation()
+            try DownloadProvenance.propagate(from: sourceURL, to: [repaired], taskHandle: handle)
             guard rename(repaired.path, destination.path) == 0 else {
                 throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
             }
@@ -115,6 +116,9 @@ public final class ArchiveRepairService: @unchecked Sendable {
                         let zip = temporary.appendingPathComponent("recovered.zip")
                         do {
                             try Self.reconstructZIP(from: sourceURL, to: zip, handle: handle, onProgress: onProgress)
+                            for leftover in (try? fileManager.contentsOfDirectory(at: staging, includingPropertiesForKeys: nil)) ?? [] {
+                                try? fileManager.removeItem(at: leftover)
+                            }
                             let recovered = try engine.extraction(from: zip, destination: staging,
                                                                   password: password, codePage: codePage, logEntries: true,
                                                                   handle: handle, progress: progress)
@@ -140,6 +144,7 @@ public final class ArchiveRepairService: @unchecked Sendable {
 
             // Move sanitized salvaged items from private staging into destinationDirectory without overwriting source archive
             let stagedItems = (try? fileManager.contentsOfDirectory(at: staging, includingPropertiesForKeys: nil)) ?? []
+            try DownloadProvenance.propagate(from: sourceURL, to: stagedItems, taskHandle: handle)
             for item in stagedItems {
                 try handle.checkCancellation()
                 var target = targetDir.appendingPathComponent(item.lastPathComponent)
@@ -185,29 +190,34 @@ public final class ArchiveRepairService: @unchecked Sendable {
 
         let rootPath = staging.standardizedFileURL.path
         let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
-        var removedAny = false
 
-        func walk(_ dir: URL) throws {
+        @discardableResult
+        func walk(_ dir: URL) throws -> Bool {
             try handle.checkCancellation()
             let names = (try? fileManager.contentsOfDirectory(atPath: dir.path)) ?? []
+            var removedInSubtree = false
             for name in names {
                 let child = dir.appendingPathComponent(name)
                 var st = stat()
                 guard lstat(child.path, &st) == 0 else { continue }
                 if (st.st_mode & S_IFMT) == S_IFDIR {
-                    try walk(child)
-                    if removedAny, (try? fileManager.contentsOfDirectory(atPath: child.path).isEmpty) == true {
-                        try? fileManager.removeItem(at: child)
+                    let childRemoved = try walk(child)
+                    if childRemoved {
+                        removedInSubtree = true
+                        if (try? fileManager.contentsOfDirectory(atPath: child.path).isEmpty) == true {
+                            try? fileManager.removeItem(at: child)
+                        }
                     }
                 } else {
                     let full = child.standardizedFileURL.path
                     let rel = full.hasPrefix(prefix) ? String(full.dropFirst(prefix.count)) : name
                     if damagedPaths.contains(rel.precomposedStringWithCanonicalMapping) {
                         try? fileManager.removeItem(at: child)
-                        removedAny = true
+                        removedInSubtree = true
                     }
                 }
             }
+            return removedInSubtree
         }
         try walk(staging)
     }
@@ -242,7 +252,7 @@ public final class ArchiveRepairService: @unchecked Sendable {
     }
 
     private static func verify(_ url: URL, isZIP: Bool, handle: ArchiveTaskHandle) throws {
-        let result = try SevenZipEngine.shared.run(["l", "-slt", "-p", "--", url.standardizedFileURL.path], handle: handle)
+        let result = try SevenZipEngine.shared.run(["l", "-slt", "-spd", "-p", "--", url.standardizedFileURL.path], handle: handle)
         if !isZIP, result.passwordFailure { return }
         guard result.succeeded else { throw ArchiveEngineError.repairFailed(result.failureMessage) }
         if isZIP {
@@ -302,17 +312,17 @@ public final class ArchiveRepairService: @unchecked Sendable {
     ) throws -> Set<String> {
         let emittedPaths = Set(result.stdout.split(separator: "\n").compactMap { line -> String? in
             guard line.hasPrefix("- "), !line.hasSuffix("/") else { return nil }
-            return String(line.dropFirst(2))
+            return String(line.dropFirst(2)).precomposedStringWithCanonicalMapping
         })
         guard !emittedPaths.isEmpty,
               let enumerator = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: [.isRegularFileKey]) else {
             return []
         }
-        let damagedPaths = Set(damaged.map(\.path))
+        let damagedPaths = Set(damaged.map { $0.path.precomposedStringWithCanonicalMapping })
         var paths: Set<String> = []
         for case let file as URL in enumerator {
             try handle.checkCancellation()
-            let name = file.pathComponents.suffix(enumerator.level).joined(separator: "/")
+            let name = file.pathComponents.suffix(enumerator.level).joined(separator: "/").precomposedStringWithCanonicalMapping
             guard emittedPaths.contains(name), !damagedPaths.contains(name),
                   try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { continue }
             paths.insert(name)
