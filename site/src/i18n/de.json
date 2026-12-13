@@ -226,7 +226,22 @@
   "hero.dl.all": "Alle Downloads",
   "hero.note.intel": "Die Mac-Version benötigt derzeit einen Mac mit Apple Silicon.",
   "hero.note.mobile": "ParcelZip ist eine Desktop-App. Lade sie auf einem Mac oder Windows-PC herunter.",
-  "hero.note.other": "Dieses System wird noch nicht unterstützt. ParcelZip läuft unter macOS und Windows."
+  "hero.note.other": "Dieses System wird noch nicht unterstützt. ParcelZip läuft unter macOS und Windows.",
+  "next.state": "In Entwicklung · Noch nicht verfügbar",
+  "next.h": "Fotos in Archiven finden",
+  "next.grid": "Große Symbole",
+  "next.gridText": "Bildordner wechseln automatisch zur Rasteransicht. Die Größe der Vorschaubilder lässt sich per Schieberegler anpassen.",
+  "next.gallery": "Galerie",
+  "next.galleryText": "Ein Vorschaubild auswählen und mit den Pfeilen durch die Fotos im Archiv blättern.",
+  "next.search": "Tiefensuche",
+  "next.searchText": "In verschachtelten Archiven nach Dateinamen suchen und den vollständigen Pfad jedes Treffers sehen.",
+  "next.demo": "Interaktive Vorschau der Entwicklungsversion",
+  "next.prev": "Vorheriges Bild",
+  "next.forward": "Nächstes Bild",
+  "next.size": "Vorschaubildgröße",
+  "next.empty": "Keine passenden Dateien",
+  "iter.previous": "Vorherige Version",
+  "iter.next": "Nächste Version"
  },
  "lanes": {
   "engine": "Engine",

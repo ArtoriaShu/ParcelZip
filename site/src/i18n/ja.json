@@ -226,7 +226,22 @@
   "hero.dl.all": "すべてのダウンロード",
   "hero.note.intel": "macOS 版は現在 Apple シリコン搭載の Mac のみ対応しています。",
   "hero.note.mobile": "ParcelZip はデスクトップアプリです。Mac または Windows PC でダウンロードしてください。",
-  "hero.note.other": "このシステムには未対応です。ParcelZip は macOS と Windows で動作します。"
+  "hero.note.other": "このシステムには未対応です。ParcelZip は macOS と Windows で動作します。",
+  "next.state": "開発中・未リリース",
+  "next.h": "圧縮ファイルの中から写真を探す",
+  "next.grid": "大きいアイコン",
+  "next.gridText": "画像が多いフォルダは自動でグリッド表示に切り替わります。スライダーでサムネイルの大きさを調整できます。",
+  "next.gallery": "ギャラリー",
+  "next.galleryText": "サムネイルを選ぶと画像が大きく表示されます。左右の矢印で圧縮ファイル内の写真を順に見られます。",
+  "next.search": "階層をまたいで検索",
+  "next.searchText": "入れ子になった圧縮ファイルの中もファイル名で検索でき、結果には各ファイルのパスが表示されます。",
+  "next.demo": "開発版の操作例",
+  "next.prev": "前の画像",
+  "next.forward": "次の画像",
+  "next.size": "サムネイルのサイズ",
+  "next.empty": "一致するファイルがありません",
+  "iter.previous": "前のバージョン",
+  "iter.next": "次のバージョン"
  },
  "lanes": {
   "engine": "エンジン",

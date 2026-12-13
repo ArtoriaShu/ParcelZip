@@ -226,7 +226,22 @@
   "hero.dl.all": "Voir tous les téléchargements",
   "hero.note.intel": "La version Mac nécessite pour l’instant un Mac à puce Apple.",
   "hero.note.mobile": "ParcelZip est une application de bureau. Téléchargez-la sur un Mac ou un PC Windows.",
-  "hero.note.other": "Ce système n’est pas encore pris en charge. ParcelZip fonctionne sur macOS et Windows."
+  "hero.note.other": "Ce système n’est pas encore pris en charge. ParcelZip fonctionne sur macOS et Windows.",
+  "next.state": "En développement · Pas encore disponible",
+  "next.h": "Retrouvez vos photos dans les archives",
+  "next.grid": "Grandes icônes",
+  "next.gridText": "Les dossiers d’images s’affichent automatiquement en grille. Réglez la taille des vignettes avec le curseur.",
+  "next.gallery": "Galerie",
+  "next.galleryText": "Sélectionnez une vignette pour agrandir la photo. Utilisez les flèches pour parcourir les images de l’archive.",
+  "next.search": "Recherche dans les archives imbriquées",
+  "next.searchText": "Recherchez un fichier par son nom et consultez le chemin complet de chaque résultat.",
+  "next.demo": "Aperçu interactif en développement",
+  "next.prev": "Image précédente",
+  "next.forward": "Image suivante",
+  "next.size": "Taille des vignettes",
+  "next.empty": "Aucun fichier correspondant",
+  "iter.previous": "Version précédente",
+  "iter.next": "Version suivante"
  },
  "lanes": {
   "engine": "Moteur",
