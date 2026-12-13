@@ -101,6 +101,19 @@ public final class SevenZipEngine: @unchecked Sendable {
             return (cached.metadata, cached.entries)
         }
         let detection = Self.detectForRead(url, explicitType: explicitType)
+        if let identity, let detection, detection.archiveType == .zip, detection.payloadOffset == 0,
+           detection.trailingGarbageBytes == 0, identity.size >= 22, detection.archiveEndOffset == UInt64(identity.size) {
+            let meta = ArchiveMetadata(url: url, archiveType: "zip", physicalSize: UInt64(identity.size),
+                                       payloadOffset: 0, isZip64: detection.isZip64, polyglotDetection: detection)
+            if let entries = try FastZipExtractor.shared.tryList(meta, handle: handle),
+               identity == FastZipExtractor.IndexIdentity.readArchive(at: url) {
+                if entries.count <= 200_000 {
+                    listingLock.withLock { recentZipListing = (url, identity, meta, entries) }
+                }
+                return (meta, entries)
+            }
+            try handle.checkCancellation()
+        }
         let switches = ["l", "-slt", "-spd"] + Self.codePageArguments(codePage)
         let result = try readArchive(password: password, explicitType: explicitType, detection: detection, handle: handle) {
             switches + $0 + ["--", url.standardizedFileURL.path]
@@ -797,7 +810,9 @@ public final class SevenZipEngine: @unchecked Sendable {
         var hasZip64Entry = false
         var current = RawEntryRecord()
         var rawRecords: [(record: RawEntryRecord, path: String, isUTF8Declared: Bool)] = []
-        let lines = output.split(separator: "\n", omittingEmptySubsequences: false)
+        // Walk stdout without materializing one Substring per property. A lookahead
+        // cursor can scan a multiline comment without consuming a malformed block.
+        var lines = ListingLines(remaining: output[...])
         let slashes = CharacterSet(charactersIn: "/")
         let dateParser = DateFormatter()
         dateParser.locale = Locale(identifier: "en_US_POSIX")
@@ -835,14 +850,10 @@ public final class SevenZipEngine: @unchecked Sendable {
             rawRecords.append((record: current, path: path, isUTF8Declared: isUTF8Declared))
         }
 
-        var lineIndex = 0
-        while lineIndex < lines.count {
-            let line = lines[lineIndex]
-            lineIndex += 1
+        while let line = lines.next() {
             // Multi-line values (archive / entry comments) are printed as a `{ … }` block and may contain
             // separator-looking lines such as `--`, so they must be consumed before section handling.
-            if let block = readBlockValue(in: lines, at: lineIndex - 1) {
-                lineIndex = block.next
+            if line.hasSuffix(" = "), let block = lines.readBlock(key: line.dropLast(3)) {
                 if section == .metadata {
                     properties[block.key] = block.value
                 } else if section == .entries {
@@ -961,19 +972,37 @@ public final class SevenZipEngine: @unchecked Sendable {
         return (properties, entries, isSplitVolume, hasZip64Entry)
     }
 
-    /// 7-Zip prints multi-line property values as `Key = ` followed by a `{` … `}` block. Returns the joined value
-    /// and the index of the first line after the block, or nil when `index` does not start such a block.
-    static func readBlockValue(in lines: [Substring], at index: Int) -> (key: String, value: String, next: Int)? {
-        let line = lines[index]
-        guard line.hasSuffix(" = "), index + 1 < lines.count, lines[index + 1] == "{" else { return nil }
-        var end = index + 2
-        while end < lines.count {
-            if lines[end] == "}", isBlockTerminator(end + 1 < lines.count ? lines[end + 1] : nil) {
-                return (String(line.dropLast(3)), lines[(index + 2)..<end].joined(separator: "\n"), end + 1)
+    private struct ListingLines {
+        var remaining: Substring
+
+        mutating func next() -> Substring? {
+            guard !remaining.isEmpty else { return nil }
+            guard let newline = remaining.utf8.firstIndex(of: 10) else {
+                defer { remaining = "" }
+                return remaining
             }
-            end += 1
+            let line = remaining[..<newline]
+            remaining = remaining[remaining.utf8.index(after: newline)...]
+            return line
         }
-        return nil
+
+        mutating func readBlock(key: Substring) -> (key: String, value: String)? {
+            guard remaining.hasPrefix("{\n") else { return nil }
+            var cursor = self
+            _ = cursor.next()
+            var body: [Substring] = []
+            while let line = cursor.next() {
+                if line == "}" {
+                    var lookahead = cursor
+                    if SevenZipEngine.isBlockTerminator(lookahead.next()) {
+                        self = cursor
+                        return (String(key), body.joined(separator: "\n"))
+                    }
+                }
+                body.append(line)
+            }
+            return nil
+        }
     }
 
     private static func isBlockTerminator(_ next: Substring?) -> Bool {
@@ -1034,7 +1063,7 @@ struct ArchiveProcessResult: Sendable {
     /// carried a prompt are touched: blank lines are record separators in `l -slt` output.
     func withoutPasswordPrompts() -> ArchiveProcessResult {
         func strip(_ text: String) -> String {
-            guard !text.isEmpty else { return text }
+            guard text.range(of: " password", options: .caseInsensitive) != nil else { return text }
             var kept: [Substring] = []
             for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
                 let trimmed = line.drop { $0 == " " || $0 == "\t" }

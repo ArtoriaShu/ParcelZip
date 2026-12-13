@@ -17,6 +17,103 @@ public sealed class FastZipExtractorTests : IDisposable
 
     public void Dispose() => WindowsPathSanitizer.SafeDeleteDirectory(_workDir);
 
+    [Fact]
+    public async Task DuplicateNamesFallBackWithoutShadowingRealSuffixes()
+    {
+        var path = Path.Combine(_workDir, "duplicates.zip");
+        using (var zip = ZipFile.Open(path, ZipArchiveMode.Create))
+        {
+            foreach (var name in new[] { "a", "a", "a#2" }) zip.CreateEntry(name);
+        }
+        var (metadata, entries) = await SevenZipEngine.Shared.ListArchiveAsync(path);
+        Assert.Null(FastZipExtractor.Shared.TryList(metadata, new ArchiveTaskHandle()));
+        Assert.Equal(new[] { "a", "a#3", "a#2" }, entries.Select(e => e.Id));
+    }
+
+    [Fact]
+    public async Task EdgeCaseTimestampsFallBackToSevenZipListing()
+    {
+        static byte[] BuildNtfsExtra(ulong ticks)
+        {
+            var buf = new byte[36];
+            BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(0), 0x000A);
+            BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(2), 32);
+            BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(8), 1);
+            BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(10), 24);
+            BinaryPrimitives.WriteUInt64LittleEndian(buf.AsSpan(12), ticks);
+            return buf;
+        }
+
+        static void WriteRawZip(string path, ushort dosDate, ushort dosTime, byte[] extra)
+        {
+            var name = "ts.txt"u8.ToArray();
+            var data = "ok"u8.ToArray();
+            const uint crc = 0x3D653119U;
+            using var ms = new MemoryStream();
+            using var bw = new BinaryWriter(ms);
+            bw.Write(0x04034B50U); bw.Write((ushort)20); bw.Write((ushort)0); bw.Write((ushort)0);
+            bw.Write(dosTime); bw.Write(dosDate); bw.Write(crc);
+            bw.Write((uint)data.Length); bw.Write((uint)data.Length);
+            bw.Write((ushort)name.Length); bw.Write((ushort)extra.Length);
+            bw.Write(name); bw.Write(extra); bw.Write(data);
+            uint cdOffset = (uint)ms.Position;
+            bw.Write(0x02014B50U); bw.Write((ushort)0x0014); bw.Write((ushort)20); bw.Write((ushort)0); bw.Write((ushort)0);
+            bw.Write(dosTime); bw.Write(dosDate); bw.Write(crc);
+            bw.Write((uint)data.Length); bw.Write((uint)data.Length);
+            bw.Write((ushort)name.Length); bw.Write((ushort)extra.Length);
+            bw.Write((ushort)0); bw.Write((ushort)0); bw.Write((ushort)0);
+            bw.Write(0x20U); bw.Write(0U);
+            bw.Write(name); bw.Write(extra);
+            uint cdSize = (uint)ms.Position - cdOffset;
+            bw.Write(0x06054B50U); bw.Write((ushort)0); bw.Write((ushort)0);
+            bw.Write((ushort)1); bw.Write((ushort)1); bw.Write(cdSize); bw.Write(cdOffset); bw.Write((ushort)0);
+            File.WriteAllBytes(path, ms.ToArray());
+        }
+
+        const ushort validDosDate = (44 << 9) | (5 << 5) | 10;
+        var dupNtfs = BuildNtfsExtra(133_444_736_000_000_000UL).Concat(BuildNtfsExtra(133_794_736_000_000_000UL)).ToArray();
+        var cases = new (string Name, ushort DosDate, ushort DosTime, byte[] Extra)[]
+        {
+            ("ts-ntfs-zero.zip", validDosDate, 0, BuildNtfsExtra(0)),
+            ("ts-ntfs-max.zip", validDosDate, 0, BuildNtfsExtra(ulong.MaxValue)),
+            ("ts-ntfs-dup.zip", validDosDate, 0, dupNtfs),
+            ("ts-ut-2038.zip", validDosDate, 0, [0x55, 0x54, 5, 0, 1, 0x00, 0x00, 0x00, 0x80]),
+            ("ts-dos-feb30.zip", (44 << 9) | (2 << 5) | 30, 0, []),
+            ("ts-dos-hour25.zip", validDosDate, (25 << 11) | (61 << 5), [])
+        };
+
+        foreach (var (name, dosDate, dosTime, extra) in cases)
+        {
+            var path = Path.Combine(_workDir, name);
+            WriteRawZip(path, dosDate, dosTime, extra);
+            var (refMeta, refEntries) = await SevenZipEngine.Shared.ListArchiveAsync(path, explicitType: DetectedArchiveType.Zip);
+            Assert.Null(FastZipExtractor.Shared.TryList(refMeta, new ArchiveTaskHandle()));
+            var (_, autoEntries) = await SevenZipEngine.Shared.ListArchiveAsync(path);
+            Assert.Equal(refEntries.Count, autoEntries.Count);
+            Assert.Equal(refEntries[0].ModifiedDate, autoEntries[0].ModifiedDate);
+        }
+
+        // Deflate tuning flags (Fastest / SmallestSize / Optimal) stay on the native listing path and match 7-Zip's Method string.
+        var levelsZip = Path.Combine(_workDir, "deflate-levels.zip");
+        using (var z = ZipFile.Open(levelsZip, ZipArchiveMode.Create))
+        {
+            foreach (var (entryName, level) in new[]
+            {
+                ("fast.txt", ZipCompressionLevel.Fastest),
+                ("small.txt", ZipCompressionLevel.SmallestSize),
+                ("opt.txt", ZipCompressionLevel.Optimal)
+            })
+            {
+                using var s = z.CreateEntry(entryName, level).Open();
+                s.Write("repeated content for deflate level parity check "u8);
+            }
+        }
+        var (lvlRefMeta, lvlRefEntries) = await SevenZipEngine.Shared.ListArchiveAsync(levelsZip, explicitType: DetectedArchiveType.Zip);
+        var lvlNative = FastZipExtractor.Shared.TryList(lvlRefMeta, new ArchiveTaskHandle());
+        Assert.NotNull(lvlNative);
+        Assert.Equal(lvlRefEntries.Select(e => e.Method), lvlNative.Select(e => e.Method));
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(1)]

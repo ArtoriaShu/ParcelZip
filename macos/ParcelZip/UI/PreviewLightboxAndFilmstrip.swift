@@ -47,7 +47,13 @@ final class FilmstripThumbnailCache: @unchecked Sendable {
     }
 
     func store(_ image: NSImage, for key: String) {
-        cache.setObject(image, forKey: key as NSString, cost: Int(image.size.width * image.size.height * 4))
+        // Quick Look can supply Retina bitmaps whose point size understates their cost.
+        let pixels = image.representations.reduce(0.0) { total, rep in
+            total + Double(max(0, rep.pixelsWide)) * Double(max(0, rep.pixelsHigh))
+        }
+        let bytes = max(pixels, Double(image.size.width * image.size.height)) * 4
+        guard bytes.isFinite, bytes <= Double(cache.totalCostLimit) else { return }
+        cache.setObject(image, forKey: key as NSString, cost: Int(bytes))
     }
 
     func clear() {
@@ -784,9 +790,15 @@ private struct NativeFilmstripScrollView: NSViewRepresentable {
                 mountedTiles.removeValue(forKey: idx)
             }
 
-            // Mount newly visible tiles at fixed deterministic rects
-            for idx in visibleRange {
-                if mountedTiles[idx] != nil { continue }
+            // Queue the selected tile and visible neighbors before the offscreen buffer.
+            let selected = visibleRange.first { images[$0].id == selectedID }
+            let unmounted = visibleRange.filter { mountedTiles[$0] == nil }
+            let mountOrder = unmounted.sorted { left, right in
+                let lhs = left == selected ? 0 : ((rawFirst..<rawLast).contains(left) ? 1 : 2)
+                let rhs = right == selected ? 0 : ((rawFirst..<rawLast).contains(right) ? 1 : 2)
+                return lhs < rhs
+            }
+            for idx in mountOrder {
                 let entry = images[idx]
                 let rect = tileRect(for: idx)
                 let tile = FilmstripTileNSView(frame: rect, entry: entry, darkAppearance: darkAppearance)

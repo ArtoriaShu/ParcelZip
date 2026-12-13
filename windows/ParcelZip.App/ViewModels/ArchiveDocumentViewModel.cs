@@ -1255,7 +1255,7 @@ public sealed partial class ArchiveDocumentViewModel : INotifyPropertyChanged, I
         if (ImageScope != 0)
             items.RemoveAll(e => e.IsDirectory || !e.IsImageFile || (ImageScope == 1 && e.ParentPath != _currentDirectoryPath));
 
-        items.Sort((a, b) =>
+        int CompareEntries(ArchiveEntry a, ArchiveEntry b)
         {
             if (a.IsDirectory != b.IsDirectory) return a.IsDirectory ? -1 : 1;
             int cmp = _sortColumn switch
@@ -1269,9 +1269,26 @@ public sealed partial class ArchiveDocumentViewModel : INotifyPropertyChanged, I
             };
             if (cmp == 0 && _sortColumn == ArchiveSortColumn.Ratio) cmp = NaturalStringComparer.Instance.Compare(a.Name, b.Name);
             return _sortAscending ? cmp : -cmp;
-        });
+        }
+
+        // Archives often arrive in natural filename order. Avoid a full sort on
+        // the UI thread for strictly ordered runs, including a descending toggle.
+        // Mixed runs and ties still use the normal comparer and tie handling.
+        if (items.Count < 4096 || _sortColumn != ArchiveSortColumn.Name ||
+            !TryUseOrderedRun(items, CompareEntries))
+            items.Sort(CompareEntries);
 
         SetVisibleEntries(items);
+    }
+
+    private static bool TryUseOrderedRun(List<ArchiveEntry> items, Comparison<ArchiveEntry> compare)
+    {
+        int direction = Math.Sign(compare(items[0], items[1]));
+        if (direction == 0) return false;
+        for (int i = 2; i < items.Count; i++)
+            if (Math.Sign(compare(items[i - 1], items[i])) != direction) return false;
+        if (direction > 0) items.Reverse();
+        return true;
     }
 
     private void SetVisibleEntries(IReadOnlyList<ArchiveEntry> entries)

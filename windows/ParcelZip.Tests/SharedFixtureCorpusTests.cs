@@ -170,6 +170,28 @@ public sealed class SharedFixtureCorpusTests : IClassFixture<SharedCorpusFixture
         WindowsPathSanitizer.SafeDeleteDirectory(_workDir);
     }
 
+    [Theory]
+    [InlineData("harmless_sample")]
+    [InlineData("zip64_explicit")]
+    public async Task NativeListingMatchesSevenZip(string fixture)
+    {
+        var path = _corpus.GetFixturePath(_corpus.Fixtures.GetProperty(fixture));
+        var engine = SevenZipEngine.Shared;
+        var reference = await engine.ListArchiveAsync(path, explicitType: DetectedArchiveType.Zip);
+        var native = FastZipExtractor.Shared.TryList(reference.Metadata, new ArchiveTaskHandle());
+        Assert.NotNull(native);
+        var automatic = await engine.ListArchiveAsync(path);
+        Assert.Equal(reference.Metadata, automatic.Metadata);
+        // ArchiveEntry.Equals compares IDs only. Include the actual listing data.
+        static object Fields(ArchiveEntry e) => new
+        {
+            e.Id, e.Path, e.NormalizedPath, e.IsDirectory, e.UncompressedSize, e.PackedSize,
+            e.ModifiedDate, e.IsEncrypted, e.Crc, e.Method, e.Attributes
+        };
+        Assert.Equal(reference.Entries.Select(Fields), native.Select(Fields));
+        Assert.Equal(reference.Entries.Select(Fields), automatic.Entries.Select(Fields));
+    }
+
     [Fact]
     public async Task HarmlessSample_ListsPreviewsAndExtractsWithExpectedHashes()
     {

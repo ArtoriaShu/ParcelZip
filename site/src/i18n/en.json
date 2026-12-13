@@ -978,10 +978,29 @@
    ]
   },
   {
+   "t": "Large-archive speed, memory & smoothness",
+   "s": "Native ZIP/ZIP64 directory reading cuts 100k-entry opens to ~0.1 s, Windows streams large lists on demand, and macOS moves search and sorting off the main thread.",
+   "b": [
+    "7-Zip text parsing on every ZIP open",
+    "Full-list serialization on Windows & main-thread search on macOS"
+   ],
+   "c": [
+    "Native ZIP/ZIP64 directory reader shared across listing, preview & extract",
+    "On-demand sparse paging on Windows (~75% smaller IPC index payload)",
+    "Background debounced search, sort & initial indexing on macOS",
+    "Prioritized visible thumbnails & small-file batch extraction",
+    "Fixed WebView2 sort/search refresh, gallery scroll reset, i18n cache & 7-Zip metadata edge cases"
+   ],
+   "a": [
+    "Instant 100k–500k entry ZIP opens & ~94% faster first preview",
+    "Lower memory footprint & stutter-free browsing on both platforms"
+   ]
+  },
+  {
    "t": "Next",
    "s": "In the works: this website and package managers. Homebrew and Scoop are live; winget is under review.",
    "b": [
-    "1.6.0"
+    "1.6.1"
    ],
    "c": [
     "Website",

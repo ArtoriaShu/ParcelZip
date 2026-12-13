@@ -781,8 +781,45 @@
     return val;
   }
 
+  // A listing owns its own page cache. Never merge a late page into a new sort,
+  // search or archive, even if the two listings have identical row IDs.
+  let detailCache = null;
+
+  function entryAt(index) {
+    if (detailCache && index != null) {
+      const start = index - index % detailCache.size;
+      const page = detailCache.pages.get(start);
+      if (page?.[index - start]) return page[index - start];
+    }
+    return appState.archive.entries?.[index];
+  }
+
   function findArchiveEntry(id) {
-    return appState.archive.entries?.[entryPositions.get(id)];
+    return entryAt(entryPositions.get(id));
+  }
+
+  function requestDetails(index) {
+    const cache = detailCache;
+    if (!cache || index == null) return;
+    const start = index - index % cache.size;
+    if (cache.pages.has(start)) {
+      const page = cache.pages.get(start);
+      cache.pages.delete(start);
+      cache.pages.set(start, page);
+      return;
+    }
+    if (cache.pending.has(start)) return cache.pending.get(start);
+    const request = invokeHost('listingPage', {id: cache.id, start}).then(page => {
+      if (cache !== detailCache || !page) return;
+      cache.pages.set(start, page);
+      if (cache.pages.size > 8) cache.pages.delete(cache.pages.keys().next().value);
+      if (renderedRows.mode === 'list' && start < renderedRows.end && start + cache.size > renderedRows.first) {
+        renderedRows.entries = null;
+        scheduleFileListUpdate();
+      }
+    }).catch(handleHostError).finally(() => cache.pending.delete(start));
+    cache.pending.set(start, request);
+    return request;
   }
 
   let pendingListing = null;
@@ -790,15 +827,29 @@
   function receiveListingChunk({id, offset, entries}) {
     if (offset === 0) pendingListing = {id, entries: []};
     if (pendingListing?.id !== id || pendingListing.entries.length !== offset) return;
+    // Expand the sparse index as each chunk arrives, before publishing the list.
+    for (const entry of entries) {
+      entry.name ??= entry.id;
+      entry.normalizedPath ??= entry.id;
+      entry.path ??= entry.id;
+      entry.isDirectory ??= false;
+      entry.isEncrypted ??= false;
+      entry.isKnownArchive ??= false;
+      entry.isPotentiallyNestedArchive ??= false;
+    }
     pendingListing.entries.push(...entries);
   }
 
   function handleStateUpdate(newState) {
     if (!newState) return;
     if (newState.listingId) {
-      const {listingId, listingCount, ...state} = newState;
+      const {listingId, listingCount, pageSize, ...state} = newState;
       if (pendingListing?.id !== listingId || pendingListing.entries.length !== listingCount) return;
       newState = {...state, entries: pendingListing.entries};
+      detailCache = {id: listingId, size: pageSize, pages: new Map(), pending: new Map()};
+      pendingListing = null;
+    } else if (Object.hasOwn(newState, 'entries')) {
+      detailCache = null;
       pendingListing = null;
     }
     const oldScope = appState.archive.imageScope || 0;
@@ -838,7 +889,6 @@
       appState.lastClickedIndex = directoryChanged ? -1 : (entryPositions.get(anchor) ?? -1);
     }
     const scopeChanged = oldScope !== (st.imageScope || 0);
-    if (directoryChanged || scopeChanged) dom.filelistBody.scrollTop = 0;
     if (archiveChanged) {
       appState.selectedIds.clear();
       if (typeof sendSearch?.cancel === 'function') sendSearch.cancel();
@@ -918,9 +968,15 @@
       if (appState.lightboxOpen) closeLightbox();
     }
 
+    // The gallery hides the scroll container. WebView2 ignores scrollTop writes
+    // while it is hidden, so reset only after switching to the new layout.
+    const restorePosition = directoryChanged || scopeChanged;
+    if (restorePosition) dom.filelistBody.scrollTop = 0;
     renderFileList();
     renderFilmstrip();
-    const position = (directoryChanged || scopeChanged) && browserView.positions.get(dirKey + '|' + (st.imageScope || 0));
+    const position = restorePosition
+      ? browserView.positions.get(dirKey + '|' + (st.imageScope || 0))
+      : undefined;
     if (position) {
       appState.selectedIds = new Set(position.ids.filter(id => entryPositions.has(id)));
       appState.primarySelectedId = appState.selectedIds.has(position.primary) ? position.primary : null;
@@ -1187,7 +1243,7 @@
       dom.nestedBanner.classList.toggle('hidden', !nested);
       if (nested) {
         dom.nestedBanner.dataset.entryId = nested.id;
-        dom.nestedBannerTitle.textContent = t('此压缩包内含另一个压缩包：%@（%@）', nested.name, nested.formattedSize || '');
+        dom.nestedBannerTitle.textContent = t('此压缩包内含另一个压缩包：%@（%@）', nested.name, nested.formattedSize || (nested.size == null ? '' : formatBytes(nested.size)));
       }
     }
     dom.recursiveBanner.classList.toggle('hidden', !st.canQuickRecursiveUnpack || !!nested);
@@ -1992,6 +2048,10 @@
     const first = Math.max(0, top - margin) * columns;
     const end = Math.min(entries.length, (top + visible + margin + 1) * columns);
     const modeKey = grid ? 'grid' : 'list';
+    if (!grid && detailCache) {
+      const size = detailCache.size;
+      for (let i = first - first % size; i < end; i += size) requestDetails(i);
+    }
     if (renderedRows.entries === entries && renderedRows.first === first && renderedRows.end === end &&
         renderedRows.columns === columns && renderedRows.mode === modeKey && (!grid || renderedRows.side === browserView.side)) {
       return;
@@ -2037,7 +2097,7 @@
     }
     addSpacer(first);
     for (let index = first; index < end; index++) {
-      const entry = entries[index];
+      const entry = entryAt(index);
       let row = existingById.get(entry.id);
       if (row) {
         const selected = appState.selectedIds.has(entry.id);
@@ -2917,6 +2977,13 @@
       if (appState.previewData?.entryId !== entryId || appState.previewGeneration !== appState.archive.listingGeneration) clearPreview();
       return;
     }
+    const reqSeq = ++appState.previewReqSeq;
+    const listing = detailCache;
+    const pending = requestDetails(entryPositions.get(entryId));
+    if (pending) {
+      await pending;
+      if (reqSeq !== appState.previewReqSeq || listing !== detailCache) return;
+    }
     const entry = findArchiveEntry(entryId);
     if (!entry) {
       clearPreview();
@@ -2924,7 +2991,6 @@
     }
 
     if (entry.isDirectory) {
-      appState.previewReqSeq++;
       dom.previewStage.querySelector('.preview-loading-pill')?.remove();
       if (inlineZoomCtrl) { inlineZoomCtrl.destroy(); inlineZoomCtrl = null; }
       releaseMediaElements(dom.previewStage);
@@ -2965,7 +3031,6 @@
     }
 
     const generation = appState.archive.listingGeneration;
-    const reqSeq = ++appState.previewReqSeq;
     appState.previewRawMode = false;
     const hadPreviousPreview = !!appState.previewData;
     const keepResolution = hadPreviousPreview && entry.fileType === 'image' && appState.previewData?.kind === 'image'
@@ -4126,8 +4191,10 @@
           if (!appState.thumbCache.has(id) && !appState.thumbFailed.has(id) && !appState.thumbLocked.has(id)) wanted.add(id);
         }
       }
-      const orderedIds = [...wanted];
+      const selected = appState.primarySelectedId;
+      const orderedIds = wanted.delete(selected) ? [selected, ...wanted] : [...wanted];
       if (orderedIds.length === 0) {
+        if (thumbRequestInFlight) cancelPendingThumbnails();
         lastThumbRequestSig = '';
         return;
       }
@@ -6604,6 +6671,7 @@
               applyStaticI18n();
               renderToolbarStates();
               updateSelectionUI();
+              if (detailCache) detailCache = { id: detailCache.id, size: detailCache.size, pages: new Map(), pending: new Map() };
               renderedRows.entries = null;
               renderFileList();
               if (appState.primarySelectedId) {

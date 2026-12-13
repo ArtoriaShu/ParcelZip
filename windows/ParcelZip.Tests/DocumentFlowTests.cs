@@ -37,6 +37,27 @@ public sealed class DocumentFlowTests : IDisposable
     }
 
     [Fact]
+    public async Task LargeNameSortKeepsPositionsAcrossFilterAndDirectionChanges()
+    {
+        var file = Path.Combine(_root, "ordered.zip");
+        using (var zip = System.IO.Compression.ZipFile.Open(file, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            for (int i = 0; i < 5000; i++) zip.CreateEntry($"item-{i}.txt");
+        }
+        Assert.True(await _document.OpenArchiveAsync(file));
+        Assert.Equal("item-9.txt", _document.VisibleEntries[9].Name);
+        _document.ToggleSort(ArchiveSortColumn.Name);
+        Assert.Equal("item-4999.txt", _document.VisibleEntries[0].Name);
+        Assert.Same(_document.VisibleEntries[4999], _document.FindVisibleEntry("item-0.txt"));
+        _document.SearchQuery = "item-499";
+        Assert.Equal(11, _document.VisibleEntries.Count);
+        Assert.Null(_document.FindVisibleEntry("item-0.txt"));
+        _document.SearchQuery = "";
+        _document.ToggleSort(ArchiveSortColumn.Name);
+        Assert.Equal("item-4999.txt", _document.VisibleEntries[4999].Name);
+    }
+
+    [Fact]
     public async Task ImageScopeAndNestedSearchRespectLocationAndLimits()
     {
         var file = Path.Combine(_root, "browser.zip");

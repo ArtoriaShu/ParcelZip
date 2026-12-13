@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 using ParcelZip.App.Interop;
@@ -46,6 +47,8 @@ public sealed partial class WebBridge : IDisposable
     private long _progressGen;
     private ArchiveDirectoryNode? _sentDirectoryTree;
     private long _sentEntriesRevision = -1;
+    private string? _pagedListingId;
+    private const int ListingPageSize = 256;
     private CancellationTokenSource? _foregroundPreviewCts;
     private CancellationTokenSource? _officeSheetCts;
     private CancellationTokenSource? _adjacentPrefetchCts;
@@ -345,6 +348,19 @@ public sealed partial class WebBridge : IDisposable
                     maximized = _window.WindowState == FormWindowState.Maximized,
                     onboarding = BuildOnboardingLaunchDto()
                 };
+
+            case "listingPage":
+            {
+                int start = GetInt(p, "start", -1);
+                var entries = _vm.VisibleEntries;
+                if (_pagedListingId is null || GetString(p, "id") != _pagedListingId ||
+                    _vm.VisibleEntriesRevision != _sentEntriesRevision || start < 0 || start >= entries.Count)
+                    return null;
+                var folder = L10n.S("文件夹");
+                var file = L10n.S("文件");
+                return Enumerable.Range(start, Math.Min(ListingPageSize, entries.Count - start))
+                    .Select(i => BuildEntryDto(entries[i], folder, file)).ToArray();
+            }
 
             case "windowMinimize":
                 _window.WindowState = FormWindowState.Minimized;
@@ -1678,14 +1694,19 @@ public sealed partial class WebBridge : IDisposable
             var entries = _vm.VisibleEntries;
             var folderLabel = L10n.S("文件夹");
             var fileLabel = L10n.S("文件");
+            _pagedListingId = null;
             if (entries.Count <= 4096) state["entries"] = entries.Select(e => BuildEntryDto(e, folderLabel, fileLabel)).ToArray();
             else
             {
                 var id = Guid.NewGuid().ToString("N");
                 int offset = 0;
+                // Keep IDs, names and selection data local to the WebView. Formatting and
+                // serializing every column is expensive and unnecessary outside the viewport.
+                _pagedListingId = id;
+                state["pageSize"] = ListingPageSize;
                 foreach (var batch in entries.Chunk(2048))
                 {
-                    PushEvent("listingChunk", new { id, offset, entries = batch.Select(e => BuildEntryDto(e, folderLabel, fileLabel)) });
+                    PushEvent("listingChunk", new { id, offset, entries = batch.Select(e => new ListingIndexEntry(e)) });
                     offset += batch.Length;
                 }
                 state["listingId"] = id;
@@ -1695,6 +1716,29 @@ public sealed partial class WebBridge : IDisposable
             _sentEntriesRevision = _vm.VisibleEntriesRevision;
         }
         return state;
+    }
+
+    // Only the index is sparse. Preserve unknown vs zero sizes and keep the
+    // full DTO and event envelope (including offset zero) unchanged.
+    private readonly struct ListingIndexEntry(ArchiveEntry entry)
+    {
+        public string Id => entry.Id;
+        public ulong? Size => entry.UncompressedSize;
+        public string FileType => ClassifyFileType(entry);
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Name => entry.Name == entry.Id ? null : entry.Name;
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Path => entry.Path == entry.Id ? null : entry.Path;
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? NormalizedPath => entry.NormalizedPath == entry.Id ? null : entry.NormalizedPath;
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public bool IsDirectory => entry.IsDirectory;
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public bool IsEncrypted => entry.IsEncrypted;
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public bool IsKnownArchive => entry.IsKnownArchiveFile;
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public bool IsPotentiallyNestedArchive => entry.IsPotentiallyNestedArchive;
     }
 
     private static object BuildEntryDto(ArchiveEntry e, string folderLabel, string fileLabel) => new

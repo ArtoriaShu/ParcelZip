@@ -20,7 +20,7 @@ CASES += [("zip", 5, "aes"), ("zip", 5, "classic"), ("7z", 5, "data"), ("7z", 5,
           ("zip", 0, "split"), ("7z", 0, "split"), ("7z", 5, "sfx"), ("zip", 5, "comment")]
 
 
-def build(work: Path) -> Path:
+def build(work: Path, *, optimize: bool = False) -> Path:
     if sys.platform == "win32":
         subprocess.run(["dotnet", "build", HERE / "ArchiveProbe.csproj", "-c", "Release", "--disable-build-servers",
                         "--artifacts-path", work / "artifacts", "-o", work / "probe"], check=True)
@@ -31,7 +31,7 @@ def build(work: Path) -> Path:
     obj = work / "accel.o"
     binary = work / "ArchiveProbe"
     subprocess.run(["xcrun", "clang", "-O3", "-c", core / "FastZipAccel.c", "-o", obj], check=True)
-    subprocess.run(["xcrun", "swiftc", "-parse-as-library", "-swift-version", "6",
+    subprocess.run(["xcrun", "swiftc", *(["-O"] if optimize else []), "-parse-as-library", "-swift-version", "6",
                     "-import-objc-header", core / "FastZipAccel.h", "-lz", "-framework", "Cocoa",
                     "-framework", "CryptoKit", "-o", binary, obj, *sorted(core.glob("*.swift")),
                     *sorted((ROOT / "macos/Shared").glob("*.swift")), HERE / "ArchiveProbe.swift"], check=True)

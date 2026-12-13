@@ -401,8 +401,11 @@ public final class SmartExtractService: @unchecked Sendable {
 
     static func validateEntryPaths(_ entries: [ArchiveEntry]) throws {
         for entry in entries {
-            guard let rawParts = safeUTF8PathComponents(of: entry.path),
-                  let displayParts = safeUTF8PathComponents(of: entry.normalizedPath),
+            // Canonically equivalent Swift strings may still have different path bytes.
+            let raw = safeUTF8PathComponents(of: entry.path)
+            let display = entry.path.utf8.elementsEqual(entry.normalizedPath.utf8)
+                ? raw : safeUTF8PathComponents(of: entry.normalizedPath)
+            guard let rawParts = raw, let displayParts = display,
                   entry.isDirectory || (!rawParts.isEmpty && !displayParts.isEmpty) else {
                 throw unsafePath(entry.normalizedPath.isEmpty ? entry.path : entry.normalizedPath)
             }
@@ -552,6 +555,7 @@ public final class SmartExtractService: @unchecked Sendable {
                 let components = Self.components(of: entry)
                 guard let root = components.first else { continue }
                 roots[root] = entry.isDirectory || components.count > 1 || roots[root] == true
+                if roots.count > 1 { break }
             }
             if roots.count == 1, let (name, isDirectory) = roots.first, name != ".." {
                 return ExtractionPlan(parent: parent, rootDirectory: isDirectory ? String(name) : nil, revealSingleItem: true)
@@ -589,6 +593,7 @@ public final class SmartExtractService: @unchecked Sendable {
         for item in items {
             let scope = item.source
             var directories: [URL] = []
+            var fileCount = 0
             func inspect(_ url: URL) throws {
                 try checkCancellation(taskHandle)
                 var info = stat()
@@ -597,7 +602,7 @@ public final class SmartExtractService: @unchecked Sendable {
                 case S_IFDIR:
                     directories.append(url)
                 case S_IFREG:
-                    counts[item.source, default: 0] += 1
+                    fileCount += 1
                     if info.st_nlink > 1 {
                         hardLinks[FileIdentity(info), default: (info.st_nlink, 0)].found += 1
                     }
@@ -614,6 +619,7 @@ public final class SmartExtractService: @unchecked Sendable {
                     try inspect(url)
                 }
             }
+            counts[item.source] = fileCount
         }
         guard hardLinks.values.allSatisfy({ $0.expected == $0.found }) else {
             throw unsafePath(L10n.s("硬链接"))

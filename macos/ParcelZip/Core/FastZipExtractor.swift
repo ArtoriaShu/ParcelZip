@@ -25,7 +25,10 @@ public final class FastZipExtractor: @unchecked Sendable {
 
     private struct ZipEntryRecord: Sendable {
         let rawName: String
-        let rawNameBytes: [UInt8]
+        // Legacy names need their original bytes for local-header verification.
+        let legacyNameBytes: [UInt8]?
+        let listingAttributes: String?
+        let listingTime: Date?
         let pathComponents: [String]
         let normalizedPath: String
         let isDirectory: Bool
@@ -62,6 +65,8 @@ public final class FastZipExtractor: @unchecked Sendable {
         let entries: [ZipEntryRecord]
         let entryPositions: [String: Int]
         let startsAtFirstHeader: Bool
+        let plainDirectory: Bool
+        let isZip64: Bool
         let includedWithoutMacJunk: Int
     }
 
@@ -99,6 +104,67 @@ public final class FastZipExtractor: @unchecked Sendable {
 
     private let indexLock = NSLock()
     private var recentIndex: (identity: IndexIdentity, index: ParsedZipIndex)?
+
+    // Keep the listing path narrower than extraction. Unknown attributes, duplicate
+    // IDs, comments and nonstandard encodings require the normal 7-Zip listing.
+    private static func listingAttributes(_ system: UInt8, _ bits: UInt32, _ directory: Bool) -> String? {
+        switch (system, bits, directory) {
+        case (0, 0, false): return ""
+        case (0, 0x01800000, false): return " 01800000"
+        case (0, 32, false): return "A"
+        case (0, 128, false): return "N"
+        case (0, 16, true): return "D"
+        case (3, 0x01800000, false): return "V 01800000 0rw-------"
+        case (3, 0x81a40000, false), (3, 0x81a48020, false): return " -rw-r--r--"
+        case (3, 0x81ed0000, false), (3, 0x81ed8020, false): return " -rwxr-xr-x"
+        case (3, 0x41ed0010, true), (3, 0x41ed8010, true): return "D drwxr-xr-x"
+        case (3, 0x41fd0010, true): return "D drwxrwxr-x"
+        default: return nil
+        }
+    }
+
+    func tryList(_ metadata: ArchiveMetadata, handle: ArchiveTaskHandle) throws -> [ArchiveEntry]? {
+        let fd = open(metadata.url.path, O_RDONLY | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        guard readExact(fd: fd, offset: 0, length: 4) == [0x50, 0x4b, 0x03, 0x04],
+              let index = parseZipIndex(fd: fd, archiveURL: metadata.url, codePage: .auto,
+                                        listedMetadata: metadata, taskHandle: handle),
+              index.plainDirectory, index.startsAtFirstHeader, index.isZip64 == metadata.isZip64 else { return nil }
+        var result: [ArchiveEntry] = []
+        result.reserveCapacity(index.entries.count)
+        let dates = DOSDateCache()
+        for entry in index.entries {
+            try handle.checkCancellation()
+            guard let attributes = entry.listingAttributes, index.entryPositions[entry.rawName] != -1,
+                  !entry.isDirectory || (entry.rawName.hasSuffix("/") && index.entryPositions[entry.normalizedPath] == nil
+                      && entry.compressionMethod == 0 && entry.compressedSize == 0) else { return nil }
+            let modified: Date?
+            if let explicit = entry.listingTime ?? entry.extendedMTime {
+                modified = explicit
+            } else if entry.modDate == 0 && entry.modTime == 0 {
+                modified = nil
+            } else if let dos = dates.value(for: entry) {
+                modified = dos
+            } else {
+                return nil
+            }
+            let hex = String(entry.crc32, radix: 16, uppercase: true)
+            let crc = hex.count == 8 ? hex : String(repeating: "0", count: 8 - hex.count) + hex
+            let methodName: String = switch (entry.compressionMethod, entry.generalPurposeFlag & 6) {
+            case (0, _): "Store"
+            case (_, 2): "Deflate:Maximum"
+            case (_, 4): "Deflate:Fast"
+            case (_, 6): "Deflate:Fastest"
+            default: "Deflate"
+            }
+            result.append(ArchiveEntry(path: entry.normalizedPath, isDirectory: entry.isDirectory,
+                                       size: entry.uncompressedSize, packedSize: entry.compressedSize,
+                                       modifiedDate: modified, isEncrypted: false, crc: entry.isDirectory ? nil : crc,
+                                       method: methodName, attributes: attributes))
+        }
+        return result
+    }
 
     // MARK: - Public API
 
@@ -351,8 +417,12 @@ public final class FastZipExtractor: @unchecked Sendable {
                 }
 
                 let totalBytes = max(expectedBytes, nativeTotalBytes)
-                // Sort largest files first so dynamic work-stealing maximizes multi-core utilization.
-                let sortedFiles = validatedFiles.sorted { $0.record.compressedSize > $1.record.compressedSize }
+                // Keep small files in archive order. Large/mixed workloads still start the largest files first.
+                let batchSmallFiles = validatedFiles.count >= 1024 &&
+                    validatedFiles.allSatisfy { $0.record.uncompressedSize <= 128 * 1024 }
+                let batchSize = batchSmallFiles ? 16 : 1
+                let sortedFiles = batchSmallFiles ? validatedFiles :
+                    validatedFiles.sorted { $0.record.compressedSize > $1.record.compressedSize }
                 let sourceInternal = try? archiveURL.resourceValues(forKeys: [.volumeIsInternalKey]).volumeIsInternal
                 let targetInternal = try? destinationDirectory.resourceValues(forKeys: [.volumeIsInternalKey]).volumeIsInternal
                 let smallEntries = nativeTotalBytes / UInt64(sortedFiles.count) <= 128 * 1024
@@ -361,11 +431,15 @@ public final class FastZipExtractor: @unchecked Sendable {
 
                 final class ParallelExtractState: @unchecked Sendable {
                     let lock = NSLock()
+                    private let failureLock = NSLock()
+                    private var failed = false
                     var nextIndex = 0
                     var completedBytes: UInt64 = 0
                     var lastProgressReportUptime: TimeInterval = 0
                     var firstError: Error?
                     let startUptime = ProcessInfo.processInfo.systemUptime
+                    var hasFailed: Bool { failureLock.withLock { failed } }
+                    func markFailed() { failureLock.withLock { failed = true } }
                 }
 
                 let state = ParallelExtractState()
@@ -405,20 +479,21 @@ public final class FastZipExtractor: @unchecked Sendable {
                 DispatchQueue.concurrentPerform(iterations: workerCount) { _ in
                     let scratch = WorkerScratch(bufferSize: Self.ioBufferSize)
                     var pendingProgressBytes: UInt64 = 0
-                    while true {
-                        let item: ValidatedEntry? = state.lock.withLock {
-                            if state.firstError != nil { return nil }
-                            if effectiveHandle.isCancelled {
-                                state.firstError = ArchiveEngineError.cancelled
-                                return nil
+                    var next = 0
+                    var end = 0
+                    while !effectiveHandle.isCancelled && !state.hasFailed {
+                        if next == end {
+                            let start = state.lock.withLock { () -> Int in
+                                guard state.firstError == nil else { return sortedFiles.count }
+                                defer { state.nextIndex += batchSize }
+                                return state.nextIndex
                             }
-                            guard state.nextIndex < sortedFiles.count else { return nil }
-                            let next = sortedFiles[state.nextIndex]
-                            state.nextIndex += 1
-                            return next
+                            guard start < sortedFiles.count else { break }
+                            next = start
+                            end = min(start + batchSize, sortedFiles.count)
                         }
-                        guard let item else { break }
-
+                        let item = sortedFiles[next]
+                        next += 1
                         let destURL = destinationDirectory.appendingPathComponent(item.record.normalizedPath, isDirectory: false)
                         do {
                             try self.extractSingleEntry(
@@ -439,11 +514,12 @@ public final class FastZipExtractor: @unchecked Sendable {
                                     }
                                 }
                             )
-                            if pendingProgressBytes > 0 {
+                            if next == end && pendingProgressBytes > 0 {
                                 reportProgress(item: item.record.normalizedPath, addedBytes: pendingProgressBytes, force: false)
                                 pendingProgressBytes = 0
                             }
                         } catch {
+                            state.markFailed()
                             state.lock.withLock {
                                 if state.firstError == nil { state.firstError = error }
                             }
@@ -654,9 +730,11 @@ public final class FastZipExtractor: @unchecked Sendable {
         guard let cdData = readExact(fd: fd, offset: actualCdOffset, length: Int(cdSize)) else { return nil }
 
         // Pre-scan non-UTF-8-flagged non-ASCII names so we resolve one consistent legacy code page for the archive.
+        var plainDirectory = recordLen == 22 && baseOffset == 0 && diskNumber == 0 && cdStartDisk == 0
         var nonUTF8RawNames: [Data] = []
         var scanCursor = 0
         for _ in 0..<totalEntries {
+            if taskHandle?.isCancelled == true { return nil }
             guard scanCursor + 46 <= cdData.count, readUInt32LE(cdData, scanCursor) == 0x02014B50 else { return nil }
             let gpFlag = readUInt16LE(cdData, scanCursor + 8)
             let nameLen = Int(readUInt16LE(cdData, scanCursor + 28))
@@ -711,10 +789,10 @@ public final class FastZipExtractor: @unchecked Sendable {
             }
 
             let nameSlice = cdData[(cursor + 46)..<(cursor + 46 + nameLen)]
-            let rawNameBytes = Array(nameSlice)
+            let legacyName = gpFlag & 0x0800 == 0 && nameSlice.contains(where: { $0 >= 0x80 })
             let isUTF8Flag = (gpFlag & 0x0800) != 0
             let rawName: String
-            if isUTF8Flag || !nameSlice.contains(where: { $0 >= 0x80 }) {
+            if !legacyName {
                 guard let decoded = String(bytes: nameSlice, encoding: .utf8) else { return nil }
                 rawName = decoded
             } else {
@@ -744,6 +822,10 @@ public final class FastZipExtractor: @unchecked Sendable {
             var aesActualMethod: UInt16?
             var extendedMTime: Date?
             var seenInfoZipUnicodePath = false
+            var ntfsTime: Date?
+            var seenNTFS = false
+            var seenUT = false
+            if legacyName || commentLen != 0 || gpFlag & 1 != 0 || diskStart != 0 { plainDirectory = false }
 
             while exCursor < extraEnd {
                 guard exCursor + 4 <= extraEnd else { return nil }
@@ -753,6 +835,18 @@ public final class FastZipExtractor: @unchecked Sendable {
                 let fieldEnd = fieldStart + dataSize
                 guard fieldEnd <= extraEnd else { return nil }
 
+                if headerID == 0x000a && !seenNTFS && dataSize == 32 && readUInt16LE(cdData, fieldStart + 4) == 1 &&
+                    readUInt16LE(cdData, fieldStart + 6) == 24 {
+                    seenNTFS = true
+                    let ticks = readUInt64LE(cdData, fieldStart + 8)
+                    if ticks >= 1 && ticks <= 2_650_467_743_999_999_999 {
+                        ntfsTime = Date(timeIntervalSince1970: Double(ticks) / 10_000_000 - 11_644_473_600)
+                    } else {
+                        plainDirectory = false
+                    }
+                } else if headerID != 0x5455 && !(headerID == 0x0001 && hasZip64Locator) {
+                    plainDirectory = false
+                }
                 if headerID == 0x0001 {
                     var zPos = fieldStart
                     if uncompSize == 0xFFFFFFFF {
@@ -781,11 +875,22 @@ public final class FastZipExtractor: @unchecked Sendable {
                     aesVersion = readUInt16LE(cdData, fieldStart)
                     aesStrength = cdData[fieldStart + 4]
                     aesActualMethod = readUInt16LE(cdData, fieldStart + 5)
-                } else if headerID == 0x5455 && dataSize >= 5 {
-                    let flags = cdData[fieldStart]
-                    if (flags & 0x01) != 0 {
-                        let unixTime = Int32(bitPattern: readUInt32LE(cdData, fieldStart + 1))
-                        extendedMTime = Date(timeIntervalSince1970: TimeInterval(unixTime))
+                } else if headerID == 0x5455 {
+                    if seenUT || dataSize < 1 { plainDirectory = false }
+                    seenUT = true
+                    if dataSize >= 1 {
+                        let flags = cdData[fieldStart]
+                        if (flags & 0x01) != 0 {
+                            if dataSize >= 5 {
+                                let rawUnix = readUInt32LE(cdData, fieldStart + 1)
+                                // 7-Zip treats 0x5455 as unsigned 32-bit; defer bit-31 timestamps to 7-Zip.
+                                if rawUnix >= 0x8000_0000 { plainDirectory = false }
+                                let unixTime = Int32(bitPattern: rawUnix)
+                                extendedMTime = Date(timeIntervalSince1970: TimeInterval(unixTime))
+                            } else {
+                                plainDirectory = false
+                            }
+                        }
                     }
                 } else if headerID == 0x7075 {
                     seenInfoZipUnicodePath = true
@@ -831,11 +936,19 @@ public final class FastZipExtractor: @unchecked Sendable {
             guard let components = SmartExtractService.safeUTF8PathComponents(of: rawName) else {
                 return nil
             }
-            if components.isEmpty { continue }
-            let normalized = components.joined(separator: "/")
+            if components.isEmpty { plainDirectory = false; continue }
+            let joined = components.joined(separator: "/")
+            let canonical = rawName.utf8.elementsEqual(joined.utf8)
+            let normalized = canonical ? rawName : joined
+            if !(canonical || (isDirectory && rawName == joined + "/")) || rawName.utf8.contains(where: { $0 < 32 }) ||
+                localOffset >= actualCdOffset || compSize > actualCdOffset - localOffset {
+                plainDirectory = false
+            }
             entries.append(ZipEntryRecord(
                 rawName: rawName,
-                rawNameBytes: rawNameBytes,
+                legacyNameBytes: legacyName ? Array(nameSlice) : nil,
+                listingAttributes: Self.listingAttributes(creatorOS, externalAttr, isDirectory),
+                listingTime: ntfsTime,
                 pathComponents: components,
                 normalizedPath: normalized,
                 isDirectory: isDirectory,
@@ -869,10 +982,30 @@ public final class FastZipExtractor: @unchecked Sendable {
         return ParsedZipIndex(baseOffset: baseOffset, cdOffset: actualCdOffset, fileSize: fileSize,
                               entries: entries, entryPositions: positions,
                               startsAtFirstHeader: baseOffset == 0 && containsFirstHeader,
+                              plainDirectory: plainDirectory && entries.count == totalEntries,
+                              isZip64: hasZip64Locator,
                               includedWithoutMacJunk: includedWithoutMacJunk)
     }
 
-    private func preflightLocalHeader(fd: Int32, index: ParsedZipIndex, entry: ZipEntryRecord) -> ValidatedEntry? {
+    // Consecutive files often share a two-second ZIP timestamp. Cache only the
+    // most recent conversion within a single listing or preflight.
+    private final class DOSDateCache {
+        private var stamp: UInt32?
+        private var date: Date?
+
+        func value(for entry: ZipEntryRecord) -> Date? {
+            let key = UInt32(entry.modDate) << 16 | UInt32(entry.modTime)
+            if stamp != key {
+                date = FastZipExtractor.dosDateTime(date: entry.modDate, time: entry.modTime)
+                stamp = key
+            }
+            return date
+        }
+    }
+
+    private func preflightLocalHeader(
+        fd: Int32, index: ParsedZipIndex, entry: ZipEntryRecord, dates: DOSDateCache = DOSDateCache()
+    ) -> ValidatedEntry? {
         guard let lfhOffset = checkedAdd(index.baseOffset, entry.localHeaderOffset),
               let lfhEnd = checkedAdd(lfhOffset, 30),
               lfhEnd <= index.cdOffset,
@@ -902,7 +1035,8 @@ public final class FastZipExtractor: @unchecked Sendable {
         }
 
         guard let fields = readExact(fd: fd, offset: lfhEnd, length: Int(fieldsLen)) else { return nil }
-        guard fields[0..<localNameLen].elementsEqual(entry.rawNameBytes) else {
+        let localName = fields[0..<localNameLen]
+        guard entry.legacyNameBytes.map({ localName.elementsEqual($0) }) ?? localName.elementsEqual(entry.rawName.utf8) else {
             return nil
         }
 
@@ -958,7 +1092,7 @@ public final class FastZipExtractor: @unchecked Sendable {
             }
         }
 
-        let effectiveMTime = entry.extendedMTime ?? localMTime ?? Self.dosDateTime(date: entry.modDate, time: entry.modTime)
+        let effectiveMTime = entry.extendedMTime ?? localMTime ?? dates.value(for: entry)
         return ValidatedEntry(
             record: entry,
             dataOffset: dataOffset,
@@ -975,6 +1109,7 @@ public final class FastZipExtractor: @unchecked Sendable {
         taskHandle: ArchiveTaskHandle?
     ) -> (files: [ValidatedEntry], dirs: [String: Date?], totalBytes: UInt64)? {
         var files: [ValidatedEntry] = []
+        files.reserveCapacity(index.entries.count)
         var dirs: [String: Date?] = [:]
         var lowerFilePaths = Set<String>()
         var lowerDirPaths = Set<String>()
@@ -982,10 +1117,11 @@ public final class FastZipExtractor: @unchecked Sendable {
         ranges.reserveCapacity(index.entries.count)
         var totalBytes: UInt64 = 0
 
+        let dates = DOSDateCache()
         for entry in index.entries {
             if taskHandle?.isCancelled == true { return nil }
             if skipMacJunk && SmartExtractService.isMacJunk(components: entry.pathComponents) { continue }
-            guard let validated = preflightLocalHeader(fd: fd, index: index, entry: entry) else {
+            guard let validated = preflightLocalHeader(fd: fd, index: index, entry: entry, dates: dates) else {
                 return nil
             }
             ranges.append((validated.localHeaderOffset, validated.dataEndOffset))
@@ -1783,7 +1919,8 @@ public final class FastZipExtractor: @unchecked Sendable {
         let hour = Int((time >> 11) & 0x1F)
         let minute = Int((time >> 5) & 0x3F)
         let second = Int((time & 0x1F) * 2)
-        guard (1...12).contains(month), (1...31).contains(day) else { return nil }
+        guard (1...12).contains(month), (1...31).contains(day),
+              hour < 24, minute < 60, second < 60 else { return nil }
         var comps = DateComponents()
         comps.calendar = Calendar(identifier: .gregorian)
         comps.year = year

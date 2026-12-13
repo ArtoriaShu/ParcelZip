@@ -135,7 +135,7 @@ internal sealed class ArchiveProcessResult
     // Only lines that carried a prompt are touched; blank lines are record separators in `l -slt` output.
     private static string StripPrompts(string text)
     {
-        if (string.IsNullOrEmpty(text)) return text;
+        if (!text.Contains(" password", StringComparison.OrdinalIgnoreCase)) return text;
         var kept = new List<string>();
         foreach (var line in text.Split('\n'))
         {
@@ -405,7 +405,7 @@ public sealed class SevenZipEngine
     {
         var fullPath = Path.GetFullPath(archivePath);
         var stamp = explicitType is null && codePage == CodePageOption.Auto && string.IsNullOrEmpty(password) &&
-            Path.GetExtension(fullPath).Equals(".zip", StringComparison.OrdinalIgnoreCase)
+            FastZipExtractor.HasFastZipPreviewExtension(fullPath)
             ? FastZipExtractor.GetArchiveStamp(fullPath) : null;
         if (stamp is { } current)
         {
@@ -417,6 +417,23 @@ public sealed class SevenZipEngine
             }
         }
         var detection = DetectForRead(fullPath, explicitType);
+        if (stamp is { Size: >= 22 } source &&
+            detection is { ArchiveType: DetectedArchiveType.Zip, PayloadOffset: 0, TrailingGarbageBytes: 0 } &&
+            detection.ArchiveEndOffset == (ulong)source.Size)
+        {
+            var meta = new ArchiveMetadata(fullPath, "zip", (ulong)source.Size, 0, detection.IsZip64,
+                PolyglotDetection: detection);
+            if (FastZipExtractor.Shared.TryList(meta, handle) is { } native &&
+                FastZipExtractor.GetArchiveStamp(fullPath) == source)
+            {
+                if (native.Count <= 200_000)
+                {
+                    lock (_listingLock) _recentZipListing = (source, meta, native.ToArray());
+                }
+                return (meta, native);
+            }
+            handle.CheckCancellation();
+        }
         var switches = new List<string> { "l", "-slt" };
         AddCodePage(switches, codePage);
 
@@ -1540,21 +1557,19 @@ public sealed class SevenZipEngine
         DateTime? previousDate = null;
         // Multi-line values (archive / entry comments) are printed as a `{ … }` block and may contain
         // separator-looking lines such as `--`, so they are folded into single logical lines first.
-        var lines = CoalesceBlockValues(output.Split('\n'));
-
-        var naturalIds = new HashSet<string>(StringComparer.Ordinal);
-        bool afterSep = false;
-        foreach (var line in lines)
+        var lines = ListingLines(output);
+        HashSet<string>? naturalIds = null;
+        HashSet<string> ReadNaturalIds()
         {
-            if (!afterSep)
+            var paths = new HashSet<string>(StringComparer.Ordinal);
+            bool afterSep = false;
+            foreach (var line in lines)
             {
-                if (line.TrimEnd('\r') == "----------") afterSep = true;
-                continue;
+                if (!afterSep) afterSep = line == "----------";
+                else if (line.StartsWith("Path = ", StringComparison.Ordinal))
+                    paths.Add(line[7..].Replace('\\', '/').Trim('/'));
             }
-            if (line.StartsWith("Path = ", StringComparison.Ordinal))
-            {
-                naturalIds.Add(line[7..].TrimEnd('\r').Replace('\\', '/').Trim('/'));
-            }
+            return paths;
         }
 
         void RecordSplitState()
@@ -1620,6 +1635,8 @@ public sealed class SevenZipEngine
             if (count > 1)
             {
                 uniqueId = $"{normalized}#{count}";
+                // Only archives with duplicates need a second pass to reserve real "#2" names.
+                naturalIds ??= ReadNaturalIds();
                 while (naturalIds.Contains(uniqueId))
                 {
                     count++;
@@ -1658,9 +1675,8 @@ public sealed class SevenZipEngine
             fields.Clear();
         }
 
-        foreach (var rawLine in lines)
+        foreach (var line in lines)
         {
-            var line = rawLine.TrimEnd('\r');
             if (section != 2)
             {
                 if (line == "--")
@@ -1703,6 +1719,28 @@ public sealed class SevenZipEngine
             if (sharedBlocks.Contains(block)) entries[index] = entries[index].WithoutPackedSize();
         }
         return (properties, entries, isSplitVolume, hasZip64Entry);
+    }
+
+    private static IEnumerable<string> ListingLines(string output)
+    {
+        // Preserve the exact multiline grammar (including malformed block recovery).
+        // In the common case there is no need for either an array or a list of lines.
+        if (output.Contains("\n{\n", StringComparison.Ordinal) ||
+            output.Contains("\n{\r\n", StringComparison.Ordinal))
+        {
+            foreach (var line in CoalesceBlockValues(output.Split('\n'))) yield return line;
+            yield break;
+        }
+        int start = 0;
+        while (start < output.Length)
+        {
+            int end = output.IndexOf('\n', start);
+            if (end < 0) end = output.Length;
+            int stop = end;
+            while (stop > start && output[stop - 1] == '\r') stop--;
+            yield return output[start..stop];
+            start = end + 1;
+        }
     }
 
     /// <summary>

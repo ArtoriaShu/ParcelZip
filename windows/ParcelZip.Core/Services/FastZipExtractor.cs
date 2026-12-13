@@ -132,7 +132,7 @@ public sealed class FastZipExtractor
         }
     }
 
-    private static bool HasFastZipPreviewExtension(string archivePath)
+    internal static bool HasFastZipPreviewExtension(string archivePath)
     {
         var ext = Path.GetExtension(archivePath);
         return ext.Equals(".zip", StringComparison.OrdinalIgnoreCase)
@@ -140,6 +140,74 @@ public sealed class FastZipExtractor
             || ext.Equals(".jar", StringComparison.OrdinalIgnoreCase)
             || ext.Equals(".epub", StringComparison.OrdinalIgnoreCase)
             || ext.Equals(".apk", StringComparison.OrdinalIgnoreCase);
+    }
+
+    // Only publish a native listing when all fields can be represented like 7-Zip.
+    private static string? ListingAttributes(byte system, uint bits, bool directory) => (system, bits, directory) switch
+    {
+        (0, 0, false) => "",
+        (0, 0x01800000, false) => " 01800000",
+        (0, 32, false) => "A",
+        (0, 128, false) => "N",
+        (0, 16, true) => "D",
+        (3, 0x01800000, false) => "V 01800000 0rw-------",
+        (3, 0x81a40000 or 0x81a48020, false) => " -rw-r--r--",
+        (3, 0x81ed0000 or 0x81ed8020, false) => " -rwxr-xr-x",
+        (3, 0x41ed0010 or 0x41ed8010, true) => "D drwxr-xr-x",
+        (3, 0x41fd0010, true) => "D drwxrwxr-x",
+        _ => null
+    };
+
+    internal List<ArchiveEntry>? TryList(ArchiveMetadata metadata, ArchiveTaskHandle handle)
+    {
+        try
+        {
+            using var file = OpenArchive(metadata.FilePath);
+            if (!HasSignature(file, 0, LocalSignature)) return null;
+            var index = GetIndex(file, handle, default, metadata);
+            if (!index.StartsAtFirstHeader || !index.Directory.Plain || index.Directory.Zip64 != metadata.IsZip64)
+                return null;
+
+            var result = new List<ArchiveEntry>(index.Entries.Count);
+            foreach (var entry in index.Entries)
+            {
+                handle.CheckCancellation();
+                var name = entry.Name;
+                if (entry.IsEncrypted || entry.ListingAttributes is null || entry.LocalOffset >= (ulong)index.Directory.Start ||
+                    (ulong)entry.CompressedSize > (ulong)index.Directory.Start - entry.LocalOffset ||
+                    name.Contains('\\') || name.Contains("//", StringComparison.Ordinal) ||
+                    name.AsSpan().IndexOfAnyInRange((char)0, (char)31) >= 0 || index.EntryPositions[name] < 0) return null;
+                if (entry.IsDirectory)
+                {
+                    if (!name.EndsWith('/') || entry.Method != 0 || entry.CompressedSize != 0) return null;
+                    name = name[..^1];
+                    if (index.EntryPositions.ContainsKey(name)) return null;
+                }
+                DateTime? modified = entry.ListingTime ?? entry.ModifiedTime;
+                if (modified is null && (entry.DosDate != 0 || entry.DosTime != 0))
+                {
+                    modified = ReadDosTime(entry.DosDate, entry.DosTime);
+                    if (modified is null) return null;
+                }
+                DateTime? local = modified?.ToLocalTime();
+                if (local is { } date)
+                    local = new DateTime(date.Ticks - date.Ticks % TimeSpan.TicksPerSecond, DateTimeKind.Unspecified);
+                var methodName = (entry.Method, entry.Flags & 6) switch
+                {
+                    (0, _) => "Store",
+                    (_, 2) => "Deflate:Maximum",
+                    (_, 4) => "Deflate:Fast",
+                    (_, 6) => "Deflate:Fastest",
+                    _ => "Deflate"
+                };
+                result.Add(new ArchiveEntry(name.Replace('/', '\\'), entry.IsDirectory, (ulong)entry.Size,
+                    (ulong)entry.CompressedSize, local, false, crc: entry.IsDirectory ? null : entry.Crc.ToString("X8"),
+                    method: methodName, attributes: entry.ListingAttributes));
+            }
+            return result;
+        }
+        catch (ArchiveEngineException ex) when (ex.Kind == ArchiveEngineErrorKind.UnsupportedOperation) { return null; }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException) { return null; }
     }
 
     internal bool TryExtractPreview(string archivePath, string entryPath, string destination,
@@ -238,14 +306,16 @@ public sealed class FastZipExtractor
                     CreateOutputDirectory(path, createdDirectories);
                 }
 
-                items.Sort((a, b) => b.Entry.CompressedSize.CompareTo(a.Entry.CompressedSize));
+                // Preserve archive locality for uniformly small files. Avoid batching large outliers.
+                int batchSize = items.Count >= 1024 && items.TrueForAll(item => item.Entry.Size <= 128 * 1024) ? 16 : 1;
+                if (batchSize == 1) items.Sort((a, b) => b.Entry.CompressedSize.CompareTo(a.Entry.CompressedSize));
                 bool smallEntries = totalBytes / (ulong)Math.Max(items.Count, 1) <= 128 * 1024;
                 int workerLimit = IsExternalDrive(archivePath) || IsExternalDrive(destination) ? 2 : (smallEntries ? 8 : 16);
                 int workerCount = Math.Min(items.Count, Math.Min(Environment.ProcessorCount, workerLimit));
                 using var workerCancellation = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 CancellationToken workerToken = workerCancellation.Token;
                 ExceptionDispatchInfo? firstFailure = null;
-                int nextItem = -1;
+                int nextItem = 0;
                 var workers = new Task[workerCount];
                 for (int i = 0; i < workers.Length; i++) workers[i] = Task.Run(ExtractItems);
                 await Task.WhenAll(workers).ConfigureAwait(false);
@@ -257,17 +327,21 @@ public sealed class FastZipExtractor
                     {
                         while (!workerToken.IsCancellationRequested)
                         {
-                            int index = Interlocked.Increment(ref nextItem);
-                            if (index >= items.Count) return;
-                            SmartExtractService.CheckCancellation(taskHandle, workerToken);
-                            var item = items[index];
-                            var path = WindowsPathSanitizer.ToLongPath(item.Path);
-                            using (var output = CreateOutputFile(path, item.Entry.Size))
+                            int start = Interlocked.Add(ref nextItem, batchSize) - batchSize;
+                            if (start >= items.Count) return;
+                            int end = Math.Min(items.Count, start + batchSize);
+                            for (int index = start; index < end; index++)
                             {
-                                createdFiles.Add(path);
-                                DecodeEntry(archive, item.Entry, item.Local, passwordBytes, output, progress, taskHandle, workerToken);
+                                SmartExtractService.CheckCancellation(taskHandle, workerToken);
+                                var item = items[index];
+                                var path = WindowsPathSanitizer.ToLongPath(item.Path);
+                                using (var output = CreateOutputFile(path, item.Entry.Size))
+                                {
+                                    createdFiles.Add(path);
+                                    DecodeEntry(archive, item.Entry, item.Local, passwordBytes, output, progress, taskHandle, workerToken);
+                                }
+                                TrySetModifiedTime(path, item.Local.ModifiedTime, isDirectory: false);
                             }
-                            TrySetModifiedTime(path, item.Local.ModifiedTime, isDirectory: false);
                         }
                     }
                     catch (Exception ex)
@@ -323,13 +397,13 @@ public sealed class FastZipExtractor
 
     private sealed record ArchiveEntryInfo(
         string Name, bool IsDirectory, ushort Flags, ushort Method, ushort DosTime, ushort DosDate,
-        uint Crc, long Size, long CompressedSize, ulong LocalOffset, AesInfo? Aes, DateTime? ModifiedTime)
+        uint Crc, long Size, long CompressedSize, ulong LocalOffset, AesInfo? Aes, DateTime? ModifiedTime, string? ListingAttributes, DateTime? ListingTime)
     {
         public bool IsEncrypted => (Flags & Encrypted) != 0;
     }
 
     private readonly record struct AesInfo(ushort Version, int KeyLength, ushort Method);
-    private readonly record struct CentralDirectory(long Start, long Size, int Count, long BaseOffset);
+    private readonly record struct CentralDirectory(long Start, long Size, int Count, long BaseOffset, bool Plain, bool Zip64);
     private readonly record struct LocalEntry(
         long HeaderOffset, long DataOffset, long EndOffset, ushort DosTime, DateTime? ModifiedTime);
     private readonly record struct ExtractionItem(ArchiveEntryInfo Entry, LocalEntry Local, string Path);
@@ -408,8 +482,9 @@ public sealed class FastZipExtractor
     {
         var directory = FindDirectory(archive, taskHandle, ct, listedArchive);
         using var input = new BufferedStream(new EntryStream(archive, directory.Start, directory.Size), BufferSize);
-        var entries = new List<ArchiveEntryInfo>();
-        var entryPositions = new Dictionary<string, int>(StringComparer.Ordinal);
+        int capacity = Math.Min(200_000, directory.Count);
+        var entries = new List<ArchiveEntryInfo>(capacity);
+        var entryPositions = new Dictionary<string, int>(capacity, StringComparer.Ordinal);
         bool containsFirstHeader = false;
         var scratch = ArrayPool<byte>.Shared.Rent(EntryFieldsCapacity);
         Span<byte> header = stackalloc byte[46];
@@ -429,7 +504,7 @@ public sealed class FastZipExtractor
 
                 var fields = scratch.AsSpan(0, nameLength + extraLength);
                 input.ReadExactly(fields);
-                var entry = ParseCentralEntry(header, fields[..nameLength], fields[nameLength..]);
+                var entry = ParseCentralEntry(header, fields[..nameLength], fields[nameLength..], directory.Zip64);
                 var normalizedName = entry.Name.Replace('\\', '/');
                 if (!entryPositions.TryAdd(normalizedName, i)) entryPositions[normalizedName] = -1;
                 containsFirstHeader |= entry.LocalOffset == 0;
@@ -513,7 +588,8 @@ public sealed class FastZipExtractor
             long baseOffset = actualCdPos - (long)offset;
             if (zip64Base is not null && zip64Base != baseOffset) continue;
             if (count > 0 && !HasSignature(archive, actualCdPos, CentralSignature)) continue;
-            return new CentralDirectory(actualCdPos, (long)size, (int)count, baseOffset);
+            return new CentralDirectory(actualCdPos, (long)size, (int)count, baseOffset,
+                recordLength == 22 && disk == 0 && cdDisk == 0, zip64Base.HasValue);
         }
         throw new InvalidDataException("ZIP central directory not found.");
     }
@@ -573,7 +649,7 @@ public sealed class FastZipExtractor
     }
 
     private static ArchiveEntryInfo ParseCentralEntry(
-        ReadOnlySpan<byte> header, ReadOnlySpan<byte> nameBytes, ReadOnlySpan<byte> extras)
+        ReadOnlySpan<byte> header, ReadOnlySpan<byte> nameBytes, ReadOnlySpan<byte> extras, bool isZip64)
     {
         ushort flags = U16(header[8..]);
         ushort method = U16(header[10..]);
@@ -617,8 +693,39 @@ public sealed class FastZipExtractor
         if (!WindowsPathSanitizer.IsSafeArchiveRelativePath(name, isDirectory))
             throw SmartExtractService.UnsafePath(name);
         Require(!isDirectory || size == 0);
+        var modifiedTime = ReadModifiedTime(extras);
+        string? listingAttributes = ListingAttributes(header[5], attributes, isDirectory);
+        DateTime? listingTime = null;
+        bool seenNtfs = false;
+        bool seenUt = false;
+        if (U16(header[32..]) != 0 || U16(header[34..]) != 0) listingAttributes = null;
+        while (!extras.IsEmpty && listingAttributes != null)
+        {
+            if (extras.Length < 4 || U16(extras[2..]) > extras.Length - 4) { listingAttributes = null; break; }
+            ushort id = U16(extras);
+            var field = extras.Slice(4, U16(extras[2..]));
+            if (id == 0x000a && !seenNtfs && field.Length == 32 && U16(field[4..]) == 1 && U16(field[6..]) == 24)
+            {
+                seenNtfs = true;
+                ulong ticks = U64(field[8..]);
+                if (ticks == 0 || ticks > 2_650_467_743_999_999_999UL) listingAttributes = null;
+                else
+                {
+                    try { listingTime = DateTime.FromFileTimeUtc(checked((long)ticks)); }
+                    catch (Exception ex) when (ex is ArgumentOutOfRangeException or OverflowException) { listingAttributes = null; }
+                }
+            }
+            else if (id == 0x5455)
+            {
+                if (seenUt || field.Length < 1 || ((field[0] & 1) != 0 && (field.Length < 5 || U32(field[1..]) >= 0x8000_0000U)))
+                    listingAttributes = null;
+                seenUt = true;
+            }
+            else if (!(id == 1 && isZip64)) listingAttributes = null;
+            extras = extras[(4 + field.Length)..];
+        }
         return new ArchiveEntryInfo(name, isDirectory, flags, method, dosTime, dosDate, crc, (long)size, (long)compressedSize,
-            localOffset, aes, ReadModifiedTime(extras));
+            localOffset, aes, modifiedTime, listingAttributes, listingTime);
     }
 
     private static LocalEntry ReadLocalEntry(

@@ -12,8 +12,21 @@ struct ArchiveProbe {
         }
     }
 
+    private static func peakBytes() throws -> Int {
+        var usage = rusage()
+        guard getrusage(RUSAGE_SELF, &usage) == 0 else { throw CocoaError(.fileReadUnknown) }
+        return usage.ru_maxrss
+    }
+
     private static func run() async throws {
         let args = CommandLine.arguments
+        if args.count == 3, args[1] == "benchmark-list" {
+            let start = ProcessInfo.processInfo.systemUptime
+            let (_, entries) = try await SevenZipEngine.shared.listArchive(at: URL(fileURLWithPath: args[2]))
+            let ms = (ProcessInfo.processInfo.systemUptime - start) * 1000
+            print("\(entries.count) \(ms) \(try peakBytes())")
+            return
+        }
         guard args.count == 7, let format = OutputArchiveFormat(rawValue: args[4]),
               let level = Int(args[5]).flatMap(CompressionLevel.init(rawValue:)) else {
             throw CocoaError(.fileReadInvalidFileName)
@@ -56,6 +69,7 @@ struct ArchiveProbe {
                 from: archive, destinationParent: folder, initialPassword: password,
                 passwordProvider: { _, _, _ in nil }
             )
+            if args[1] == "benchmark-extract" { print(try peakBytes()) }
         }
     }
 }

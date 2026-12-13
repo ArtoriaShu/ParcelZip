@@ -68,6 +68,7 @@ struct DocumentFlowVerifier {
             guard writer.pending.isEmpty, writer.active == nil else { throw Failure("Writer cancellation") }
             print("PASS Queued writer cancellation and release")
             try await verifier.checkBrowser()
+            try await verifier.checkLargeSearch()
             try await verifier.runPasswordFlows()
             if !CommandLine.arguments.contains("--password-flow-only") {
                 try await verifier.checkDestinations()
@@ -77,6 +78,26 @@ struct DocumentFlowVerifier {
             FileHandle.standardError.write(Data("Document flow failed: \(error)\n".utf8))
             exit(1)
         }
+    }
+
+    private func checkLargeSearch() async throws {
+        let browser = ArchiveDocumentViewModel()
+        defer { browser.cleanupAllOwnedScratchDirectories() }
+        await browser.openArchive(url: directory.appendingPathComponent("large-list.zip"))
+        guard browser.selectedDirectoryPath == "root", browser.totalFileCount == 5000,
+              browser.displayedEntries.count == 5000, browser.displayedEntries.first?.name == "item-0.txt"
+        else { throw Failure("Initial large listing") }
+        browser.searchQuery = "item-1"
+        browser.searchQuery = "item-499"
+        browser.sortAscending = false
+        try await wait("latest search and sort") {
+            browser.displayedEntries.count == 11 && browser.displayedEntries.first?.name == "item-4999.txt"
+        }
+        browser.searchQuery = "item-3"
+        browser.allEntries = []
+        try await Task.sleep(for: .milliseconds(200))
+        guard browser.displayedEntries.isEmpty else { throw Failure("Stale search survived document replacement") }
+        print("PASS Large search cancellation and sort")
     }
 
     private func checkBrowser() async throws {

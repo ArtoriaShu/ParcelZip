@@ -20,6 +20,8 @@ def main(output: Path) -> None:
         [entry(f"{i}.jpg", jpg.read_bytes()) for i in range(4)] +
         [entry("sub/", b""), entry("sub/4.jpg", jpg.read_bytes()), entry("nested.zip", nested)]))
 
+    (output / "large-list.zip").write_bytes(build_zip(
+        [entry(f"root/item-{i}.txt", b"x", compress=False) for i in range(5000)]))
     (output / "single.zip").write_bytes(build_zip([entry("root/a.txt", b"alpha")]))
     (output / "multi.zip").write_bytes(build_zip([entry("a.txt", b"alpha"), entry("sub/b.txt", b"beta")]))
     (output / "drag.zip").write_bytes(build_zip([

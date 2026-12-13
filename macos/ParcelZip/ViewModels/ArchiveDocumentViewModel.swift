@@ -68,6 +68,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     var canLoadThumbnails: Bool { metadata?.isSolid != true || allowSolidThumbnails }
     @Published var imageScope = 0 {
         didSet {
+            cancelDisplayWork()
             displayedSnapshot = nil
             guard !isResettingSearch else { return }
             selectedEntryIDs = selectedEntryIDs.filter { displayedRow(for: $0) != nil }
@@ -151,6 +152,8 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     @Published public var allEntries: [ArchiveEntry] = [] {
         didSet {
             displayedSnapshot = nil
+            cancelDisplayWork()
+            cachedDirectoryIndex = nil
             archiveTotals = nil
             archiveListingID = UUID()
             allowSolidThumbnails = false
@@ -168,6 +171,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     @Published public var searchQuery: String = "" {
         didSet {
             if !isResettingSearch, oldValue != searchQuery {
+                if scheduleDisplayWork(debounce: true) { return }
                 selectedEntryIDs = selectedEntryIDs.filter { displayedRow(for: $0) != nil }
                 selectGalleryDefault()
                 refreshPreviewForSelection()
@@ -175,8 +179,12 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         }
     }
     @Published public var codePage: CodePageOption = .auto
-    @Published public var sortColumn: ArchiveSortColumn = .name
-    @Published public var sortAscending: Bool = true
+    @Published public var sortColumn: ArchiveSortColumn = .name {
+        didSet { if oldValue != sortColumn { scheduleDisplayWork(debounce: false) } }
+    }
+    @Published public var sortAscending: Bool = true {
+        didSet { if oldValue != sortAscending { scheduleDisplayWork(debounce: false) } }
+    }
     @Published public var isLoadingArchive: Bool = false
     @Published public var loadErrorMessage: String?
     @Published public var workspaceErrorMessage: String?
@@ -280,7 +288,8 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     private var passwordContinuation: CheckedContinuation<String?, Never>?
     private var passwordWaiters: [(request: PendingPasswordRequest, continuation: CheckedContinuation<String?, Never>)] = []
     private var toastDismissTask: Task<Void, Never>?
-    private struct DisplayOptions: Equatable {
+    private struct DisplayOptions: Equatable, Sendable {
+        let imageScope: Int
         let directory: String
         let query: String
         let sortColumn: ArchiveSortColumn
@@ -289,7 +298,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         let locale: Locale
     }
 
-    private struct DisplaySnapshot {
+    private struct DisplaySnapshot: Sendable {
         let options: DisplayOptions
         let entries: [ArchiveEntry]
         let nonDirectoryEntries: [ArchiveEntry]
@@ -298,20 +307,26 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         let revision: UUID
     }
 
-    private struct DirectoryIndexKey: Equatable {
+    private struct DirectoryIndexKey: Equatable, Sendable {
         let listingID: UUID
         let skipMacJunk: Bool
     }
 
-    private struct DirectoryIndex {
+    private struct DirectoryIndex: Sendable {
         let key: DirectoryIndexKey
-        let directFilesByParent: [String: [ArchiveEntry]]
+        let directFilesByParent: [String: [Int]]
         let foldersByParent: [String: [String: ArchiveEntry]]
+
+        func children(of directory: String, in entries: [ArchiveEntry]) -> [ArchiveEntry] {
+            let folders = foldersByParent[directory].map { Array($0.values) } ?? []
+            let files = directFilesByParent[directory] ?? []
+            return folders + files.map { entries[$0] }
+        }
     }
 
     private var displayedSnapshot: DisplaySnapshot?
     private var cachedDirectoryIndex: DirectoryIndex?
-    private struct ArchiveTotals {
+    private struct ArchiveTotals: Sendable {
         var totalSize: UInt64 = 0
         var sizeWithoutJunk: UInt64 = 0
         var hasUnknownSize = false
@@ -325,8 +340,14 @@ public final class ArchiveDocumentViewModel: ObservableObject {
 
     private var currentArchiveTotals: ArchiveTotals {
         if let archiveTotals { return archiveTotals }
+        let totals = Self.computeTotals(allEntries)
+        archiveTotals = totals
+        return totals
+    }
+
+    nonisolated private static func computeTotals(_ entries: [ArchiveEntry]) -> ArchiveTotals {
         var totals = ArchiveTotals()
-        for entry in allEntries where !entry.isDirectory {
+        for entry in entries where !entry.isDirectory {
             let (sum, overflow) = totals.totalSize.addingReportingOverflow(entry.size)
             totals.totalSize = overflow ? UInt64.max : sum
             totals.hasUnknownSize = totals.hasUnknownSize || entry.uncompressedSize == nil
@@ -340,7 +361,6 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                 if totals.firstFileWithoutJunk == nil { totals.firstFileWithoutJunk = entry }
             }
         }
-        archiveTotals = totals
         return totals
     }
 
@@ -467,8 +487,9 @@ public final class ArchiveDocumentViewModel: ObservableObject {
 
     func displayedRow(for id: String) -> Int? { currentDisplaySnapshot.rowsByID[id] }
 
-    private var currentDisplaySnapshot: DisplaySnapshot {
-        let options = DisplayOptions(
+    private var displayOptions: DisplayOptions {
+        DisplayOptions(
+            imageScope: imageScope,
             directory: selectedDirectoryPath,
             query: searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
             sortColumn: sortColumn,
@@ -476,29 +497,86 @@ public final class ArchiveDocumentViewModel: ObservableObject {
             skipMacJunk: skipMacJunkForDisplay,
             locale: .current
         )
-        if let displayedSnapshot, displayedSnapshot.options == options { return displayedSnapshot }
-        let entries = computeDisplayedEntries(query: options.query)
+    }
+
+    private var displayWorker: Task<DisplaySnapshot?, Never>?
+    private var pendingOptions: DisplayOptions?
+
+    private func cancelDisplayWork() {
+        displayWorker?.cancel()
+        displayWorker = nil
+        pendingOptions = nil
+    }
+
+    // Keep rows and their ID map together until the next snapshot is complete.
+    // Navigation and small listings stay synchronous for selection restoration.
+    @discardableResult
+    private func scheduleDisplayWork(debounce: Bool) -> Bool {
+        cancelDisplayWork()
+        guard allEntries.count >= 4096, let previous = displayedSnapshot else { return false }
+        let options = displayOptions
+        guard previous.options != options else { return false }
+        let source = displaySource(options)
+        let listingID = archiveListingID
+        pendingOptions = options
+        let worker = Task.detached(priority: .userInitiated) { () -> DisplaySnapshot? in
+            do {
+                if debounce { try await Task.sleep(for: .milliseconds(150)) }
+                return try Self.buildSnapshot(source, options: options, check: Task.checkCancellation)
+            } catch { return nil }
+        }
+        displayWorker = worker
+        Task { [weak self] in
+            guard let snapshot = await worker.value, let self, !worker.isCancelled,
+                  listingID == self.archiveListingID, self.pendingOptions == options else { return }
+            self.pendingOptions = nil
+            self.displayWorker = nil
+            guard self.displayOptions == options else { return }
+            self.objectWillChange.send()
+            self.displayedSnapshot = snapshot
+            self.selectedEntryIDs = self.selectedEntryIDs.filter { snapshot.rowsByID[$0] != nil }
+            self.selectGalleryDefault()
+            self.refreshPreviewForSelection()
+        }
+        return true
+    }
+
+    private var currentDisplaySnapshot: DisplaySnapshot {
+        let options = displayOptions
+        if let displayedSnapshot, displayedSnapshot.options == options || pendingOptions == options {
+            return displayedSnapshot
+        }
+        cancelDisplayWork()
+        let snapshot = Self.buildSnapshot(displaySource(options), options: options, check: {})
+        displayedSnapshot = snapshot
+        return snapshot
+    }
+
+    nonisolated private static func buildSnapshot(
+        _ source: [ArchiveEntry], options: DisplayOptions, check: () throws -> Void
+    ) rethrows -> DisplaySnapshot {
+        let entries = try computeDisplayedEntries(source, options: options, check: check)
         var rowsByID: [String: Int] = [:]
         rowsByID.reserveCapacity(entries.count)
         var nonDirectoryEntries: [ArchiveEntry] = []
         var images: [ArchiveEntry] = []
+        let allFiles = !entries.contains(where: \.isDirectory)
         for (index, entry) in entries.enumerated() {
+            if index.isMultiple(of: 1024) { try check() }
             if rowsByID[entry.id] == nil { rowsByID[entry.id] = index }
             if !entry.isDirectory {
-                nonDirectoryEntries.append(entry)
+                if !allFiles { nonDirectoryEntries.append(entry) }
                 if entry.isImageFile { images.append(entry) }
             }
         }
-        let snapshot = DisplaySnapshot(
+        return DisplaySnapshot(
             options: options,
             entries: entries,
-            nonDirectoryEntries: nonDirectoryEntries,
+            nonDirectoryEntries: allFiles ? entries : nonDirectoryEntries,
             images: images,
             rowsByID: rowsByID,
             revision: UUID()
         )
-        displayedSnapshot = snapshot
-        return snapshot
     }
 
     private func directoryIndex(skipMacJunk: Bool) -> DirectoryIndex {
@@ -506,14 +584,20 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         if let cachedDirectoryIndex, cachedDirectoryIndex.key == key {
             return cachedDirectoryIndex
         }
-        var filesByParent: [String: [ArchiveEntry]] = [:]
+        let index = Self.buildDirectoryIndex(allEntries, key: key)
+        cachedDirectoryIndex = index
+        return index
+    }
+
+    nonisolated private static func buildDirectoryIndex(_ entries: [ArchiveEntry], key: DirectoryIndexKey) -> DirectoryIndex {
+        var filesByParent: [String: [Int]] = [:]
         var foldersByParent: [String: [String: ArchiveEntry]] = [:]
-        for entry in allEntries {
-            if skipMacJunk && isHiddenMacJunk(entry) { continue }
+        for (position, entry) in entries.enumerated() {
+            if key.skipMacJunk && Self.isMacJunkPath(entry) { continue }
             if entry.isDirectory {
                 foldersByParent[entry.parentPath, default: [:]][entry.normalizedPath] = entry
             } else {
-                filesByParent[entry.parentPath, default: []].append(entry)
+                filesByParent[entry.parentPath, default: []].append(position)
             }
             // Synthesize any ancestor folder chain so implicit directories appear in O(directChildren) lookups.
             var cursor = entry.parentPath
@@ -536,28 +620,36 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                 cursor = parent
             }
         }
-        let index = DirectoryIndex(key: key, directFilesByParent: filesByParent, foldersByParent: foldersByParent)
-        cachedDirectoryIndex = index
-        return index
+        return DirectoryIndex(key: key, directFilesByParent: filesByParent, foldersByParent: foldersByParent)
     }
 
-    private func computeDisplayedEntries(query: String) -> [ArchiveEntry] {
-        let base: [ArchiveEntry]
+    private func displaySource(_ options: DisplayOptions) -> [ArchiveEntry] {
+        if !options.query.isEmpty || options.imageScope == 2 { return allEntries }
+        let index = directoryIndex(skipMacJunk: options.skipMacJunk)
+        return index.children(of: options.directory, in: allEntries)
+    }
 
-        if !query.isEmpty || imageScope == 2 {
-            base = allEntries.filter { entry in
-                !isHiddenMacJunk(entry) &&
-                (query.isEmpty || entry.name.localizedCaseInsensitiveContains(query) || entry.normalizedPath.localizedCaseInsensitiveContains(query))
+    nonisolated private static func computeDisplayedEntries(
+        _ source: [ArchiveEntry], options: DisplayOptions, check: () throws -> Void
+    ) rethrows -> [ArchiveEntry] {
+        let query = options.query
+        let sortColumn = options.sortColumn
+        let sortAscending = options.sortAscending
+        var filtered = source
+        if !query.isEmpty || options.imageScope != 0 {
+            filtered = try source.filter { entry in
+                try check()
+                if options.imageScope != 0 && (entry.isDirectory || !entry.isImageFile ||
+                    (options.imageScope == 1 && entry.parentPath != options.directory)) { return false }
+                if options.skipMacJunk && Self.isMacJunkPath(entry) { return false }
+                return query.isEmpty || entry.name.localizedCaseInsensitiveContains(query) ||
+                    entry.normalizedPath.localizedCaseInsensitiveContains(query)
             }
-        } else {
-            let index = directoryIndex(skipMacJunk: skipMacJunkForDisplay)
-            let folders = index.foldersByParent[selectedDirectoryPath].map { Array($0.values) } ?? []
-            let directFiles = index.directFilesByParent[selectedDirectoryPath] ?? []
-            base = folders + directFiles
         }
-
-        let filtered = imageScope == 0 ? base : base.filter { !$0.isDirectory && $0.isImageFile && (imageScope == 2 || $0.parentPath == selectedDirectoryPath) }
-        return filtered.sorted { lhs, rhs in
+        var comparisons = 0
+        try filtered.sort { lhs, rhs in
+            comparisons += 1
+            if comparisons.isMultiple(of: 1024) { try check() }
             if lhs.isDirectory != rhs.isDirectory {
                 return lhs.isDirectory
             }
@@ -594,6 +686,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
             }
             return sortAscending ? (ordered == .orderedAscending) : (ordered == .orderedDescending)
         }
+        return filtered
     }
 
     public var imageEntriesInCurrentView: [ArchiveEntry] {
@@ -785,10 +878,40 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     }
 
     private func resetSearch() {
+        cancelDisplayWork()
         isResettingSearch = true
         if imageScope != 0 { imageScope = 0 }
         searchQuery = ""
         isResettingSearch = false
+    }
+
+    // Large initial listings need the same sort and row map as an interactive
+    // search. Prepare them before publishing the new document on the main actor.
+    private struct InitialDisplay: Sendable {
+        let tree: ArchiveDirectoryNode
+        let index: DirectoryIndex
+        let totals: ArchiveTotals
+        let snapshot: DisplaySnapshot
+    }
+
+    private func prepareInitialDisplay(_ entries: [ArchiveEntry], name: String) async -> InitialDisplay? {
+        guard entries.count >= 4096 else { return nil }
+        let skip = skipMacJunkForDisplay
+        let column = sortColumn
+        let ascending = sortAscending
+        let worker = Task.detached(priority: .userInitiated) { () -> InitialDisplay? in
+            let included = SmartExtractService.includedEntries(entries, skipMacJunk: skip)
+            let root = ArchiveDirectoryNode.buildTree(from: included, rootName: name)
+            guard !Task.isCancelled else { return nil }
+            let directory = root.children.count == 1 && root.directFileCount == 0 ? root.children[0].fullPath : ""
+            let options = DisplayOptions(imageScope: 0, directory: directory, query: "", sortColumn: column,
+                                         sortAscending: ascending, skipMacJunk: skip, locale: .current)
+            let index = Self.buildDirectoryIndex(entries, key: DirectoryIndexKey(listingID: UUID(), skipMacJunk: skip))
+            guard let snapshot = try? Self.buildSnapshot(index.children(of: directory, in: entries),
+                                                         options: options, check: Task.checkCancellation) else { return nil }
+            return InitialDisplay(tree: root, index: index, totals: Self.computeTotals(entries), snapshot: snapshot)
+        }
+        return await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
     }
 
     // MARK: - Open, Reload & Transactional Nested Stack
@@ -812,6 +935,10 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                 startingPassword: initialPassword
             )
             guard openGeneration == gen else { return }
+
+            let display = await prepareInitialDisplay(entries, name: url.lastPathComponent)
+            guard openGeneration == gen else { return }
+            if Task.isCancelled { throw ArchiveEngineError.cancelled }
 
             // Release any scratch directories owned by the previous nested stack before replacing!
             releaseAllScratchFromStack()
@@ -839,7 +966,8 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                 recent.insert(url.path, at: 0)
                 defaults.set(try? JSONEncoder().encode(Array(recent.prefix(10))), forKey: "recentArchives")
             }
-            commitOpenedArchive(url: url, metadata: meta, entries: entries, password: resolvedPW, restoreDirectory: nil, restoreSelection: [])
+            commitOpenedArchive(url: url, metadata: meta, entries: entries, password: resolvedPW,
+                                restoreDirectory: nil, restoreSelection: [], prepared: display)
             isLoadingArchive = false
         } catch ArchiveEngineError.cancelled {
             if openGeneration == gen { isLoadingArchive = false }
@@ -905,7 +1033,8 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         entries: [ArchiveEntry],
         password: String?,
         restoreDirectory: String?,
-        restoreSelection: Set<String>
+        restoreSelection: Set<String>,
+        prepared: InitialDisplay? = nil
     ) {
         self.archiveURL = url
         self.metadata = meta
@@ -914,8 +1043,16 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         if !nestedStack.isEmpty {
             nestedStack[nestedStack.count - 1].password = password
         }
-        rebuildDirectoryTree()
         resetSearch()
+        if let prepared, prepared.index.key.skipMacJunk == skipMacJunkForDisplay {
+            rootDirectoryNode = prepared.tree
+            archiveListingID = prepared.index.key.listingID
+            cachedDirectoryIndex = prepared.index
+            archiveTotals = prepared.totals
+            displayedSnapshot = prepared.snapshot
+        } else {
+            rebuildDirectoryTree()
+        }
         self.workspaceErrorMessage = nil
         self.loadErrorMessage = nil
         self.previewFileURL = nil
@@ -1288,6 +1425,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     }
 
     public func cleanupAllOwnedScratchDirectories() {
+        cancelDisplayWork()
         BrowserTasks.shared.removePending(owner: self)
         previewTask?.cancel()
         previewLoadingSpinnerTask?.cancel()
@@ -2365,7 +2503,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         skipMacJunkForDisplay && Self.isMacJunkPath(entry)
     }
 
-    private static func isMacJunkPath(_ entry: ArchiveEntry) -> Bool {
+    nonisolated private static func isMacJunkPath(_ entry: ArchiveEntry) -> Bool {
         SmartExtractService.isMacJunk(components: SmartExtractService.components(of: entry))
     }
 }

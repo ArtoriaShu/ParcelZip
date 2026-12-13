@@ -84,6 +84,58 @@ The test reads file size, modification timestamp, detected payload offset, and Z
 
 The benchmark harness is **opt-in** (never executed by default unit tests or CI) and uses deterministic synthetic data (`128`-byte files by default, configurable via `--payload-bytes`) across nested folders so 100,000 entries fit comfortably in temporary storage without requiring gigabytes of free space. At `>= 65,535` entries (including the `100000` scale), the generated ZIP automatically uses **ZIP64**.
 
+### Native listing time and peak memory on both platforms
+
+Run the bundled 7-Zip fetch script for the host first. The listing probe builds
+the Swift core with `-O` or the .NET core in Release and generates the same
+Store-mode ZIP / ZIP64 workload as the full benchmark.
+
+```bash
+# macOS
+python3 shared/tools/benchmark-listing.py --runs 3 --json-out build/listing-macos.json
+
+# Windows
+python shared/tools/benchmark-listing.py --runs 3 --json-out build/listing-windows.json
+```
+
+Each sample starts a fresh process, checks the entry count and records the time
+spent in the public listing API. The JSON contains individual samples and medians.
+Peak MiB covers the probe process through listing (macOS peak RSS or Windows peak
+working set). It excludes child processes and the application UI. Filesystem
+caches may be warm. Compare revisions on the same machine with the same scales.
+Use `--scales 10000,100000,500000` for a larger stress run.
+
+The shared corpus tests also compare native ZIP and ZIP64 entries to explicit
+7-Zip listings, including path, size, modification time, encryption flag, CRC,
+method and attributes. Unsupported layouts continue to use 7-Zip.
+
+### Nested encryption and large-file extraction
+
+Run `python3 shared/tools/stress-extraction.py` (Windows uses `python`) to create
+three nested ZIP archives with the same fixture password, verify AES on each
+layer and check the recursive extraction result. Add `--large` to also generate
+a 10 GiB + 8 MiB stored ZIP64 payload. This needs 22 GiB of free temporary space.
+The timer includes probe startup, listing and recursive extraction. It excludes
+archive generation and the final streaming SHA-256 comparison. Peak memory covers
+the probe process only. The stored payload measures I/O, not codec throughput.
+
+### Windows listing integration
+
+The optional Node.js test exercises the bundled HTML and JavaScript with a
+simulated host and a 100,000-entry index. It checks the virtual row count,
+selection metadata, the partial last page and a late reply after switching
+archives. Run from the repository root with Node.js 20 or newer.
+
+```bash
+npm install --prefix build/listing-test --ignore-scripts --no-save jsdom@26
+NODE_PATH="$PWD/build/listing-test/node_modules" node --test windows/scripts/test-listing.cjs
+```
+
+In PowerShell set `$env:NODE_PATH = "$PWD/build/listing-test/node_modules"`
+before running `node --test windows/scripts/test-listing.cjs`. The test uses
+fixed viewport dimensions. Measure painting and scrolling in a desktop WebView2
+session separately.
+
 ### macOS (7-Zip Baseline + Native Swift Core Probe)
 
 Compiles the macOS core probe in Release (`-O`) and measures the bundled `7zz` engine alongside archive detection, listing, preview, and extraction through ParcelZip.

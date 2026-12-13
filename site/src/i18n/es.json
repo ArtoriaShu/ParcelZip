@@ -978,10 +978,29 @@
    ]
   },
   {
+   "t": "Velocidad, memoria y fluidez en archivos masivos",
+   "s": "La lectura nativa de directorios ZIP/ZIP64 abre 100 000 entradas en ~0,1 s, Windows pagina listas grandes bajo demanda y macOS mueve búsqueda y ordenación a segundo plano.",
+   "b": [
+    "Análisis completo de texto de 7-Zip al abrir cada ZIP",
+    "Serialización total en Windows y búsqueda en el hilo principal en macOS"
+   ],
+   "c": [
+    "Índice nativo ZIP/ZIP64 compartido entre listado, vista previa y extracción",
+    "Paginación bajo demanda en Windows (~75 % menos datos IPC iniciales)",
+    "Búsqueda con rebote, ordenación e indexación inicial en segundo plano en macOS",
+    "Miniaturas visibles prioritarias y extracción por lotes de archivos pequeños",
+    "Correcciones en WebView2, reinicio de scroll en galería, caché de idioma y casos límite de metadatos 7-Zip"
+   ],
+   "a": [
+    "Apertura instantánea de ZIP de 100k–500k entradas y primera vista previa ~94 % más rápida",
+    "Menor consumo de memoria y navegación fluida en ambas plataformas"
+   ]
+  },
+  {
    "t": "Próxima versión",
    "s": "En curso: este sitio y los gestores de paquetes. Homebrew y Scoop ya están disponibles; winget está en revisión.",
    "b": [
-    "1.6.0"
+    "1.6.1"
    ],
    "c": [
     "Sitio web",

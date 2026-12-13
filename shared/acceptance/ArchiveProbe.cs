@@ -1,6 +1,16 @@
 using ParcelZip.Core.Models;
 using ParcelZip.Core.Services;
 
+if (args is ["benchmark-list", var path])
+{
+    var start = System.Diagnostics.Stopwatch.StartNew();
+    var result = await SevenZipEngine.Shared.ListArchiveAsync(path);
+    start.Stop();
+    using var process = System.Diagnostics.Process.GetCurrentProcess();
+    Console.WriteLine(FormattableString.Invariant($"{result.Entries.Count} {start.Elapsed.TotalMilliseconds} {process.PeakWorkingSet64}"));
+    return;
+}
+
 var folder = args[1];
 var archive = args[2];
 var format = OutputArchiveFormatExtensions.All.Single(f => f.FileExtension() == args[3]);
@@ -42,4 +52,9 @@ else
         throw new InvalidDataException("Unexpected archive metadata");
     await NestedWorkspaceManager.Shared.RecursiveExtractAsync(archive, folder,
         passwordProvider: (_, _, _) => Task.FromResult<string?>(null), initialPassword: password);
+    if (args[0] == "benchmark-extract")
+    {
+        using var current = System.Diagnostics.Process.GetCurrentProcess();
+        Console.WriteLine(current.PeakWorkingSet64);
+    }
 }

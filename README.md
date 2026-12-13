@@ -9,12 +9,12 @@
 **Open nested archives, preview what’s inside, and drag out just the files you need.**
 
 <p>
-  <a href="https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.0/ParcelZip-1.6.0-arm64.dmg"><img src="docs/images/download-mac.svg" width="224" alt="Download for macOS 14+ · Apple silicon · DMG" /></a>
+  <a href="https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.1/ParcelZip-1.6.1-arm64.dmg"><img src="docs/images/download-mac.svg" width="224" alt="Download for macOS 14+ · Apple silicon · DMG" /></a>
   &nbsp;
-  <a href="https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.0/ParcelZip-1.6.0-windows-x64-setup.exe"><img src="docs/images/download-win.svg" width="224" alt="Download for Windows 10/11 · x64 · EXE" /></a>
+  <a href="https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.1/ParcelZip-1.6.1-windows-x64-setup.exe"><img src="docs/images/download-win.svg" width="224" alt="Download for Windows 10/11 · x64 · EXE" /></a>
 </p>
 
-[Website](https://artoriashu.github.io/ParcelZip/)　·　[Watch the demo](https://artoriashu.github.io/ParcelZip/#film)　·　[Release notes](https://github.com/ArtoriaShu/ParcelZip/releases/tag/v1.6.0)　·　[简体中文](README.zh-CN.md)
+[Website](https://artoriashu.github.io/ParcelZip/)　·　[Watch the demo](https://artoriashu.github.io/ParcelZip/#film)　·　[Release notes](https://github.com/ArtoriaShu/ParcelZip/releases/tag/v1.6.1)　·　[简体中文](README.zh-CN.md)
 
 <sub>Free and open source · 8 languages · 7-Zip 26.02</sub>
 
@@ -24,8 +24,8 @@
 
 | System | Recommended | Portable |
 | --- | --- | --- |
-| macOS 14+ · Apple silicon | [Disk image](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.0/ParcelZip-1.6.0-arm64.dmg) with Finder extension | — |
-| Windows 10/11 · x64 | [Installer](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.0/ParcelZip-1.6.0-windows-x64-setup.exe) with .NET included | [Self-contained ZIP](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.0/ParcelZip-1.6.0-windows-x64-portable.zip) · [Lightweight ZIP](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.0/ParcelZip-1.6.0-windows-x64-lightweight.zip) |
+| macOS 14+ · Apple silicon | [Disk image](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.1/ParcelZip-1.6.1-arm64.dmg) with Finder extension | — |
+| Windows 10/11 · x64 | [Installer](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.1/ParcelZip-1.6.1-windows-x64-setup.exe) with .NET included | [Self-contained ZIP](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.1/ParcelZip-1.6.1-windows-x64-portable.zip) · [Lightweight ZIP](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.1/ParcelZip-1.6.1-windows-x64-lightweight.zip) |
 
 The lightweight ZIP requires .NET 10 Desktop Runtime. [All releases and SHA-256 checksums](https://github.com/ArtoriaShu/ParcelZip/releases).
 
@@ -67,7 +67,7 @@ Open a ZIP hidden in a video or image without renaming it. Double-click an inner
 
 <img src="site/src/assets/workspace-en.svg" width="100%" alt="Folder tree, file list and image preview" />
 
-**[New in v1.6.0](https://github.com/ArtoriaShu/ParcelZip/releases/tag/v1.6.0)**  Icon Grid and Gallery views with thumbnails, cross-layer nested archive search, a Background Jobs center with disk headroom checks, opt-in recent archives with an anchored dropdown and split welcome card option, plus macOS FinderSync sidebar/TCC fixes and Windows taskbar icon & security hardening.
+**[New in v1.6.1](https://github.com/ArtoriaShu/ParcelZip/releases/tag/v1.6.1)**  Native ZIP/ZIP64 directory listing shared across browsing, preview, and extraction for instant 100k–500k-entry opens, on-demand sparse paging on Windows (~75% smaller IPC index), background debounced search and sorting on macOS, smarter thumbnail prioritization and small-file batch extraction, plus stability and 7-Zip parity fixes across both platforms.
 
 ## Work with archives
 
@@ -180,7 +180,7 @@ CODE_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" DEVELOPMENT_TE
 ```powershell
 git clone https://github.com/ArtoriaShu/ParcelZip.git
 cd ParcelZip
-powershell -ExecutionPolicy Bypass -File windows\scripts\build-release.ps1 -Version 1.6.0 -IncludeFrameworkDependent
+powershell -ExecutionPolicy Bypass -File windows\scripts\build-release.ps1 -Version 1.6.1 -IncludeFrameworkDependent
 ```
 
 </details>

@@ -978,10 +978,29 @@
    ]
   },
   {
+   "t": "Tempo, Speicher & Reaktionsfähigkeit bei Großarchiven",
+   "s": "Natives Lesen von ZIP/ZIP64-Verzeichnissen öffnet 100.000 Einträge in ~0,1 s; Windows lädt große Listen seitenweise nach und macOS sucht und sortiert im Hintergrund.",
+   "b": [
+    "Vollständiges 7-Zip-Textparsing bei jedem ZIP-Öffnen",
+    "Komplette Listen-Serialisierung unter Windows & Suche im Hauptthread unter macOS"
+   ],
+   "c": [
+    "Nativer ZIP/ZIP64-Index gemeinsam für Liste, Vorschau und Entpacken",
+    "Seitenweises Nachladen unter Windows (~75 % kleinere IPC-Indexdaten)",
+    "Entprellte Hintergrundsuche, Sortierung und Erstindizierung unter macOS",
+    "Priorisierte sichtbare Vorschaubilder & Batch-Entpacken kleiner Dateien",
+    "Behebung von WebView2-Sortierfehlern, Galerie-Scrollreset, Sprachwechsel-Cache und 7-Zip-Metadaten-Randfällen"
+   ],
+   "a": [
+    "Sofortiges Öffnen von 100k–500k-ZIPs & ~94 % schnellere Erstvorschau",
+    "Geringerer Speicherbedarf und flüssiges Scrollen auf beiden Plattformen"
+   ]
+  },
+  {
    "t": "Nächste Version",
    "s": "In Arbeit: diese Website und Paketmanager. Homebrew und Scoop sind live, winget ist in Prüfung.",
    "b": [
-    "1.6.0"
+    "1.6.1"
    ],
    "c": [
     "Website",

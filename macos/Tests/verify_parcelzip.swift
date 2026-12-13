@@ -1187,6 +1187,76 @@ struct ParcelZipVerifier {
             throw fail("Invalid corpus manifest.json structure")
         }
 
+        for name in ["harmless-sample.zip", "zip64-explicit.zip"] {
+            let url = corpusDir.appendingPathComponent(name)
+            // An explicit type bypasses both the automatic listing and its cache.
+            let reference = try await SevenZipEngine.shared.listArchive(at: url, explicitType: .zip)
+            let native = try FastZipExtractor.shared.tryList(reference.metadata, handle: ArchiveTaskHandle())
+            try assert(native == reference.entries, "Native listing differs from 7-Zip for \(name)")
+            let automatic = try await SevenZipEngine.shared.listArchive(at: url)
+            try assert(automatic.metadata == reference.metadata && automatic.entries == reference.entries,
+                       "Automatic metadata differs from 7-Zip for \(name)")
+        }
+
+        // Edge-case timestamps (zero/overflow/duplicate NTFS 0x000a, bit-31 UT 0x5455, invalid DOS time)
+        // must fall back to 7-Zip rather than diverging from 7-Zip's listing.
+        func writeRawZip(at url: URL, dosDate: UInt16, dosTime: UInt16, extra: [UInt8], gpFlag: UInt16 = 0, method: UInt16 = 0, payload: [UInt8]? = nil) throws {
+            let nameBytes = Array("ts.txt".utf8)
+            let rawBytes = Array("ok".utf8)
+            let dataBytes = payload ?? rawBytes
+            let crc: UInt32 = 0x3D653119 // CRC32("ok")
+            var out: [UInt8] = []
+            func u16(_ v: UInt16) { out += [UInt8(v & 0xFF), UInt8(v >> 8)] }
+            func u32(_ v: UInt32) { out += [UInt8(v & 0xFF), UInt8((v >> 8) & 0xFF), UInt8((v >> 16) & 0xFF), UInt8(v >> 24)] }
+            u32(0x04034B50); u16(20); u16(gpFlag); u16(method); u16(dosTime); u16(dosDate)
+            u32(crc); u32(UInt32(dataBytes.count)); u32(UInt32(rawBytes.count))
+            u16(UInt16(nameBytes.count)); u16(UInt16(extra.count))
+            out += nameBytes + extra + dataBytes
+            let cdOffset = UInt32(out.count)
+            u32(0x02014B50); u16(0x0014); u16(20); u16(gpFlag); u16(method); u16(dosTime); u16(dosDate)
+            u32(crc); u32(UInt32(dataBytes.count)); u32(UInt32(rawBytes.count))
+            u16(UInt16(nameBytes.count)); u16(UInt16(extra.count)); u16(0); u16(0); u16(0)
+            u32(0x20); u32(0)
+            out += nameBytes + extra
+            let cdSize = UInt32(out.count) - cdOffset
+            u32(0x06054B50); u16(0); u16(0); u16(1); u16(1); u32(cdSize); u32(cdOffset); u16(0)
+            try Data(out).write(to: url)
+        }
+        func ntfsExtra(_ ticks: UInt64) -> [UInt8] {
+            var b: [UInt8] = [0x0A, 0x00, 32, 0, 0, 0, 0, 0, 1, 0, 24, 0]
+            for s in stride(from: 0, to: 64, by: 8) { b.append(UInt8((ticks >> s) & 0xFF)) }
+            b += [UInt8](repeating: 0, count: 16)
+            return b
+        }
+        let validDosDate: UInt16 = (44 << 9) | (5 << 5) | 10
+        let tsCases: [(String, UInt16, UInt16, [UInt8])] = [
+            ("ts-ntfs-zero.zip", validDosDate, 0, ntfsExtra(0)),
+            ("ts-ntfs-max.zip", validDosDate, 0, ntfsExtra(UInt64.max)),
+            ("ts-ntfs-dup.zip", validDosDate, 0, ntfsExtra(133_444_736_000_000_000) + ntfsExtra(133_794_736_000_000_000)),
+            ("ts-ut-2038.zip", validDosDate, 0, [0x55, 0x54, 5, 0, 1, 0x00, 0x00, 0x00, 0x80]),
+            ("ts-dos-hour25.zip", validDosDate, (25 << 11) | (61 << 5), [])
+        ]
+        for (fileName, dDate, dTime, extra) in tsCases {
+            let url = workDir.appendingPathComponent(fileName)
+            try writeRawZip(at: url, dosDate: dDate, dosTime: dTime, extra: extra)
+            let reference = try await SevenZipEngine.shared.listArchive(at: url, explicitType: .zip)
+            let native = try FastZipExtractor.shared.tryList(reference.metadata, handle: ArchiveTaskHandle())
+            try assert(native == nil, "Expected native tryList fallback to 7-Zip for \(fileName)")
+            let automatic = try await SevenZipEngine.shared.listArchive(at: url)
+            try assert(automatic.entries == reference.entries, "Automatic listing differs from 7-Zip for \(fileName)")
+        }
+        // Deflate tuning flags (Maximum / Fast / Fastest) must stay native and match 7-Zip's Method string.
+        let deflatedOk: [UInt8] = [0xCB, 0xCF, 0x06, 0x00] // raw deflate("ok")
+        for (flag, expectedMethod) in [(UInt16(2), "Deflate:Maximum"), (UInt16(4), "Deflate:Fast"), (UInt16(6), "Deflate:Fastest")] {
+            let url = workDir.appendingPathComponent("deflate-flag-\(flag).zip")
+            try writeRawZip(at: url, dosDate: validDosDate, dosTime: 0, extra: [], gpFlag: flag, method: 8, payload: deflatedOk)
+            let reference = try await SevenZipEngine.shared.listArchive(at: url, explicitType: .zip)
+            let native = try FastZipExtractor.shared.tryList(reference.metadata, handle: ArchiveTaskHandle())
+            try assert(native == reference.entries && native?.first?.method == expectedMethod,
+                       "Deflate tuning flag \(flag) expected \(expectedMethod), got \(String(describing: native?.first?.method))")
+        }
+        print("  Native ZIP and ZIP64 listings match 7-Zip field by field (including timestamp edge fallbacks & Deflate levels)")
+
         // 5.1 Harmless sample (UTF-8/CJK, JPEG/PNG, empty folder, mac junk filtering, preview)
         if let harmless = fixtures["harmless_sample"] as? [String: Any],
            let fileName = harmless["file"] as? String,
