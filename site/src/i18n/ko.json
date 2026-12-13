@@ -226,7 +226,22 @@
   "hero.dl.all": "모든 다운로드 보기",
   "hero.note.intel": "macOS 버전은 현재 Apple 실리콘 Mac만 지원합니다.",
   "hero.note.mobile": "ParcelZip은 데스크톱 앱입니다. Mac 또는 Windows PC에서 다운로드하세요.",
-  "hero.note.other": "아직 이 시스템은 지원하지 않습니다. ParcelZip은 macOS와 Windows에서 실행됩니다."
+  "hero.note.other": "아직 이 시스템은 지원하지 않습니다. ParcelZip은 macOS와 Windows에서 실행됩니다.",
+  "next.state": "개발 중 · 아직 출시되지 않음",
+  "next.h": "압축 파일 안에서 사진 찾기",
+  "next.grid": "큰 아이콘",
+  "next.gridText": "이미지가 많은 폴더는 자동으로 격자 보기로 바뀝니다. 슬라이더를 움직여 썸네일 크기를 조절하세요.",
+  "next.gallery": "갤러리",
+  "next.galleryText": "썸네일을 선택해 크게 보세요. 좌우 화살표로 압축 파일 안의 사진을 넘길 수 있습니다.",
+  "next.search": "중첩 압축 파일 검색",
+  "next.searchText": "여러 겹으로 압축된 파일 안에서도 이름으로 검색하고 각 결과의 전체 경로를 확인하세요.",
+  "next.demo": "개발 중인 기능 체험",
+  "next.prev": "이전 이미지",
+  "next.forward": "다음 이미지",
+  "next.size": "썸네일 크기",
+  "next.empty": "일치하는 파일이 없습니다",
+  "iter.previous": "이전 버전",
+  "iter.next": "다음 버전"
  },
  "lanes": {
   "engine": "엔진",

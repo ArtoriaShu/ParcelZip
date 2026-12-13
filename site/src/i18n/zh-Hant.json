@@ -226,7 +226,22 @@
   "hero.dl.all": "查看全部下載",
   "hero.note.intel": "macOS 版目前僅支援 Apple 晶片的 Mac。",
   "hero.note.mobile": "ParcelZip 是桌面應用程式，請在 Mac 或 Windows 電腦上下載。",
-  "hero.note.other": "暫不支援此系統，ParcelZip 支援 macOS 和 Windows。"
+  "hero.note.other": "暫不支援此系統，ParcelZip 支援 macOS 和 Windows。",
+  "next.state": "開發中 · 尚未發布",
+  "next.h": "在壓縮檔裡找圖",
+  "next.grid": "大圖示",
+  "next.gridText": "圖片多的資料夾會自動切換到縮圖格狀檢視，拖曳滑桿即可調整圖示大小。",
+  "next.gallery": "圖庫",
+  "next.galleryText": "點選縮圖開啟大圖，用左右箭頭連續瀏覽壓縮檔裡的照片。",
+  "next.search": "跨層搜尋",
+  "next.searchText": "依檔名搜尋內層壓縮檔中的檔案，從結果就能看出檔案在哪一層。",
+  "next.demo": "開發版互動範例",
+  "next.prev": "上一張",
+  "next.forward": "下一張",
+  "next.size": "縮圖大小",
+  "next.empty": "找不到符合的檔案",
+  "iter.previous": "上一版本",
+  "iter.next": "下一版本"
  },
  "lanes": {
   "engine": "解壓縮引擎",
