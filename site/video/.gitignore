@@ -1,0 +1,12 @@
+node_modules/
+out/
+# demo files: node capture/make-demo.cjs (PROMO_LANG=en → demo-en/)
+demo/
+demo-*/
+# Windows UI captures (≈50 MB): DSF=4 [PROMO_LANG=en] node capture/shoot.cjs <story> regenerates them, with
+# their targets.json (kept, the film code imports it). The macOS captures (promo-mac*) come from the real app and are kept.
+public/promo-zh/*.png
+public/promo-en/*.png
+public/nested-zh/*.png
+public/disguise-zh/*.png
+public/seed-zh/*.png

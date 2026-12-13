@@ -1071,8 +1071,8 @@ a[href="#map-sec"],a[href="#flow-sec"],a[href="#arch-sec"],a[href="#iter-sec"],.
 <button class="hint" id="hint" type="button" data-a="film.hint" aria-label="Scroll"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
 <section class="film" id="film" aria-labelledby="film-h">
   <div class="film-h"><p class="film-eb"><span data-t="film.eb"></span> · <span class="m" id="flen">0:48</span></p><h2 id="film-h" data-t="film.h"></h2></div>
-  <noscript><video class="frame" controls playsinline preload="none" poster="assets/film/promo-zh-poster.jpg" src="assets/film/promo-zh-1080.mp4" aria-labelledby="film-h"></video></noscript>
-  <div class="frame" id="frame"><video id="filmv" muted playsinline preload="none" poster="assets/film/promo-zh-poster.jpg" aria-labelledby="film-h"></video>
+  <noscript><video class="frame" controls playsinline preload="none" poster="assets/film/promo-en-poster.jpg" src="assets/film/promo-en-1080.mp4" aria-labelledby="film-h"></video></noscript>
+  <div class="frame" id="frame"><video id="filmv" muted playsinline preload="none" poster="assets/film/promo-en-poster.jpg" aria-labelledby="film-h"></video>
     <button class="fover" id="fover" type="button" tabindex="-1"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 12 7-12 7z" fill="currentColor"/></svg><b id="fovert"></b></span></button>
     <button class="freplay" id="freplay" type="button" data-a="film.replay" hidden><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8.5 8.5 0 1 1 .7 6M4 4v6h6"/></svg></button>
     <div class="fctl" id="fctl"><button class="fbtn" id="fplay" type="button"></button><span class="ftime m" id="ftime">0:00 / 0:48</span><input class="seek" id="seek" type="range" min="0" max="49" step=".05" value="0" data-a="film.seek" aria-label="Seek"><button class="fbtn" id="ffull" type="button" data-a="film.full" aria-label="Full screen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5m0 6v5h-5M9 20H4v-5"/></svg></button></div></div>
@@ -1402,10 +1402,10 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!box.hidden)close()
 {/* On large screens the stage pins under the nav; scrolling one more screen lifts the hero away and raises the film,
    which plays muted once it is in place and mostly visible. Elsewhere the film simply sits below the hero.
    Start fetching 1080p at the first scroll. Use 1440p for full screen.
-   Only the Chinese film exists so far; other languages fall back to it. */
+   There is a Chinese and an English cut: zh-Hans and zh-Hant play the Chinese one, every other language the English one. */
 const story=$('#top'),hs=$('#hs'),hl=$('#hlock'),hc=$('#hcopy'),hint=$('#hint'),fl=$('#film'),fr=$('#frame'),v=$('#filmv'),ov=$('#fover'),seek=$('#seek'),fplay=$('#fplay'),ftime=$('#ftime'),ffull=$('#ffull');
 const replay=$('#freplay'),fctl=$('#fctl');
-const FILM={zh:{lo:'assets/film/promo-zh-1080.mp4',hi:'assets/film/promo-zh-1440.mp4'}},film=()=>FILM[D.img]||FILM.zh;
+const FILM=Object.fromEntries(['zh','en'].map(l=>[l,{lo:`assets/film/promo-${l}-1080.mp4`,hi:`assets/film/promo-${l}-1440.mp4`,poster:`assets/film/promo-${l}-poster.jpg`}])),film=()=>FILM[D.img]||FILM.en;
 const PQ=matchMedia('(min-width:761px) and (min-height:560px)');
 const c01=x=>Math.min(1,Math.max(0,x)),ss=x=>{x=c01(x);return x*x*(3-2*x)},stick=()=>parseFloat(getComputedStyle(hs).top)||0;
 const IC={play:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 12 7-12 7z" fill="currentColor"/></svg>',pause:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 5v14m7-14v14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>'};
@@ -1414,6 +1414,8 @@ const seekTo=sec=>{if(v.readyState>=1){pendingSeek=null;v.currentTime=sec}else{p
 const load=hi=>{const s=hi?film().hi:film().lo;if(src===s||(src===film().hi&&!hi))return;const at=pendingSeek??(v.currentTime||0),go=!v.paused;src=s;v.preload='auto';v.src=s;
   if(at||go)v.addEventListener('loadedmetadata',()=>{const target=pendingSeek??at;pendingSeek=null;if(target)v.currentTime=target;if(go)v.play().catch(()=>{})},{once:true})};
 v.addEventListener('loadedmetadata',()=>{if(pendingSeek!=null){const target=pendingSeek;pendingSeek=null;v.currentTime=target}});
+// a language switch swaps the poster, and the film itself if one is loaded (same position, same play state)
+const filmLang=()=>{v.poster=film().poster;if(src)load(src.endsWith('-1440.mp4'))};filmLang();onLang.push(filmLang);
 const isFull=()=>document.fullscreenElement===fr||v.webkitDisplayingFullscreen;
 // Start as soon as the incoming picture is readable. A lower exit threshold avoids
 // repeated pauses on small trackpad reversals and lets the controls work mid-transition.
