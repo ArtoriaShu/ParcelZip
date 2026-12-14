@@ -1,6 +1,6 @@
 # ParcelZip website
 
-The product site at <https://artoriashu.github.io/ParcelZip/>: one static page in 8 languages, built with the Python standard library and deployed to GitHub Pages by `.github/workflows/site.yml`.
+The product site at <https://artoriashu.github.io/ParcelZip/>: one static page, prerendered in 8 languages, built with the Python standard library and deployed to GitHub Pages by `.github/workflows/site.yml`.
 
 ## Build locally
 
@@ -14,7 +14,11 @@ The output goes to `site/dist/` (not committed). Set `GITHUB_TOKEN` or `GH_TOKEN
 
 ## Static content and sharing
 
-The build fills English text, headings and accessible labels from `src/i18n/en.json` before writing the page. Keep translatable elements empty in the template. Use `data-t` for text, `data-a` for accessible names and `data-h` only for trusted markup. The browser selects one of the eight languages when JavaScript runs.
+The build writes one page per language: English at the root and the others in their own folder (`zh-hans/`, `zh-hant/`, `ja/`, `ko/`, `de/`, `fr/`, `es/`). Each page has its text, headings, accessible labels, title and description filled in from its `src/i18n/*.json`. It carries only its own copy plus English as the fallback. Every page also gets `hreflang` alternates, a canonical URL and `SoftwareApplication` structured data. The build writes `sitemap.xml` too; submit it in Google Search Console. A project site under `/ParcelZip/` cannot serve `robots.txt`, because that file only works at the domain root.
+
+Keep translatable elements empty in the template. Use `data-t` for text, `data-a` for accessible names and `data-h` only for trusted markup. The page title is `meta.title`, and the description is `hero.lede`.
+
+On a first visit, the root page sends the visitor to the page in their browser's language. The language menu remembers the reader's choice and opens that language's page at the same place. `?lang=xx` still works on any page. The two Chinese pages show the Chinese app captures and film; every other language shows the English ones (`img` in each locale).
 
 With JavaScript disabled, check that the main download link jumps to the four packages, the checksum disclosure opens and the product film has native controls. The canonical address and social card URLs use `SITE_URL` in `build.py`. Keep `src/assets/brand/og.png` at 1200 × 630 pixels and update its alternative text in `src/index.html` if the artwork changes.
 

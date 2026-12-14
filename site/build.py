@@ -26,6 +26,14 @@ RELEASE_FILE = SITE / "release.json"
 GITHUB_REPO = "ArtoriaShu/ParcelZip"
 SITE_URL = "https://artoriashu.github.io/ParcelZip/"  # canonical address, used for og:url / og:image
 LANGS = ["en", "zh-Hans", "zh-Hant", "ja", "ko", "de", "fr", "es"]
+# Every language is its own prerendered page: English at the root, the others in a folder of their own,
+# so search engines index each language and every page carries only its own copy.
+FOLDER = {lang: "" if lang == "en" else lang.lower() + "/" for lang in LANGS}
+MONTHS = {
+    "de": "Januar Februar März April Mai Juni Juli August September Oktober November Dezember",
+    "fr": "janvier février mars avril mai juin juillet août septembre octobre novembre décembre",
+    "es": "enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre",
+}
 # Release asset suffix for each download the site links to.
 KINDS = {
     "dmg": "-arm64.dmg",
@@ -93,19 +101,31 @@ def check_i18n(locales):
                 fail(f"{lang}.json has {len(data.get(section, []))} '{section}' entries, en.json has {len(base[section])}")
 
 
-def prefill(html, ui, release):
-    """Write the English copy into the page markup, so crawlers, link previews and visitors without JavaScript
-    see real headings, descriptions and download buttons. The page script still switches to the visitor's language."""
-    date = datetime.date.fromisoformat(release["date"])
-    date_text = f"{date:%B} {date.day}, {date.year}"
+def long_date(iso, lang):
+    """The release date as the page script writes it (Intl.DateTimeFormat, long month), for the prefilled copy."""
+    d = datetime.date.fromisoformat(iso)
+    if lang in ("zh-Hans", "zh-Hant", "ja"):
+        return f"{d.year}年{d.month}月{d.day}日"
+    if lang == "ko":
+        return f"{d.year}년 {d.month}월 {d.day}일"
+    if lang in MONTHS:
+        month = MONTHS[lang].split()[d.month - 1]
+        return {"de": f"{d.day}. {month} {d.year}", "fr": f"{d.day} {month} {d.year}", "es": f"{d.day} de {month} de {d.year}"}[lang]
+    return f"{d:%B} {d.day}, {d.year}"
+
+
+def prefill(html, ui, release, lang):
+    """Write the page's own copy into the markup, so crawlers, link previews and visitors without JavaScript
+    see real headings, descriptions and download buttons in that language."""
+    date_text = long_date(release["date"], lang)
 
     def text(key):
         if key not in ui:
-            fail(f"missing English text for {key}")
+            fail(f"missing {lang} text for {key}")
         return ui[key].replace("{rel}", release["version"]).replace("{date}", date_text)
 
     # Only translate markup. JavaScript templates use their own bindings.
-    head, sep, tail = html.partition('<script>\nconst I18N=')
+    head, sep, tail = html.partition("<script>\n/* this page's language")
     if not sep:
         fail("cannot locate the language data script")
     head = re.sub(r'(<(\w+)\b[^<>]*\sdata-t="([^"]+)"[^<>]*>)(</\2>)',
@@ -145,17 +165,6 @@ def build(release):
         a = release["assets"][kind]
         return human_size(a["bytes"]) if field == "size" else a[field]
 
-    html = re.sub(r"\{\{A:(\w+):(\w+)\}\}", asset_field, html)
-    html = html.replace("{{V}}", release["version"])
-    html = html.replace("{{SITE}}", SITE_URL)
-    html = html.replace("{{LANGS}}", json.dumps(LANGS))
-    html = prefill(html, locales["en"]["ui"], release)
-    html = html.replace("{{REL}}", json.dumps(rel_js, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/"))
-    html = html.replace("{{I18N}}", json.dumps(locales, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/"))
-    leftover = re.findall(r"\{\{[A-Z][^}]*\}\}", html)
-    if leftover:
-        fail(f"unfilled placeholders: {sorted(set(leftover))}")
-
     # The metadata must match the image served by Pages.
     with (SRC / "assets/brand/og.png").open("rb") as image:
         header = image.read(24)
@@ -163,13 +172,80 @@ def build(release):
             or header[16:24] != struct.pack(">II", 1200, 630)):
         fail("assets/brand/og.png must be a 1200 × 630 PNG")
 
+    html = re.sub(r"\{\{A:(\w+):(\w+)\}\}", asset_field, html)
+    html = html.replace("{{V}}", release["version"])
+    html = html.replace("{{SITE}}", SITE_URL)
+    html = html.replace("{{LANGS}}", json.dumps(LANGS))
+    alternates = "\n".join([f'<link rel="alternate" hreflang="{lang}" href="{SITE_URL}{FOLDER[lang]}">' for lang in LANGS]
+                           + [f'<link rel="alternate" hreflang="x-default" href="{SITE_URL}">'])
+    names = {lang: locales[lang]["name"] for lang in LANGS}
+
     if DIST.exists():
         shutil.rmtree(DIST)
     (DIST / "assets").mkdir(parents=True)
-    (DIST / "index.html").write_text(html, encoding="utf-8")
+    for lang in LANGS:
+        page = page_html(html, lang, locales, release, rel_js, alternates, names)
+        out = DIST / FOLDER[lang] / "index.html"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(page, encoding="utf-8")
+    (DIST / "sitemap.xml").write_text(sitemap(release["date"]), encoding="utf-8")
     for name in ASSETS:
         shutil.copytree(SRC / "assets" / name, DIST / "assets" / name)
-    print(f"built {DIST.relative_to(REPO_ROOT)}/index.html for ParcelZip {release['version']} ({release['date']}), {len(html) // 1024} KB")
+    sizes = ", ".join(f"{lang} {(DIST / FOLDER[lang] / 'index.html').stat().st_size // 1024} KB" for lang in LANGS)
+    print(f"built {DIST.relative_to(REPO_ROOT)}/ for ParcelZip {release['version']} ({release['date']}): {sizes}")
+
+
+def json_script(data):
+    return json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
+
+
+def page_html(html, lang, locales, release, rel_js, alternates, names):
+    """One language's page: its copy prefilled, its URL and metadata, and only its own (plus English fallback) text."""
+    loc = locales[lang]
+    ui = loc["ui"]
+    url = SITE_URL + FOLDER[lang]
+    up = "../" if FOLDER[lang] else ""
+    title = f"ParcelZip — {ui['meta.title']}"
+    desc = re.sub(r"<[^>]+>", "", ui["hero.lede"])
+    ld = {
+        "@context": "https://schema.org", "@type": "SoftwareApplication",
+        "name": "ParcelZip", "url": url, "inLanguage": loc["html"], "description": desc,
+        "applicationCategory": "UtilitiesApplication", "operatingSystem": "macOS 14+, Windows 10, Windows 11",
+        "softwareVersion": release["version"], "datePublished": release["date"],
+        "downloadUrl": f"https://github.com/{GITHUB_REPO}/releases/latest",
+        "image": SITE_URL + "assets/brand/og.png", "license": "https://www.gnu.org/licenses/gpl-3.0.html",
+        "isAccessibleForFree": True, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"},
+    }
+    lang_url = {other: (up + FOLDER[other]) or "./" for other in LANGS}
+    page = html.replace("{{HTML_LANG}}", loc["html"])
+    page = page.replace("{{TITLE}}", htmllib.escape(title, quote=True)).replace("{{DESC}}", htmllib.escape(desc, quote=True))
+    page = page.replace("{{URL}}", url).replace("{{ALTERNATES}}", alternates)
+    page = page.replace("{{OG_LOCALE}}", loc["html"].replace("-", "_"))
+    page = page.replace("{{PAGE_LANG}}", json.dumps(lang)).replace("{{LANG_URL}}", json.dumps(lang_url))
+    page = prefill(page, ui, release, lang)
+    if loc["img"] == "zh":
+        page = page.replace("assets/film/promo-en-", "assets/film/promo-zh-")  # the film's no-JavaScript default
+    if up:
+        # the language folders sit one level below the shared assets
+        page = re.sub(r"""(?<=["'`(])assets/""", "../assets/", page)
+    i18n = {"en": locales["en"]} if lang == "en" else {"en": locales["en"], lang: loc}
+    page = page.replace("{{LD}}", json_script(ld))
+    page = page.replace("{{LANG_NAMES}}", json_script(names))
+    page = page.replace("{{REL}}", json_script(rel_js))
+    page = page.replace("{{I18N}}", json_script(i18n))
+    leftover = re.findall(r"\{\{[A-Z][^}]*\}\}", page)
+    if leftover:
+        fail(f"unfilled placeholders: {sorted(set(leftover))}")
+    return page
+
+
+def sitemap(lastmod):
+    alts = "".join(f'\n    <xhtml:link rel="alternate" hreflang="{lang}" href="{SITE_URL}{FOLDER[lang]}"/>' for lang in LANGS)
+    alts += f'\n    <xhtml:link rel="alternate" hreflang="x-default" href="{SITE_URL}"/>'
+    urls = "".join(f"\n  <url>\n    <loc>{SITE_URL}{FOLDER[lang]}</loc>\n    <lastmod>{lastmod}</lastmod>{alts}\n  </url>" for lang in LANGS)
+    return ('<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">'
+            f"{urls}\n</urlset>\n")
 
 
 def main():

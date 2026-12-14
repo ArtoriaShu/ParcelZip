@@ -1,16 +1,18 @@
 <!doctype html>
-<html lang="en">
+<html lang="{{HTML_LANG}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>ParcelZip — Free archive manager for macOS and Windows</title>
-<meta name="description" content="ParcelZip: open disguised archives without renaming, unwrap nested archives in one click, preview without extracting. Native on macOS and Windows.">
+<title>{{TITLE}}</title>
+<meta name="description" content="{{DESC}}">
 <meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0B0B0D" media="(prefers-color-scheme: dark)">
-<link rel="canonical" href="{{SITE}}">
+<link rel="canonical" href="{{URL}}">
+{{ALTERNATES}}
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="ParcelZip">
-<meta property="og:url" content="{{SITE}}">
+<meta property="og:url" content="{{URL}}">
+<meta property="og:locale" content="{{OG_LOCALE}}">
 <meta property="og:image" content="{{SITE}}assets/brand/og.png">
 <meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="1200">
@@ -19,40 +21,31 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:image" content="{{SITE}}assets/brand/og.png">
 <meta name="twitter:image:alt" content="ParcelZip · Beyond extraction.">
-<meta property="og:title" content="ParcelZip — Free archive manager for macOS and Windows">
-<meta property="og:description" content="Open disguised archives without renaming, unwrap nested archives in one click, preview without extracting. Native on macOS and Windows.">
+<meta property="og:title" content="{{TITLE}}">
+<meta property="og:description" content="{{DESC}}">
+<script type="application/ld+json">{{LD}}</script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='47.9 44 416.2 416.2'%3E%3Cstyle%3E.d%7Bfill:%231E2022%7D@media(prefers-color-scheme:dark)%7B.d%7Bfill:%23ECEEF1%7D%7D%3C/style%3E%3Cpath class='d' d='M256 44 426.1 142.21 256 240.41 85.9 142.21Z'/%3E%3Cpath class='d' fill-rule='evenodd' d='M72.4 165.59V362l170.1 98.21V263.79ZM95.4 205.43v143.29l124.1 71.65V277.07Z'/%3E%3Cpath fill='%23F4713D' d='M330.74 228.44 368.16 250.05V338.43L269.5 395.39V281.11L254.5 272.45Z'/%3E%3Cpath class='d' d='M439.6 165.59V362L269.5 460.21V395.39L368.16 338.43V250.05L330.74 228.44Z'/%3E%3C/svg%3E">
 <script>
-const LANGS={{LANGS}};
-try{const savedTheme=localStorage.getItem('pz-theme');if(savedTheme==='light'||savedTheme==='dark')document.documentElement.dataset.theme=savedTheme}catch(e){}
-function detectLang(){
-  try{
-    const q=new URLSearchParams(location.search).get('lang');
-    if(q){
-      const lq=q.toLowerCase();
-      if(LANGS.includes(q))return q;
-      const matched=LANGS.find(c=>c.toLowerCase()===lq);
-      if(matched)return matched;
-      if(lq.startsWith('zh'))return /tw|hk|mo|hant/i.test(lq)?'zh-Hant':'zh-Hans';
-      const base=lq.split('-')[0];
-      if(LANGS.includes(base))return base;
-    }
-  }catch(e){}
+/* One prerendered page per language: English at the root, the others in their own folder (see LANG_URL).
+   The root sends a first-time visitor to the page in their browser's language; a language page always shows its own. */
+const LANGS={{LANGS}},PAGE_LANG={{PAGE_LANG}},LANG_URL={{LANG_URL}};
+function wantedLang(){
+  const norm=q=>{
+    const lq=q.toLowerCase(),hit=LANGS.find(c=>c.toLowerCase()===lq);
+    if(hit)return hit;
+    if(lq.startsWith('zh'))return /tw|hk|mo|hant/i.test(lq)?'zh-Hant':'zh-Hans';
+    const base=lq.split('-')[0];
+    return LANGS.includes(base)?base:null;
+  };
+  try{const q=new URLSearchParams(location.search).get('lang');if(q)return norm(q)}catch(e){}
+  if(PAGE_LANG!=='en')return null;
   try{const saved=localStorage.getItem('pz-lang');if(LANGS.includes(saved))return saved}catch(e){}
-  for(const locale of navigator.languages||[navigator.language||'en']){
-    const code=locale.toLowerCase().split('-')[0];
-    if(code==='zh')return /tw|hk|mo|hant/i.test(locale)?'zh-Hant':'zh-Hans';
-    if(LANGS.includes(code))return code;
-  }
-  return 'en';
+  for(const locale of navigator.languages||[navigator.language||'en']){const l=norm(locale);if(l)return l}
+  return null;
 }
-const initialLang=detectLang();
+{const w=wantedLang();if(w&&w!==PAGE_LANG){document.documentElement.style.visibility='hidden';location.replace(LANG_URL[w]+location.hash)}}
+try{const savedTheme=localStorage.getItem('pz-theme');if(savedTheme==='light'||savedTheme==='dark')document.documentElement.dataset.theme=savedTheme}catch(e){}
 if(!matchMedia('(prefers-reduced-motion: reduce)').matches&&'IntersectionObserver' in window)document.documentElement.classList.add('anim');
-// Hide the English fallback only until the first translation pass.
-if(initialLang!=='en'){
-  document.documentElement.classList.add('i18n-wait');
-  setTimeout(()=>document.documentElement.classList.remove('i18n-wait'),3000);
-}
 </script>
 <style>
 /* VOICE occasion, product site with technical depth; calm, exact, alive
@@ -94,7 +87,6 @@ if(initialLang!=='en'){
 --pv-fg:#E6EDF3;--pv-k:#FF7B72;--pv-f:#D2A8FF;--pv-b:#FFA657;--pv-s:#A5D6FF;--pv-n:#79C0FF;--pv-c:#8B949E;--pv-blue:#79B8FF;--pv-blue-bg:rgb(56 139 253/.15)}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
-.i18n-wait [data-t],.i18n-wait [data-h]{visibility:hidden}
 :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 .skip{position:absolute;left:12px;top:-64px;z-index:60;background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:10px;text-decoration:none;font-size:14px;transition:top .2s var(--ease)}
 .skip:focus{top:10px}
@@ -1252,7 +1244,8 @@ a[href="#map-sec"],a[href="#flow-sec"],a[href="#arch-sec"],a[href="#iter-sec"],.
 
 <div class="gkt" id="gkt" role="dialog" aria-labelledby="gkt-h" hidden><button class="gkt-x" id="gktx" type="button" data-a="gk.close" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button><b id="gkt-h" data-t="gk.t"></b><ol><li data-t="gk.s1"></li><li data-t="gk.s2"></li><li data-t="gk.s3"></li></ol><a href="#gk" id="gktm" data-t="gk.more"></a></div>
 <script>
-const I18N={{I18N}};
+/* this page's language, plus English for anything a locale leaves out */
+const I18N={{I18N}},LANG_NAMES={{LANG_NAMES}};
 const REL={{REL}};
 {
 const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
@@ -1308,17 +1301,25 @@ const gLast=g=>{const r=gRel(g);return r[r.length-1]},gLabel=g=>GN[g]==='next'?t
 /* ---------- language ---------- */
 function setLang(l){
   lang=l;D=I18N[l];root.lang=D.html;
-  try{localStorage.setItem('pz-lang',l)}catch(e){}
-  document.title='ParcelZip — '+t('hero.tag');
+  document.title='ParcelZip — '+t('meta.title');
   $('#langn').textContent=D.name;
   $$('[data-t]').forEach(e=>e.textContent=t(e.dataset.t));
   $$('[data-h]').forEach(e=>e.innerHTML=t(e.dataset.h));
   $$('[data-a]').forEach(e=>e.setAttribute('aria-label',t(e.dataset.a)));
   $('#theme').setAttribute('aria-label',pick('f','theme')[0]);
   const relIdx=VER.indexOf(REL.v);if(relIdx>=0)$('#badget').textContent=fmt('hero.badge',{v:VER[relIdx],t:(D.it?.[relIdx]??I18N.en.it[relIdx]).t});$('.badge').hidden=relIdx<0;
-  $('#langl').innerHTML=LANGS.map(c=>`<li><button type="button" role="option" data-l="${c}" aria-selected="${c===l}">${esc(I18N[c].name)}</button></li>`).join('');
-  $$('#langl button').forEach(b=>b.onclick=()=>{closeMenu();setLang(b.dataset.l)});
-  os();onLang.forEach(f=>f());root.classList.remove('i18n-wait');
+  $('#langl').innerHTML=LANGS.map(c=>`<li><button type="button" role="option" data-l="${c}" lang="${c}" aria-selected="${c===l}">${esc(LANG_NAMES[c])}</button></li>`).join('');
+  $$('#langl button').forEach(b=>b.onclick=()=>{closeMenu();goLang(b.dataset.l)});
+  os();onLang.forEach(f=>f());
+}
+/* Each language is its own page: remember the choice, then open that page at the same scroll position. */
+function goLang(l){
+  try{localStorage.setItem('pz-lang',l)}catch(e){}
+  if(l===lang)return;
+  /* the section being read and how far into it, as a share of its height: pages differ in length between languages */
+  const sec=$$('body>header[id],main>section[id],body>section[id]').filter(s=>s.getBoundingClientRect().top<=innerHeight*.3).pop();
+  if(sec){const r=sec.getBoundingClientRect();try{sessionStorage.setItem('pz-y',JSON.stringify([sec.id,(innerHeight*.3-r.top)/r.height]))}catch(e){}}
+  location.href=LANG_URL[l]+location.hash;
 }
 const lb=$('#langb'),ll=$('#langl');
 function closeMenu(){ll.hidden=true;lb.setAttribute('aria-expanded','false')}
@@ -1689,10 +1690,10 @@ function fitText(el,max,min=9.5){if(!el||!el.getComputedTextLength)return;let fs
 
 /* ---------- 3D workspace model ---------- */
 const stage=$('#stage'),model=$('#model'),lead=$('#lead');
-/* Real captures of each app. Anchors (% of the picture): tree row, selected file, preview image.
-   Non-Chinese languages use the English captures once they exist; until then they fall back to Chinese. */
-const SHOT={mac:{w:2000,h:1156,src:{zh:'assets/shot/mac-zh.png'},anc:[[10.3,14.8],[32,18.4],[86.9,40.5]]},
-            win:{w:2400,h:1463,src:{zh:'assets/shot/win-zh.jpg'},anc:[[10.5,14.4],[33,14.3],[83.9,42.8]]}};
+/* Real captures of each app: Chinese for the two Chinese pages, English for every other language.
+   Anchors (% of the picture): tree row, selected file, preview image; both languages share one layout. */
+const SHOT={mac:{w:2000,h:1156,src:{zh:'assets/shot/mac-zh.webp',en:'assets/shot/mac-en.webp'},anc:[[11.5,14.8],[32,18.5],[87.3,40.7]]},
+            win:{w:2400,h:1463,src:{zh:'assets/shot/win-zh.webp',en:'assets/shot/win-en.webp'},anc:[[10.5,14.4],[33,14.3],[83.9,42.8]]}};
 /* both pictures sit in one frame of the same shape, so switching platforms never moves the page */
 const SHOT_AR=2400/1463;
 const shotAnc=S=>{const r=S.w/S.h,k=r>SHOT_AR?SHOT_AR/r:r/SHOT_AR,o=(1-k)*50;return S.anc.map(([x,y])=>r>SHOT_AR?[x,o+y*k]:[o+x*k,y])};
@@ -2194,7 +2195,11 @@ addEventListener('touchmove',e=>{if(ty==null||done)return;const d=(ty-e.touches[
 addEventListener('touchend',()=>{if(ty!=null&&!done)settle();ty=null},{passive:true});}
 
 /* ---------- boot ---------- */
-setLang(initialLang);
+setLang(PAGE_LANG);
+/* back at the reader's place after switching language */
+try{const y=sessionStorage.getItem('pz-y');if(y){sessionStorage.setItem('pz-y','');const [id,k]=JSON.parse(y),sec=document.getElementById(id);
+  const go=()=>{const r=sec.getBoundingClientRect();scrollTo({top:scrollY+r.top+r.height*k-innerHeight*.3,behavior:'instant'})};
+  if(sec&&!location.hash){requestAnimationFrame(go);setTimeout(go,350)}}}catch(e){}
 }
 </script>
 </body>
