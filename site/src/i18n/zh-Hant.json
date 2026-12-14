@@ -45,7 +45,7 @@
   "e.enc": "加密",
   "e.unwrap": "解到底",
   "e.cfg": "設定",
-  "arch.h": "兩個原生 App，一套設計",
+  "arch.h": "雙端獨立實作，一套設計",
   "arch.p": "Swift 與 C# 採用相同的分層與服務，共用測試、工具鏈與 7-Zip 引擎。",
   "arch.shared": "共用與基礎設施",
   "arch.play": "追蹤一次解壓縮",
@@ -95,7 +95,7 @@
   "dl.step.install": "安裝",
   "dl.step.tap": "新增軟體來源",
   "dl.scoop.note": "右鍵選單可在設定中開啟；scoop uninstall 時會一併移除。",
-  "ft.tag": "原生的 macOS 與 Windows 壓縮管理器。",
+  "ft.tag": "面向 macOS 與 Windows 的開源壓縮管理器。",
   "ft.product": "產品",
   "ft.res": "資源",
   "ft.src": "原始碼",
@@ -159,8 +159,8 @@
   "f8.5d": "解壓出的檔案保留隔離屬性或網路標記（MOTW）。",
   "f8.6t": "右鍵直達",
   "f8.6d": "在 Finder 或檔案總管的右鍵選單裡解壓縮、壓縮和測試。",
-  "f8.7t": "原生雙平台",
-  "f8.7d": "Swift 與 .NET 原生開發，8 種語言，跟隨深淺色。",
+  "f8.7t": "雙平台桌面應用",
+  "f8.7d": "macOS 原生 Swift 與 Windows .NET 10 + WebView2，8 種語言，跟隨深淺色。",
   "f8.8t": "免費開源",
   "f8.8d": "GPL-3.0 開源，內建官方 7-Zip 26.02 引擎。",
   "pvx.h": "預覽支援的格式",
@@ -634,14 +634,14 @@
    ]
   },
   {
-   "t": "Windows 原生版",
+   "t": "Windows 桌面版",
    "s": "一次提交帶來完整的 Windows 10/11 版本：.NET 10 + WebView2 介面、C++20 右鍵延伸功能，兩端預覽能力一致。",
    "b": [
     "僅 macOS",
     "預覽各平台不同"
    ],
    "c": [
-    "Windows 10/11 原生程式",
+    "Windows 10/11 桌面程式",
     "Win11 原生右鍵選單",
     "膠卷列 + 全視窗燈箱",
     "歌詞字幕、Hex、資訊列",

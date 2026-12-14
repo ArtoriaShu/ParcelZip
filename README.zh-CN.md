@@ -8,7 +8,7 @@
 
 <br />
 
-**原生跨平台压缩管理器（macOS & Windows）。**<br />
+**跨平台桌面压缩管理器（macOS & Windows）。**<br />
 直接打开伪装与多层套娃压缩包，不解压就能预览内容，只拖出你需要的文件。
 
 <p>
@@ -246,7 +246,7 @@ ParcelZip/
 │   ├── Resources/               # AppIcon.icns、内置 7zz 引擎、8 套 .lproj 词库
 │   ├── Tests/                   # Swift 自动化测试套件
 │   └── scripts/                 # 引擎下载、工程生成、测试与 DMG 打包脚本
-├── windows/                     # 原生 Windows 客户端（.NET 10 + WebView2 + C++20）
+├── windows/                     # Windows 桌面客户端（.NET 10 + WebView2 + C++20 原生右键扩展）
 │   ├── ParcelZip.Core/          # 核心引擎、伪装修复、预览解码器
 │   ├── ParcelZip.App/           # 无边框 Win32/WebView2 桌面工作台
 │   ├── ParcelZip.ShellExt/      # 纯 C++20 Win11 右键扩展 + Sparse Package

@@ -8,7 +8,7 @@
 
 <br />
 
-**Native cross-platform archive manager for macOS and Windows.**<br />
+**Cross-platform desktop archive manager for macOS and Windows.**<br />
 Open disguised and nested archives directly, preview files without extracting, and drag out only what you need.
 
 <p>
@@ -246,7 +246,7 @@ ParcelZip/
 │   ├── Resources/               # AppIcon.icns, bundled 7zz binary, 8 .lproj bundles
 │   ├── Tests/                   # End-to-end Swift verification suite
 │   └── scripts/                 # 7zz fetcher, xcodeproj generator, tests & DMG scripts
-├── windows/                     # Native Windows app (.NET 10 + WebView2 + C++20)
+├── windows/                     # Windows desktop app (.NET 10 + WebView2 + C++20 Explorer ext)
 │   ├── ParcelZip.Core/          # Core 7z engine, polyglot/repair, preview transcoders
 │   ├── ParcelZip.App/           # Frameless Win32/WebView2 desktop workspace
 │   ├── ParcelZip.ShellExt/      # Pure C++20 Win11 Explorer menu + Sparse Package

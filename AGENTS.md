@@ -11,14 +11,14 @@ Every GitHub Release (`gh release create` / `gh release edit`) **MUST** follow t
 3. **English section**:
    - `## ParcelZip vX.Y.Z`
    - One-line product intro:
-     `Native cross-platform archive manager for **macOS** (Apple Silicon \`arm64\`, macOS 14.0+) and **Windows** (\`x64\`, Windows 10/11), built with Swift / .NET 10 and 7-Zip 26.02.`
+     `Cross-platform desktop archive manager for **macOS** (Apple Silicon \`arm64\`, macOS 14.0+, native SwiftUI/AppKit) and **Windows** (\`x64\`, Windows 10/11, .NET 10 + WebView2 + C++20 Explorer extension), powered by 7-Zip 26.02.`
    - `### What's New in vX.Y.Z` with clear grouped `####` subsections.
    - `### Downloads` table (exact 4-row layout below) + the ad-hoc Gatekeeper `macOS note` bullet.
 4. **Horizontal rule**: `---`
 5. **Chinese section**:
    - `<h2 id="简体中文">简体中文</h2>`
    - One-line Chinese product intro:
-     `基于 Swift / .NET 10 与 7-Zip 26.02 打造的原生跨平台压缩管理器（支持 **macOS 14.0+ Apple Silicon** 与 **Windows 10/11 x64**）。`
+     `面向 **macOS 14.0+ Apple Silicon**（原生 SwiftUI/AppKit）与 **Windows 10/11 x64**（.NET 10 + WebView2 + C++20 原生右键扩展）的跨平台桌面压缩管理器，内置 7-Zip 26.02 引擎。`
    - `### vX.Y.Z 更新内容` mirroring the English subsections in idiomatic Chinese.
    - `### 下载与安装` table (exact 4-row layout below) + the `macOS 提示` bullet.
 6. **Horizontal rule**: `---`
@@ -36,7 +36,7 @@ Every GitHub Release (`gh release create` / `gh release edit`) **MUST** follow t
 
 ## ParcelZip vX.Y.Z
 
-Native cross-platform archive manager for **macOS** (Apple Silicon `arm64`, macOS 14.0+) and **Windows** (`x64`, Windows 10/11), built with Swift / .NET 10 and 7-Zip 26.02.
+Cross-platform desktop archive manager for **macOS** (Apple Silicon `arm64`, macOS 14.0+, native SwiftUI/AppKit) and **Windows** (`x64`, Windows 10/11, .NET 10 + WebView2 + C++20 Explorer extension), powered by 7-Zip 26.02.
 
 ### What's New in vX.Y.Z
 
@@ -58,7 +58,7 @@ Native cross-platform archive manager for **macOS** (Apple Silicon `arm64`, macO
 
 <h2 id="简体中文">简体中文</h2>
 
-基于 Swift / .NET 10 与 7-Zip 26.02 打造的原生跨平台压缩管理器（支持 **macOS 14.0+ Apple Silicon** 与 **Windows 10/11 x64**）。
+面向 **macOS 14.0+ Apple Silicon**（原生 SwiftUI/AppKit）与 **Windows 10/11 x64**（.NET 10 + WebView2 + C++20 原生右键扩展）的跨平台桌面压缩管理器，内置 7-Zip 26.02 引擎。
 
 ### vX.Y.Z 更新内容
 
