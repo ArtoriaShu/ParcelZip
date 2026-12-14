@@ -4,6 +4,7 @@
     <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
+    <UseWindowsForms>true</UseWindowsForms>
     <RootNamespace>ParcelZip.Tests</RootNamespace>
     <Platforms>x64;AnyCPU</Platforms>
   </PropertyGroup>
@@ -18,6 +19,7 @@
     <Compile Include="../ParcelZip.App/StableRelease.cs" Link="StableRelease.cs" />
     <Compile Include="../ParcelZip.App/ArchiveWriter.cs" Link="ArchiveWriter.cs" />
     <Compile Include="../ParcelZip.App/ViewModels/ArchiveSearch.cs" Link="ViewModels/ArchiveSearch.cs" />
+    <Compile Include="../ParcelZip.App/Interop/DeferredFileDragOut.cs" Link="Interop/DeferredFileDragOut.cs" />
     <Compile Include="../ParcelZip.App/ViewModels/ArchiveDocumentViewModel.cs" Link="ViewModels/ArchiveDocumentViewModel.cs" />
     <ProjectReference Include="..\ParcelZip.Core\ParcelZip.Core.csproj" />
   </ItemGroup>

@@ -243,7 +243,8 @@
   "next.empty": "Aucun fichier correspondant",
   "iter.previous": "Version précédente",
   "iter.next": "Version suivante",
-  "d.dec13": "13 déc."
+  "d.dec13": "13 déc.",
+  "d.dec14": "14 déc."
  },
  "lanes": {
   "engine": "Moteur",
@@ -998,10 +999,29 @@
    ]
   },
   {
+   "t": "Extraction native par glisser-déposer sur les deux plateformes",
+   "s": "Glisser-déposer OLE différé sans latence avec vignette flottante sous Windows, et glisser depuis la barre latérale avec extraction groupée sous macOS.",
+   "b": [
+    "1.6.2",
+    "Windows",
+    "macOS"
+   ],
+   "c": [
+    "Glisser-déposer OLE Win32 différé (CF_HDROP + IAsyncOperation) avec vignette d’icône flottante transparente aux clics",
+    "Glisser-déposer direct des dossiers et de la racine depuis la barre latérale sur Windows et macOS",
+    "Extraction groupée en une passe pour les glissers multiples (sans rescanner les archives solides) et barre de progression annulable sur macOS",
+    "Correction des chemins parents superflus, de l’initialisation OLE et des conflits de capture WebView2 sous Windows"
+   ],
+   "a": [
+    "Glissez fichiers et dossiers vers le Bureau, le Finder ou l’Explorateur avec un retour visuel immédiat",
+    "Préserve les attributs de provenance et accélère les archives volumineuses ou solides"
+   ]
+  },
+  {
    "t": "Prochaine version",
    "s": "En cours : ce site et les gestionnaires de paquets. Homebrew et Scoop sont en ligne, winget est en examen.",
    "b": [
-    "1.6.1"
+    "1.6.2"
    ],
    "c": [
     "Site web",

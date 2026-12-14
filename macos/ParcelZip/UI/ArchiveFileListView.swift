@@ -143,7 +143,7 @@ public struct ArchiveFileListView: NSViewRepresentable {
     // MARK: - Coordinator
 
     @MainActor
-    public final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate, NSFilePromiseProviderDelegate {
+    public final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
         public var viewModel: ArchiveDocumentViewModel
         public var entries: [ArchiveEntry] = []
         var entriesRevision: UUID?
@@ -159,6 +159,7 @@ public struct ArchiveFileListView: NSViewRepresentable {
         private var location: ArchiveDocumentViewModel.ScrollKey?
         private var restoring = false
         private var observed = false
+        private var currentDragBatchID: UUID?
 
         func trackScroll(_ scroll: NSScrollView) {
             if !observed {
@@ -204,14 +205,6 @@ public struct ArchiveFileListView: NSViewRepresentable {
             }
         }
 
-        private nonisolated let promiseQueue: OperationQueue = {
-            let q = OperationQueue()
-            q.name = "com.parcelzip.dragPromiseQueue"
-            q.maxConcurrentOperationCount = 1
-            q.qualityOfService = .userInitiated
-            return q
-        }()
-
         private static let dateFormatter: DateFormatter = {
             let df = DateFormatter()
             df.dateFormat = "yyyy-MM-dd HH:mm"
@@ -241,66 +234,28 @@ public struct ArchiveFileListView: NSViewRepresentable {
             }
         }
 
-        /// Native drag-out single-file / folder extraction via NSFilePromiseProvider with immutable DragPromiseSnapshot!
+        /// Native drag-out single-file / folder extraction via NSFilePromiseProvider with batched DragPromiseSnapshot.
         public func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> (any NSPasteboardWriting)? {
             guard row >= 0 && row < entries.count else { return nil }
             return promise(for: entries[row])
         }
 
-        func promise(for entry: ArchiveEntry) -> NSPasteboardWriting? {
-            guard let snapshot = viewModel.makeDragSnapshot(for: entry) else { return nil }
-            let fileType: String
-            if entry.isDirectory {
-                fileType = UTType.folder.identifier
-            } else if let ut = UTType(filenameExtension: entry.fileExtension) {
-                fileType = ut.identifier
-            } else {
-                fileType = UTType.data.identifier
-            }
-            let provider = NSFilePromiseProvider(fileType: fileType, delegate: self)
-            provider.userInfo = snapshot
-            return provider
-        }
-
-        // MARK: - NSFilePromiseProviderDelegate
-
-        public nonisolated func filePromiseProvider(_ filePromiseProvider: NSFilePromiseProvider, fileNameForType fileType: String) -> String {
-            if let snapshot = filePromiseProvider.userInfo as? DragPromiseSnapshot {
-                return snapshot.suggestedName
-            }
-            return "ExtractedItem"
-        }
-
-        public nonisolated func operationQueue(for filePromiseProvider: NSFilePromiseProvider) -> OperationQueue {
-            promiseQueue
-        }
-
-        public nonisolated func filePromiseProvider(
-            _ filePromiseProvider: NSFilePromiseProvider,
-            writePromiseTo url: URL,
-            completionHandler: @escaping @Sendable ((any Error)?) -> Void
-        ) {
-            guard let snapshot = filePromiseProvider.userInfo as? DragPromiseSnapshot else {
-                completionHandler(nil)
-                return
-            }
-            // Wait on this background promiseQueue thread so maxConcurrentOperationCount is enforced
-            // and multi-file encrypted drags serialize their password prompt cleanly.
-            let done = DispatchSemaphore(value: 0)
-            Task { @MainActor in
-                defer { done.signal() }
-                do {
-                    try await self.viewModel.fulfillDragPromise(snapshot: snapshot, to: url)
-                    self.viewModel.showToast(L10n.f("已拖出提取：%@", snapshot.entry.name))
-                    completionHandler(nil)
-                } catch ArchiveEngineError.cancelled {
-                    completionHandler(ArchiveEngineError.cancelled)
-                } catch {
-                    self.viewModel.showToast(L10n.f("拖出提取失败：%@", error.localizedDescription))
-                    completionHandler(error)
+        private func activeDragBatchID() -> UUID {
+            if let existing = currentDragBatchID { return existing }
+            let id = UUID()
+            currentDragBatchID = id
+            DispatchQueue.main.async { [weak self] in
+                if self?.currentDragBatchID == id {
+                    self?.currentDragBatchID = nil
                 }
             }
-            done.wait()
+            return id
+        }
+
+        func promise(for entry: ArchiveEntry) -> NSPasteboardWriting? {
+            let batchID = activeDragBatchID()
+            guard let snapshot = viewModel.makeDragSnapshot(for: entry, batchID: batchID) else { return nil }
+            return ArchiveDragPromiseController.makeProvider(for: snapshot, viewModel: viewModel)
         }
 
         // MARK: - NSTableViewDelegate
@@ -656,5 +611,89 @@ private final class NameTableCellView: NSTableCellView {
         titleTrailingConstraint.constant = entry.isEncrypted ? -6 : 0
         updateLockBadgeTint()
         iconView.image = ArchiveIconCache.icon(for: entry)
+    }
+}
+
+/// Dedicated NSFilePromiseProviderDelegate retained strongly by the provider's userInfo payload
+/// (single-direction ownership: provider -> payload -> controller, while provider.delegate is weak)
+/// so switching between list, grid, or sidebar views mid-drag never invalidates an in-flight promise.
+final class ArchiveDragPromiseController: NSObject, NSFilePromiseProviderDelegate, @unchecked Sendable {
+    private static let sharedQueue: OperationQueue = {
+        let q = OperationQueue()
+        q.name = "com.parcelzip.dragPromiseQueue"
+        q.maxConcurrentOperationCount = 1
+        q.qualityOfService = .userInitiated
+        return q
+    }()
+
+    private final class Payload: @unchecked Sendable {
+        let snapshot: DragPromiseSnapshot
+        let controller: ArchiveDragPromiseController
+
+        init(snapshot: DragPromiseSnapshot, controller: ArchiveDragPromiseController) {
+            self.snapshot = snapshot
+            self.controller = controller
+        }
+    }
+
+    private weak var viewModel: ArchiveDocumentViewModel?
+
+    private init(viewModel: ArchiveDocumentViewModel) {
+        self.viewModel = viewModel
+    }
+
+    @MainActor
+    static func makeProvider(for snapshot: DragPromiseSnapshot, viewModel: ArchiveDocumentViewModel) -> NSFilePromiseProvider {
+        let fileType: String
+        if snapshot.isArchiveRoot || snapshot.entry.isDirectory {
+            fileType = UTType.folder.identifier
+        } else if let ut = UTType(filenameExtension: snapshot.entry.fileExtension), !ut.isDynamic {
+            fileType = ut.identifier
+        } else {
+            fileType = UTType.data.identifier
+        }
+        let controller = ArchiveDragPromiseController(viewModel: viewModel)
+        let provider = NSFilePromiseProvider(fileType: fileType, delegate: controller)
+        provider.userInfo = Payload(snapshot: snapshot, controller: controller)
+        return provider
+    }
+
+    func filePromiseProvider(_ filePromiseProvider: NSFilePromiseProvider, fileNameForType fileType: String) -> String {
+        if let payload = filePromiseProvider.userInfo as? Payload {
+            return payload.snapshot.suggestedName
+        }
+        return "ExtractedItem"
+    }
+
+    func operationQueue(for filePromiseProvider: NSFilePromiseProvider) -> OperationQueue {
+        Self.sharedQueue
+    }
+
+    func filePromiseProvider(
+        _ filePromiseProvider: NSFilePromiseProvider,
+        writePromiseTo url: URL,
+        completionHandler: @escaping @Sendable ((any Error)?) -> Void
+    ) {
+        guard let payload = filePromiseProvider.userInfo as? Payload,
+              let viewModel = self.viewModel else {
+            completionHandler(ArchiveEngineError.cancelled)
+            return
+        }
+        let snapshot = payload.snapshot
+        let done = DispatchSemaphore(value: 0)
+        Task { @MainActor in
+            defer { done.signal() }
+            do {
+                try await viewModel.fulfillDragPromise(snapshot: snapshot, to: url)
+                viewModel.showToast(L10n.f("已拖出提取：%@", snapshot.suggestedName))
+                completionHandler(nil)
+            } catch ArchiveEngineError.cancelled {
+                completionHandler(ArchiveEngineError.cancelled)
+            } catch {
+                viewModel.showToast(L10n.f("拖出提取失败：%@", error.localizedDescription))
+                completionHandler(error)
+            }
+        }
+        done.wait()
     }
 }

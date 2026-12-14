@@ -225,6 +225,29 @@ public final class SmartExtractService: @unchecked Sendable {
         return candidate
     }
 
+    static func stagedFile(at archivePath: String, in root: URL, taskHandle: ArchiveTaskHandle) throws -> URL {
+        guard let components = safeUTF8PathComponents(of: archivePath), !components.isEmpty else {
+            throw unsafePath(archivePath)
+        }
+        var candidate = root
+        for component in components.dropLast() {
+            try checkCancellation(taskHandle)
+            candidate.appendPathComponent(component, isDirectory: true)
+            var info = stat()
+            guard lstat(candidate.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR else {
+                throw unsafePath(archivePath)
+            }
+        }
+        try checkCancellation(taskHandle)
+        candidate.appendPathComponent(components.last!, isDirectory: false)
+        var info = stat()
+        guard lstat(candidate.path, &info) == 0 else { throw posixError(errno) }
+        guard (info.st_mode & S_IFMT) != S_IFDIR else { throw unsafePath(archivePath) }
+        let item = PublicationItem(source: candidate, name: candidate.lastPathComponent, isDirectory: false)
+        _ = try validateStagedItems([item], taskHandle: taskHandle)
+        return candidate
+    }
+
     static func copyAndReplace(_ source: URL, at destination: URL, taskHandle: ArchiveTaskHandle) throws {
         try checkCancellation(taskHandle)
         let fileManager = FileManager.default

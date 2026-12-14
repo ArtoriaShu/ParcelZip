@@ -243,7 +243,8 @@
   "next.empty": "Keine passenden Dateien",
   "iter.previous": "Vorherige Version",
   "iter.next": "Nächste Version",
-  "d.dec13": "13. Dez."
+  "d.dec13": "13. Dez.",
+  "d.dec14": "14. Dez."
  },
  "lanes": {
   "engine": "Engine",
@@ -998,10 +999,29 @@
    ]
   },
   {
+   "t": "Natives Drag-&-Drop-Entpacken auf beiden Plattformen",
+   "s": "Verzögerungsfreies OLE-Drag-out mit schwebender Symbolvorschau unter Windows sowie Ordner-Drag aus der Seitenleiste und gebündeltes Entpacken unter macOS.",
+   "b": [
+    "1.6.2",
+    "Windows",
+    "macOS"
+   ],
+   "c": [
+    "Verzögerungsfreies Win32-OLE-Drag-out (CF_HDROP + IAsyncOperation) mit schwebender Klick-durch-Symbolkarte",
+    "Direktes Herausziehen von Ordnern und Archivwurzeln aus der Seitenleiste auf Windows und macOS",
+    "Gebündeltes Mehrfach-Drag-Entpacken in einem Durchgang (keine mehrfachen Solid-Scans) & abbrechbares Fortschritts-HUD auf macOS",
+    "Behoben: Übergeordnete Pfade bei Unterordner-Drag, OLE-Initialisierung und WebView2-Mausfokus unter Windows"
+   ],
+   "a": [
+    "Dateien und Ordner direkt aus Liste, Raster oder Seitenleiste mit sofortiger Vorschau auf Desktop, Finder oder Explorer ziehen",
+    "Behält Download-Herkunftsmarkierungen bei und beschleunigt große sowie solide Archive"
+   ]
+  },
+  {
    "t": "Nächste Version",
    "s": "In Arbeit: diese Website und Paketmanager. Homebrew und Scoop sind live, winget ist in Prüfung.",
    "b": [
-    "1.6.1"
+    "1.6.2"
    ],
    "c": [
     "Website",

@@ -599,40 +599,19 @@ public sealed partial class WebBridge : IDisposable
             case "dragOutEntries":
             {
                 var entries = FindVisibleEntries(GetStringArray(p, "entryIds"));
-                if (entries.Count > 0)
-                {
-                    var (scratchDir, staged) = await _vm.StageEntriesForDragOutAsync(entries);
-                    if (staged.Count > 0)
-                    {
-                        await RunOnUiAsync(() =>
-                        {
-                            _isDraggingOut = true;
-                            try
-                            {
-                                Win32InteropHelper.StartFileDragOut(staged);
-                            }
-                            finally
-                            {
-                                _isDraggingOut = false;
-                            }
-                            return true;
-                        });
-                    }
-                    if (!string.IsNullOrEmpty(scratchDir))
-                    {
-                        // If same-volume move already emptied the scratch directory, release it right away;
-                        // otherwise keep it alive until process exit so slow cross-volume/USB Explorer copies never fail mid-copy.
-                        try
-                        {
-                            if (!Directory.Exists(scratchDir) || !Directory.EnumerateFileSystemEntries(scratchDir).Any())
-                            {
-                                NestedWorkspaceManager.Shared.ReleaseScratchDirectory(scratchDir);
-                            }
-                        }
-                        catch { }
-                    }
-                }
-                return null;
+                if (entries.Count == 0) return new { started = false };
+                var snapshot = _vm.CaptureDragOutSnapshot(entries);
+                return new { started = snapshot is not null && BeginDeferredDragOut(snapshot) };
+            }
+
+            case "dragOutDirectory":
+            {
+                var dirPath = GetString(p, "path") ?? string.Empty;
+                var entries = _vm.ResolveDirectoryEntriesForDrag(dirPath);
+                if (entries.Count == 0) return new { started = false };
+                var overrideLabel = string.IsNullOrWhiteSpace(dirPath) ? _vm.CurrentFrame?.DisplayName : null;
+                var snapshot = _vm.CaptureDragOutSnapshot(entries, overrideLabel);
+                return new { started = snapshot is not null && BeginDeferredDragOut(snapshot) };
             }
 
             case "testIntegrity":
@@ -848,6 +827,83 @@ public sealed partial class WebBridge : IDisposable
         {
             _pendingDrop = null;
         }
+    }
+
+    private bool BeginDeferredDragOut(ArchiveDocumentViewModel.DragOutSnapshot snapshot)
+    {
+        if (_isDraggingOut || _window.IsDisposed || !_window.IsHandleCreated) return false;
+        _isDraggingOut = true;
+        PushEvent("dragOutState", new { active = true });
+
+        var visual = new DragVisualDescriptor(
+            snapshot.Label,
+            snapshot.SelectedEntries.Count,
+            snapshot.IsDirectory,
+            snapshot.RepresentativeExtension,
+            IsDarkThemeActive());
+
+        // Defer out of WebView2 WebMessageReceived so Win32 OLE DoDragDrop modal loop never re-enters COM callback.
+        try
+        {
+            _window.BeginInvoke(() =>
+            {
+                if (_window.IsDisposed)
+                {
+                    _isDraggingOut = false;
+                    return;
+                }
+                try
+                {
+                    DeferredFileDragOut.StartDeferredDragOut(
+                        visual,
+                        materializeAsync: async () =>
+                        {
+                            var (scratchDir, staged) = await _vm.StageDragOutSnapshotAsync(snapshot);
+                            return new DeferredDragPayload(scratchDir, staged);
+                        },
+                        onFinished: (scratchDir, wasAsync) =>
+                        {
+                            if (string.IsNullOrEmpty(scratchDir)) return;
+                            try
+                            {
+                                if (wasAsync || !Directory.Exists(scratchDir) || !Directory.EnumerateFileSystemEntries(scratchDir).Any())
+                                {
+                                    NestedWorkspaceManager.Shared.ReleaseScratchDirectory(scratchDir);
+                                }
+                            }
+                            catch { }
+                        },
+                        ownerWindowHandle: _window.Handle);
+                }
+                finally
+                {
+                    _isDraggingOut = false;
+                    PushEvent("dragOutState", new { active = false });
+                }
+            });
+            return true;
+        }
+        catch
+        {
+            _isDraggingOut = false;
+            PushEvent("dragOutState", new { active = false });
+            return false;
+        }
+    }
+
+    private static bool IsDarkThemeActive()
+    {
+        var theme = AppSettingsStore.Shared.AppTheme;
+        if (string.Equals(theme, "dark", StringComparison.OrdinalIgnoreCase)) return true;
+        if (string.Equals(theme, "light", StringComparison.OrdinalIgnoreCase)) return false;
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            if (key?.GetValue("AppsUseLightTheme") is int v) return v == 0;
+        }
+        catch { }
+        return false;
     }
 
     private static ulong AutoPreviewLimitBytes(ArchiveEntry entry)

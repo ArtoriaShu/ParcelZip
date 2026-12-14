@@ -175,6 +175,41 @@ struct DocumentFlowVerifier {
             }
         }
         print("PASS Drag promises keep all same-named images from different folders")
+
+        // Verify batched multi-item drag promise + sidebar implicit/root directory drag
+        browser.updateSelection(Set(browser.displayedEntries.map(\.id)))
+        let batchDest = directory.appendingPathComponent("drag-batch", isDirectory: true)
+        try FileManager.default.createDirectory(at: batchDest, withIntermediateDirectories: true)
+        let batchID = UUID()
+        let batchSnapshots = browser.selectedEntries.compactMap { browser.makeDragSnapshot(for: $0, batchID: batchID) }
+        guard batchSnapshots.count == 4 else { throw Failure("Expected 4 batched drag snapshots") }
+        for snap in batchSnapshots {
+            let output = batchDest.appendingPathComponent(snap.suggestedName)
+            try await browser.fulfillDragPromise(snapshot: snap, to: output)
+            guard try Data(contentsOf: output) == Data(snap.entry.path.utf8) else {
+                throw Failure("Batched drag-out bytes did not match original entry")
+            }
+            guard DownloadProvenance.quarantineValue(of: output) == Data(flag.utf8) else {
+                throw Failure("Batched drag-out lost quarantine attribute")
+            }
+        }
+        guard let rootNode = browser.rootDirectoryNode,
+              let subNode = rootNode.children.first(where: { $0.name == "a" }),
+              let subSnap = browser.makeDirectoryDragSnapshot(for: subNode),
+              let rootSnap = browser.makeDirectoryDragSnapshot(for: rootNode) else {
+            throw Failure("Missing sidebar directory drag snapshots")
+        }
+        let subOut = batchDest.appendingPathComponent(subSnap.suggestedName)
+        try await browser.fulfillDragPromise(snapshot: subSnap, to: subOut)
+        guard try Data(contentsOf: subOut.appendingPathComponent("photo.png")) == Data("a/photo.png".utf8) else {
+            throw Failure("Sidebar subfolder drag-out did not match content")
+        }
+        let rootOut = batchDest.appendingPathComponent(rootSnap.suggestedName)
+        try await browser.fulfillDragPromise(snapshot: rootSnap, to: rootOut)
+        guard try Data(contentsOf: rootOut.appendingPathComponent("b/photo.png")) == Data("b/photo.png".utf8) else {
+            throw Failure("Sidebar root drag-out did not match content")
+        }
+        print("PASS Batched drag-out and sidebar directory drag-out succeeded with provenance")
     }
 
     private func checkDestinations() async throws {

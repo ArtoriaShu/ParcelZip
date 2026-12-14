@@ -256,7 +256,9 @@
     thumbGen: 0,
     lightboxOpen: false,
     activeModal: null, // { type, onClose }
-    dragOutLock: false
+    dragOutLock: false,
+    isNativeDraggingOut: false,
+    suppressDragClickUntil: 0
   };
 
   // =========================================================================
@@ -2007,7 +2009,6 @@
     row.setAttribute('aria-selected', String(selected));
     row.setAttribute('aria-posinset', String(index + 1));
     row.setAttribute('aria-setsize', String(total));
-    row.draggable = true;
 
     const lockBadge = entry.isEncrypted
       ? `<svg class="icon-xs file-badge-lock" viewBox="0 0 16 16" fill="none" title="${escapeHtml(t('已加密'))}"><rect x="3.5" y="7" width="9" height="6.5" rx="1.6" stroke="currentColor" stroke-width="1.35"/><path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7" stroke="currentColor" stroke-width="1.35"/></svg>`
@@ -2126,14 +2127,40 @@
   }
 
   function triggerDragOut() {
-    if (appState.dragOutLock) return;
+    if (appState.dragOutLock || appState.isNativeDraggingOut) return;
     const ids = Array.from(appState.selectedIds);
     if (!ids.length) return;
     appState.dragOutLock = true;
+    appState.isNativeDraggingOut = true;
+    document.body.classList.remove('is-file-dragover');
     invokeHost('dragOutEntries', { entryIds: ids })
-      .catch(handleHostError)
+      .then((res) => {
+        if (!res || !res.started) appState.isNativeDraggingOut = false;
+      })
+      .catch((err) => {
+        appState.isNativeDraggingOut = false;
+        handleHostError(err);
+      })
       .finally(() => {
-        setTimeout(() => { appState.dragOutLock = false; }, 350);
+        setTimeout(() => { appState.dragOutLock = false; }, 120);
+      });
+  }
+
+  function triggerDirectoryDragOut(dirPath) {
+    if (appState.dragOutLock || appState.isNativeDraggingOut) return;
+    appState.dragOutLock = true;
+    appState.isNativeDraggingOut = true;
+    document.body.classList.remove('is-file-dragover');
+    invokeHost('dragOutDirectory', { path: dirPath || '' })
+      .then((res) => {
+        if (!res || !res.started) appState.isNativeDraggingOut = false;
+      })
+      .catch((err) => {
+        appState.isNativeDraggingOut = false;
+        handleHostError(err);
+      })
+      .finally(() => {
+        setTimeout(() => { appState.dragOutLock = false; }, 120);
       });
   }
 
@@ -6070,6 +6097,7 @@
       return entry ? { row, entry, index } : null;
     };
     dom.filelistBody.addEventListener('click', (e) => {
+      if (Date.now() < appState.suppressDragClickUntil) return;
       const hit = resolveRowTarget(e.target);
       if (!hit) return;
       handleRowClick(e, hit.entry, hit.index);
@@ -6089,15 +6117,69 @@
       }
       openContextMenu(e.clientX, e.clientY, hit.entry);
     });
-    dom.filelistBody.addEventListener('dragstart', (e) => {
+
+    // Native Win32 deferred OLE drag-out via pointer threshold (bypasses HTML5 dragstart capture conflicts)
+    const startPointerDragTracker = (startEvent, onThresholdReached) => {
+      if (startEvent.button !== 0 || startEvent.pointerType === 'touch' || appState.activeModal) return;
+      const startX = startEvent.clientX;
+      const startY = startEvent.clientY;
+      const pointerId = startEvent.pointerId;
+      let settled = false;
+
+      const cleanup = () => {
+        if (settled) return;
+        settled = true;
+        window.removeEventListener('pointermove', onMove, true);
+        window.removeEventListener('pointerup', cleanup, true);
+        window.removeEventListener('pointercancel', cleanup, true);
+        window.removeEventListener('blur', cleanup);
+      };
+
+      const onMove = (moveEvent) => {
+        if (settled || moveEvent.pointerId !== pointerId) return;
+        if ((moveEvent.buttons & 1) === 0) {
+          cleanup();
+          return;
+        }
+        if (Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY) < 5) return;
+        cleanup();
+        appState.suppressDragClickUntil = Date.now() + 350;
+        onThresholdReached();
+      };
+
+      window.addEventListener('pointermove', onMove, true);
+      window.addEventListener('pointerup', cleanup, true);
+      window.addEventListener('pointercancel', cleanup, true);
+      window.addEventListener('blur', cleanup);
+    };
+
+    dom.filelistBody.addEventListener('pointerdown', (e) => {
       const hit = resolveRowTarget(e.target);
       if (!hit) return;
-      e.preventDefault();
-      if (!appState.selectedIds.has(hit.entry.id)) {
-        selectSingleEntry(hit.entry.id, hit.index, false);
-      }
-      triggerDragOut();
+      startPointerDragTracker(e, () => {
+        if (!appState.selectedIds.has(hit.entry.id)) {
+          selectSingleEntry(hit.entry.id, hit.index, false);
+        }
+        triggerDragOut();
+      });
     });
+
+    dom.dirTree.addEventListener('pointerdown', (e) => {
+      if (e.target?.closest?.('.tree-caret')) return;
+      const row = e.target?.closest?.('.tree-row:not(.tree-ancestor)');
+      if (!row || !dom.dirTree.contains(row)) return;
+      const dirPath = row.dataset.path || '';
+      startPointerDragTracker(e, () => {
+        triggerDirectoryDragOut(dirPath);
+      });
+    });
+
+    dom.dirTree.addEventListener('click', (e) => {
+      if (Date.now() < appState.suppressDragClickUntil) {
+        e.stopPropagation();
+        e.preventDefault();
+      }
+    }, true);
 
     // Sidebar directory tree keyboard navigation
     dom.dirTree.addEventListener('keydown', (e) => {
@@ -6664,6 +6746,12 @@
           case 'windowMaximized':
             updateMaximizedUI(msg.data && msg.data.maximized);
             break;
+          case 'dragOutState':
+            appState.isNativeDraggingOut = !!(msg.data && msg.data.active);
+            if (appState.isNativeDraggingOut) {
+              document.body.classList.remove('is-file-dragover');
+            }
+            break;
           case 'i18n':
             if (msg.data && msg.data.strings) {
               currentLang = msg.data.lang || currentLang;
@@ -6696,7 +6784,7 @@
       document.body.classList.remove('is-file-dragover');
     };
     window.addEventListener('dragenter', (e) => {
-      if (appState.activeModal) return;
+      if (appState.activeModal || appState.isNativeDraggingOut) return;
       if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) {
         e.preventDefault();
         dragDepth++;
@@ -6704,7 +6792,7 @@
       }
     });
     window.addEventListener('dragover', (e) => {
-      if (appState.activeModal) return;
+      if (appState.activeModal || appState.isNativeDraggingOut) return;
       if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) {
         e.preventDefault();
         e.dataTransfer.dropEffect = 'copy';
@@ -6720,7 +6808,7 @@
     window.addEventListener('drop', (e) => {
       e.preventDefault();
       clearDrag();
-      if (appState.activeModal) return;
+      if (appState.activeModal || appState.isNativeDraggingOut) return;
       const files = e.dataTransfer && e.dataTransfer.files ? Array.from(e.dataTransfer.files) : [];
       // A dropped file must never end up hidden behind the first-run onboarding.
       if (files.length > 0) window.ParcelOnboarding?.suspend();

@@ -133,6 +133,94 @@ public sealed class DocumentFlowTests : IDisposable
     }
 
     [Fact]
+    public async Task DraggingNestedSubfolderPromotesOnlySelectedFolder()
+    {
+        var file = Path.Combine(_root, "nested-drag.zip");
+        using (var zip = System.IO.Compression.ZipFile.Open(file, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            using (var w = new StreamWriter(zip.CreateEntry("outer/inner/hello.txt").Open())) w.Write("hello-inner");
+            using (var w = new StreamWriter(zip.CreateEntry("outer/note.txt").Open())) w.Write("outer-note");
+            using (var w = new StreamWriter(zip.CreateEntry("other/skip.txt").Open())) w.Write("skip");
+        }
+        Assert.True(await _document.OpenArchiveAsync(file));
+        var innerEntries = _document.ResolveDirectoryEntriesForDrag("outer/inner");
+        Assert.Single(innerEntries);
+        var (scratch, staged) = await _document.StageEntriesForDragOutAsync(innerEntries);
+        Assert.NotNull(scratch);
+        try
+        {
+            Assert.Single(staged);
+            Assert.Equal("inner", Path.GetFileName(staged[0]));
+            Assert.Equal(scratch, Path.GetDirectoryName(staged[0]));
+            Assert.Equal("hello-inner", File.ReadAllText(Path.Combine(staged[0], "hello.txt")));
+        }
+        finally
+        {
+            NestedWorkspaceManager.Shared.ReleaseScratchDirectory(scratch);
+        }
+
+        // Root directory drag exports top-level folders directly
+        var rootEntries = _document.ResolveDirectoryEntriesForDrag("");
+        Assert.Equal(2, rootEntries.Count);
+        var (rootScratch, rootStaged) = await _document.StageEntriesForDragOutAsync(rootEntries);
+        Assert.NotNull(rootScratch);
+        try
+        {
+            Assert.Equal(["other", "outer"], rootStaged.Select(p => Path.GetFileName(p)!).Order().ToArray());
+            Assert.Equal("outer-note", File.ReadAllText(Path.Combine(rootScratch, "outer", "note.txt")));
+        }
+        finally
+        {
+            NestedWorkspaceManager.Shared.ReleaseScratchDirectory(rootScratch);
+        }
+    }
+
+    [Fact]
+    public void DeferredDataObjectDelaysMaterializationUntilDrop()
+    {
+        var file = Path.Combine(_root, "deferred.txt");
+        File.WriteAllText(file, "payload");
+        int materializeCalls = 0;
+        bool? finishedAsync = null;
+
+        using var dataObj = new ParcelZip.App.Interop.DeferredFileDragOut.DeferredHDropDataObject(
+            materializeAsync: () =>
+            {
+                Interlocked.Increment(ref materializeCalls);
+                return Task.FromResult(new ParcelZip.App.Interop.DeferredDragPayload(null, [file]));
+            },
+            uiThreadId: -1,
+            onFinished: (_, wasAsync) => finishedAsync = wasAsync);
+
+        var hdropFmt = new System.Runtime.InteropServices.ComTypes.FORMATETC
+        {
+            cfFormat = 15,
+            dwAspect = System.Runtime.InteropServices.ComTypes.DVASPECT.DVASPECT_CONTENT,
+            lindex = -1,
+            tymed = System.Runtime.InteropServices.ComTypes.TYMED.TYMED_HGLOBAL
+        };
+
+        // Hover probing advertises CF_HDROP without running extraction
+        Assert.Equal(0, dataObj.QueryGetData(ref hdropFmt));
+        Assert.Equal(0, materializeCalls);
+
+        // Starting async drop triggers extraction once when GetData is called
+        Assert.Equal(0, dataObj.StartOperation(null));
+        Assert.True(dataObj.WasAsyncOperationStarted);
+        dataObj.GetData(ref hdropFmt, out var medium1);
+        Assert.Equal(System.Runtime.InteropServices.ComTypes.TYMED.TYMED_HGLOBAL, medium1.tymed);
+        Assert.NotEqual(IntPtr.Zero, medium1.unionmember);
+        Assert.Equal(1, materializeCalls);
+
+        // Second GetData reuses the cached payload without re-extracting
+        dataObj.GetData(ref hdropFmt, out var medium2);
+        Assert.Equal(1, materializeCalls);
+
+        Assert.Equal(0, dataObj.EndOperation(0, null, 1));
+        Assert.True(finishedAsync);
+    }
+
+    [Fact]
     public async Task LockedNestedSearchDoesNotPrompt()
     {
         await OpenAsync(Inner);

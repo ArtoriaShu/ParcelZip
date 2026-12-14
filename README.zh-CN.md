@@ -9,12 +9,12 @@
 **直接打开多层压缩包，预览内容，只拖出需要的文件。**
 
 <p>
-  <a href="https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.1/ParcelZip-1.6.1-arm64.dmg"><img src="docs/images/download-mac.svg" width="224" alt="下载 macOS 14+ · Apple silicon · DMG" /></a>
+  <a href="https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.2/ParcelZip-1.6.2-arm64.dmg"><img src="docs/images/download-mac.svg" width="224" alt="下载 macOS 14+ · Apple silicon · DMG" /></a>
   &nbsp;
-  <a href="https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.1/ParcelZip-1.6.1-windows-x64-setup.exe"><img src="docs/images/download-win.svg" width="224" alt="下载 Windows 10/11 · x64 · EXE" /></a>
+  <a href="https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.2/ParcelZip-1.6.2-windows-x64-setup.exe"><img src="docs/images/download-win.svg" width="224" alt="下载 Windows 10/11 · x64 · EXE" /></a>
 </p>
 
-[官网](https://artoriashu.github.io/ParcelZip/)　·　[观看演示](https://artoriashu.github.io/ParcelZip/#film)　·　[更新日志](https://github.com/ArtoriaShu/ParcelZip/releases/tag/v1.6.1)　·　[English](README.md)
+[官网](https://artoriashu.github.io/ParcelZip/)　·　[观看演示](https://artoriashu.github.io/ParcelZip/#film)　·　[更新日志](https://github.com/ArtoriaShu/ParcelZip/releases/tag/v1.6.2)　·　[English](README.md)
 
 <sub>免费开源 · 8 种界面语言 · 7-Zip 26.02</sub>
 
@@ -24,8 +24,8 @@
 
 | 系统 | 推荐下载 | 免安装版 |
 | --- | --- | --- |
-| macOS 14+ · Apple 芯片 | [DMG 镜像](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.1/ParcelZip-1.6.1-arm64.dmg)，含访达扩展 | — |
-| Windows 10/11 · x64 | [安装程序](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.1/ParcelZip-1.6.1-windows-x64-setup.exe)，自带 .NET 运行库 | [完整便携版](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.1/ParcelZip-1.6.1-windows-x64-portable.zip) · [轻量便携版](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.1/ParcelZip-1.6.1-windows-x64-lightweight.zip) |
+| macOS 14+ · Apple 芯片 | [DMG 镜像](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.2/ParcelZip-1.6.2-arm64.dmg)，含访达扩展 | — |
+| Windows 10/11 · x64 | [安装程序](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.2/ParcelZip-1.6.2-windows-x64-setup.exe)，自带 .NET 运行库 | [完整便携版](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.2/ParcelZip-1.6.2-windows-x64-portable.zip) · [轻量便携版](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.2/ParcelZip-1.6.2-windows-x64-lightweight.zip) |
 
 轻量版需要 .NET 10 桌面运行库。[查看所有版本与 SHA-256 校验值](https://github.com/ArtoriaShu/ParcelZip/releases)。
 
@@ -67,7 +67,7 @@ scoop install artoriashu/parcelzip
 
 <img src="site/src/assets/workspace-zh.svg" width="100%" alt="目录树、文件列表和图片预览" />
 
-**[v1.6.1 更新](https://github.com/ArtoriaShu/ParcelZip/releases/tag/v1.6.1)**　专注大压缩包性能与流畅度优化：原生 ZIP/ZIP64 目录直读并跨浏览、预览、解压共享索引（10 万～50 万文件秒开，首次预览提速约 94%），Windows 大列表按需分页传输大幅降低通信与内存开销，macOS 搜索与排序全面后台防抖化，优化缩略图优先级与批量小文件解压，并修复多处切包滚动、语言刷新与 7-Zip 元数据一致性边界问题。
+**[v1.6.2 更新](https://github.com/ArtoriaShu/ParcelZip/releases/tag/v1.6.2)**　双端原生拖出提取全面升级：Windows 重构为零延迟延迟渲染 OLE 拖出引擎（支持 `IAsyncOperation` 异步复制、全程跟手的透明穿透文件/文件夹图标预览浮层、子目录净路径提升与左侧目录树拖出，并完整保留安全来源标记）；macOS 新增左侧目录树文件夹/根目录拖出、多选单次批量提取（固实包免重复解压）以及可取消的浮动拖出进度条。
 
 ## 浏览、解压与修复
 
@@ -180,7 +180,7 @@ CODE_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" DEVELOPMENT_TE
 ```powershell
 git clone https://github.com/ArtoriaShu/ParcelZip.git
 cd ParcelZip
-powershell -ExecutionPolicy Bypass -File windows\scripts\build-release.ps1 -Version 1.6.1 -IncludeFrameworkDependent
+powershell -ExecutionPolicy Bypass -File windows\scripts\build-release.ps1 -Version 1.6.2 -IncludeFrameworkDependent
 ```
 
 </details>

@@ -674,9 +674,77 @@ public sealed partial class ArchiveDocumentViewModel : INotifyPropertyChanged, I
         }
     }
 
-    public async Task<(string? ScratchDir, IReadOnlyList<string> StagedPaths)> StageEntriesForDragOutAsync(IReadOnlyList<ArchiveEntry> selected)
+    public sealed record DragOutSnapshot(
+        string ArchivePath,
+        string DisplayName,
+        IReadOnlyList<ArchiveEntry> SelectedEntries,
+        IReadOnlyList<string> ExpandedPaths,
+        IReadOnlyList<ArchiveEntry> ExpandedEntries,
+        CodePageOption CodePage,
+        bool SkipMacJunk,
+        ulong TotalBytes,
+        string Label,
+        bool IsDirectory,
+        string? RepresentativeExtension);
+
+    public IReadOnlyList<ArchiveEntry> ResolveDirectoryEntriesForDrag(string directoryPath)
     {
-        if (CurrentFrame is null || selected.Count == 0) return (null, Array.Empty<string>());
+        if (CurrentFrame is null) return Array.Empty<ArchiveEntry>();
+        var normalized = (directoryPath ?? string.Empty).Replace('\\', '/').Trim('/');
+        if (string.IsNullOrEmpty(normalized))
+        {
+            // Root directory: drag all top-level files and folders in the current archive frame.
+            var results = new List<ArchiveEntry>();
+            var seenDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in _allEntries)
+            {
+                if (_settings.SkipMacJunkOnExtract && IsMacJunkPath(entry.NormalizedPath)) continue;
+                if (string.IsNullOrEmpty(entry.NormalizedPath)) continue;
+                int slash = entry.NormalizedPath.IndexOf('/');
+                if (slash < 0)
+                {
+                    if (entry.IsDirectory)
+                    {
+                        if (seenDirs.Add(entry.NormalizedPath)) results.Add(entry);
+                    }
+                    else
+                    {
+                        results.Add(entry);
+                    }
+                }
+                else
+                {
+                    var topDir = entry.NormalizedPath[..slash];
+                    if (seenDirs.Add(topDir))
+                    {
+                        var explicitDir = _allEntries.FirstOrDefault(e =>
+                            e.IsDirectory && string.Equals(e.NormalizedPath, topDir, StringComparison.OrdinalIgnoreCase));
+                        results.Add(explicitDir ?? new ArchiveEntry(topDir, isDirectory: true, size: null, packedSize: null, modifiedDate: null, isEncrypted: entry.IsEncrypted));
+                    }
+                }
+            }
+            return results;
+        }
+
+        var existingDir = _allEntries.FirstOrDefault(e =>
+            e.IsDirectory && string.Equals(e.NormalizedPath, normalized, StringComparison.OrdinalIgnoreCase));
+        if (existingDir is not null)
+        {
+            return [existingDir];
+        }
+
+        // Synthesize an entry for implicit directories that only exist as path prefixes of child files.
+        string prefix = normalized + "/";
+        var firstChild = _allEntries.FirstOrDefault(e =>
+            e.NormalizedPath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+        if (firstChild is null) return Array.Empty<ArchiveEntry>();
+
+        return [new ArchiveEntry(normalized, isDirectory: true, size: null, packedSize: null, modifiedDate: firstChild.ModifiedDate, isEncrypted: firstChild.IsEncrypted)];
+    }
+
+    public DragOutSnapshot? CaptureDragOutSnapshot(IReadOnlyList<ArchiveEntry> selected, string? overrideLabel = null)
+    {
+        if (CurrentFrame is null || selected.Count == 0) return null;
         var archivePath = CurrentFrame.ArchivePath;
         var displayName = CurrentFrame.DisplayName;
         var paths = ExpandSelectedPaths(selected);
@@ -684,42 +752,216 @@ public sealed partial class ArchiveDocumentViewModel : INotifyPropertyChanged, I
         var expandedEntries = _allEntries.Where(e => pathSet.Contains(e.Path)).ToList();
         if (expandedEntries.Count == 0) expandedEntries = selected.ToList();
 
+        ulong totalBytes = 0;
+        foreach (var e in expandedEntries)
+        {
+            if (!e.IsDirectory) totalBytes = totalBytes > ulong.MaxValue - e.Size ? ulong.MaxValue : totalBytes + e.Size;
+        }
+
+        var primary = selected[0];
+        var label = !string.IsNullOrWhiteSpace(overrideLabel)
+            ? overrideLabel
+            : selected.Count == 1
+                ? primary.Name
+                : L10n.F("%@ 等 %d 项", primary.Name, selected.Count);
+
+        return new DragOutSnapshot(
+            archivePath,
+            displayName,
+            selected.ToList(),
+            paths,
+            expandedEntries,
+            _codePage,
+            _settings.SkipMacJunkOnExtract,
+            totalBytes,
+            label,
+            selected.All(e => e.IsDirectory),
+            primary.IsDirectory ? null : primary.FileExtension);
+    }
+
+    public async Task<(string? ScratchDir, IReadOnlyList<string> StagedPaths)> StageDragOutSnapshotAsync(DragOutSnapshot snapshot)
+    {
+        if (snapshot.SelectedEntries.Count == 0) return (null, Array.Empty<string>());
+        if (!TryBeginTask(L10n.S("正在拖出提取"), 0, snapshot.Label, out var handle, out var taskToken, out var taskId))
+        {
+            return (null, Array.Empty<string>());
+        }
+
         string? scratch = null;
         try
         {
-            SmartExtractService.ValidateEntryPaths(expandedEntries);
-            ulong totalBytes = 0;
-            foreach (var e in expandedEntries)
-            {
-                if (!e.IsDirectory) totalBytes = totalBytes > ulong.MaxValue - e.Size ? ulong.MaxValue : totalBytes + e.Size;
-            }
-            bool flatten = !selected.Any(e => e.IsDirectory);
-            await ExecuteWithPasswordRetryAsync(displayName, async (pwd, token) =>
+            SmartExtractService.ValidateEntryPaths(snapshot.ExpandedEntries);
+            bool flatten = !snapshot.SelectedEntries.Any(e => e.IsDirectory);
+            await ExecuteWithPasswordRetryAsync(snapshot.DisplayName, async (pwd, token) =>
             {
                 // A failed password attempt may have written some files. Never drag those out as duplicates.
                 if (scratch is not null) NestedWorkspaceManager.Shared.ReleaseScratchDirectory(scratch);
-                scratch = NestedWorkspaceManager.Shared.AllocateScratchDirectory(requiredBytes: totalBytes);
-                await SevenZipEngine.Shared.ExtractEntriesAsync(
-                    archivePath,
-                    entries: paths,
-                    destinationDirectory: scratch,
-                    password: pwd,
-                    codePage: _codePage,
-                    skipMacJunk: _settings.SkipMacJunkOnExtract,
-                    keepDirectoryStructure: !flatten, cancellationToken: token,
-                    renameCollisions: flatten && paths.Count > 1);
+                scratch = NestedWorkspaceManager.Shared.AllocateScratchDirectory(requiredBytes: snapshot.TotalBytes);
+
+                if (flatten)
+                {
+                    await SevenZipEngine.Shared.ExtractEntriesAsync(
+                        snapshot.ArchivePath,
+                        entries: snapshot.ExpandedPaths,
+                        destinationDirectory: scratch,
+                        password: pwd,
+                        codePage: snapshot.CodePage,
+                        skipMacJunk: snapshot.SkipMacJunk,
+                        keepDirectoryStructure: false,
+                        taskHandle: handle,
+                        onProgress: p => ReportTaskProgress(taskId, p),
+                        cancellationToken: token,
+                        renameCollisions: snapshot.ExpandedPaths.Count > 1);
+                }
+                else
+                {
+                    string stageRoot = Path.Combine(scratch, "_stage");
+                    Directory.CreateDirectory(stageRoot);
+                    if (snapshot.ExpandedPaths.Count > 0)
+                    {
+                        await SevenZipEngine.Shared.ExtractEntriesAsync(
+                            snapshot.ArchivePath,
+                            entries: snapshot.ExpandedPaths,
+                            destinationDirectory: stageRoot,
+                            password: pwd,
+                            codePage: snapshot.CodePage,
+                            skipMacJunk: snapshot.SkipMacJunk,
+                            keepDirectoryStructure: true,
+                            taskHandle: handle,
+                            onProgress: p => ReportTaskProgress(taskId, p),
+                            cancellationToken: token);
+                    }
+                    SmartExtractService.ValidateStagedDirectory(stageRoot, handle);
+                    PromoteSelectedEntriesToScratchRoot(snapshot, stageRoot, scratch, handle);
+                    WindowsPathSanitizer.SafeDeleteDirectory(stageRoot);
+                }
                 return true;
-            });
+            }, cancellationToken: taskToken);
+
             ArgumentNullException.ThrowIfNull(scratch);
-            SmartExtractService.ValidateStagedDirectory(scratch);
-            return (scratch, Directory.GetFileSystemEntries(scratch).ToList());
+            SmartExtractService.ValidateStagedDirectory(scratch, handle);
+            var staged = Directory.GetFileSystemEntries(scratch).ToList();
+            if (staged.Count > 0)
+            {
+                ShowToast(L10n.F("已拖出提取：%@", snapshot.Label));
+            }
+            return (scratch, staged);
+        }
+        catch (ArchiveEngineException ex) when (ex.Kind == ArchiveEngineErrorKind.Cancelled)
+        {
+            if (scratch is not null) NestedWorkspaceManager.Shared.ReleaseScratchDirectory(scratch);
+            ShowToast(L10n.S("操作已取消。"));
+            return (null, Array.Empty<string>());
+        }
+        catch (OperationCanceledException)
+        {
+            if (scratch is not null) NestedWorkspaceManager.Shared.ReleaseScratchDirectory(scratch);
+            ShowToast(L10n.S("操作已取消。"));
+            return (null, Array.Empty<string>());
         }
         catch (Exception ex)
         {
             if (scratch is not null) NestedWorkspaceManager.Shared.ReleaseScratchDirectory(scratch);
-            ShowToast(ex.Message);
+            ShowToast(L10n.F("拖出提取失败：%@", ex.Message));
             return (null, Array.Empty<string>());
         }
+        finally
+        {
+            EndTask(taskId);
+        }
+    }
+
+    public async Task<(string? ScratchDir, IReadOnlyList<string> StagedPaths)> StageEntriesForDragOutAsync(IReadOnlyList<ArchiveEntry> selected)
+    {
+        var snapshot = CaptureDragOutSnapshot(selected);
+        if (snapshot is null) return (null, Array.Empty<string>());
+        return await StageDragOutSnapshotAsync(snapshot);
+    }
+
+    private static void PromoteSelectedEntriesToScratchRoot(
+        DragOutSnapshot snapshot,
+        string stageRoot,
+        string scratchRoot,
+        ArchiveTaskHandle handle)
+    {
+        // Drop any selected item that is already nested inside another selected folder.
+        var selectedFolders = snapshot.SelectedEntries
+            .Where(e => e.IsDirectory && !string.IsNullOrEmpty(e.NormalizedPath))
+            .Select(e => e.NormalizedPath)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var topSelected = snapshot.SelectedEntries.Where(entry =>
+        {
+            var parent = entry.ParentPath;
+            while (!string.IsNullOrEmpty(parent))
+            {
+                if (selectedFolders.Contains(parent)) return false;
+                int slash = parent.LastIndexOf('/');
+                parent = slash < 0 ? string.Empty : parent[..slash];
+            }
+            return true;
+        }).ToList();
+
+        var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in topSelected)
+        {
+            if (handle.IsCancelled) throw ArchiveEngineException.Cancelled();
+            var rel = WindowsPathSanitizer.SanitizeRelativePath(entry.NormalizedPath);
+            if (string.IsNullOrEmpty(rel)) continue;
+
+            string sourcePath = Path.Combine(stageRoot, rel);
+            string baseName = WindowsPathSanitizer.SanitizeSegment(entry.Name);
+            if (string.IsNullOrEmpty(baseName)) continue;
+
+            string targetName = AllocateUniqueName(baseName, entry.IsDirectory, usedNames);
+            string targetPath = Path.Combine(scratchRoot, targetName);
+
+            if (entry.IsDirectory)
+            {
+                if (Directory.Exists(sourcePath))
+                {
+                    Directory.Move(sourcePath, targetPath);
+                }
+                else
+                {
+                    // Empty directory entry that 7-Zip may omit when extracting children only.
+                    Directory.CreateDirectory(targetPath);
+                    DownloadProvenance.Propagate(snapshot.ArchivePath, [targetPath], handle);
+                }
+            }
+            else if (File.Exists(sourcePath))
+            {
+                File.Move(sourcePath, targetPath);
+            }
+        }
+    }
+
+    private static string AllocateUniqueName(string baseName, bool isDirectory, HashSet<string> usedNames)
+    {
+        if (usedNames.Add(baseName)) return baseName;
+        string stem = isDirectory ? baseName : Path.GetFileNameWithoutExtension(baseName);
+        string ext = isDirectory ? string.Empty : Path.GetExtension(baseName);
+        for (int i = 2; ; i++)
+        {
+            string candidate = $"{stem} ({i}){ext}";
+            if (usedNames.Add(candidate)) return candidate;
+        }
+    }
+
+    private static bool IsMacJunkPath(string normalizedPath)
+    {
+        if (string.IsNullOrEmpty(normalizedPath)) return false;
+        var parts = normalizedPath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        foreach (var part in parts)
+        {
+            if (part.Equals("__MACOSX", StringComparison.OrdinalIgnoreCase) ||
+                part.Equals(".DS_Store", StringComparison.OrdinalIgnoreCase) ||
+                part.StartsWith("._", StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     public async Task<RecursiveExtractReport?> RecursiveExtractToBottomAsync(string? destinationParent = null)

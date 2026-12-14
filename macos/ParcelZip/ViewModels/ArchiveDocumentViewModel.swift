@@ -49,6 +49,34 @@ public struct DragPromiseSnapshot: Sendable {
     public let codePage: CodePageOption
     public let explicitType: DetectedArchiveType?
     public let skipMacJunk: Bool
+    public let isArchiveRoot: Bool
+    public let batchID: UUID?
+
+    public init(
+        archiveURL: URL,
+        entry: ArchiveEntry,
+        suggestedName: String,
+        descendantPaths: [String],
+        descendantEntries: [ArchiveEntry],
+        password: String?,
+        codePage: CodePageOption,
+        explicitType: DetectedArchiveType?,
+        skipMacJunk: Bool,
+        isArchiveRoot: Bool = false,
+        batchID: UUID? = nil
+    ) {
+        self.archiveURL = archiveURL
+        self.entry = entry
+        self.suggestedName = suggestedName
+        self.descendantPaths = descendantPaths
+        self.descendantEntries = descendantEntries
+        self.password = password
+        self.codePage = codePage
+        self.explicitType = explicitType
+        self.skipMacJunk = skipMacJunk
+        self.isArchiveRoot = isArchiveRoot
+        self.batchID = batchID
+    }
 }
 
 public struct RepairTargetRequest: Identifiable, Sendable {
@@ -265,6 +293,28 @@ public final class ArchiveDocumentViewModel: ObservableObject {
 
     private var documentOperation: DocumentOperation?
     private var dragPromiseHandles: [UUID: ArchiveTaskHandle] = [:]
+    private var dragBatches: [UUID: DragBatchState] = [:]
+    private var dragProgressCount: Int = 0
+
+    private final class DragBatchState {
+        let id: UUID
+        var snapshots: [DragPromiseSnapshot] = []
+        var stagingDir: URL?
+        var extracted = false
+        var terminalError: (any Error)?
+        var remaining: Int = 0
+        var succeededCount: Int = 0
+
+        init(id: UUID) { self.id = id }
+
+        func cleanupStaging() {
+            guard let dir = stagingDir else { return }
+            stagingDir = nil
+            DispatchQueue.global(qos: .utility).async {
+                try? FileManager.default.removeItem(at: dir)
+            }
+        }
+    }
 
     private final class DocumentOperation: @unchecked Sendable {
         let handle = ArchiveTaskHandle()
@@ -2048,12 +2098,12 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         return dragNames?.byID[entry.id] ?? entry.name
     }
 
-    public func makeDragSnapshot(for entry: ArchiveEntry) -> DragPromiseSnapshot? {
+    public func makeDragSnapshot(for entry: ArchiveEntry, batchID: UUID? = nil) -> DragPromiseSnapshot? {
         guard let archiveURL else { return nil }
         let safeName = entry.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !safeName.isEmpty, safeName != ".", safeName != "..", !safeName.contains("/") else { return nil }
         let expandedEntries = entry.isDirectory ? expandSelectedEntriesForExtraction([entry]) : [entry]
-        return DragPromiseSnapshot(
+        let snapshot = DragPromiseSnapshot(
             archiveURL: archiveURL,
             entry: entry,
             suggestedName: suggestedDragName(for: entry),
@@ -2062,8 +2112,109 @@ public final class ArchiveDocumentViewModel: ObservableObject {
             password: sessionPassword,
             codePage: codePage,
             explicitType: explicitArchiveType,
-            skipMacJunk: skipMacJunkForDisplay
+            skipMacJunk: skipMacJunkForDisplay,
+            isArchiveRoot: false,
+            batchID: batchID
         )
+        if let batchID {
+            registerDragBatchSnapshot(snapshot, batchID: batchID)
+        }
+        return snapshot
+    }
+
+    /// Creates a drag snapshot for any sidebar directory node, including implicit directories and the archive root.
+    public func makeDirectoryDragSnapshot(for node: ArchiveDirectoryNode) -> DragPromiseSnapshot? {
+        guard let archiveURL else { return nil }
+        let normalized = node.fullPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        if normalized.isEmpty {
+            let rawStem = archiveURL.deletingPathExtension().lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
+            let folderName = (!rawStem.isEmpty && rawStem != "." && rawStem != ".." && !rawStem.contains("/")) ? rawStem : "Archive"
+            let syntheticRoot = ArchiveEntry(
+                path: folderName,
+                isDirectory: true,
+                size: nil,
+                packedSize: nil,
+                modifiedDate: nil,
+                isEncrypted: allEntries.contains(where: \.isEncrypted)
+            )
+            return DragPromiseSnapshot(
+                archiveURL: archiveURL,
+                entry: syntheticRoot,
+                suggestedName: folderName,
+                descendantPaths: allEntries.map(\.path),
+                descendantEntries: allEntries,
+                password: sessionPassword,
+                codePage: codePage,
+                explicitType: explicitArchiveType,
+                skipMacJunk: skipMacJunkForDisplay,
+                isArchiveRoot: true,
+                batchID: nil
+            )
+        }
+
+        let dirEntry: ArchiveEntry
+        if let existing = allEntries.first(where: { $0.isDirectory && $0.normalizedPath == normalized }) {
+            dirEntry = existing
+        } else {
+            let prefix = normalized + "/"
+            let firstChild = allEntries.first(where: { $0.normalizedPath.hasPrefix(prefix) })
+            dirEntry = ArchiveEntry(
+                path: normalized,
+                isDirectory: true,
+                size: nil,
+                packedSize: nil,
+                modifiedDate: firstChild?.modifiedDate,
+                isEncrypted: firstChild?.isEncrypted ?? false
+            )
+        }
+        return makeDragSnapshot(for: dirEntry, batchID: nil)
+    }
+
+    public func discardDragBatch(_ batchID: UUID) {
+        if let batch = dragBatches.removeValue(forKey: batchID) {
+            batch.cleanupStaging()
+        }
+    }
+
+    private func registerDragBatchSnapshot(_ snapshot: DragPromiseSnapshot, batchID: UUID) {
+        // Bound unconsumed drags in case a drag session is cancelled before any promise fires.
+        if dragBatches.count >= 16 {
+            let staleIDs = dragBatches.values.filter { !$0.extracted }.map(\.id)
+            for id in staleIDs where id != batchID {
+                dragBatches.removeValue(forKey: id)?.cleanupStaging()
+            }
+        }
+        let batch = dragBatches[batchID] ?? {
+            let created = DragBatchState(id: batchID)
+            dragBatches[batchID] = created
+            return created
+        }()
+        batch.snapshots.append(snapshot)
+        batch.remaining += 1
+    }
+
+    private func beginDragProgress(title: String, detail: String?) -> Bool {
+        dragProgressCount += 1
+        guard documentOperation == nil else { return false }
+        activeTaskCancellable = true
+        activeTask = ArchiveTaskProgress(title: title, fractionCompleted: -1, currentItem: detail ?? "")
+        return true
+    }
+
+    private func updateDragProgress(_ progress: ArchiveTaskProgress) {
+        guard documentOperation == nil, dragProgressCount > 0 else { return }
+        activeTask = ArchiveTaskProgress(
+            title: L10n.s("正在拖出提取"),
+            fractionCompleted: progress.fractionCompleted,
+            currentItem: progress.currentItem
+        )
+    }
+
+    private func endDragProgress() {
+        dragProgressCount = max(0, dragProgressCount - 1)
+        if dragProgressCount == 0 && documentOperation == nil {
+            activeTask = nil
+        }
     }
 
     public func fulfillDragPromise(snapshot: DragPromiseSnapshot, to destinationFileURL: URL) async throws {
@@ -2073,10 +2224,34 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         }
         // Finder can request several promises from one drag. Keep the archive stable until all of them finish.
         guard documentOperation == nil, !isLoadingArchive else { throw ArchiveEngineError.cancelled }
+
         let id = UUID()
         let handle = ArchiveTaskHandle()
         dragPromiseHandles[id] = handle
         defer { dragPromiseHandles[id] = nil }
+
+        // Multi-item drag batch: extract all dragged entries in a single 7zz pass so solid archives
+        // (7z / rar / tar.gz) are never scanned N times.
+        if let batchID = snapshot.batchID,
+           let batch = dragBatches[batchID],
+           batch.snapshots.count > 1 {
+            try await fulfillBatchedDragPromise(snapshot: snapshot, batch: batch, to: destinationFileURL, handle: handle)
+            return
+        }
+
+        _ = beginDragProgress(title: L10n.s("正在拖出提取"), detail: snapshot.suggestedName)
+        defer { endDragProgress() }
+
+        let expectedBytes: UInt64 = snapshot.descendantEntries.reduce(0) { acc, item in
+            guard !item.isDirectory, let size = item.uncompressedSize else { return acc }
+            let (sum, overflow) = acc.addingReportingOverflow(size)
+            return overflow ? UInt64.max : sum
+        }
+        let progressCallback: @Sendable (ArchiveTaskProgress) -> Void = { [weak self] progress in
+            Task { @MainActor [weak self] in
+                self?.updateDragProgress(progress)
+            }
+        }
 
         let ((), password) = try await runPasswordProtectedOperation(
             startingPassword: (archiveURL == snapshot.archiveURL ? sessionPassword : nil) ?? snapshot.password,
@@ -2095,7 +2270,21 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                 }
             }
 
-            if snapshot.entry.isDirectory {
+            if snapshot.isArchiveRoot {
+                try await SevenZipEngine.shared.extractEntries(
+                    from: snapshot.archiveURL,
+                    entries: nil,
+                    destination: stagingDir,
+                    password: password,
+                    codePage: snapshot.codePage,
+                    explicitType: snapshot.explicitType,
+                    skipMacJunk: snapshot.skipMacJunk,
+                    keepDirectoryStructure: true,
+                    totalExpectedBytes: expectedBytes,
+                    taskHandle: handle,
+                    onProgress: progressCallback
+                )
+            } else if snapshot.entry.isDirectory {
                 try await SevenZipEngine.shared.extractEntries(
                     from: snapshot.archiveURL,
                     entries: snapshot.descendantPaths,
@@ -2105,7 +2294,9 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                     explicitType: snapshot.explicitType,
                     skipMacJunk: snapshot.skipMacJunk,
                     keepDirectoryStructure: true,
-                    taskHandle: handle
+                    totalExpectedBytes: expectedBytes,
+                    taskHandle: handle,
+                    onProgress: progressCallback
                 )
             } else {
                 _ = try await SevenZipEngine.shared.extractSingleFileToTemp(
@@ -2120,7 +2311,16 @@ public final class ArchiveDocumentViewModel: ObservableObject {
             }
             try await ArchiveProcess.perform(handle: handle) { handle in
                 let stagedItem: URL
-                if snapshot.entry.isDirectory {
+                if snapshot.isArchiveRoot {
+                    try SmartExtractService.validateStagedDirectory(stagingDir, taskHandle: handle)
+                    if snapshot.skipMacJunk {
+                        try SmartExtractService.stripMacJunk(in: stagingDir, taskHandle: handle)
+                    }
+                    try SmartExtractService.redecodeStagedPathsIfNeeded(
+                        in: stagingDir, entries: snapshot.descendantEntries, taskHandle: handle
+                    )
+                    stagedItem = stagingDir
+                } else if snapshot.entry.isDirectory {
                     try SmartExtractService.validateStagedDirectory(stagingDir, taskHandle: handle)
                     if snapshot.skipMacJunk {
                         try SmartExtractService.stripMacJunk(in: stagingDir, taskHandle: handle)
@@ -2138,6 +2338,133 @@ public final class ArchiveDocumentViewModel: ObservableObject {
             }
         }
         cacheSessionPassword(password, for: snapshot.archiveURL)
+    }
+
+    private func fulfillBatchedDragPromise(
+        snapshot: DragPromiseSnapshot,
+        batch: DragBatchState,
+        to destinationFileURL: URL,
+        handle: ArchiveTaskHandle
+    ) async throws {
+        let totalCount = batch.snapshots.count
+        _ = beginDragProgress(
+            title: L10n.s("正在拖出提取"),
+            detail: L10n.f("%@ 等 %d 项", batch.snapshots.first?.suggestedName ?? snapshot.suggestedName, totalCount)
+        )
+        defer {
+            endDragProgress()
+            batch.remaining -= 1
+            if batch.remaining <= 0 {
+                batch.cleanupStaging()
+                dragBatches.removeValue(forKey: batch.id)
+            }
+        }
+
+        if let err = batch.terminalError {
+            throw err
+        }
+
+        if !batch.extracted {
+            var seenPaths: Set<String> = []
+            var allPaths: [String] = []
+            var allBatchEntries: [ArchiveEntry] = []
+            var totalBytes: UInt64 = 0
+            for item in batch.snapshots {
+                for entry in item.descendantEntries {
+                    if seenPaths.insert(entry.path).inserted {
+                        allPaths.append(entry.path)
+                        allBatchEntries.append(entry)
+                        if !entry.isDirectory, let size = entry.uncompressedSize {
+                            let (sum, overflow) = totalBytes.addingReportingOverflow(size)
+                            totalBytes = overflow ? UInt64.max : sum
+                        }
+                    }
+                }
+            }
+
+            let batchPaths = allPaths
+            let batchEntries = allBatchEntries
+            let expectedBytes = totalBytes
+
+            let progressCallback: @Sendable (ArchiveTaskProgress) -> Void = { [weak self] progress in
+                Task { @MainActor [weak self] in
+                    self?.updateDragProgress(progress)
+                }
+            }
+
+            do {
+                let (stagingDir, password) = try await runPasswordProtectedOperation(
+                    startingPassword: (archiveURL == snapshot.archiveURL ? sessionPassword : nil) ?? snapshot.password,
+                    title: L10n.s("输入密码以拖出提取"),
+                    subtitle: L10n.f("「%@」位于加密压缩包内。", snapshot.entry.name)
+                ) { password in
+                    let dir = try await ArchiveProcess.perform(handle: handle) { _ in
+                        guard !SmartExtractService.isSameFile(snapshot.archiveURL, destinationFileURL) else {
+                            throw ArchiveEngineError.unsupportedOperation(L10n.s("请选择不同于原压缩包的临时文件位置。"))
+                        }
+                        return try ArchiveProcess.makeTemporaryDirectory()
+                    }
+                    do {
+                        try await SevenZipEngine.shared.extractEntries(
+                            from: snapshot.archiveURL,
+                            entries: batchPaths,
+                            destination: dir,
+                            password: password,
+                            codePage: snapshot.codePage,
+                            explicitType: snapshot.explicitType,
+                            skipMacJunk: snapshot.skipMacJunk,
+                            keepDirectoryStructure: true,
+                            totalExpectedBytes: expectedBytes,
+                            taskHandle: handle,
+                            onProgress: progressCallback
+                        )
+                        try await ArchiveProcess.perform(handle: handle) { handle in
+                            try SmartExtractService.validateStagedDirectory(dir, taskHandle: handle)
+                            if snapshot.skipMacJunk {
+                                try SmartExtractService.stripMacJunk(in: dir, taskHandle: handle)
+                            }
+                            try SmartExtractService.redecodeStagedPathsIfNeeded(
+                                in: dir, entries: batchEntries, taskHandle: handle
+                            )
+                        }
+                        return dir
+                    } catch {
+                        DispatchQueue.global(qos: .utility).async {
+                            try? FileManager.default.removeItem(at: dir)
+                        }
+                        throw error
+                    }
+                }
+                cacheSessionPassword(password, for: snapshot.archiveURL)
+                batch.stagingDir = stagingDir
+                batch.extracted = true
+            } catch {
+                batch.terminalError = error
+                throw error
+            }
+        }
+
+        guard let stagingDir = batch.stagingDir else {
+            throw ArchiveEngineError.cancelled
+        }
+
+        try await ArchiveProcess.perform(handle: handle) { handle in
+            guard !SmartExtractService.isSameFile(snapshot.archiveURL, destinationFileURL) else {
+                throw ArchiveEngineError.unsupportedOperation(L10n.s("请选择不同于原压缩包的临时文件位置。"))
+            }
+            let stagedItem: URL
+            if snapshot.entry.isDirectory {
+                stagedItem = try SmartExtractService.stagedDirectory(
+                    at: snapshot.entry.normalizedPath, in: stagingDir, taskHandle: handle
+                )
+            } else {
+                stagedItem = try SmartExtractService.stagedFile(
+                    at: snapshot.entry.normalizedPath, in: stagingDir, taskHandle: handle
+                )
+            }
+            try SmartExtractService.copyAndReplace(stagedItem, at: destinationFileURL, taskHandle: handle)
+        }
+        batch.succeededCount += 1
     }
 
     private func expandSelectedEntriesForExtraction(_ entries: [ArchiveEntry]) -> [ArchiveEntry] {
@@ -2423,6 +2750,9 @@ public final class ArchiveDocumentViewModel: ObservableObject {
 
     public func cancelActiveTask() {
         documentOperation?.handle.cancel()
+        for handle in dragPromiseHandles.values {
+            handle.cancel()
+        }
     }
 
     public func promptForPassword(

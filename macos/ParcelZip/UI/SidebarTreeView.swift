@@ -1,4 +1,6 @@
+@preconcurrency import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 public struct SidebarTreeView: View {
     @ObservedObject public var viewModel: ArchiveDocumentViewModel
@@ -38,7 +40,11 @@ public struct SidebarTreeView: View {
                                 isSelected: viewModel.selectedDirectoryPath == row.node.fullPath,
                                 selectionNamespace: selectionNamespace,
                                 onToggle: { toggleExpansion(of: row.node.fullPath) },
-                                onSelect: { viewModel.navigateToDirectory(row.node.fullPath) }
+                                onSelect: { viewModel.navigateToDirectory(row.node.fullPath) },
+                                makeDragProvider: {
+                                    guard let snapshot = viewModel.makeDirectoryDragSnapshot(for: row.node) else { return nil }
+                                    return ArchiveDragPromiseController.makeProvider(for: snapshot, viewModel: viewModel)
+                                }
                             )
                             .transition(PZMotion.reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -6)))
                         }
@@ -159,6 +165,7 @@ private struct DirectoryRowView: View {
     let selectionNamespace: Namespace.ID
     let onToggle: () -> Void
     let onSelect: () -> Void
+    let makeDragProvider: () -> NSFilePromiseProvider?
 
     @State private var isHovering: Bool = false
 
@@ -205,7 +212,13 @@ private struct DirectoryRowView: View {
                     )
             }
             .contentShape(Rectangle())
-            .onTapGesture(perform: onSelect)
+            .overlay {
+                SidebarFolderDragOverlay(
+                    label: node.name,
+                    onSelect: onSelect,
+                    makeDragProvider: makeDragProvider
+                )
+            }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         }
@@ -231,5 +244,102 @@ private struct DirectoryRowView: View {
             withAnimation(PZMotion.hover) { isHovering = hovering }
         }
         .accessibilityElement(children: .contain)
+    }
+}
+
+/// Transparent AppKit mouse handler enabling click-to-select and native NSFilePromiseProvider
+/// drag-out directly from sidebar directory rows to Desktop / Finder.
+private struct SidebarFolderDragOverlay: NSViewRepresentable {
+    let label: String
+    let onSelect: () -> Void
+    let makeDragProvider: () -> NSFilePromiseProvider?
+
+    func makeNSView(context: Context) -> SidebarDragHostView {
+        let view = SidebarDragHostView()
+        view.label = label
+        view.onSelect = onSelect
+        view.makeDragProvider = makeDragProvider
+        return view
+    }
+
+    func updateNSView(_ nsView: SidebarDragHostView, context: Context) {
+        nsView.label = label
+        nsView.onSelect = onSelect
+        nsView.makeDragProvider = makeDragProvider
+    }
+}
+
+private final class SidebarDragHostView: NSView, NSDraggingSource {
+    var label: String = ""
+    var onSelect: (() -> Void)?
+    var makeDragProvider: (() -> NSFilePromiseProvider?)?
+
+    private var mouseDownEvent: NSEvent?
+    private var mouseDownPoint: NSPoint = .zero
+    private var didStartDrag = false
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        mouseDownEvent = event
+        mouseDownPoint = convert(event.locationInWindow, from: nil)
+        didStartDrag = false
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard !didStartDrag else { return }
+        let current = convert(event.locationInWindow, from: nil)
+        let dist = hypot(current.x - mouseDownPoint.x, current.y - mouseDownPoint.y)
+        guard dist >= 4 else { return }
+
+        didStartDrag = true
+        guard let provider = makeDragProvider?() else { return }
+        let item = NSDraggingItem(pasteboardWriter: provider)
+        let preview = Self.makeFolderDragImage(label: label)
+        let origin = NSPoint(x: current.x - 16, y: current.y - preview.size.height / 2)
+        item.setDraggingFrame(NSRect(origin: origin, size: preview.size), contents: preview)
+        beginDraggingSession(with: [item], event: mouseDownEvent ?? event, source: self)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        defer {
+            mouseDownEvent = nil
+            didStartDrag = false
+        }
+        guard !didStartDrag else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        if bounds.contains(point) {
+            onSelect?()
+        }
+    }
+
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        context == .outsideApplication ? .copy : []
+    }
+
+    private static func makeFolderDragImage(label: String) -> NSImage {
+        let icon = NSWorkspace.shared.icon(for: .folder)
+        let title = label.count > 26 ? String(label.prefix(25)) + "…" : label
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 12.5, weight: .medium),
+            .foregroundColor: NSColor.labelColor
+        ]
+        let textSize = (title as NSString).size(withAttributes: attrs)
+        let width = min(240, max(72, ceil(textSize.width) + 42))
+        let height: CGFloat = 28
+        return NSImage(size: NSSize(width: width, height: height), flipped: false) { _ in
+            let bgRect = NSRect(x: 0.5, y: 0.5, width: width - 1, height: height - 1)
+            let path = NSBezierPath(roundedRect: bgRect, xRadius: 7, yRadius: 7)
+            NSColor.windowBackgroundColor.withAlphaComponent(0.92).setFill()
+            path.fill()
+            NSColor.separatorColor.withAlphaComponent(0.6).setStroke()
+            path.lineWidth = 1
+            path.stroke()
+
+            icon.draw(in: NSRect(x: 6, y: 4, width: 20, height: 20))
+            let textRect = NSRect(x: 31, y: (height - textSize.height) / 2, width: width - 38, height: textSize.height)
+            (title as NSString).draw(in: textRect, withAttributes: attrs)
+            return true
+        }
     }
 }

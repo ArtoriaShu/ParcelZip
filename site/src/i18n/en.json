@@ -243,7 +243,8 @@
   "next.empty": "No matching files",
   "iter.previous": "Previous release",
   "iter.next": "Next release",
-  "d.dec13": "Dec 13"
+  "d.dec13": "Dec 13",
+  "d.dec14": "Dec 14"
  },
  "lanes": {
   "engine": "Engine",
@@ -998,10 +999,29 @@
    ]
   },
   {
+   "t": "Native drag-out across both platforms",
+   "s": "Zero-latency deferred Win32 OLE drag-out with a live floating preview card on Windows, plus sidebar directory drag-out and single-pass batched drag extraction on macOS.",
+   "b": [
+    "1.6.2",
+    "Windows",
+    "macOS"
+   ],
+   "c": [
+    "Zero-latency deferred Win32 OLE drag-out (CF_HDROP + IAsyncOperation) with live click-through drag icon overlay",
+    "Sidebar folder & archive-root drag-out across both Windows and macOS",
+    "Single-pass batched multi-item drag extraction & cancellable progress HUD on macOS",
+    "Fixed nested subfolder drag-out path promotion, OLE init, and WebView2 capture conflicts on Windows"
+   ],
+   "a": [
+    "Drag files or folders straight to Desktop, Finder, or Explorer with instant visual feedback",
+    "Preserves download provenance (quarantine / Mark-of-the-Web) and avoids rescanning solid archives"
+   ]
+  },
+  {
    "t": "Next",
    "s": "In the works: this website and package managers. Homebrew and Scoop are live; winget is under review.",
    "b": [
-    "1.6.1"
+    "1.6.2"
    ],
    "c": [
     "Website",

@@ -4,6 +4,7 @@
 "%@ 压缩包" = "%@ archive";
 "%@ 压缩文件" = "%@ compressed file";
 "%@ 压缩的 TAR 归档" = "%@-compressed TAR archive";
+"%@ 等 %d 项" = "%@ and %d items";
 "%@（第 %d 层）" = "%@ (Layer %d)";
 "%d / %d 字节" = "%d / %d bytes";
 "%d × %d 像素" = "%d × %d px";
@@ -506,6 +507,7 @@
 "正在导出 %@" = "Exporting %@";
 "正在执行修复…" = "Repairing archive…";
 "正在抢救文件" = "Salvaging Files";
+"正在拖出提取" = "Extracting dragged items";
 "正在提取 %@" = "Extracting %@";
 "正在提取 %@（%@）" = "Extracting %@ (%@)";
 "正在提取 %d 个项目" = "Extracting %d items";

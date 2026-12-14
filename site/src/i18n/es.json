@@ -243,7 +243,8 @@
   "next.empty": "No hay archivos coincidentes",
   "iter.previous": "Versión anterior",
   "iter.next": "Versión siguiente",
-  "d.dec13": "13 dic."
+  "d.dec13": "13 dic.",
+  "d.dec14": "14 dic."
  },
  "lanes": {
   "engine": "Motor",
@@ -998,10 +999,29 @@
    ]
   },
   {
+   "t": "Extracción nativa por arrastre renovada en ambas plataformas",
+   "s": "Arrastre OLE Win32 diferido sin latencia con tarjeta flotante en Windows, más arrastre desde la barra lateral y extracción por lotes en macOS.",
+   "b": [
+    "1.6.2",
+    "Windows",
+    "macOS"
+   ],
+   "c": [
+    "Arrastre OLE Win32 diferido (CF_HDROP + IAsyncOperation) con vista previa flotante transparente a clics",
+    "Arrastre directo de carpetas y raíz del archivo desde la barra lateral en Windows y macOS",
+    "Extracción por lotes en una sola pasada para selecciones múltiples (sin reescanear archivos sólidos) y progreso cancelable en macOS",
+    "Corrección de rutas padre sobrantes, inicialización OLE y conflictos de captura de WebView2 en Windows"
+   ],
+   "a": [
+    "Arrastra archivos o carpetas al Escritorio, Finder o Explorador con respuesta visual inmediata",
+    "Mantiene la procedencia de descarga y acelera archivos grandes o sólidos"
+   ]
+  },
+  {
    "t": "Próxima versión",
    "s": "En curso: este sitio y los gestores de paquetes. Homebrew y Scoop ya están disponibles; winget está en revisión.",
    "b": [
-    "1.6.1"
+    "1.6.2"
    ],
    "c": [
     "Sitio web",
