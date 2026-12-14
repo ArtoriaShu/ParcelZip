@@ -244,7 +244,15 @@
   "iter.previous": "上一版本",
   "iter.next": "下一版本",
   "d.dec13": "12 月 13 日",
-  "d.dec14": "12 月 14 日"
+  "d.dec14": "12 月 14 日",
+  "dl.preparing": "正在準備下載",
+  "dl.started": "已開始下載",
+  "dl.fb.win.setup": "下載完成後雙擊安裝即可，已內建 8 種語言與執行環境。",
+  "dl.fb.win.port": "解壓到任意資料夾即可執行 ParcelZip.exe，免安裝。",
+  "dl.fb.win.lite": "解壓後執行 ParcelZip.exe（需已安裝 .NET 10 桌面執行階段）。",
+  "dl.fb.copysha": "複製 SHA-256",
+  "dl.fb.copied": "已複製 SHA-256",
+  "dl.fb.retry": "重新下載"
  },
  "lanes": {
   "engine": "解壓縮引擎",

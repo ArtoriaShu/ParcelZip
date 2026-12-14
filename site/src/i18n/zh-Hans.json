@@ -244,7 +244,15 @@
   "iter.previous": "上一版本",
   "iter.next": "下一版本",
   "d.dec13": "12 月 13 日",
-  "d.dec14": "12 月 14 日"
+  "d.dec14": "12 月 14 日",
+  "dl.preparing": "正在准备下载",
+  "dl.started": "已开始下载",
+  "dl.fb.win.setup": "下载完成后双击安装即可，已内置 8 种语言与运行库。",
+  "dl.fb.win.port": "解压到任意文件夹即可运行 ParcelZip.exe，绿色免安装。",
+  "dl.fb.win.lite": "解压后运行 ParcelZip.exe（需本机已安装 .NET 10 桌面运行时）。",
+  "dl.fb.copysha": "复制 SHA-256",
+  "dl.fb.copied": "已复制 SHA-256",
+  "dl.fb.retry": "重新下载"
  },
  "lanes": {
   "engine": "解压引擎",

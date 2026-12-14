@@ -1,30 +1,30 @@
 {
-  "version": "1.6.1",
-  "date": "2026-12-13",
+  "version": "1.6.2",
+  "date": "2026-12-14",
   "assets": {
     "dmg": {
-      "name": "ParcelZip-1.6.1-arm64.dmg",
-      "url": "https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.1/ParcelZip-1.6.1-arm64.dmg",
-      "bytes": 6781440,
-      "sha256": "c6917baa46e59d536b1a2838dac04f1a3bcb0bf5c6b6bca2872cf0a5d0ef2660"
+      "name": "ParcelZip-1.6.2-arm64.dmg",
+      "url": "https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.2/ParcelZip-1.6.2-arm64.dmg",
+      "bytes": 6813352,
+      "sha256": "279708b5817ca8307d6d16bb5b53bb22a609539581fb2a98cdf6fa7f8d6d89b2"
     },
     "setup": {
-      "name": "ParcelZip-1.6.1-windows-x64-setup.exe",
-      "url": "https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.1/ParcelZip-1.6.1-windows-x64-setup.exe",
-      "bytes": 43072680,
-      "sha256": "720ed748db35c08e037f698ce088a829f0b92bf42ac8bf4e3d868cd097f4b84f"
+      "name": "ParcelZip-1.6.2-windows-x64-setup.exe",
+      "url": "https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.2/ParcelZip-1.6.2-windows-x64-setup.exe",
+      "bytes": 43086956,
+      "sha256": "1b210daf2c14efdc460d75fd6ddb03ea538ffe1adef6d961f3f802038e66c5c2"
     },
     "portable": {
-      "name": "ParcelZip-1.6.1-windows-x64-portable.zip",
-      "url": "https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.1/ParcelZip-1.6.1-windows-x64-portable.zip",
-      "bytes": 56590190,
-      "sha256": "4f8d2ac09a3ba9f7b9430760193d2dd1021338b49e4def1e38ecdec29448feb9"
+      "name": "ParcelZip-1.6.2-windows-x64-portable.zip",
+      "url": "https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.2/ParcelZip-1.6.2-windows-x64-portable.zip",
+      "bytes": 56608256,
+      "sha256": "52e8d86c1464f7f9a6369b6f276ed4628e4755de1b8909b766397fcb37112074"
     },
     "lightweight": {
-      "name": "ParcelZip-1.6.1-windows-x64-lightweight.zip",
-      "url": "https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.1/ParcelZip-1.6.1-windows-x64-lightweight.zip",
-      "bytes": 8910858,
-      "sha256": "c8211fd20906b23140bf8cbbc4de897708f7b35b665e491f59f4e2e980902cea"
+      "name": "ParcelZip-1.6.2-windows-x64-lightweight.zip",
+      "url": "https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.2/ParcelZip-1.6.2-windows-x64-lightweight.zip",
+      "bytes": 8928923,
+      "sha256": "796eb08f20795fbc1555d7acf95515c2b3ded52bea2ceb8e10b65b4d98a58e71"
     }
   }
 }

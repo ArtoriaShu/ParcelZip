@@ -42,8 +42,8 @@ KINDS = {
     "lightweight": "-windows-x64-lightweight.zip",
 }
 # Folders under src/assets/ that the page uses: real app captures, the web encodes of the promo film,
-# and the app icon (from macos/Resources/AppIcon.icns) for the first-launch guide.
-ASSETS = ["shot", "film", "brand"]
+# the app icon (from macos/Resources/AppIcon.icns) for the first-launch guide, and the lazy liquid-glass runtime.
+ASSETS = ["shot", "film", "brand", "glass"]
 IN_ACTIONS = os.environ.get("GITHUB_ACTIONS") == "true"
 
 

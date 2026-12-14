@@ -244,7 +244,15 @@
   "iter.previous": "Vorherige Version",
   "iter.next": "Nächste Version",
   "d.dec13": "13. Dez.",
-  "d.dec14": "14. Dez."
+  "d.dec14": "14. Dez.",
+  "dl.preparing": "Download startet",
+  "dl.started": "Download gestartet",
+  "dl.fb.win.setup": "Installer nach dem Download ausführen — inkl. 8 Sprachen und Runtime.",
+  "dl.fb.win.port": "ZIP entpacken und ParcelZip.exe direkt starten — ohne Installation.",
+  "dl.fb.win.lite": "Entpacken und ParcelZip.exe starten (.NET 10 Desktop Runtime erforderlich).",
+  "dl.fb.copysha": "SHA-256 kopieren",
+  "dl.fb.copied": "SHA-256 kopiert",
+  "dl.fb.retry": "Erneut laden"
  },
  "lanes": {
   "engine": "Engine",

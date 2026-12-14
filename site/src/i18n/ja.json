@@ -244,7 +244,15 @@
   "iter.previous": "前のバージョン",
   "iter.next": "次のバージョン",
   "d.dec13": "12 月 13 日",
-  "d.dec14": "12 月 14 日"
+  "d.dec14": "12 月 14 日",
+  "dl.preparing": "ダウンロード準備中",
+  "dl.started": "ダウンロード開始",
+  "dl.fb.win.setup": "完了後にインストーラーを実行してください（8言語・ランタイム同梱）。",
+  "dl.fb.win.port": "ZIPを展開して ParcelZip.exe を実行するだけです（インストール不要）。",
+  "dl.fb.win.lite": "展開して ParcelZip.exe を実行します（.NET 10 Desktop Runtime が必要）。",
+  "dl.fb.copysha": "SHA-256 をコピー",
+  "dl.fb.copied": "SHA-256 をコピーしました",
+  "dl.fb.retry": "再ダウンロード"
  },
  "lanes": {
   "engine": "エンジン",

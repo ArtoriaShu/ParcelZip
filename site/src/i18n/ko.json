@@ -244,7 +244,15 @@
   "iter.previous": "이전 버전",
   "iter.next": "다음 버전",
   "d.dec13": "12월 13일",
-  "d.dec14": "12월 14일"
+  "d.dec14": "12월 14일",
+  "dl.preparing": "다운로드 준비 중",
+  "dl.started": "다운로드 시작됨",
+  "dl.fb.win.setup": "완료 후 설치 파일을 실행하세요. 8개 언어와 런타임이 포함됩니다.",
+  "dl.fb.win.port": "ZIP 압축을 풀고 ParcelZip.exe를 바로 실행하세요(설치 불필요).",
+  "dl.fb.win.lite": "압축을 풀고 ParcelZip.exe를 실행하세요(.NET 10 Desktop Runtime 필요).",
+  "dl.fb.copysha": "SHA-256 복사",
+  "dl.fb.copied": "SHA-256 복사됨",
+  "dl.fb.retry": "다시 다운로드"
  },
  "lanes": {
   "engine": "엔진",
