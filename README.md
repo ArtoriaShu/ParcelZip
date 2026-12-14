@@ -6,156 +6,189 @@
   <img src="docs/images/parcelzip_banner_light.svg" width="100%" alt="ParcelZip — Beyond extraction." />
 </picture>
 
-**Open nested archives, preview what’s inside, and drag out just the files you need.**
+<br />
+
+**Native cross-platform archive manager for macOS and Windows.**<br />
+Open disguised and nested archives directly, preview files without extracting, and drag out only what you need.
 
 <p>
-  <a href="https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.2/ParcelZip-1.6.2-arm64.dmg"><img src="docs/images/download-mac.svg" width="224" alt="Download for macOS 14+ · Apple silicon · DMG" /></a>
-  &nbsp;
-  <a href="https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.2/ParcelZip-1.6.2-windows-x64-setup.exe"><img src="docs/images/download-win.svg" width="224" alt="Download for Windows 10/11 · x64 · EXE" /></a>
+  <a href="https://github.com/ArtoriaShu/ParcelZip/releases/tag/v1.6.2"><img src="https://img.shields.io/badge/release-v1.6.2-E85D3F?style=flat-square" alt="Release v1.6.2" /></a>
+  <img src="https://img.shields.io/badge/platform-macOS%2014%2B%20%C2%B7%20Windows%2010%2F11-18181B?style=flat-square" alt="Platforms" />
+  <img src="https://img.shields.io/badge/engine-7--Zip%2026.02-3F3F46?style=flat-square" alt="7-Zip 26.02" />
+  <img src="https://img.shields.io/badge/languages-8-3F3F46?style=flat-square" alt="8 Languages" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-16A34A?style=flat-square" alt="GPL-3.0 License" /></a>
 </p>
 
-[Website](https://artoriashu.github.io/ParcelZip/)　·　[Watch the demo](https://artoriashu.github.io/ParcelZip/#film)　·　[Release notes](https://github.com/ArtoriaShu/ParcelZip/releases/tag/v1.6.2)　·　[简体中文](README.zh-CN.md)
+<p>
+  <a href="https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.2/ParcelZip-1.6.2-arm64.dmg"><img src="docs/images/download-mac.svg" width="256" alt="Download for macOS 14+ · Apple silicon · DMG" /></a>
+  &nbsp;&nbsp;
+  <a href="https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.2/ParcelZip-1.6.2-windows-x64-setup.exe"><img src="docs/images/download-win.svg" width="256" alt="Download for Windows 10/11 · x64 · EXE" /></a>
+</p>
 
-<sub>Free and open source · 8 languages · 7-Zip 26.02</sub>
+<p>
+  <a href="https://artoriashu.github.io/ParcelZip/"><strong>Website</strong></a> ·
+  <a href="https://artoriashu.github.io/ParcelZip/#film">Watch Demo</a> ·
+  <a href="https://github.com/ArtoriaShu/ParcelZip/releases/tag/v1.6.2">Release Notes</a> ·
+  <a href="README.zh-CN.md">简体中文</a>
+</p>
 
 </div>
 
-## Choose your download
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="site/src/assets/shot/mac-en.webp" alt="ParcelZip on macOS" />
+      <br />
+      <sub><strong>macOS</strong> · SwiftUI + AppKit + Finder Sync</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="site/src/assets/shot/win-en.webp" alt="ParcelZip on Windows" />
+      <br />
+      <sub><strong>Windows</strong> · .NET 10 + WebView2 + Win11 Explorer</sub>
+    </td>
+  </tr>
+</table>
 
-| System | Recommended | Portable |
-| --- | --- | --- |
-| macOS 14+ · Apple silicon | [Disk image](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.2/ParcelZip-1.6.2-arm64.dmg) with Finder extension | — |
-| Windows 10/11 · x64 | [Installer](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.2/ParcelZip-1.6.2-windows-x64-setup.exe) with .NET included | [Self-contained ZIP](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.2/ParcelZip-1.6.2-windows-x64-portable.zip) · [Lightweight ZIP](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.2/ParcelZip-1.6.2-windows-x64-lightweight.zip) |
+> [!TIP]
+> **New in [v1.6.2](https://github.com/ArtoriaShu/ParcelZip/releases/tag/v1.6.2)** — Full native drag-out extraction across list, grid, and sidebar directory trees on both platforms: zero-latency deferred Win32 OLE drag-out with `IAsyncOperation`, live click-through floating drag preview, and clean subfolder promotion on Windows; plus sidebar folder/root drag-out, single-pass batched extraction for solid archives, and a cancellable drag HUD on macOS.
 
-The lightweight ZIP requires .NET 10 Desktop Runtime. [All releases and SHA-256 checksums](https://github.com/ArtoriaShu/ParcelZip/releases).
+---
 
-<details open>
-<summary><strong>First launch on macOS and Finder integration</strong></summary>
+## Installation
 
-Drag ParcelZip into Applications. The community build is ad-hoc signed. If Gatekeeper blocks it, verify the DMG against the release checksum and confirm you trust the source before running the following command.
+### Direct Downloads
 
-```bash
-xattr -dr com.apple.quarantine /Applications/ParcelZip.app
-```
+| Platform | Recommended | Portable |
+| :--- | :--- | :--- |
+| **macOS 14+ (Apple Silicon)** | [ParcelZip-1.6.2-arm64.dmg](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.2/ParcelZip-1.6.2-arm64.dmg) — App + Finder extension | — |
+| **Windows 10/11 (x64)** | [ParcelZip-1.6.2-windows-x64-setup.exe](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.2/ParcelZip-1.6.2-windows-x64-setup.exe) — Self-contained 8-language installer | [Self-contained ZIP](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.2/ParcelZip-1.6.2-windows-x64-portable.zip) · [Lightweight ZIP](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.6.2/ParcelZip-1.6.2-windows-x64-lightweight.zip) *(requires .NET 10 Desktop Runtime)* |
 
-Enable the Finder extension during onboarding or in Settings. You can skip file associations and set them later.
+All release packages and SHA-256 checksums are published on the [Releases page](https://github.com/ArtoriaShu/ParcelZip/releases).
 
-</details>
+### Package Managers
 
-<details>
-<summary><strong>Install with Homebrew or Scoop</strong></summary>
-
-macOS (Homebrew):
+**macOS (Homebrew)**
 
 ```bash
 brew trust artoriashu/tap
 brew install --cask artoriashu/tap/parcelzip && xattr -dr com.apple.quarantine /Applications/ParcelZip.app
 ```
 
-Windows (Scoop):
+**Windows (Scoop)**
 
 ```powershell
 scoop bucket add artoriashu https://github.com/ArtoriaShu/scoop-bucket
 scoop install artoriashu/parcelzip
 ```
 
-</details>
+> [!NOTE]
+> **First launch on macOS**: Drag `ParcelZip.app` into **Applications**. Community builds are ad-hoc signed—if Gatekeeper blocks first launch, verify the DMG SHA-256 checksum and run:
+>
+> ```bash
+> xattr -dr com.apple.quarantine /Applications/ParcelZip.app
+> ```
+>
+> Enable the Finder Sync extension during onboarding or in **Settings** (file associations are optional and can be configured anytime).
 
-## Find a file inside an archive
+---
 
-Open a ZIP hidden in a video or image without renaming it. Double-click an inner archive to go deeper. Press **Space** to see the selected file, then drag it to Finder or Explorer.
+## Core Capabilities
 
-<img src="site/src/assets/workspace-en.svg" width="100%" alt="Folder tree, file list and image preview" />
+| Capability | Highlights |
+| :--- | :--- |
+| **Beyond Extensions** | Open archives disguised as `.mp4`, `.jpg`, or `.png` without renaming; strip media prefixes or salvage readable entries from damaged files. |
+| **Beyond Layers** | Drill into nested archives via breadcrumbs or unpack a multi-layer chain all the way to the innermost files in one click. |
+| **Beyond Archives** | Preview images, RAW photos, PDF/Office docs, Markdown, subtitles, fonts, 100+ code formats, media, and Hex without extracting. |
+| **Native Drag-Out** | Drag files, folders, or sidebar tree roots directly to Finder, Explorer, or the desktop—preserving download provenance marks. |
+| **Encoding Switcher** | Switch between `GBK`, `Shift-JIS`, `Big5`, and `EUC-KR` directly in the toolbar to fix garbled archive filenames. |
+| **Create & Edit** | Create `.zip`, `.7z`, and `.tar.*` (Store `-mx=0`, AES-256, header encryption, split volumes), edit entries/comments in place, and build Windows SFX `.exe` archives. |
 
-**[New in v1.6.2](https://github.com/ArtoriaShu/ParcelZip/releases/tag/v1.6.2)**  Full native drag-out extraction across list, grid, and sidebar directory trees on both platforms: zero-latency deferred Win32 OLE drag-out with `IAsyncOperation`, live click-through floating drag icon overlay, and clean subfolder promotion on Windows; plus sidebar folder/root drag-out, single-pass batched multi-item drag extraction for solid archives, and cancellable drag progress HUD on macOS.
+### Multi-Layer Nested Unpacking
 
-## Work with archives
+Double-click any inner archive to browse deeper with full breadcrumb navigation, or click **Unpack to Innermost** to flatten a nested chain automatically.
 
-| Task | How it works |
-| --- | --- |
-| Unpack several layers | Follow a chain of single archives to the files inside, or enter each layer yourself. |
-| Read unfamiliar filenames | Switch between GBK, Shift-JIS, Big5 and EUC-KR in the toolbar. |
-| Repair a download | Strip the media prefix from a disguised ZIP or recover readable entries from a damaged archive. |
-| Extract from the desktop | Use the Finder or Explorer menu to unpack several archives into separate folders. |
-| Create a package | Make ZIP, 7z or tar archives, edit supported entries and comments, or build a Windows self-extractor. |
+<img src="docs/images/nested-unpack-en.svg" width="100%" alt="Multi-layer nested archive extraction" />
 
-<img src="docs/images/nested-unpack-en.svg" width="100%" alt="Extract a nested archive" />
+### Disguised ZIP Detection & Repair
 
-<details open>
-<summary><strong>How disguised ZIP repair works</strong></summary>
+ParcelZip inspects file signatures instead of trusting file extensions, allowing polyglot media+archive files to open directly or be cleanly stripped into standard archives.
 
-<img src="docs/images/polyglot-repair-en.svg" width="100%" alt="Removing a media prefix" />
+<img src="docs/images/polyglot-repair-en.svg" width="100%" alt="Removing a media prefix from a disguised ZIP" />
 
-<sub>ZIP/ZIP64 tail detection is typically sub-millisecond on local SSDs; embedded 7z/RAR scans depend on prefix size—see <a href="docs/BENCHMARKS.md">docs/BENCHMARKS.md</a>.</sub>
+<sub>ZIP/ZIP64 tail detection is typically sub-millisecond on local SSDs; embedded 7z/RAR forward scans scale with prefix size—see <a href="docs/BENCHMARKS.md">docs/BENCHMARKS.md</a>.</sub>
 
-</details>
+### Finder & Explorer Integration
 
-<details open>
-<summary><strong>Finder and Explorer menus</strong></summary>
+Batch-extract multiple archives into separate folders, unwrap nested chains, or compress directly from the native macOS Finder and Windows 11 Explorer menus.
 
-<img src="docs/images/context-menus-en.svg" width="100%" alt="Context menu layouts" />
+<img src="docs/images/context-menus-en.svg" width="100%" alt="macOS Finder and Windows Explorer context menus" />
 
-</details>
+---
 
-<details open>
-<summary><strong>Preview and archive formats</strong></summary>
+## Visual Browsing, Nested Search & Tasks
+
+- **Adaptive Views (Details / Icons / Gallery)**: Switch layouts from the **View** menu next to the filter box. Auto mode switches to **Icons** when a folder has at least 4 files and ≥ 70% are images. Icons offers four size presets plus a continuous slider (preview pane starts collapsed).
+- **Quick Preview & Locate**: Navigate with arrow keys and press **Space** for Quick Look / Full-Window Lightbox. Right-click any image in recursive image view or search results and choose **Show in original folder**.
+- **Solid Archive Smart Thumbnails**: Files inside solid archives share compressed blocks—thumbnails start off to avoid repeated decoding while scrolling and can be opted into from **View**.
+- **Selective Extraction & Task Queue**: Use **Extract all** for the current archive or select items and click **Extract selected** in the status bar. **Tasks** lets you pick output folders, inspect size estimates and free space on destination/temp drives, and cancel queued jobs.
+- **Advanced Nested Search**: **View → Advanced search** filters by extension, minimum size, and modified date. Opt into **Include nested archives** to search inner layers (bounded to 45 s, 4 nested levels, 48 archives, 256 MiB inner data, 150,000 entries, and 1,000 hits; incomplete results are flagged clearly).
+- **Privacy & Updates**: Recent archives is off by default (opt-in on the welcome screen, up to 10 outer paths). Update checks are manual from Settings.
+
+---
+
+## Supported Formats
+
+### Built-in Preview
 
 | Category | Supported Formats |
 | :--- | :--- |
-| **Images & RAW** | `JPG` `PNG` `GIF/WebP (animated)` `HEIC` `AVIF` `SVG` `PSD/PSB` `EXR` `DNG` `CR2/CR3` `NEF` `ARW` `RAF` |
-| **Docs & Subtitles** | `PDF` `DOCX/XLSX/PPTX` `ODT/ODS/ODP` `CSV/TSV` `Markdown` sandboxed `HTML` `.srt/.ass/.vtt/.lrc` |
-| **Fonts, Code & Binary** | `.ttf/.otf/.woff2` specimens, 100+ code/config types (with `.plist`), audio/video playback, and built-in **Hex Inspector** |
+| **Images & RAW** | `JPG` `PNG` `GIF / WebP (animated)` `HEIC` `AVIF` `SVG` `PSD / PSB` `EXR` `DNG` `CR2 / CR3` `NEF` `ARW` `RAF` |
+| **Documents & Subtitles** | `PDF` `DOCX / XLSX / PPTX` `ODT / ODS / ODP` `CSV / TSV` `Markdown` sandboxed `HTML` `.srt` `.ass` `.vtt` `.lrc` |
+| **Fonts, Code & Binary** | `.ttf / .otf / .woff2` specimens, 100+ code/config types (including `.plist`), audio/video playback, and built-in **Hex Inspector** |
 
-| Category | Formats & Capabilities |
+### Archive Engine (7-Zip 26.02)
+
+| Category | Supported Formats & Capabilities |
 | :--- | :--- |
-| **Archives** | `ZIP` `ZIPX` `ZIP64` `7z` `RAR` `RAR5` `TAR` `GZ` `BZ2` `XZ` `ZST` `LZ4` `LZMA` `BR` and split volumes |
-| **Images & Installers** | `ISO` `IMG` `UDF` `DMG` `WIM/SWM/ESD` `CAB` `MSI` `PKG` `DEB` `RPM` `XAR` `CHM` `NSIS` |
-| **Virtual Disks & Books** | `VHD/VHDX` `VMDK` `VDI` `QCOW2` `CBZ/CBR/CB7/CBT` `APK` `IPA` `JAR` `EPUB` |
-| **Create & Edit** | Create `.zip/.7z/.tar.*` (`-mx=0` Store, AES-256, header encryption, split volumes), edit entries & comments in place, build **Windows SFX `.exe`** from `.7z` |
+| **Common Archives** | `ZIP` `ZIPX` `ZIP64` `7z` `RAR` `RAR5` `TAR` `GZ` `BZ2` `XZ` `ZST` `LZ4` `LZMA` `BR` and split volumes |
+| **Disk Images & Installers** | `ISO` `IMG` `UDF` `DMG` `WIM / SWM / ESD` `CAB` `MSI` `PKG` `DEB` `RPM` `XAR` `CHM` `NSIS` |
+| **Virtual Disks & Packages** | `VHD / VHDX` `VMDK` `VDI` `QCOW2` `CBZ / CBR / CB7 / CBT` `APK` `IPA` `JAR` `EPUB` |
+| **Create & Edit** | Create `.zip / .7z / .tar.*` (`-mx=0` Store, AES-256, header encryption, split volumes), edit entries & comments in place, build **Windows SFX `.exe`** from `.7z` |
 
-Passwords are reused in memory for the open document. Extracted files inherit the archive’s download mark.
+> [!IMPORTANT]
+> Archive passwords are transmitted via stdin (never on the 7-Zip command line) and reused only in memory for the active window. Extracted files always inherit download provenance (`com.apple.quarantine` on macOS, `Zone.Identifier` Mark-of-the-Web on Windows).
 
-</details>
+---
 
-<details open>
-<summary><strong>Keyboard shortcuts</strong></summary>
+## Keyboard Shortcuts
 
 | Action | macOS | Windows |
 | :--- | :--- | :--- |
 | Open archive (current / new window) | `⌘ O` / `⇧ ⌘ O` | `Ctrl + O` / `Ctrl + Shift + O` |
 | Create new archive | `⌘ N` | `Ctrl + N` |
 | Quick Look / Full-Window Lightbox | `Space` *(configurable)* | `Space` *(Lightbox)* |
-| Move in Icons / multi-select | Arrow keys / `⌘` click | Arrow keys / `Ctrl` click |
-| Navigate files / flip images | `↑` `↓` / `←` `→` | `↑` `↓` / `←` `→` |
+| Navigate list / flip images | `↑` `↓` / `←` `→` | `↑` `↓` / `←` `→` |
+| Move in Icons / multi-select | Arrow keys / `⌘` Click | Arrow keys / `Ctrl` Click |
 | Toggle Fit / `1:1` actual size | Double-click image | Double-click / Scroll wheel |
-| Open folder / nested archive | `Return` / Double-click | `Enter` / Double-click |
-| Go up folder / parent nested layer | `⌘ ↑` | `Backspace` / `Alt + ↑` |
-| Filter filenames / Open Settings | `⌘ F` / `⌘ ,` | `Ctrl + F` / `Ctrl + ,` |
+| Open folder / inner archive | `Return` / Double-click | `Enter` / Double-click |
+| Up one folder / parent layer | `⌘ ↑` | `Backspace` / `Alt + ↑` |
+| Filter filenames / Settings | `⌘ F` / `⌘ ,` | `Ctrl + F` / `Ctrl + ,` |
 | Toggle directory tree / preview pane | `⌥ ⌘ S` / `⌥ ⌘ P` | `Ctrl + Alt + S` / `Ctrl + Alt + P` |
 | Extract single file or folder | Drag to Finder / Desktop | Drag to Explorer / Desktop |
-| Rename / Delete entry (editable) | Context menu / `⌘ Delete` | `F2` / `Delete` |
+| Rename / delete entry (editable) | Context menu / `⌘ Delete` | `F2` / `Delete` |
 
-</details>
+---
 
-## Visual browsing, nested search, and tasks
+## Development & Testing
 
-Use **View** beside the filename filter to switch between Details, Icons and Gallery. Automatic mode chooses Icons for folders with at least four files when 70% or more are images. You can also fix a layout or remember your last choice. Icons has four sizes and a slider. Its preview pane starts collapsed.
+### Prerequisites
 
-- Select an image, navigate with the arrow keys and press Space for a temporary preview. Right-click an image in a recursive image view or search result and choose **Show in original folder** to locate it.
-- **Extract all** processes the current archive. To extract a subset, select files and click **Extract selected** in the status bar. Use **Tasks** to choose an output folder, check estimates for this layer and your selection, see available space on the destination and temporary drives, or cancel a queued job. Recursive extraction may need more space.
-- Files in solid archives can share a compressed block. Thumbnails start off to avoid decoding that block repeatedly while scrolling. You can enable them in **View**.
-- **View → Advanced search** filters by extension, minimum size and modification date. Only **Include nested archives** opens inner archives. Each search has a 45-second time budget and limits of four nested levels, 48 archives, 256 MiB of inner archive data, 150,000 entries and 1,000 hits. A notice flags incomplete results when an archive is locked, unreadable or over budget.
-- Recent archives is off by default. Enable it on the welcome screen to retain up to ten outer archive paths. Check for updates manually in Settings and choose a download from the official release.
+- **macOS**: macOS 14.0+ on Apple Silicon (`arm64`) with Xcode.
+- **Windows**: Windows 10 (2004+) or Windows 11 (`x64`) with WebView2 Runtime, **.NET 10 SDK**, **VS C++ Build Tools**, **Windows SDK**, and **Inno Setup 6**.
 
-## Development
+### Build & Package
 
-<details>
-<summary><strong>Build from source and package releases</strong></summary>
-
-- **macOS**: macOS 14.0+ on Apple Silicon (`arm64`); Xcode required only for source builds.
-- **Windows**: Windows 10 (2004+) or Windows 11 (`x64`) with WebView2 Runtime; **.NET 10 SDK**, **VS C++ Build Tools**, **Windows SDK**, and **Inno Setup 6** for source builds.
-
-### macOS Build & Install
+**macOS — Local build & install**
 
 ```bash
 git clone https://github.com/ArtoriaShu/ParcelZip.git
@@ -163,19 +196,23 @@ cd ParcelZip
 ./macos/scripts/build-and-install.sh
 ```
 
-### macOS Release DMG (Default ad-hoc signing)
+**macOS — Release DMG** *(default ad-hoc signing)*
 
 ```bash
 ./macos/scripts/build-dmg.sh
 ```
 
-Opt-in Developer ID signing, Hardened Runtime & Apple notarization (store credentials once via `xcrun notarytool store-credentials`):
+Opt-in Developer ID signing, Hardened Runtime & Apple notarization *(store credentials once via `xcrun notarytool store-credentials`)*:
 
 ```bash
-CODE_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" DEVELOPMENT_TEAM="TEAMID" ENABLE_HARDENED_RUNTIME=1 NOTARY_KEYCHAIN_PROFILE="parcelzip-notary" ./macos/scripts/build-dmg.sh
+CODE_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" \
+DEVELOPMENT_TEAM="TEAMID" \
+ENABLE_HARDENED_RUNTIME=1 \
+NOTARY_KEYCHAIN_PROFILE="parcelzip-notary" \
+./macos/scripts/build-dmg.sh
 ```
 
-### Windows Release Build
+**Windows — Release installer & portable packages**
 
 ```powershell
 git clone https://github.com/ArtoriaShu/ParcelZip.git
@@ -183,37 +220,25 @@ cd ParcelZip
 powershell -ExecutionPolicy Bypass -File windows\scripts\build-release.ps1 -Version 1.6.2 -IncludeFrameworkDependent
 ```
 
-</details>
+### Tests, Acceptance & Benchmarks
 
-<details>
-<summary><strong>Tests, acceptance checks and benchmarks</strong></summary>
+- **macOS end-to-end + shared corpus tests**:
+  ```bash
+  ./macos/scripts/run-tests.sh
+  # Password & JPEG preview subset only (temporary generated archives):
+  ./macos/scripts/run-tests.sh --password-flow-only
+  ```
+- **Windows xUnit + shared corpus tests**:
+  ```powershell
+  pwsh -File windows/scripts/run-tests.ps1 -Configuration Release
+  ```
+- **Acceptance & Benchmarks**: See [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md), [docs/acceptance.tsv](docs/acceptance.tsv), and [docs/BENCHMARKS.md](docs/BENCHMARKS.md) (opt-in 10k / 100k directory and archive benchmarks).
 
-The [acceptance guide](docs/ACCEPTANCE.md) and [case list](docs/acceptance.tsv) (in Chinese) cover desktop workflows, cross-platform archive exchange, evidence collection and retesting.
-
-macOS end-to-end + shared corpus test suite:
-
-```bash
-./macos/scripts/run-tests.sh
-```
-
-The macOS suite includes nested archive password and JPEG preview tests. Run `./macos/scripts/run-tests.sh --password-flow-only` to run just those tests with temporary, generated archives.
-
-Windows xUnit + shared corpus test suite:
-
-```powershell
-pwsh -File windows/scripts/run-tests.ps1 -Configuration Release
-```
-
-See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for opt-in 10k / 100k directory and archive benchmarks.
-
-</details>
-
-<details>
-<summary><strong>Repository layout</strong></summary>
+### Repository Layout
 
 ```text
 ParcelZip/
-├── .github/workflows/           # Native macOS & Windows CI workflows
+├── .github/workflows/           # Native macOS & Windows CI + GitHub Pages workflows
 ├── macos/                       # Native macOS app (SwiftUI + AppKit)
 │   ├── ParcelZip/               # Main app (App/, Core/, ViewModels/, UI/)
 │   ├── ParcelZipFinderSync/     # Sandboxed Finder Sync context menu extension
@@ -229,20 +254,20 @@ ParcelZip/
 │   └── scripts/                 # Asset generator, verifier, tests & Inno Setup scripts
 ├── site/                        # Product website (8 languages, GitHub Pages)
 ├── shared/                      # Cross-platform assets, shared corpus & perf harness
-└── docs/                        # Benchmark guide (BENCHMARKS.md) & diagram generator
+└── docs/                        # Benchmarks, acceptance checklist & diagram scripts
 ```
 
-</details>
+---
 
-## Third-Party Components & License
+## License & Third-Party Components
 
 - **License**: Free and open-source software under the **GNU General Public License v3.0 (GPL-3.0)**. See [LICENSE](LICENSE).
-- **7-Zip 26.02** by Igor Pavlov: Bundled as external CLI executables (`7zz` / `7z.exe` + `7z.dll`). Mostly **GNU LGPL v2.1+**, with unRAR decompression subject to the **unRAR license restriction**. See [THIRD\_PARTY\_LICENSES.md](THIRD_PARTY_LICENSES.md) and [7-zip.org/license.txt](https://www.7-zip.org/license.txt).
+- **7-Zip 26.02** by Igor Pavlov: Bundled as external CLI executables (`7zz` / `7z.exe` + `7z.dll`). Mostly **GNU LGPL v2.1+**, with unRAR decompression subject to the **unRAR license restriction**. See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and [7-zip.org/license.txt](https://www.7-zip.org/license.txt).
 
 <p align="center">
-<picture>
+  <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/ParcelZip_logo_zip_en_dark.gif" />
     <source media="(prefers-color-scheme: light)" srcset="docs/images/ParcelZip_logo_zip_en_light.gif" />
-    <img src="docs/images/ParcelZip_logo_zip_en_light.gif" width="440" alt="ParcelZip — Beyond extraction." />
+    <img src="docs/images/ParcelZip_logo_zip_en_light.gif" width="420" alt="ParcelZip — Beyond extraction." />
   </picture>
 </p>
