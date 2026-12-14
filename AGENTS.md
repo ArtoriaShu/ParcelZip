@@ -127,3 +127,4 @@ Before tagging `vX.Y.Z`, update all 9 version locations (and increment `CFBundle
 - Never pass archive passwords on the 7-Zip command line. Use `PasswordTransport` (stdin) in `SevenZipEngine` on both platforms; argv is only a fallback for passwords that contain line breaks.
 - Extraction must keep download provenance: `DownloadProvenance` copies `com.apple.quarantine` (macOS) / `Zone.Identifier` Mark-of-the-Web (Windows) from the archive to everything extracted.
 - The bundled official `7z.sfx` (Windows GUI self-extractor from the official x64 installer, SHA-256 pinned in `fetch-7zz.sh` / `fetch-7z-win.ps1`) is used for self-extracting `.exe` archives on both platforms; `fetch-7z-win.ps1` unpacks the official MSI with `msiexec /a` so build hosts never get 7-Zip installed.
+- Do not append `Co-Authored-By` or AI attribution trailers to git commit messages or pull request descriptions.
