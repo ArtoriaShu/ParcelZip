@@ -220,7 +220,7 @@ def page_html(html, lang, locales, release, rel_js, alternates, names):
     page = html.replace("{{HTML_LANG}}", loc["html"])
     page = page.replace("{{TITLE}}", htmllib.escape(title, quote=True)).replace("{{DESC}}", htmllib.escape(desc, quote=True))
     page = page.replace("{{URL}}", url).replace("{{ALTERNATES}}", alternates)
-    page = page.replace("{{OG_LOCALE}}", loc["html"].replace("-", "_"))
+    page = page.replace("{{OG_LOCALE}}", loc["html"].replace("-", "_")).replace("{{LANG_NAME}}", htmllib.escape(loc["name"]))
     page = page.replace("{{PAGE_LANG}}", json.dumps(lang)).replace("{{LANG_URL}}", json.dumps(lang_url))
     page = prefill(page, ui, release, lang)
     if loc["img"] == "zh":
