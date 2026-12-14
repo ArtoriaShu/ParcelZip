@@ -227,6 +227,8 @@
   "hero.dl.all": "모든 다운로드 보기",
   "hero.note.intel": "macOS 버전은 현재 Apple 실리콘 Mac만 지원합니다.",
   "hero.note.mobile": "ParcelZip은 데스크톱 앱입니다. Mac 또는 Windows PC에서 다운로드하세요.",
+  "hero.copy.link": "PC용 링크 복사",
+  "hero.copy.done": "링크 복사됨",
   "hero.note.other": "아직 이 시스템은 지원하지 않습니다. ParcelZip은 macOS와 Windows에서 실행됩니다.",
   "next.state": "인터랙티브 체험 · 큰 아이콘 · 갤러리 · 중첩 검색",
   "next.h": "압축 파일 안에서 사진 찾기",

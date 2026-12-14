@@ -227,6 +227,8 @@
   "hero.dl.all": "查看全部下載",
   "hero.note.intel": "macOS 版目前僅支援 Apple 晶片的 Mac。",
   "hero.note.mobile": "ParcelZip 是桌面應用程式，請在 Mac 或 Windows 電腦上下載。",
+  "hero.copy.link": "複製連結傳到電腦",
+  "hero.copy.done": "已複製連結",
   "hero.note.other": "暫不支援此系統，ParcelZip 支援 macOS 和 Windows。",
   "next.state": "互動體驗 · 大圖示 · 畫廊 · 跨層搜尋",
   "next.h": "在壓縮檔裡找圖",

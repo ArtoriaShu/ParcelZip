@@ -227,6 +227,8 @@
   "hero.dl.all": "Ver todas las descargas",
   "hero.note.intel": "Por ahora, la versión para Mac necesita un Mac con chip de Apple.",
   "hero.note.mobile": "ParcelZip es una aplicación de escritorio. Descárgala en un Mac o un PC con Windows.",
+  "hero.copy.link": "Copiar enlace para PC",
+  "hero.copy.done": "Enlace copiado",
   "hero.note.other": "Este sistema aún no es compatible. ParcelZip funciona en macOS y Windows.",
   "next.state": "Demo interactiva · Iconos, galería y búsqueda",
   "next.h": "Encuentra fotos en archivos comprimidos",

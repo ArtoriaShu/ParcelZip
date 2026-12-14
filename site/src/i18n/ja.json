@@ -227,6 +227,8 @@
   "hero.dl.all": "すべてのダウンロード",
   "hero.note.intel": "macOS 版は現在 Apple シリコン搭載の Mac のみ対応しています。",
   "hero.note.mobile": "ParcelZip はデスクトップアプリです。Mac または Windows PC でダウンロードしてください。",
+  "hero.copy.link": "PC 用にリンクをコピー",
+  "hero.copy.done": "リンクをコピーしました",
   "hero.note.other": "このシステムには未対応です。ParcelZip は macOS と Windows で動作します。",
   "next.state": "インタラクティブ体験 · アイコン・ギャラリー・横断検索",
   "next.h": "圧縮ファイルの中から写真を探す",
