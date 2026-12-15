@@ -64,6 +64,39 @@ final class PreviewDisplayImageCache: @unchecked Sendable {
     }
 }
 
+/// Soft drop shadow under a previewed picture. Shadowing the picture itself makes SwiftUI blur a
+/// multi-megapixel bitmap offscreen on every selection change; a layer with an explicit shadow path
+/// is drawn by Core Animation directly and costs next to nothing.
+private struct PZImageShadow: NSViewRepresentable {
+    final class ShadowView: NSView {
+        override init(frame frameRect: NSRect) {
+            super.init(frame: frameRect)
+            wantsLayer = true
+            layer?.masksToBounds = false
+            layer?.shadowColor = NSColor.black.cgColor
+            layer?.shadowOpacity = 0.16
+            layer?.shadowRadius = 12
+            layer?.shadowOffset = CGSize(width: 0, height: -6)
+        }
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func layout() {
+            super.layout()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            if bounds.width > 0 && bounds.height > 0 {
+                let r = min(4, bounds.width / 2, bounds.height / 2)
+                layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: r, cornerHeight: r, transform: nil)
+            } else {
+                layer?.shadowPath = nil
+            }
+            CATransaction.commit()
+        }
+    }
+    func makeNSView(context: Context) -> ShadowView { ShadowView() }
+    func updateNSView(_ view: ShadowView, context: Context) { view.needsLayout = true }
+}
+
 public struct PreviewInspectorView: View {
     @ObservedObject public var viewModel: ArchiveDocumentViewModel
     @ObservedObject private var settings = AppSettings.shared
@@ -71,6 +104,9 @@ public struct PreviewInspectorView: View {
     public let isExpandedLayout: Bool
     public let onToggleExpandedLayout: () -> Void
     public let onSelectProportion: (CGFloat) -> Void
+    /// False while this inspector is hidden (collapsed preview panel, or the side panel while the gallery shows its
+    /// own inspector). An inactive inspector stops playback, drops decoded content and does not decode anything.
+    public let isActive: Bool
 
     @State private var turns = 0
     @State private var showDetails = true
@@ -105,9 +141,11 @@ public struct PreviewInspectorView: View {
         viewModel: ArchiveDocumentViewModel,
         isExpandedLayout: Bool = false,
         onToggleExpandedLayout: @escaping () -> Void = {},
-        onSelectProportion: @escaping (CGFloat) -> Void = { _ in }
+        onSelectProportion: @escaping (CGFloat) -> Void = { _ in },
+        isActive: Bool = true
     ) {
         self.viewModel = viewModel
+        self.isActive = isActive
         self.isExpandedLayout = isExpandedLayout
         self.onToggleExpandedLayout = onToggleExpandedLayout
         self.onSelectProportion = onSelectProportion
@@ -147,24 +185,24 @@ public struct PreviewInspectorView: View {
     public var body: some View {
         VStack(spacing: 0) {
             headerBar
-            Divider()
+            PZPalette.line.frame(height: 1)
             contentArea
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
                 .pzRevealOnChange(of: contentRevealKey)
             if viewModel.filmstripEntriesInCurrentView.count >= 2 && !viewModel.isLightboxPresented {
-                Divider()
+                PZPalette.line.frame(height: 1)
                 ImageFilmstripBar(viewModel: viewModel, darkAppearance: false)
             }
             if let entry = viewModel.primarySelectedEntry, showDetails {
-                Divider()
+                PZPalette.line.frame(height: 1)
                 metadataFooter(for: entry)
             }
         }
         .pzSuppressImplicitAnimations()
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(PZPalette.panel)
         .onAppear {
-            if !viewModel.isLightboxPresented,
+            if isActive, !viewModel.isLightboxPresented,
                loadedImage == nil && animatedImageURL == nil && loadedText == nil && avPlayer == nil && !mediaUnsupported && !imageDecodeFailed,
                let url = viewModel.previewFileURL {
                 loadedPreviewURL = url
@@ -178,7 +216,7 @@ public struct PreviewInspectorView: View {
                 loadedPreviewURL = nil
                 loadedPreviewEntryID = nil
                 resetDecodedState()
-            } else if !viewModel.isLightboxPresented {
+            } else if isActive && !viewModel.isLightboxPresented {
                 let newURL = viewModel.previewFileURL
                 let newEntry = resolvedPreviewEntry
                 if loadedPreviewURL != newURL || loadedPreviewEntryID != newEntry?.id {
@@ -191,12 +229,24 @@ public struct PreviewInspectorView: View {
         .onChange(of: viewModel.isLightboxPresented) { _, presented in
             if presented {
                 avPlayer?.pause()
-            } else if let url = viewModel.previewFileURL,
+            } else if isActive, let url = viewModel.previewFileURL,
                       let entry = resolvedPreviewEntry,
                       (loadedPreviewURL != url || loadedPreviewEntryID != entry.id) {
                 loadedPreviewURL = url
                 loadedPreviewEntryID = entry.id
                 loadPreviewContent(from: url, entry: entry)
+            }
+        }
+        .onChange(of: isActive) { _, active in
+            if !active {
+                // Hidden: stop the player and release decoded content so nothing plays or decodes off screen.
+                loadedPreviewURL = nil
+                loadedPreviewEntryID = nil
+                resetDecodedState()
+            } else if !viewModel.isLightboxPresented, let url = viewModel.previewFileURL {
+                loadedPreviewURL = url
+                loadedPreviewEntryID = resolvedPreviewEntry?.id
+                loadPreviewContent(from: url, entry: resolvedPreviewEntry)
             }
         }
         .onChange(of: zoomActualSize) { _, isActual in
@@ -229,12 +279,22 @@ public struct PreviewInspectorView: View {
 
     private var headerBar: some View {
         HStack(spacing: 8) {
-            Text(L10n.s("快速预览"))
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .layoutPriority(-1)
+            if let entry = viewModel.primarySelectedEntry {
+                Text(entry.name)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(PZPalette.t1)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .layoutPriority(-1)
+                    .pzHelp(entry.normalizedPath)
+            } else {
+                Text(L10n.s("快速预览"))
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(PZPalette.t2)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .layoutPriority(-1)
+            }
             if let idx = currentImageIndex {
                 let total = viewModel.imageEntriesInCurrentView.count
                 let digitCount = max(2, String(total).count)
@@ -244,13 +304,14 @@ public struct PreviewInspectorView: View {
                         .hidden()
                     Text("\(idx + 1) / \(total)")
                 }
-                .font(.system(size: 11, weight: .medium).monospacedDigit())
+                .font(.system(size: 10.5, weight: .medium).monospacedDigit())
                 .lineLimit(1)
                 .fixedSize()
-                .padding(.horizontal, 7)
+                .padding(.horizontal, 6.5)
                 .padding(.vertical, 1.5)
-                .background(Color.accentColor.opacity(0.14), in: Capsule())
-                .foregroundStyle(Color.accentColor)
+                .background(PZPalette.sub, in: Capsule())
+                .overlay(Capsule().strokeBorder(PZPalette.line, lineWidth: 0.75))
+                .foregroundStyle(PZPalette.t2)
             }
             Spacer(minLength: 4)
             if viewModel.layout == .gallery {
@@ -410,8 +471,9 @@ public struct PreviewInspectorView: View {
             .fixedSize()
             .pzHelp(L10n.s("更多"))
         }
-        .padding(.horizontal, 12)
-        .frame(height: 38)
+        .padding(.horizontal, 14)
+        .frame(height: 40)
+        .background(PZPalette.panel)
     }
 
     @ViewBuilder
@@ -722,7 +784,17 @@ public struct PreviewInspectorView: View {
             .padding(10)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.black.opacity(0.035))
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(PZPalette.stage)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(PZPalette.line, lineWidth: 0.75)
+                )
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
     }
 
     private func staticImageBody(for entry: ArchiveEntry, image img: NSImage) -> some View {
@@ -732,30 +804,42 @@ public struct PreviewInspectorView: View {
         let actualH = (imagePixelSize?.height ?? img.size.height) / scale
         return ZStack(alignment: .bottomTrailing) {
             if zoomActualSize {
-                ScrollView([.horizontal, .vertical]) {
-                    ZStack {
-                        Image(nsImage: img)
-                            .resizable()
-                            .frame(width: actualW, height: actualH)
-                            .rotationEffect(.degrees(Double(turns) * 90))
-                    }
-                    .frame(
-                        width: sideways ? actualH : actualW,
-                        height: sideways ? actualW : actualH
-                    )
-                    .padding(12)
-                    .onTapGesture(count: 2) {
-                        zoomActualSize.toggle()
+                GeometryReader { proxy in
+                    ScrollView([.horizontal, .vertical]) {
+                        ZStack {
+                            Image(nsImage: img)
+                                .resizable()
+                                .frame(width: actualW, height: actualH)
+                                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                .background(PZImageShadow())
+                                .rotationEffect(.degrees(Double(turns) * 90))
+                        }
+                        .frame(
+                            width: sideways ? actualH : actualW,
+                            height: sideways ? actualW : actualH
+                        )
+                        .padding(14)
+                        .frame(
+                            minWidth: proxy.size.width,
+                            minHeight: proxy.size.height,
+                            alignment: .center
+                        )
+                        .contentShape(Rectangle())
+                        .onTapGesture(count: 2) {
+                            zoomActualSize.toggle()
+                        }
                     }
                 }
             } else {
                 GeometryReader { proxy in
-                    let pad: CGFloat = 20
+                    let pad: CGFloat = 24
                     let availW = max(1, proxy.size.width - pad)
                     let availH = max(1, proxy.size.height - pad)
                     Image(nsImage: img)
                         .resizable()
                         .aspectRatio(contentMode: .fit)
+                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        .background(PZImageShadow())
                         .frame(
                             maxWidth: sideways ? availH : availW,
                             maxHeight: sideways ? availW : availH
@@ -774,19 +858,32 @@ public struct PreviewInspectorView: View {
                     if entry.isCameraRAWFile {
                         Text("RAW")
                             .font(.system(size: 9.5, weight: .bold))
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(PZPalette.brand)
                     }
                     Text("\(Int(px.width)) × \(Int(px.height)) px\(zoomActualSize ? " · 1:1" : "")")
                         .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                        .foregroundStyle(PZPalette.t1)
                 }
                 .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(.ultraThinMaterial, in: Capsule())
+                .padding(.vertical, 3.5)
+                .background(PZPalette.pop.opacity(0.92), in: Capsule())
+                .overlay(Capsule().strokeBorder(PZPalette.line, lineWidth: 0.75))
+                .shadow(color: .black.opacity(0.08), radius: 4, y: 1)
                 .padding(10)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.black.opacity(0.035))
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(PZPalette.stage)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(PZPalette.line, lineWidth: 0.75)
+                )
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
     }
 
     private func unsupportedMediaCard(for entry: ArchiveEntry, cachedURL: URL) -> some View {
@@ -928,34 +1025,43 @@ public struct PreviewInspectorView: View {
         .buttonStyle(.bordered)
     }
 
-    private func metadataRow(label: String, value: String, monospaced: Bool = false, secondaryValue: String? = nil, muted: Bool = false) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(label)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(width: 78, alignment: .leading)
+    private func metadataRow(icon: String, label: String, value: String, monospaced: Bool = false, secondaryValue: String? = nil, muted: Bool = false) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 10.5, weight: .regular))
+                    .foregroundStyle(PZPalette.t3)
+                    .frame(width: 13, alignment: .center)
+                Text(label)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(PZPalette.t2)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .frame(width: 92, alignment: .leading)
+
             HStack(spacing: 4) {
                 Text(value)
-                    .font(monospaced ? .system(size: 11, design: .monospaced) : .system(size: 11).monospacedDigit())
-                    .foregroundStyle(muted ? .tertiary : .primary)
+                    .font(monospaced ? .system(size: 11.5, design: .monospaced) : .system(size: 11.5).monospacedDigit())
+                    .foregroundStyle(muted ? PZPalette.t3 : PZPalette.t1)
                     .lineLimit(1)
                     .truncationMode(.tail)
                 if let secondaryValue, !secondaryValue.isEmpty {
                     Text(secondaryValue)
                         .font(.system(size: 11).monospacedDigit())
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(PZPalette.t3)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(height: 15, alignment: .leading)
+        .frame(height: 18, alignment: .leading)
     }
 
     private func metadataFooter(for entry: ArchiveEntry) -> some View {
         let firstRowLabel = entry.isImageFile ? L10n.s("分辨率") : L10n.s("格式")
+        let firstRowIcon = entry.isImageFile ? "viewfinder" : "doc"
         let firstRowValue: String
         let firstRowMuted: Bool
         if entry.isImageFile {
@@ -987,25 +1093,23 @@ public struct PreviewInspectorView: View {
         let crcValue = (entry.crc?.isEmpty == false) ? entry.crc! : "—"
 
         return VStack(alignment: .leading, spacing: 6) {
-            Text(entry.name)
-                .font(.system(size: 12.5, weight: .semibold))
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .frame(height: 17, alignment: .leading)
+            Text(L10n.s("属性"))
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(PZPalette.t3)
+                .tracking(0.2)
 
-            VStack(alignment: .leading, spacing: 3) {
-                metadataRow(label: firstRowLabel, value: firstRowValue, muted: firstRowMuted)
-                metadataRow(label: L10n.s("原始大小"), value: entry.formattedSize + (entry.uncompressedSize.map { $0 >= 1024 ? " (\($0) B)" : "" } ?? ""), muted: entry.isDirectory || entry.uncompressedSize == nil)
-                metadataRow(label: L10n.s("压缩后"), value: packedValue, secondaryValue: ratioText, muted: packedSize == nil)
-                metadataRow(label: L10n.s("方式"), value: methodValue, muted: entry.method?.isEmpty != false)
-                metadataRow(label: "CRC32", value: crcValue, monospaced: true, muted: entry.crc?.isEmpty != false)
+            VStack(alignment: .leading, spacing: 2.5) {
+                metadataRow(icon: firstRowIcon, label: firstRowLabel, value: firstRowValue, muted: firstRowMuted)
+                metadataRow(icon: "internaldrive", label: L10n.s("原始大小"), value: entry.formattedSize + (entry.uncompressedSize.map { $0 >= 1024 ? " (\($0) B)" : "" } ?? ""), muted: entry.isDirectory || entry.uncompressedSize == nil)
+                metadataRow(icon: "archivebox", label: L10n.s("压缩后"), value: packedValue, secondaryValue: ratioText, muted: packedSize == nil)
+                metadataRow(icon: "gearshape", label: L10n.s("方式"), value: methodValue, muted: entry.method?.isEmpty != false)
+                metadataRow(icon: "number", label: "CRC32", value: crcValue, monospaced: true, muted: entry.crc?.isEmpty != false)
             }
-            .font(.system(size: 11))
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, minHeight: 130, maxHeight: 130, alignment: .topLeading)
-        .background(.ultraThinMaterial)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .frame(maxWidth: .infinity, minHeight: 136, maxHeight: 136, alignment: .topLeading)
+        .background(PZPalette.panel)
     }
 
     // MARK: - Off-Main-Thread Decoding (Images, RAW, Animated, Text, Media)

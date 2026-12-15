@@ -26,8 +26,17 @@ internal static class Program
             return;
         }
 
-        var initialCommand = ExplorerCommandPayload.FromCommandLineArgs(args);
+        // Explorer path lists (%TEMP%\pz-cmd-*.txt) stay on disk until this launch's request is safely owned by
+        // some instance: deleted after an acknowledged forward or once this process becomes the primary.
+        var deferredListFiles = new List<string>();
+        var initialCommand = ExplorerCommandPayload.FromCommandLineArgs(args, deferredListFiles);
         var forwardPayload = initialCommand ?? new ExplorerCommandPayload(ExplorerCommandAction.Open, Array.Empty<string>());
+
+        void DeleteDeferredListFiles()
+        {
+            foreach (var f in deferredListFiles) ExplorerCommandPayload.DeleteOwnedTempListFile(f);
+            deferredListFiles.Clear();
+        }
 
         using var instanceMutex = new Mutex(
             initiallyOwned: true,
@@ -36,20 +45,32 @@ internal static class Program
 
         if (!isPrimary)
         {
-            for (int attempt = 0; attempt < 6; attempt++)
+            // The primary may be in its exit window: it stops acknowledging, releases the mutex and quits. Every
+            // failed (un-ACKed) forward therefore also tries to take the mutex over and serve the request itself.
+            for (int attempt = 0; attempt < 6 && !isPrimary; attempt++)
             {
                 if (SingleInstanceIpc.TryForwardToRunningInstance(forwardPayload, timeoutMs: 350))
                 {
+                    DeleteDeferredListFiles();
                     return;
                 }
-                Thread.Sleep(120);
+                isPrimary = TryAcquireInstanceMutex(instanceMutex, 0);
+                if (!isPrimary) Thread.Sleep(120);
             }
-            return;
+            // Last chance: a primary that is still tearing down releases the mutex within moments.
+            if (!isPrimary) isPrimary = TryAcquireInstanceMutex(instanceMutex, 1500);
+            if (!isPrimary)
+            {
+                // Keep the path list on disk (the stale-temp sweep removes it after 24 h) rather than lose it silently.
+                return;
+            }
         }
 
+        DeleteDeferredListFiles();
         _ = AppSettingsStore.Shared;
 
         Task.Run(() => NestedWorkspaceManager.Shared.SweepAbandonedWorkspacesOnLaunch());
+        Task.Run(StaleTempFileSweeper.SweepOnLaunch);
 
         bool mutexReleased = false;
         void ReleaseMutexEarly()
@@ -68,6 +89,58 @@ internal static class Program
             ReleaseMutexEarly();
         }
     }
+
+    private static bool TryAcquireInstanceMutex(Mutex mutex, int timeoutMs)
+    {
+        try
+        {
+            return mutex.WaitOne(timeoutMs);
+        }
+        catch (AbandonedMutexException)
+        {
+            // The previous primary died without releasing it; ownership was still transferred to us.
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+}
+
+/// <summary>
+/// Removes ParcelZip temp leftovers (Explorer path lists, 7-Zip list files, stdin password files) that a crash or
+/// forced shutdown left behind. Only files untouched for more than 24 hours are removed, so live launches are never hit.
+/// </summary>
+internal static class StaleTempFileSweeper
+{
+    private static readonly string[] Patterns = ["pz-cmd-*.txt", "pz-list-*.txt", "pz-stdin-*"];
+
+    public static void SweepOnLaunch()
+    {
+        try
+        {
+            var tempDir = Path.GetTempPath();
+            var cutoff = DateTime.UtcNow - TimeSpan.FromHours(24);
+            foreach (var pattern in Patterns)
+            {
+                IEnumerable<string> files;
+                try { files = Directory.EnumerateFiles(tempDir, pattern, SearchOption.TopDirectoryOnly); }
+                catch { continue; }
+                foreach (var file in files)
+                {
+                    try
+                    {
+                        var info = new FileInfo(file);
+                        if ((info.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                        if (info.LastWriteTimeUtc < cutoff) info.Delete();
+                    }
+                    catch { }
+                }
+            }
+        }
+        catch { }
+    }
 }
 
 public sealed class ParcelZipAppContext : ApplicationContext
@@ -81,7 +154,11 @@ public sealed class ParcelZipAppContext : ApplicationContext
     private bool _userOpenedWindow;
     private int _activeHeadlessOps;
     private CancellationTokenSource? _headlessExitCts;
-    private bool _isShuttingDown;
+    private volatile bool _isShuttingDown;
+    // Guards the handoff between the pipe thread accepting a command and the UI thread deciding to exit:
+    // once a command is counted here it was ACKed to its sender and must run, so exit is called off.
+    private readonly object _ipcGate = new();
+    private int _pendingIpcCommands;
 
     public ParcelZipAppContext(ExplorerCommandPayload? initialCommand, Action? onReleaseInstanceMutex = null)
     {
@@ -91,10 +168,7 @@ public sealed class ParcelZipAppContext : ApplicationContext
         // continuations can safely marshal onto the UI thread even during headless direct-extract runs.
         _ = _marshalControl.Handle;
 
-        _ipc.CommandReceived += payload =>
-        {
-            MarshalToUi(() => HandleIncomingIpcCommand(payload));
-        };
+        _ipc.CommandHandler = AcceptIpcCommand;
         _ipc.StartListening();
 
         if (TryStartHeadlessDirectExtract(initialCommand))
@@ -115,15 +189,49 @@ public sealed class ParcelZipAppContext : ApplicationContext
         }
     }
 
-    private void MarshalToUi(Action action)
+    /// <summary>Runs <paramref name="action"/> on the UI thread. Returns false when it could not be scheduled.</summary>
+    private bool MarshalToUi(Action action)
     {
-        if (_isShuttingDown || _marshalControl.IsDisposed || !_marshalControl.IsHandleCreated) return;
+        if (_isShuttingDown || _marshalControl.IsDisposed || !_marshalControl.IsHandleCreated) return false;
         try
         {
             if (_marshalControl.InvokeRequired) _marshalControl.BeginInvoke(action);
             else action();
+            return true;
         }
-        catch { }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Pipe-thread entry for forwarded commands. Returning true makes the IPC layer ACK the sender, so a command is
+    /// only accepted when it is guaranteed to reach <see cref="HandleIncomingIpcCommand"/>; during shutdown it is
+    /// refused and the sender takes over the instance mutex instead.
+    /// </summary>
+    private bool AcceptIpcCommand(ExplorerCommandPayload payload)
+    {
+        lock (_ipcGate)
+        {
+            if (_isShuttingDown || _marshalControl.IsDisposed || !_marshalControl.IsHandleCreated) return false;
+            _pendingIpcCommands++;
+        }
+        void Run()
+        {
+            lock (_ipcGate) _pendingIpcCommands--;
+            HandleIncomingIpcCommand(payload);
+        }
+        try
+        {
+            _marshalControl.BeginInvoke((Action)Run);
+            return true;
+        }
+        catch
+        {
+            lock (_ipcGate) _pendingIpcCommands--;
+            return false;
+        }
     }
 
     private static ExtractMode? ResolveDirectExtractMode(DoubleClickArchiveAction action) => action switch
@@ -232,8 +340,14 @@ public sealed class ParcelZipAppContext : ApplicationContext
 
     private void ShutdownAndExit()
     {
-        if (_isShuttingDown) return;
-        _isShuttingDown = true;
+        lock (_ipcGate)
+        {
+            if (_isShuttingDown) return;
+            // An acknowledged command is still queued behind this call: stay alive and let it run. Its window or
+            // headless job re-evaluates exit when it finishes (FormClosed / ScheduleHeadlessIdleExit).
+            if (_pendingIpcCommands > 0) return;
+            _isShuttingDown = true;
+        }
         _headlessExitCts?.Cancel();
         _headlessExitCts?.Dispose();
         _ipc.Dispose();
@@ -354,7 +468,7 @@ public sealed class ParcelZipAppContext : ApplicationContext
                 break;
             case ExplorerCommandAction.ExtractToCustom:
             {
-                var dir = Win32InteropHelper.PickFolder(host);
+                var dir = Win32InteropHelper.PickFolder(host, title: L10n.S("选择解压目标文件夹"));
                 if (!string.IsNullOrEmpty(dir))
                     await RunBatchExtractAsync(host, SharedConstants.PrimaryVolumes(payload.Paths), ExtractMode.ToCustom(dir));
                 break;
@@ -444,7 +558,7 @@ public sealed class ParcelZipAppContext : ApplicationContext
             Func<string, CancellationToken, Task> verify)
         {
             var tcs = new TaskCompletionSource<PasswordPromptResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
-            MarshalToUi(() =>
+            bool scheduled = MarshalToUi(() =>
             {
                 try
                 {
@@ -456,13 +570,15 @@ public sealed class ParcelZipAppContext : ApplicationContext
                     tcs.TrySetException(ex);
                 }
             });
+            // The UI thread is gone (irreversible exit): never leave the extraction awaiting a prompt forever.
+            if (!scheduled) tcs.TrySetCanceled();
             return tcs.Task;
         }
 
         Task ShowCompactResultsAsync(string title, IReadOnlyList<BatchItemResult> items)
         {
             var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            MarshalToUi(() =>
+            bool scheduled = MarshalToUi(() =>
             {
                 try
                 {
@@ -474,6 +590,7 @@ public sealed class ParcelZipAppContext : ApplicationContext
                     tcs.TrySetResult();
                 }
             });
+            if (!scheduled) tcs.TrySetCanceled();
             return tcs.Task;
         }
 
@@ -517,9 +634,17 @@ public sealed class ParcelZipAppContext : ApplicationContext
                             var subtitle = remaining > 1
                                 ? L10n.F("正在处理「%@」（本批还剩 %d 个）", layerName, remaining)
                                 : L10n.F("正在处理「%@」", layerName);
-                            var res = await PromptCompactPasswordAsync(
-                                isRetry ? L10n.S("密码错误，请重试") : L10n.S("输入加密压缩包密码"),
-                                subtitle, isRetry, archives.Count > 1, remaining > 1, verify);
+                            PasswordPromptResponse res;
+                            try
+                            {
+                                res = await PromptCompactPasswordAsync(
+                                    isRetry ? L10n.S("密码错误，请重试") : L10n.S("输入加密压缩包密码"),
+                                    subtitle, isRetry, archives.Count > 1, remaining > 1, verify);
+                            }
+                            catch (OperationCanceledException)
+                            {
+                                return null; // Prompt could not be shown (app exiting): treat as a user cancel.
+                            }
                             if (res.Cancelled)
                             {
                                 return null;
@@ -584,7 +709,8 @@ public sealed class ParcelZipAppContext : ApplicationContext
             bool hasFailure = results.Any(r => !r.Succeeded && !r.Skipped);
             if (hasFailure || results.Count > 1 && results.Any(r => !r.Succeeded))
             {
-                await ShowCompactResultsAsync(L10n.S("批量解压结果"), results);
+                try { await ShowCompactResultsAsync(L10n.S("批量解压结果"), results); }
+                catch (OperationCanceledException) { }
             }
         }
         finally

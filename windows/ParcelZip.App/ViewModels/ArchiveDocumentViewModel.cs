@@ -1094,16 +1094,33 @@ public sealed partial class ArchiveDocumentViewModel : INotifyPropertyChanged, I
         try
         {
             using var writer = await ArchiveWriter.AcquireAsync(handle, taskToken);
+            AddFilesReport report = AddFilesReport.Empty;
             await ExecuteWithPasswordRetryAsync(displayName, async (pwd, token) =>
             {
-                await SevenZipEngine.Shared.AddFilesAsync(
+                report = await SevenZipEngine.Shared.AddFilesAsync(
                     archivePath, filePaths, _currentDirectoryPath, pwd,
                     taskHandle: handle, onProgress: p => ReportTaskProgress(taskId, p), cancellationToken: token);
                 return true;
             }, cancellationToken: taskToken);
             EndTask(taskId);
             await ReloadCurrentArchiveAsync();
-            ShowToast(L10n.F("已添加 %d 项到压缩包", filePaths.Count));
+            if (report.Skipped.Count > 0)
+            {
+                // Linked (junction/symlink) or overly deep folders are never followed; say so instead of losing them silently.
+                var first = report.Skipped[0];
+                var reason = first.Reason switch
+                {
+                    SkippedSourceReason.LinkedFolder => L10n.S("链接文件夹"),
+                    SkippedSourceReason.TooDeep => L10n.S("层级过深"),
+                    _ => L10n.S("无法读取")
+                };
+                ShowToast(L10n.F("已添加 %d 项到压缩包，跳过 %d 个文件夹（%@：%@）", filePaths.Count, report.Skipped.Count,
+                    reason, Path.GetFileName(first.Path.TrimEnd(Path.DirectorySeparatorChar))), durationMs: 6000);
+            }
+            else
+            {
+                ShowToast(L10n.F("已添加 %d 项到压缩包", filePaths.Count));
+            }
         }
         catch (ArchiveEngineException ex) when (ex.Kind == ArchiveEngineErrorKind.Cancelled)
         {

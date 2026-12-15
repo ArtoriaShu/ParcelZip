@@ -72,7 +72,9 @@ test('100k sparse listing, page changes and late responses after switching archi
   assert.deepEqual(requests.map(r => r.params), [{ id: 'big', start: 0 }]);
   assert.ok(pane.querySelectorAll('.file-row').length < 50);
 
-  pane.scrollTop = 3000000;
+  // Scroll past the last row whatever the current row height is.
+  const bottomScroll = window.ParcelZipUI.fileRowHeight * count + 1000;
+  pane.scrollTop = bottomScroll;
   pane.dispatchEvent(new window.Event('scroll'));
   await frame();
   const last = requests.at(-1);
@@ -100,7 +102,7 @@ test('100k sparse listing, page changes and late responses after switching archi
 
   // Search and sort updates in the same directory have no position to restore.
   emit('state', { searchQuery: 'item', sortAscending: false, breadcrumbs: [] });
-  assert.equal(pane.scrollTop, 3000000);
+  assert.equal(pane.scrollTop, bottomScroll);
   document.querySelector('[data-view=gallery]').click();
   assert.ok(hidden());
 

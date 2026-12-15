@@ -8,6 +8,24 @@ using ParcelZip.Core.Models;
 
 namespace ParcelZip.Core.Services;
 
+/// <summary>Why a source folder was left out while staging items for "add to archive".</summary>
+public enum SkippedSourceReason
+{
+    /// <summary>NTFS junction, directory symlink or other reparse point (not followed).</summary>
+    LinkedFolder,
+    /// <summary>Nested deeper than the staging depth limit.</summary>
+    TooDeep,
+    /// <summary>Attributes could not be read (access denied, vanished while enumerating).</summary>
+    Unreadable
+}
+
+public sealed record SkippedSourceItem(string Path, SkippedSourceReason Reason);
+
+public sealed record AddFilesReport(IReadOnlyList<SkippedSourceItem> Skipped)
+{
+    public static AddFilesReport Empty { get; } = new(Array.Empty<SkippedSourceItem>());
+}
+
 public sealed class ArchiveTaskHandle
 {
     private readonly object _lock = new();
@@ -978,7 +996,12 @@ public sealed class SevenZipEngine
         throw ArchiveEngineException.UnsupportedOperation(L10n.F("无法写入「%@」：%@", name, "too many name collisions"));
     }
 
-    public Task AddFilesAsync(
+    /// <summary>
+    /// Adds files/folders to an existing archive. The returned report lists every source folder that was deliberately
+    /// left out (NTFS junctions / symlinked folders, or nesting deeper than <see cref="MaxStagedDirectoryDepth"/>) so
+    /// callers can tell the user instead of the content silently going missing.
+    /// </summary>
+    public Task<AddFilesReport> AddFilesAsync(
         string archivePath,
         IReadOnlyList<string> files,
         string targetSubdirectory = "",
@@ -987,9 +1010,10 @@ public sealed class SevenZipEngine
         Action<ArchiveTaskProgress>? onProgress = null,
         CancellationToken cancellationToken = default)
     {
-        if (files.Count == 0) return Task.CompletedTask;
+        if (files.Count == 0) return Task.FromResult(AddFilesReport.Empty);
         return RunAsync(taskHandle, cancellationToken, handle =>
         {
+            var skipped = new List<SkippedSourceItem>();
             var fullArchive = Path.GetFullPath(archivePath);
             var progress = new ArchiveProgressReporter(L10n.S("正在添加文件"), 0, 0, 1, onProgress);
             if (string.IsNullOrEmpty(targetSubdirectory))
@@ -1023,7 +1047,7 @@ public sealed class SevenZipEngine
                         var fullSrc = Path.GetFullPath(src);
                         var name = Path.GetFileName(fullSrc.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
                         var dest = Path.Combine(targetDir, name);
-                        StageItemForAdd(fullSrc, dest, handle);
+                        StageItemForAdd(fullSrc, dest, handle, skipped, progress);
                         stagedRelative.Add(string.Join("/", segments) + "/" + name);
                     }
 
@@ -1043,7 +1067,7 @@ public sealed class SevenZipEngine
                 }
             }
             progress.Finish();
-            return true;
+            return new AddFilesReport(skipped);
         });
     }
 
@@ -1136,14 +1160,18 @@ public sealed class SevenZipEngine
         }
     }
 
-    private static void StageItemForAdd(string source, string destination, ArchiveTaskHandle handle)
+    /// <summary>Staged folder nesting limit; also stops runaway recursion through unexpected cycles.</summary>
+    internal const int MaxStagedDirectoryDepth = 64;
+
+    private static void StageItemForAdd(string source, string destination, ArchiveTaskHandle handle,
+        List<SkippedSourceItem> skipped, ArchiveProgressReporter? progress)
     {
         handle.CheckCancellation();
         var longSrc = WindowsPathSanitizer.ToLongPath(source);
         var longDst = WindowsPathSanitizer.ToLongPath(destination);
         if (Directory.Exists(longSrc))
         {
-            CopyDirectoryRecursive(source, destination, depth: 0, handle: handle);
+            CopyDirectoryRecursive(source, destination, depth: 0, handle: handle, skipped: skipped, progress: progress);
         }
         else if (File.Exists(longSrc))
         {
@@ -1168,10 +1196,24 @@ public sealed class SevenZipEngine
         File.Copy(longSrc, longDst, overwrite: true);
     }
 
-    private static void CopyDirectoryRecursive(string sourceDir, string destDir, int depth, ArchiveTaskHandle handle)
+    private static void RecordSkipped(List<SkippedSourceItem> skipped, ArchiveProgressReporter? progress,
+        string path, SkippedSourceReason reason)
+    {
+        var item = new SkippedSourceItem(path, reason);
+        skipped.Add(item);
+        Trace.WriteLine($"[ParcelZip] Add-to-archive skipped {reason}: {path}");
+        progress?.Emit(0, L10n.F("已跳过「%@」", Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar))));
+    }
+
+    private static void CopyDirectoryRecursive(string sourceDir, string destDir, int depth, ArchiveTaskHandle handle,
+        List<SkippedSourceItem> skipped, ArchiveProgressReporter? progress)
     {
         handle.CheckCancellation();
-        if (depth > 64) return; // Guard against symlink/junction cycles
+        if (depth > MaxStagedDirectoryDepth)
+        {
+            RecordSkipped(skipped, progress, sourceDir, SkippedSourceReason.TooDeep);
+            return;
+        }
         var longSrcDir = WindowsPathSanitizer.ToLongPath(sourceDir);
         var longDestDir = WindowsPathSanitizer.ToLongPath(destDir);
         Directory.CreateDirectory(longDestDir);
@@ -1184,12 +1226,22 @@ public sealed class SevenZipEngine
         foreach (var dir in Directory.EnumerateDirectories(longSrcDir))
         {
             handle.CheckCancellation();
+            var displayDir = WindowsPathSanitizer.StripLongPathPrefix(dir);
             try
             {
-                if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0) continue;
+                // Junctions / directory symlinks are not followed (they may point outside the selection or loop).
+                if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0)
+                {
+                    RecordSkipped(skipped, progress, displayDir, SkippedSourceReason.LinkedFolder);
+                    continue;
+                }
             }
-            catch { continue; }
-            CopyDirectoryRecursive(dir, Path.Combine(destDir, Path.GetFileName(dir)), depth + 1, handle);
+            catch
+            {
+                RecordSkipped(skipped, progress, displayDir, SkippedSourceReason.Unreadable);
+                continue;
+            }
+            CopyDirectoryRecursive(dir, Path.Combine(destDir, Path.GetFileName(dir)), depth + 1, handle, skipped, progress);
         }
     }
 

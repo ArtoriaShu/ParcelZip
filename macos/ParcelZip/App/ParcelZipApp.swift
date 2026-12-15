@@ -5,8 +5,8 @@ struct ParcelZipApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @ObservedObject private var settings = AppSettings.shared
     @Environment(\.openWindow) private var openWindow
-    @AppStorage("recordRecent") private var recordRecent = false
-    @AppStorage("showRecentOnWelcome") private var showRecentOnWelcome = false
+    @AppStorage("recordRecent") private var recordRecent = true
+    @AppStorage("showRecentOnWelcome") private var showRecentOnWelcome = true
     @AppStorage("recentArchives") private var recentData = Data()
     private var recentPaths: [String] { (try? JSONDecoder().decode([String].self, from: recentData)) ?? [] }
 
@@ -26,8 +26,7 @@ struct ParcelZipApp: App {
         } defaultValue: {
             WindowLaunchPayload()
         }
-        .windowStyle(.titleBar)
-        .windowToolbarStyle(.unified)
+        .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1280, height: 740)
         .commands {
             CommandGroup(replacing: .newItem) {
@@ -55,7 +54,16 @@ struct ParcelZipApp: App {
                 }.keyboardShortcut("n")
                 Divider()
                 Menu(L10n.s("最近打开")) {
-                    Toggle(L10n.s("记录最近打开"), isOn: $recordRecent)
+                    Toggle(L10n.s("记录最近打开"), isOn: Binding(
+                        get: { recordRecent },
+                        set: { enabled in
+                            recordRecent = enabled
+                            if !enabled {
+                                recentData = Data()
+                                UserDefaults.standard.removeObject(forKey: "recentArchiveTimes")
+                            }
+                        }
+                    ))
                     if recordRecent {
                         Toggle(L10n.s("在欢迎页显示最近打开"), isOn: $showRecentOnWelcome)
                         if !recentPaths.isEmpty {
@@ -67,7 +75,10 @@ struct ParcelZipApp: App {
                             }
                         }
                         Divider()
-                        Button(L10n.s("清空记录")) { recentData = Data() }
+                        Button(L10n.s("清空记录")) {
+                            recentData = Data()
+                            UserDefaults.standard.removeObject(forKey: "recentArchiveTimes")
+                        }
                             .disabled(recentPaths.isEmpty)
                     }
                 }

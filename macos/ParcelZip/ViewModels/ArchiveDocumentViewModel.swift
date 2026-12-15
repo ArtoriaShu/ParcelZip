@@ -213,6 +213,34 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     @Published public var sortAscending: Bool = true {
         didSet { if oldValue != sortAscending { scheduleDisplayWork(debounce: false) } }
     }
+    @Published public var activeTypeTab: String = "all" {
+        didSet {
+            if oldValue != activeTypeTab {
+                cancelDisplayWork()
+                displayedSnapshot = nil
+                selectedEntryIDs = selectedEntryIDs.filter { displayedRow(for: $0) != nil }
+                selectGalleryDefault()
+                refreshPreviewForSelection()
+            }
+        }
+    }
+    @Published public var groupByType: Bool = (UserDefaults.standard.object(forKey: "groupByType") as? Bool) ?? true {
+        didSet {
+            if oldValue != groupByType {
+                UserDefaults.standard.set(groupByType, forKey: "groupByType")
+                cancelDisplayWork()
+                displayedSnapshot = nil
+            }
+        }
+    }
+    @Published public var collapsedGroups: Set<ArchiveEntryTypeGroup> = [] {
+        didSet {
+            if oldValue != collapsedGroups {
+                listLayoutRevision = UUID()
+            }
+        }
+    }
+    @Published public private(set) var listLayoutRevision = UUID()
     @Published public var isLoadingArchive: Bool = false
     @Published public var loadErrorMessage: String?
     @Published public var workspaceErrorMessage: String?
@@ -345,6 +373,8 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         let sortColumn: ArchiveSortColumn
         let sortAscending: Bool
         let skipMacJunk: Bool
+        let activeTypeTab: String
+        let groupByType: Bool
         let locale: Locale
     }
 
@@ -354,6 +384,8 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         let nonDirectoryEntries: [ArchiveEntry]
         let images: [ArchiveEntry]
         let rowsByID: [String: Int]
+        let typeCounts: [ArchiveEntryTypeGroup: Int]
+        let unfilteredCount: Int
         let revision: UUID
     }
 
@@ -535,6 +567,54 @@ public final class ArchiveDocumentViewModel: ObservableObject {
 
     var displayedEntriesRevision: UUID { currentDisplaySnapshot.revision }
 
+    public var typeGroupCounts: [ArchiveEntryTypeGroup: Int] { currentDisplaySnapshot.typeCounts }
+    public var unfilteredDirectoryEntryCount: Int { currentDisplaySnapshot.unfilteredCount }
+
+    public var isGroupedListActive: Bool {
+        layout == .list && groupByType && activeTypeTab == "all" && !displayedEntries.isEmpty
+    }
+
+    public var listRowItems: [ArchiveListRowItem] {
+        let entries = displayedEntries
+        guard isGroupedListActive else {
+            return entries.map { .entry($0) }
+        }
+        let counts = typeGroupCounts
+        var items: [ArchiveListRowItem] = []
+        items.reserveCapacity(entries.count + ArchiveEntryTypeGroup.allCases.count)
+        var currentGroup: ArchiveEntryTypeGroup?
+        for entry in entries {
+            let group = entry.typeGroup
+            if group != currentGroup {
+                currentGroup = group
+                let collapsed = collapsedGroups.contains(group)
+                items.append(.groupHeader(group: group, count: counts[group] ?? 0, collapsed: collapsed))
+            }
+            if !collapsedGroups.contains(group) {
+                items.append(.entry(entry))
+            }
+        }
+        return items
+    }
+
+    public func toggleGroupCollapsed(_ group: ArchiveEntryTypeGroup) {
+        if collapsedGroups.contains(group) {
+            collapsedGroups.remove(group)
+        } else {
+            collapsedGroups.insert(group)
+        }
+    }
+
+    public func ensureGroupExpanded(for entryID: String) {
+        guard isGroupedListActive,
+              let idx = displayedRow(for: entryID),
+              idx >= 0 && idx < displayedEntries.count else { return }
+        let group = displayedEntries[idx].typeGroup
+        if collapsedGroups.contains(group) {
+            collapsedGroups.remove(group)
+        }
+    }
+
     func displayedRow(for id: String) -> Int? { currentDisplaySnapshot.rowsByID[id] }
 
     private var displayOptions: DisplayOptions {
@@ -545,6 +625,8 @@ public final class ArchiveDocumentViewModel: ObservableObject {
             sortColumn: sortColumn,
             sortAscending: sortAscending,
             skipMacJunk: skipMacJunkForDisplay,
+            activeTypeTab: activeTypeTab,
+            groupByType: groupByType,
             locale: .current
         )
     }
@@ -605,7 +687,8 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     nonisolated private static func buildSnapshot(
         _ source: [ArchiveEntry], options: DisplayOptions, check: () throws -> Void
     ) rethrows -> DisplaySnapshot {
-        let entries = try computeDisplayedEntries(source, options: options, check: check)
+        let computed = try computeDisplayedEntries(source, options: options, check: check)
+        let entries = computed.entries
         var rowsByID: [String: Int] = [:]
         rowsByID.reserveCapacity(entries.count)
         var nonDirectoryEntries: [ArchiveEntry] = []
@@ -625,6 +708,8 @@ public final class ArchiveDocumentViewModel: ObservableObject {
             nonDirectoryEntries: allFiles ? entries : nonDirectoryEntries,
             images: images,
             rowsByID: rowsByID,
+            typeCounts: computed.typeCounts,
+            unfilteredCount: computed.unfilteredCount,
             revision: UUID()
         )
     }
@@ -681,13 +766,13 @@ public final class ArchiveDocumentViewModel: ObservableObject {
 
     nonisolated private static func computeDisplayedEntries(
         _ source: [ArchiveEntry], options: DisplayOptions, check: () throws -> Void
-    ) rethrows -> [ArchiveEntry] {
+    ) rethrows -> (entries: [ArchiveEntry], typeCounts: [ArchiveEntryTypeGroup: Int], unfilteredCount: Int) {
         let query = options.query
         let sortColumn = options.sortColumn
         let sortAscending = options.sortAscending
-        var filtered = source
+        var base = source
         if !query.isEmpty || options.imageScope != 0 {
-            filtered = try source.filter { entry in
+            base = try source.filter { entry in
                 try check()
                 if options.imageScope != 0 && (entry.isDirectory || !entry.isImageFile ||
                     (options.imageScope == 1 && entry.parentPath != options.directory)) { return false }
@@ -696,11 +781,31 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                     entry.normalizedPath.localizedCaseInsensitiveContains(query)
             }
         }
+        var typeCounts: [ArchiveEntryTypeGroup: Int] = [:]
+        for (idx, entry) in base.enumerated() {
+            if idx.isMultiple(of: 1024) { try check() }
+            typeCounts[entry.typeGroup, default: 0] += 1
+        }
+        let unfilteredCount = base.count
+        var filtered: [ArchiveEntry]
+        if options.activeTypeTab != "all", let targetGroup = ArchiveEntryTypeGroup(rawValue: options.activeTypeTab) {
+            filtered = base.filter { $0.typeGroup == targetGroup }
+            if filtered.isEmpty && !base.isEmpty {
+                filtered = base
+            }
+        } else {
+            filtered = base
+        }
+        let groupPartition = options.groupByType && options.activeTypeTab == "all"
         var comparisons = 0
         try filtered.sort { lhs, rhs in
             comparisons += 1
             if comparisons.isMultiple(of: 1024) { try check() }
-            if lhs.isDirectory != rhs.isDirectory {
+            if groupPartition {
+                let lg = lhs.typeGroup.sortOrder
+                let rg = rhs.typeGroup.sortOrder
+                if lg != rg { return lg < rg }
+            } else if lhs.isDirectory != rhs.isDirectory {
                 return lhs.isDirectory
             }
             let ordered: ComparisonResult
@@ -736,7 +841,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
             }
             return sortAscending ? (ordered == .orderedAscending) : (ordered == .orderedDescending)
         }
-        return filtered
+        return (filtered, typeCounts, unfilteredCount)
     }
 
     public var imageEntriesInCurrentView: [ArchiveEntry] {
@@ -949,13 +1054,15 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         let skip = skipMacJunkForDisplay
         let column = sortColumn
         let ascending = sortAscending
+        let grouped = groupByType
         let worker = Task.detached(priority: .userInitiated) { () -> InitialDisplay? in
             let included = SmartExtractService.includedEntries(entries, skipMacJunk: skip)
             let root = ArchiveDirectoryNode.buildTree(from: included, rootName: name)
             guard !Task.isCancelled else { return nil }
             let directory = root.children.count == 1 && root.directFileCount == 0 ? root.children[0].fullPath : ""
             let options = DisplayOptions(imageScope: 0, directory: directory, query: "", sortColumn: column,
-                                         sortAscending: ascending, skipMacJunk: skip, locale: .current)
+                                         sortAscending: ascending, skipMacJunk: skip, activeTypeTab: "all",
+                                         groupByType: grouped, locale: .current)
             let index = Self.buildDirectoryIndex(entries, key: DirectoryIndexKey(listingID: UUID(), skipMacJunk: skip))
             guard let snapshot = try? Self.buildSnapshot(index.children(of: directory, in: entries),
                                                          options: options, check: Task.checkCancellation) else { return nil }
@@ -1015,7 +1122,13 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                 recent.removeAll { $0 == url.path }
                 recent.insert(url.path, at: 0)
                 defaults.set(try? JSONEncoder().encode(Array(recent.prefix(10))), forKey: "recentArchives")
+                let savedTimes = defaults.data(forKey: "recentArchiveTimes") ?? Data()
+                var times = (try? JSONDecoder().decode([String: Double].self, from: savedTimes)) ?? [:]
+                times[url.path] = Date().timeIntervalSince1970
+                defaults.set(try? JSONEncoder().encode(times), forKey: "recentArchiveTimes")
             }
+            activeTypeTab = "all"
+            collapsedGroups.removeAll()
             commitOpenedArchive(url: url, metadata: meta, entries: entries, password: resolvedPW,
                                 restoreDirectory: nil, restoreSelection: [], prepared: display)
             isLoadingArchive = false
@@ -1153,6 +1266,9 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     // MARK: - Selection, Navigation & Nested Drill-Down
 
     public func updateSelection(_ ids: Set<String>) {
+        if ids.count == 1, let singleID = ids.first {
+            ensureGroupExpanded(for: singleID)
+        }
         selectedEntryIDs = ids
         refreshPreviewForSelection()
     }
@@ -1162,6 +1278,8 @@ public final class ArchiveDocumentViewModel: ObservableObject {
             directorySelections[archiveURL, default: [:]][selectedDirectoryPath] = selectedEntryIDs
         }
         resetSearch()
+        activeTypeTab = "all"
+        collapsedGroups.removeAll()
         selectedDirectoryPath = path
         restoreLayout()
         selectedEntryIDs = []

@@ -95,7 +95,7 @@ private final class SelectionTileView: NSView {
             return
         }
         let isKey = window?.isKeyWindow ?? true
-        let color: NSColor = isKey ? .selectedContentBackgroundColor : .unemphasizedSelectedContentBackgroundColor
+        let color: NSColor = isKey ? PZPalette.nsSelectionFocus : PZPalette.nsSelection
         effectiveAppearance.performAsCurrentDrawingAppearance {
             layer.backgroundColor = color.cgColor
         }
@@ -107,6 +107,7 @@ final class ArchiveTile: NSCollectionViewItem {
     private let badge = NSTextField(labelWithString: "")
     private var tileView: SelectionTileView?
     private var currentEntryID: String?
+    private var currentListingID: UUID?
     private var currentPixelBucket: Int = 0
     private var hasLoadedThumbnail = false
     var loading: Task<Void, Never>?
@@ -154,6 +155,7 @@ final class ArchiveTile: NSCollectionViewItem {
     override func prepareForReuse() {
         loading?.cancel()
         currentEntryID = nil
+        currentListingID = nil
         currentPixelBucket = 0
         hasLoadedThumbnail = false
         super.prepareForReuse()
@@ -162,12 +164,11 @@ final class ArchiveTile: NSCollectionViewItem {
     override var isSelected: Bool { didSet { paintSelection() } }
     private func paintSelection() {
         tileView?.isTileSelected = isSelected
-        let isKey = view.window?.isKeyWindow ?? true
-        textField?.textColor = (isSelected && isKey) ? .white : .labelColor
+        textField?.textColor = PZPalette.nsT1
     }
 
     func configure(_ entry: ArchiveEntry, model: ArchiveDocumentViewModel, side: CGFloat) {
-        let sameEntry = currentEntryID == entry.id
+        let sameEntry = currentEntryID == entry.id && currentListingID == model.archiveListingID
         let pixels = min(512, max(128, ((Int(side * (view.window?.backingScaleFactor ?? 2)) + 127) / 128) * 128))
         textField?.stringValue = (entry.isEncrypted ? "🔒 " : "") + entry.name
         view.toolTip = entry.normalizedPath + "  " + entry.formattedSize
@@ -177,6 +178,7 @@ final class ArchiveTile: NSCollectionViewItem {
         if !sameEntry {
             loading?.cancel()
             currentEntryID = entry.id
+            currentListingID = model.archiveListingID
             currentPixelBucket = 0
             hasLoadedThumbnail = false
             imageView?.image = ArchiveIconCache.icon(for: entry)
@@ -191,11 +193,27 @@ final class ArchiveTile: NSCollectionViewItem {
         guard model.canLoadThumbnails, entry.canLoadAutomaticThumbnail, let url = model.archiveURL,
               !entry.isEncrypted || model.sessionPassword != nil else { return }
         currentPixelBucket = pixels
-        let key = model.archiveListingID.uuidString + ":\(pixels):" + entry.id
-        if !entry.isEncrypted, !entry.isVideoFile, let hit = FilmstripThumbnailCache.shared.cachedImage(for: key) {
+        let listingID = model.archiveListingID
+        let key = listingID.uuidString + ":\(pixels):" + entry.id
+        if entry.isVideoFile, let dur = FilmstripThumbnailCache.shared.cachedVideoDuration(listing: listingID, entryID: entry.id) {
+            badge.stringValue = dur
+            badge.isHidden = false
+        }
+        if entry.isTextLikeFile {
+            let snapKey = listingID.uuidString + ":txt:\(Int(side.rounded())):" + entry.id
+            if let snap = FilmstripThumbnailCache.shared.cachedSnapshot(for: snapKey),
+               let rendered = FilmstripTextSnapshotRenderer.image(for: snap, side: side, scale: view.window?.backingScaleFactor ?? 2) {
+                imageView?.image = rendered
+                hasLoadedThumbnail = true
+                return
+            }
+        } else if let hit = FilmstripThumbnailCache.shared.cachedImage(for: key) {
             imageView?.image = hit
             hasLoadedThumbnail = true
             return
+        } else if let near = FilmstripThumbnailCache.shared.anySize(listing: listingID, entryID: entry.id) {
+            // Another size of this picture/video is already decoded: show it now, sharpen when the exact size arrives.
+            imageView?.image = near
         }
         let password = model.sessionPassword, cp = model.codePage, typeHint = model.explicitArchiveType
         loading = Task { [weak self] in
@@ -224,8 +242,12 @@ final class ArchiveTile: NSCollectionViewItem {
                 if let time = try? await asset.load(.duration), !Task.isCancelled,
                    time.seconds.isFinite, time.seconds >= 0, time.seconds < 1e9 {
                     let seconds = Int(time.seconds.rounded())
-                    self?.badge.stringValue = String(format: " %d:%02d ", seconds / 60, seconds % 60)
-                    self?.badge.isHidden = false
+                    let durText = String(format: " %d:%02d ", seconds / 60, seconds % 60)
+                    FilmstripThumbnailCache.shared.storeVideoDuration(durText, listing: listingID, entryID: entry.id)
+                    if let self, self.currentEntryID == entry.id, self.currentListingID == listingID {
+                        self.badge.stringValue = durText
+                        self.badge.isHidden = false
+                    }
                 }
             }
             let image: NSImage?
@@ -240,12 +262,20 @@ final class ArchiveTile: NSCollectionViewItem {
                     guard !read.isBinary, let text = read.text else { return nil }
                     return CodeHighlighter.thumbnails?.thumbnailSnapshot(text: text, fileName: entry.name, side: Double(side))
                 }.value
+                if let snapshot {
+                    let snapKey = listingID.uuidString + ":txt:\(Int(side.rounded())):" + entry.id
+                    FilmstripThumbnailCache.shared.storeSnapshot(snapshot, for: snapKey)
+                }
                 image = snapshot.flatMap { FilmstripTextSnapshotRenderer.image(for: $0, side: side, scale: 2) }
             } else {
                 image = await FilmstripThumbnailCache.systemThumbnail(at: cached, maxPixelSize: pixels).image
             }
-            guard !Task.isCancelled, let image, let self else { return }
-            if !entry.isEncrypted && !entry.isVideoFile && !entry.isTextLikeFile { FilmstripThumbnailCache.shared.store(image, for: key) }
+            guard !Task.isCancelled, let image, let self,
+                  self.currentEntryID == entry.id, self.currentListingID == listingID else { return }
+            if !entry.isTextLikeFile {
+                FilmstripThumbnailCache.shared.store(image, for: key)
+                FilmstripThumbnailCache.shared.storeAnySize(image, listing: listingID, entryID: entry.id)
+            }
             self.imageView?.image = image
             self.hasLoadedThumbnail = true
         }
@@ -291,18 +321,56 @@ struct ArchiveGrid: NSViewRepresentable {
         defer { c.restoreScroll(scroll) }
         c.isSyncingSelectionFromSwiftUI = true
         defer { c.isSyncingSelectionFromSwiftUI = false }
-        let resized = c.gridSide != side
+        let previousSide = c.gridSide
+        let resized = previousSide != side
         if resized {
             c.gridSide = side
-            layout.itemSize = NSSize(width: side + 14, height: side + 49)
+            let newSize = NSSize(width: side + 14, height: side + 49)
+            // Preset buttons jump the size: let tiles glide to their new places. Slider drags step
+            // a few points at a time and stay direct.
+            if previousSide > 0 && abs(previousSide - side) >= 24 && grid.window != nil && !PZMotion.reduceMotion {
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = 0.26
+                    context.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0, 0, 1)
+                    context.allowsImplicitAnimation = true
+                    layout.itemSize = newSize
+                    grid.animator().performBatchUpdates(nil)
+                }
+            } else {
+                layout.itemSize = newSize
+            }
         }
         if c.entriesRevision != viewModel.displayedEntriesRevision || c.gridPassword != viewModel.sessionPassword ||
             c.gridThumbnails != viewModel.canLoadThumbnails {
+            let oldIDs = c.entries.map(\.id)
+            let presentationKey = ArchivePresentationKey(viewModel)
+            let sameData = c.presentationKey == presentationKey && c.gridPassword == viewModel.sessionPassword &&
+                c.gridThumbnails == viewModel.canLoadThumbnails
+            c.presentationKey = presentationKey
             c.gridThumbnails = viewModel.canLoadThumbnails
             c.gridPassword = viewModel.sessionPassword
             c.entries = viewModel.displayedEntries
             c.entriesRevision = viewModel.displayedEntriesRevision
-            grid.reloadData()
+            // Type tabs only narrow or widen the same folder: tiles that stay keep their thumbnails and move.
+            if sameData, grid.window != nil, let diff = ArchiveRowDiff(old: oldIDs, new: c.entries.map(\.id)), !diff.isEmpty {
+                // Reduce motion: apply the same batch update without the animated glide.
+                let reduceMotion = PZMotion.reduceMotion
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = reduceMotion ? 0 : 0.24
+                    context.allowsImplicitAnimation = !reduceMotion
+                    context.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0, 0, 1)
+                    (reduceMotion ? grid : grid.animator()).performBatchUpdates {
+                        if !diff.removed.isEmpty {
+                            grid.deleteItems(at: Set(diff.removed.map { IndexPath(item: $0, section: 0) }))
+                        }
+                        if !diff.inserted.isEmpty {
+                            grid.insertItems(at: Set(diff.inserted.map { IndexPath(item: $0, section: 0) }))
+                        }
+                    }
+                }
+            } else {
+                grid.reloadData()
+            }
         }
         if resized {
             for tile in grid.visibleItems().compactMap({ $0 as? ArchiveTile }) {

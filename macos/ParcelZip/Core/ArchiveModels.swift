@@ -205,6 +205,73 @@ public struct ArchiveEntry: Identifiable, Hashable, Sendable {
         guard !isDirectory, let uncompressedSize else { return "—" }
         return formatByteCount(uncompressedSize)
     }
+
+    public var typeGroup: ArchiveEntryTypeGroup {
+        if isDirectory { return .dir }
+        if isImageFile || isSVGFile { return .image }
+        if isVideoFile || isAudioFile || isSubtitleFile { return .media }
+        if isPDFFile || isFontFile || isOfficeDocumentFile || isMarkdownFile || isTabularFile || isHTMLFile || isTextLikeFile || isRTFFile {
+            return .doc
+        }
+        if isKnownArchiveFile { return .archive }
+        return .other
+    }
+}
+
+public enum ArchiveEntryTypeGroup: String, CaseIterable, Identifiable, Sendable {
+    case dir
+    case image
+    case media
+    case doc
+    case archive
+    case other
+
+    public var id: String { rawValue }
+
+    public var sortOrder: Int {
+        switch self {
+        case .dir: return 0
+        case .image: return 1
+        case .media: return 2
+        case .doc: return 3
+        case .archive: return 4
+        case .other: return 5
+        }
+    }
+
+    public var localizedTitle: String {
+        switch self {
+        case .dir: return L10n.s("文件夹")
+        case .image: return L10n.s("图片")
+        case .media: return L10n.s("媒体")
+        case .doc: return L10n.s("文档")
+        case .archive: return L10n.s("压缩包")
+        case .other: return L10n.s("其他")
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .dir: return "folder.fill"
+        case .image: return "photo"
+        case .media: return "play.rectangle"
+        case .doc: return "doc.text"
+        case .archive: return "archivebox"
+        case .other: return "doc"
+        }
+    }
+}
+
+public enum ArchiveListRowItem: Identifiable, Sendable {
+    case groupHeader(group: ArchiveEntryTypeGroup, count: Int, collapsed: Bool)
+    case entry(ArchiveEntry)
+
+    public var id: String {
+        switch self {
+        case .groupHeader(let group, _, _): return "__group__:\(group.rawValue)"
+        case .entry(let entry): return entry.id
+        }
+    }
 }
 
 public final class ArchiveDirectoryNode: Identifiable, Hashable, @unchecked Sendable {

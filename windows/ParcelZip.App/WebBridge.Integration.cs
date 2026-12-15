@@ -140,6 +140,9 @@ public sealed partial class WebBridge
     private static async Task<object> BuildIntegrationDtoAsync()
     {
         var status = await ShellIntegrationService.GetStatusAsync();
+        // "modern" = the SparsePackage IExplorerCommand is registered (Win11 top-level menu, always one "ParcelZip"
+        // submenu); "classic" = HKCU shell verbs (submenu or flat). Enabling modern removes the classic verbs, so the
+        // two never coexist. Only classic honours menuStyle; the WebUI disables "flat" while mode === "modern".
         string mode = !status.IsEnabled ? "none" : status.IsModern ? "modern" : "classic";
         bool isWin11 = Environment.OSVersion.Version.Build >= 22000;
         var style = AppSettingsStore.Shared.ExplorerMenuStyle == ExplorerMenuStyle.Flat ? "flat" : "submenu";
@@ -152,7 +155,10 @@ public sealed partial class WebBridge
                 statusMessage = status.StatusMessage,
                 modernAvailable = status.SparsePackageAvailable,
                 isWindows11 = isWin11,
-                menuStyle = style
+                menuStyle = style,
+                // The style that is actually in effect (modern ignores a saved "flat" preference).
+                effectiveMenuStyle = mode == "modern" ? "submenu" : style,
+                menuStyleConfigurable = mode != "modern"
             }
         };
     }

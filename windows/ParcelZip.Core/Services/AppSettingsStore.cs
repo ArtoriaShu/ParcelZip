@@ -66,7 +66,7 @@ public sealed class AppSettingsData
     public bool RevealInExplorerAfterExtract { get; set; } = true;
     public bool ShowSidebarByDefault { get; set; } = true;
     public bool ShowPreviewInspectorByDefault { get; set; } = true;
-    public double DefaultPreviewWidthFraction { get; set; } = 0.32;
+    public double DefaultPreviewWidthFraction { get; set; } = 0.40;
     /// <summary>"all" (default: every file) or "images": what the preview filmstrip lists.</summary>
     public string FilmstripContent { get; set; } = "all";
 }

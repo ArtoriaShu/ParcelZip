@@ -715,8 +715,9 @@ public final class SevenZipEngine: @unchecked Sendable {
                 DispatchQueue.global(qos: .userInitiated).async {
                     defer { try? writerHandle.close() }
                     let fd = writerHandle.fileDescriptor
-                    var noSigPipe: Int32 = 1
-                    _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+                    // SO_NOSIGPIPE only applies to sockets; a pipe needs F_SETNOSIGPIPE so that 7-Zip exiting
+                    // early (wrong password, corrupt archive) yields EPIPE here instead of killing the app.
+                    _ = fcntl(fd, F_SETNOSIGPIPE, 1)
                     payload.withUnsafeBytes { raw in
                         guard let base = raw.baseAddress else { return }
                         var offset = 0
@@ -727,7 +728,7 @@ public final class SevenZipEngine: @unchecked Sendable {
                             } else if written < 0 && errno == EINTR {
                                 continue
                             } else {
-                                break
+                                break   // EPIPE: 7-Zip stopped reading; the exit code reports the failure.
                             }
                         }
                     }
@@ -1043,7 +1044,20 @@ struct PasswordTransport: Equatable {
         return make(password, flags: ["-p"])
     }
 
+    /// Upper bound for a password, in UTF-8 bytes. 7-Zip itself cannot use more than a few thousand characters, and
+    /// a bound keeps the stdin payload (written `promptRepeats` times) and any argv fallback small.
+    static let maxPasswordBytes = 8 * 1024
+
     private static func make(_ password: String, flags: [String]) -> PasswordTransport {
+        var password = password
+        if password.utf8.count > maxPasswordBytes {
+            // Trim on a character boundary; such a password cannot match any real archive anyway.
+            var bytes = 0
+            password = String(password.prefix { character in
+                bytes += character.utf8.count
+                return bytes <= maxPasswordBytes
+            })
+        }
         let singleLine = !password.contains("\n") && !password.contains("\r")
         guard singleLine else {
             return PasswordTransport(flags: ["-p\(password)"], stdin: nil)

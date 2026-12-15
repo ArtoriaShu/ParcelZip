@@ -30,6 +30,7 @@
 "PNG 图片" = "Image PNG";
 "ParcelZip 不保存密码本，密码仅在当前打开会话的内存中临时使用。" = "ParcelZip n’enregistre aucun mot de passe. Il reste en mémoire uniquement pour cette session.";
 "ParcelZip 修复报告" = "Rapport de réparation ParcelZip";
+"ParcelZip 可以直接浏览和解压，不需要任何处理。" = "ParcelZip peut la parcourir et l’extraire telle quelle ; aucune réparation n’est nécessaire.";
 "ParcelZip 已是 %d 种所选格式的默认应用。" = "ParcelZip est désormais l’app par défaut pour %d formats sélectionnés.";
 "TAR 归档" = "Archive TAR";
 "The quick brown fox jumps over the lazy dog. 0123456789\n敏捷的棕色狐狸跳过懒狗 · 素纸墨线包裹" = "The quick brown fox jumps over the lazy dog. 0123456789\nPortez ce vieux whisky au juge blond qui fume.";
@@ -68,6 +69,7 @@
 "下一项" = "Élément suivant";
 "下一项 / 下一张图 (↓)" = "Élément / image suivant(e) (↓)";
 "不会修改或破坏原始文件。" = "Le fichier d’origine ne sera pas modifié.";
+"不分组" = "Aucun";
 "不支持" = "Non pris en charge";
 "专辑" = "Album";
 "两次输入的密码不一致" = "Les mots de passe ne correspondent pas";
@@ -86,6 +88,7 @@
 "以 UTF-8 编码保存，留空则删除注释。" = "Enregistré en UTF-8. Laissez vide pour supprimer le commentaire.";
 "以下是系统中实际生效的结果。未完成的项目可以随时在设置中继续。" = "Voici ce qui a réellement pris effet sur votre système. Le reste peut être terminé plus tard dans les Réglages.";
 "任务中心" = "Tâches";
+"伪装" = "Déguisé";
 "伪装外壳：%@" = "Conteneur déguisé : %@";
 "作词" = "Parolier";
 "你可以将它们直接添加到当前压缩包，或打包成新的压缩包。" = "Vous pouvez les ajouter à l’archive actuelle ou créer une nouvelle archive.";
@@ -116,6 +119,7 @@
 "全窗口预览" = "Aperçu en pleine fenêtre";
 "全窗口预览 (空格)" = "Aperçu en pleine fenêtre (Espace)";
 "全选" = "Tout sélectionner";
+"全部" = "Tout";
 "全部文件" = "Tous les fichiers";
 "全部格式" = "Tous les formats";
 "全部解压" = "Tout extraire";
@@ -123,14 +127,17 @@
 "共 %d 个文件 · %@" = "%d fichiers · %@";
 "关联常见压缩格式" = "Associer les formats d’archive courants";
 "关闭" = "Fermer";
+"其他" = "Autres";
 "其他压缩格式" = "Autres formats d’archive";
 "其他应用" = "Autre app";
 "内层压缩包「%@」受密码保护。" = "L’archive interne « %@ » est protégée par un mot de passe.";
 "内层压缩包需要密码" = "Mot de passe requis pour l’archive interne";
+"内嵌格式" = "Format intégré";
 "准备就绪" = "Tout est prêt";
 "分卷 ZIP 不支持修改注释。" = "Impossible de modifier le commentaire d’une archive ZIP fractionnée.";
 "分卷压缩" = "Scinder en volumes";
 "分卷压缩包暂不支持写入注释。" = "Les commentaires ne sont pas pris en charge pour les archives fractionnées.";
+"分组" = "Regroupement";
 "分辨率" = "Dimensions";
 "切换为渲染视图" = "Passer à la vue rendue";
 "切换为源码视图" = "Passer à la vue source";
@@ -153,6 +160,7 @@
 "勾选只表示本次要设置的格式。其他应用已占用的格式需要在 Windows 设置中确认。" = "Cocher un format le marque seulement pour ce changement. Les formats déjà attribués à une autre app doivent être confirmés dans les Paramètres Windows.";
 "勾选只表示本次要设置的格式。同一类型的多个扩展名会一起更改。" = "Cocher un format le marque seulement pour ce changement. Les extensions d’un même type changent ensemble.";
 "勾选只表示本次要设置的格式，点击按钮后才会生效。" = "Cocher un format le marque seulement pour ce changement ; rien ne s’applique avant de cliquer sur le bouton.";
+"包体积 %@" = "Archive %@";
 "包体积：%@" = "Taille de l’archive : %@";
 "包内图片预览" = "Aperçu des images dans l’archive";
 "包含内层包" = "Inclure les archives imbriquées";
@@ -160,6 +168,7 @@
 "半屏预览（55% 宽）" = "Aperçu demi-écran (55 %)";
 "压缩为 .7z" = "Compresser en .7z";
 "压缩为 .zip" = "Compresser en .zip";
+"压缩包" = "Archives";
 "压缩包中找不到文件「%@」。" = "Le fichier « %@ » est introuvable dans l’archive.";
 "压缩包修复与伪装剥离" = "Réparer l’archive et retirer le déguisement";
 "压缩包包含不安全的路径或链接「%@」。" = "L’archive contient un chemin ou un lien non sécurisé : « %@ ».";
@@ -184,6 +193,7 @@
 "取消" = "Annuler";
 "取消全部" = "Tout annuler";
 "另存为标准压缩包" = "Enregistrer comme archive standard";
+"另存为标准压缩包…" = "Enregistrer comme archive standard…";
 "可以打开内层压缩包浏览，或将所有层级逐层解压到原目录。" = "Ouvrez l’archive interne pour la parcourir, ou extrayez tous les niveaux dans le dossier d’origine.";
 "可编辑" = "Modifiable";
 "右键菜单已经启用，无需再次注册。" = "Le menu contextuel est déjà activé.";
@@ -200,6 +210,7 @@
 "启用资源管理器右键菜单" = "Activer le menu contextuel de l’Explorateur";
 "固实压缩包缩略图（可能较慢）" = "Miniatures des archives solides (parfois lent)";
 "图标大小" = "Taille des icônes";
+"图片" = "Images";
 "在 Windows 11 中，经典右键菜单位于「显示更多选项」中（或按住 Shift 右键）。" = "Sous Windows 11, le menu classique se trouve sous « Afficher d’autres options » (ou Maj + clic droit).";
 "在原目录中显示" = "Afficher dans le dossier d’origine";
 "在右键菜单中识别伪装成视频或图片的压缩包" = "Détecter dans le menu contextuel les archives déguisées en vidéo ou image";
@@ -226,6 +237,7 @@
 "失败" = "Échec";
 "好" = "OK";
 "如何处理拖入的 %d 个项目？" = "Comment traiter les %d éléments déposés ?";
+"媒体" = "Médias";
 "字符集" = "Jeu de caractères";
 "完成" = "Terminé";
 "完整性校验发现 %d 处错误：%@" = "La vérification a détecté %d erreurs : %@";
@@ -249,6 +261,7 @@
 "尚未注册" = "Non enregistré";
 "尚未注册 Finder 扩展。" = "L’extension Finder n’est pas encore enregistrée.";
 "尾部冗余：%@" = "Données superflues en fin : %@";
+"属性" = "Propriétés";
 "嵌套临时层为只读，请导出后再编辑。" = "Les niveaux imbriqués temporaires sont en lecture seule. Exportez ce niveau pour le modifier.";
 "嵌套压缩包逐层解压" = "Extraction des archives imbriquées";
 "嵌套只读" = "Imbriqué (Lecture seule)";
@@ -368,10 +381,12 @@
 "抢救恢复" = "récupéré";
 "抢救提取目标文件夹" = "Dossier de destination pour les fichiers récupérés";
 "拖入 .mp4、.jpg 等文件即可识别" = "Déposez des fichiers .mp4, .jpg, etc.";
+"拖入压缩包或伪装文件" = "Déposez une archive ou un fichier déguisé ici";
 "拖出任意文件到访达直接提取 · 空格快速查看 · ⌘↑ 返回上级" = "Glissez vers le Finder pour extraire · Espace pour Coup d’œil · ⌘↑ Remonter";
 "拖出提取失败：%@" = "Échec de l’extraction par glisser-déposer : %@";
 "按 ↑↓ 切换文件，按空格键快速查看" = "↑↓ pour changer de fichier, Espace pour l’aperçu";
 "按空格键时使用全窗口预览（关闭则使用系统快速查看）" = "Espace ouvre l’aperçu en pleine fenêtre (désactivé : Coup d’œil)";
+"按类型" = "Par type";
 "损坏/跳过条目" = "Endommagés / Ignorés";
 "损坏条目报告" = "Rapport des éléments endommagés";
 "损坏条目（%d）：" = "Éléments endommagés (%d) :";
@@ -405,9 +420,11 @@
 "文件关联失败：%@" = "Échec de l’association : %@";
 "文件关联（当前已默认关联 %d / %d）" = "Associations de fichiers (actuellement par défaut pour %d sur %d)";
 "文件列表不能包含空路径或换行符。" = "La liste de fichiers ne peut pas contenir de chemins vides ni de sauts de ligne.";
+"文件名编码" = "Encodage des noms";
 "文件夹" = "Dossier";
 "文件已改变，请重新打开" = "Fichier modifié. Rouvrez l’archive.";
 "文件较大，仅展示前 512 KB 预览" = "Fichier volumineux — aperçu limité aux 512 premiers Ko";
+"文档" = "Documents";
 "新建" = "Nouveau";
 "新建压缩包" = "Nouvelle archive";
 "新建压缩包…" = "Nouvelle archive…";
@@ -432,9 +449,12 @@
 "无默认应用" = "Aucune app par défaut";
 "日文 (Shift-JIS)" = "Japonais (Shift-JIS)";
 "时长" = "Durée";
+"显示" = "Affichage";
+"显示列" = "Colonnes";
 "显示密码" = "Afficher le mot de passe";
 "显示或隐藏左侧目录树 (⌥⌘S)" = "Afficher ou masquer la barre latérale (⌥⌘S)";
 "显示模式" = "Disposition";
+"显示范围" = "Afficher";
 "显示详情" = "Afficher les détails";
 "智能解压" = "Extraction intelligente";
 "智能解压到此处" = "Extraction intelligente ici";

@@ -16,15 +16,45 @@ public struct SidebarTreeView: View {
     @State private var cachedRows: [SidebarRow] = []
     @State private var cachedRootID: ObjectIdentifier?
 
+    @AppStorage("recordRecent") private var recordRecent = true
+    @AppStorage("recentArchives") private var recentData = Data()
+    @AppStorage("recentArchiveTimes") private var recentTimesData = Data()
+    @AppStorage("sidebarRecentFolded") private var recentFolded = false
+
+    private var recentDisplayPaths: [String] {
+        guard recordRecent else { return [] }
+        let all = (try? JSONDecoder().decode([String].self, from: recentData)) ?? []
+        let current = viewModel.isInsideNestedArchive ? nil : viewModel.archiveURL?.path
+        let others = current.map { cur in all.filter { $0 != cur } } ?? all
+        return Array((others.isEmpty ? all : others).prefix(5))
+    }
+
+    private var recentTimesMap: [String: Double] {
+        (try? JSONDecoder().decode([String: Double].self, from: recentTimesData)) ?? [:]
+    }
+
     public var body: some View {
         VStack(spacing: 0) {
             if viewModel.isInsideNestedArchive {
                 VStack(spacing: 0) {
                     nestedQuickBackHeader
-                    Divider()
+                    Divider().overlay(PZPalette.line)
                 }
                 .transition(PZMotion.bannerTransition)
             }
+
+            HStack(spacing: 5) {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(PZPalette.t3)
+                Text(L10n.s("目录"))
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(PZPalette.t3)
+                Spacer()
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 4)
+            .padding(.bottom, 3)
 
             if let root = viewModel.rootDirectoryNode {
                 ScrollView {
@@ -36,6 +66,7 @@ public struct SidebarTreeView: View {
                                 node: row.node,
                                 depth: row.depth,
                                 isRoot: row.depth == 0,
+                                isDisguisedRoot: row.depth == 0 && (viewModel.metadata?.polyglotDetection?.isDisguised == true || (viewModel.metadata?.payloadOffset ?? 0) > 0),
                                 isExpanded: !collapsedPaths.contains(row.node.fullPath),
                                 isSelected: viewModel.selectedDirectoryPath == row.node.fullPath,
                                 selectionNamespace: selectionNamespace,
@@ -49,8 +80,8 @@ public struct SidebarTreeView: View {
                             .transition(PZMotion.reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -6)))
                         }
                     }
-                    .padding(.vertical, 8)
-                    .padding(.horizontal, 6)
+                    .padding(.vertical, 4)
+                    .padding(.horizontal, 8)
                     .animation(PZMotion.snappy, value: viewModel.selectedDirectoryPath)
                 }
                 .onAppear {
@@ -67,11 +98,99 @@ public struct SidebarTreeView: View {
                 Spacer()
             }
 
-            Divider()
-            archiveSummaryFooter
+            // 4B: Bottom-pinned collapsible Recent Archives drawer (trigger fixed at bottom, opens upward)
+            let recents = recentDisplayPaths
+            if !recents.isEmpty {
+                sidebarRecentDrawer(paths: recents)
+            }
         }
-        .background(.ultraThinMaterial)
+        .background(Color.clear)
         .animation(PZMotion.smooth, value: viewModel.isInsideNestedArchive)
+    }
+
+    private func formatRecentTime(_ timestamp: Double?) -> String {
+        guard let ts = timestamp, ts.isFinite else { return "" }
+        let date = Date(timeIntervalSince1970: ts)
+        let cal = Calendar.current
+        let locale = L10n.currentLocale
+        if cal.isDateInToday(date) || cal.isDateInYesterday(date) {
+            let fmt = RelativeDateTimeFormatter()
+            fmt.locale = locale
+            fmt.dateTimeStyle = .named
+            return fmt.localizedString(from: DateComponents(day: cal.isDateInToday(date) ? 0 : -1))
+        }
+        let sameYear = cal.component(.year, from: date) == cal.component(.year, from: Date())
+        guard sameYear else {
+            let comps = cal.dateComponents([.year, .month, .day], from: date)
+            return "\(comps.year ?? 0)/\(comps.month ?? 0)/\(comps.day ?? 0)"
+        }
+        let df = DateFormatter()
+        df.locale = locale
+        df.setLocalizedDateFormatFromTemplate("MMMd")
+        return df.string(from: date)
+    }
+
+    private func sidebarRecentDrawer(paths: [String]) -> some View {
+        let currentPath = viewModel.isInsideNestedArchive ? nil : viewModel.archiveURL?.path
+        let times = recentTimesMap
+        return VStack(spacing: 0) {
+            Rectangle()
+                .fill(PZPalette.line)
+                .frame(height: 1)
+                .padding(.bottom, 6)
+
+            if !recentFolded {
+                VStack(spacing: 1) {
+                    ForEach(paths, id: \.self) { path in
+                        let name = URL(fileURLWithPath: path).lastPathComponent
+                        let isCur = path == currentPath
+                        let timeText = formatRecentTime(times[path])
+                        SidebarRecentRowButton(
+                            name: name,
+                            timeText: timeText,
+                            isCurrent: isCur,
+                            tooltip: path
+                        ) {
+                            if !isCur {
+                                Task { await viewModel.openArchive(url: URL(fileURLWithPath: path)) }
+                            }
+                        }
+                    }
+                }
+                .padding(.bottom, 4)
+                .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+
+            // Trigger fixed at very bottom -> 0pt vertical jump when toggling!
+            Button {
+                withAnimation(PZMotion.snappy) {
+                    recentFolded.toggle()
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "chevron.up")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(PZPalette.t3)
+                        .rotationEffect(.degrees(recentFolded ? 0 : 180))
+                    Text(L10n.s("最近打开"))
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(PZPalette.t3)
+                    Spacer()
+                    Text("\(paths.count)")
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundStyle(PZPalette.t3.opacity(0.8))
+                }
+                .padding(.horizontal, 8)
+                .frame(height: 26)
+                .pzHoverHighlight(cornerRadius: 6, activeTint: PZPalette.selection)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L10n.s("最近打开"))
+            .accessibilityValue(recentFolded ? "Collapsed" : "Expanded")
+        }
+        .padding(.horizontal, 8)
+        .padding(.bottom, 6)
+        .clipped()
     }
 
     private func rebuildRowsIfNeeded(root: ArchiveDirectoryNode, force: Bool) {
@@ -117,36 +236,51 @@ public struct SidebarTreeView: View {
 
             Spacer()
 
-            PZBadge(text: L10n.f("第 %d 层", viewModel.nestedStack.count), tint: .orange, systemImage: "square.stack.3d.down.right.fill")
+            PZBadge(text: L10n.f("第 %d 层", viewModel.nestedStack.count), tint: PZPalette.brand, systemImage: "square.stack.3d.down.right.fill")
                 .contentTransition(.numericText())
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(Color.orange.opacity(0.05))
+        .background(PZPalette.brand.opacity(0.06))
     }
+}
 
-    private var archiveSummaryFooter: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if let meta = viewModel.metadata {
-                HStack(spacing: 5) {
-                    PZBadge(text: meta.archiveType.uppercased())
-                    if meta.isZip64 {
-                        PZBadge(text: "ZIP64", tint: .secondary)
-                    }
-                    if viewModel.isInsideNestedArchive {
-                        PZBadge(text: L10n.s("嵌套只读"), tint: .orange, systemImage: "lock.fill")
-                    } else if meta.isEditable {
-                        PZBadge(text: L10n.s("可编辑"), tint: .green, systemImage: "pencil")
-                    }
-                    Spacer()
+private struct SidebarRecentRowButton: View {
+    let name: String
+    let timeText: String
+    let isCurrent: Bool
+    let tooltip: String
+    let action: () -> Void
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 7) {
+                PZBrandLogoView(size: 14)
+                Text(name)
+                    .font(.system(size: 12.5, weight: isCurrent ? .medium : .regular))
+                    .foregroundStyle(isCurrent || isHovering ? PZPalette.t1 : PZPalette.side)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 4)
+                if !timeText.isEmpty {
+                    Text(timeText)
+                        .font(.system(size: 11))
+                        .foregroundStyle(PZPalette.t3)
+                        .fixedSize()
                 }
-                Text(L10n.f("包体积：%@", formatByteCount(meta.physicalSize)))
-                    .font(.system(size: 11).monospacedDigit())
-                    .foregroundStyle(.secondary)
             }
+            .padding(.horizontal, 8)
+            .frame(height: 28)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(isHovering ? PZPalette.hover : .clear)
+            )
+            .contentShape(Rectangle())
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .buttonStyle(.plain)
+        .onHover { over in withAnimation(PZMotion.hover) { isHovering = over } }
+        .pzHelp(tooltip)
     }
 }
 
@@ -160,6 +294,7 @@ private struct DirectoryRowView: View {
     let node: ArchiveDirectoryNode
     let depth: Int
     let isRoot: Bool
+    let isDisguisedRoot: Bool
     let isExpanded: Bool
     let isSelected: Bool
     let selectionNamespace: Namespace.ID
@@ -174,8 +309,8 @@ private struct DirectoryRowView: View {
             if !node.children.isEmpty {
                 Button(action: onToggle) {
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(isHovering ? .primary : .secondary)
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(isHovering ? PZPalette.t1 : PZPalette.t3)
                         .rotationEffect(.degrees(isExpanded ? 90 : 0))
                         .frame(width: 14, height: 14)
                         .contentShape(Rectangle())
@@ -187,29 +322,37 @@ private struct DirectoryRowView: View {
                 Spacer().frame(width: 14)
             }
 
-            HStack(spacing: 5) {
-                Image(systemName: isRoot ? "archivebox.fill" : (isSelected ? "folder.fill" : "folder"))
-                    .font(.system(size: 13))
-                    .foregroundStyle(isRoot ? Color.accentColor : Color.blue.opacity(0.85))
-                    .contentTransition(PZMotion.reduceMotion ? .identity : .symbolEffect(.replace))
+            HStack(spacing: 6) {
+                if isRoot {
+                    PZBrandLogoView(size: 14)
+                } else {
+                    Image(systemName: "folder.fill")
+                        .font(.system(size: 13))
+                        .foregroundStyle(PZPalette.folder)
+                }
 
                 Text(node.name)
-                    .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
-                    .foregroundStyle(isSelected ? AnyShapeStyle(.primary) : AnyShapeStyle(.primary.opacity(0.9)))
+                    .font(.system(size: 12.5, weight: isSelected ? .medium : .regular))
+                    .foregroundStyle(isSelected || isHovering ? PZPalette.t1 : PZPalette.side)
                     .lineLimit(1)
                     .truncationMode(.middle)
+
+                if isDisguisedRoot {
+                    Text(L10n.s("伪装"))
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(PZPalette.brandText)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(PZPalette.brand.opacity(0.12), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        .fixedSize()
+                }
 
                 Spacer(minLength: 4)
 
                 Text("\(node.totalFileCount)")
-                    .font(.system(size: 10.5).monospacedDigit())
-                    .foregroundStyle(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 1)
-                    .background(
-                        (isSelected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.06)),
-                        in: Capsule()
-                    )
+                    .font(.system(size: 11).monospacedDigit())
+                    .foregroundStyle(PZPalette.t3)
+                    .fixedSize()
             }
             .contentShape(Rectangle())
             .overlay {
@@ -224,20 +367,16 @@ private struct DirectoryRowView: View {
         }
         .padding(.leading, CGFloat(min(depth, 7) * 14))
         .padding(.horizontal, 8)
-        .padding(.vertical, 5)
+        .frame(height: 29)
         .contentShape(Rectangle())
         .background {
             if isSelected {
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(Color.accentColor.opacity(0.17))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .strokeBorder(Color.accentColor.opacity(0.22), lineWidth: 0.5)
-                    )
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(PZPalette.selection)
                     .matchedGeometryEffect(id: "sidebar-selection", in: selectionNamespace)
             } else if isHovering {
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(Color.primary.opacity(0.06))
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(PZPalette.hover)
             }
         }
         .onHover { hovering in

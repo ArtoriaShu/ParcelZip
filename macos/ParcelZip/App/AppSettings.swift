@@ -78,9 +78,13 @@ public final class AppSettings: ObservableObject {
     @Published public var useLightboxOnSpacebar: Bool {
         didSet { UserDefaults.standard.set(useLightboxOnSpacebar, forKey: "useLightboxOnSpacebar") }
     }
+    /// Allowed preview-panel width fractions, shared by Settings and the split views (same range on Windows).
+    public nonisolated static let previewFractionRange: ClosedRange<Double> = 0.20...0.76
+
     @Published public var defaultPreviewWidthFraction: Double {
         didSet {
-            let clamped = min(max(defaultPreviewWidthFraction, 0.20), 0.72)
+            let range = Self.previewFractionRange
+            let clamped = min(max(defaultPreviewWidthFraction, range.lowerBound), range.upperBound)
             if clamped != defaultPreviewWidthFraction {
                 defaultPreviewWidthFraction = clamped
                 return
@@ -129,7 +133,14 @@ public final class AppSettings: ObservableObject {
             "showSidebarByDefault": true,
             "showPreviewInspectorByDefault": true,
             "useLightboxOnSpacebar": false,
-            "defaultPreviewWidthFraction": 0.26
+            "defaultPreviewWidthFraction": 0.40,
+            "recordRecent": true,
+            "showRecentOnWelcome": true,
+            "groupByType": true,
+            "showColExt": true,
+            "showColSize": true,
+            "showColRatio": true,
+            "showColModified": true
         ])
         appTheme = defaults.string(forKey: "appTheme").flatMap(AppThemeMode.init(rawValue:)) ?? .system
         filmstripContent = defaults.string(forKey: "filmstripContent").flatMap(FilmstripContent.init(rawValue:)) ?? .allFiles
@@ -142,8 +153,17 @@ public final class AppSettings: ObservableObject {
         showSidebarByDefault = defaults.bool(forKey: "showSidebarByDefault")
         showPreviewInspectorByDefault = defaults.bool(forKey: "showPreviewInspectorByDefault")
         useLightboxOnSpacebar = defaults.bool(forKey: "useLightboxOnSpacebar")
-        let savedFraction = defaults.double(forKey: "defaultPreviewWidthFraction")
-        defaultPreviewWidthFraction = min(max(savedFraction > 0 ? savedFraction : 0.26, 0.20), 0.72)
+        var rawFraction = defaults.double(forKey: "defaultPreviewWidthFraction")
+        // One-time upgrade of the old 0.26 default to 0.40. Afterwards 0.26 is a deliberate user choice and is kept.
+        if !defaults.bool(forKey: "previewFractionMigratedV2") {
+            if rawFraction <= 0 || abs(rawFraction - 0.26) < 0.001 { rawFraction = 0.40 }
+            defaults.set(rawFraction, forKey: "defaultPreviewWidthFraction")
+            defaults.set(true, forKey: "previewFractionMigratedV2")
+        } else if rawFraction <= 0 {
+            rawFraction = 0.40
+        }
+        let fractionRange = Self.previewFractionRange
+        defaultPreviewWidthFraction = min(max(rawFraction, fractionRange.lowerBound), fractionRange.upperBound)
         applyAppearance()
     }
 

@@ -5264,6 +5264,29 @@ TRANSLATIONS.update({
     '此版本暂无适用于本机的下载': ('No download for this device in this release', '此版本暫無適用於本機的下載', 'このリリースにはこのデバイス用のダウンロードがありません', '이 버전에는 이 기기용 다운로드가 없습니다', 'Kein Download für dieses Gerät verfügbar', 'Aucun téléchargement pour cet appareil dans cette version', 'Esta versión no tiene descargas para este dispositivo'),
 })
 
+TRANSLATIONS.update({
+    'ParcelZip 可以直接浏览和解压，不需要任何处理。': ('ParcelZip can browse and extract it as is; nothing needs fixing.', 'ParcelZip 可以直接瀏覽和解壓縮，不需要任何處理。', 'ParcelZip でそのまま閲覧・展開できます。修復は不要です。', 'ParcelZip에서 그대로 탐색하고 압축을 풀 수 있으며, 별도 처리가 필요 없습니다.', 'ParcelZip kann es direkt durchsuchen und entpacken – keine Reparatur nötig.', 'ParcelZip peut la parcourir et l’extraire telle quelle ; aucune réparation n’est nécessaire.', 'ParcelZip puede explorarlo y extraerlo tal cual; no hace falta repararlo.'),
+    '不分组': ('None', '不分組', 'なし', '없음', 'Keine', 'Aucun', 'Ninguna'),
+    '伪装': ('Disguised', '偽裝', '偽装', '위장', 'Getarnt', 'Déguisé', 'Camuflado'),
+    '全部': ('All', '全部', 'すべて', '전체', 'Alle', 'Tout', 'Todo'),
+    '其他': ('Other', '其他', 'その他', '기타', 'Andere', 'Autres', 'Otros'),
+    '内嵌格式': ('Embedded format', '內嵌格式', '埋め込み形式', '내장 형식', 'Eingebettetes Format', 'Format intégré', 'Formato incrustado'),
+    '分组': ('Grouping', '分組', 'グループ', '그룹', 'Gruppierung', 'Regroupement', 'Agrupación'),
+    '包体积 %@': ('Archive %@', '壓縮檔大小 %@', 'アーカイブ %@', '압축 파일 %@', 'Archiv %@', 'Archive %@', 'Archivo %@'),
+    '压缩包': ('Archives', '壓縮檔', 'アーカイブ', '압축 파일', 'Archive', 'Archives', 'Archivos comprimidos'),
+    '另存为标准压缩包…': ('Save as Standard Archive…', '另存為標準壓縮檔…', '標準アーカイブとして保存…', '표준 압축 파일로 저장…', 'Als Standardarchiv speichern…', 'Enregistrer comme archive standard…', 'Guardar como archivo estándar…'),
+    '图片': ('Images', '圖片', '画像', '이미지', 'Bilder', 'Images', 'Imágenes'),
+    '媒体': ('Media', '媒體', 'メディア', '미디어', 'Medien', 'Médias', 'Multimedia'),
+    '属性': ('Properties', '屬性', 'プロパティ', '속성', 'Eigenschaften', 'Propriétés', 'Propiedades'),
+    '拖入压缩包或伪装文件': ('Drop an archive or disguised file here', '拖入壓縮檔或偽裝檔案', 'アーカイブや偽装ファイルをここにドロップ', '압축 파일이나 위장 파일을 여기에 끌어다 놓으세요', 'Archiv oder getarnte Datei hierher ziehen', 'Déposez une archive ou un fichier déguisé ici', 'Suelta aquí un archivo comprimido o camuflado'),
+    '按类型': ('By Type', '依類型', '種類別', '유형별', 'Nach Typ', 'Par type', 'Por tipo'),
+    '文件名编码': ('Filename encoding', '檔名編碼', 'ファイル名エンコーディング', '파일 이름 인코딩', 'Dateinamen-Codierung', 'Encodage des noms', 'Codificación de nombres'),
+    '文档': ('Documents', '文件', '書類', '문서', 'Dokumente', 'Documents', 'Documentos'),
+    '显示': ('Display', '顯示', '表示', '표시', 'Anzeige', 'Affichage', 'Mostrar'),
+    '显示列': ('Columns', '顯示欄位', '表示列', '표시 열', 'Spalten', 'Colonnes', 'Columnas'),
+    '显示范围': ('Show', '顯示範圍', '表示範囲', '표시 범위', 'Anzeigebereich', 'Afficher', 'Mostrar'),
+})
+
 def _merge_onboarding_translations() -> None:
     import importlib.util
 

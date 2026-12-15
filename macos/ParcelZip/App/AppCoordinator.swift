@@ -342,6 +342,8 @@ public final class AppCoordinator: ObservableObject {
     }
 
     public func cancelActiveBackgroundTask() {
+        // Cancel means "stop", not "skip to the next queued Finder command".
+        queue.removeAll()
         worker?.cancel()
         handle?.cancel()
         cancelBatchPassword()

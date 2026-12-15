@@ -111,7 +111,14 @@ public sealed class ExplorerCommandPayload
         }
     }
 
-    public static ExplorerCommandPayload? FromCommandLineArgs(string[] args)
+    public static ExplorerCommandPayload? FromCommandLineArgs(string[] args) => FromCommandLineArgs(args, deferredTempListFiles: null);
+
+    /// <summary>
+    /// Parses launch arguments. When <paramref name="deferredTempListFiles"/> is provided, owned
+    /// <c>%TEMP%\pz-cmd-*.txt</c> path lists are collected there instead of being deleted immediately, so a
+    /// secondary instance keeps them until its forward was acknowledged (or it took over as the primary).
+    /// </summary>
+    public static ExplorerCommandPayload? FromCommandLineArgs(string[] args, ICollection<string>? deferredTempListFiles)
     {
         if (args.Length == 0) return null;
 
@@ -151,7 +158,8 @@ public sealed class ExplorerCommandPayload
                         catch { }
                         if (IsOwnedTempPathsListFile(listFile))
                         {
-                            try { File.Delete(listFile); } catch { }
+                            if (deferredTempListFiles is not null) deferredTempListFiles.Add(listFile);
+                            else DeleteOwnedTempListFile(listFile);
                         }
                     }
                 }
@@ -168,6 +176,13 @@ public sealed class ExplorerCommandPayload
         return directPaths.Count > 0
             ? new ExplorerCommandPayload(ExplorerCommandAction.Open, directPaths) { IsDirectFileOpen = true }
             : null;
+    }
+
+    /// <summary>Deletes a path list file only when it is an Explorer-owned <c>%TEMP%\pz-cmd-*.txt</c> file.</summary>
+    public static void DeleteOwnedTempListFile(string filePath)
+    {
+        if (!IsOwnedTempPathsListFile(filePath)) return;
+        try { File.Delete(filePath); } catch { }
     }
 
     private static bool IsOwnedTempPathsListFile(string filePath)

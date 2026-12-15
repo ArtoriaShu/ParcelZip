@@ -259,6 +259,48 @@ public sealed partial class WebBridge : IDisposable
         });
     }
 
+    private static bool TryParseRequestId(JsonElement idEl, out long id)
+    {
+        id = 0;
+        switch (idEl.ValueKind)
+        {
+            case JsonValueKind.Number:
+                return idEl.TryGetInt64(out id);
+            case JsonValueKind.String:
+                return !string.IsNullOrEmpty(idEl.GetString()); // Answered by echoing the raw string id.
+            case JsonValueKind.Null:
+            case JsonValueKind.Undefined:
+                return true; // Fire-and-forget message (no response expected).
+            default:
+                return false;
+        }
+    }
+
+    private void SendInvalidIdResponse(JsonElement rawId) =>
+        SendRawIdResponse(rawId, ok: false, error: "Invalid request id");
+
+    /// <summary>Responds with the caller's id echoed verbatim (string ids, or ids that are not valid integers).</summary>
+    private void SendRawIdResponse(JsonElement rawId, bool ok, object? data = null, string? error = null)
+    {
+        if (_core is null || _window.IsDisposed) return;
+        string json;
+        try
+        {
+            var id = rawId.Clone();
+            json = ok
+                ? JsonSerializer.Serialize(new { type = "response", id, ok = true, data }, JsonOptions)
+                : JsonSerializer.Serialize(new { type = "response", id, ok = false, error = error ?? "Unknown error" }, JsonOptions);
+        }
+        catch
+        {
+            return;
+        }
+        RunOnUi(() =>
+        {
+            try { _core?.PostWebMessageAsJson(json); } catch { }
+        });
+    }
+
     private async void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
         try
@@ -307,7 +349,18 @@ public sealed partial class WebBridge : IDisposable
                 return;
             }
 
-            long id = root.TryGetProperty("id", out var idEl) ? idEl.GetInt64() : 0;
+            long id = 0;
+            JsonElement? stringId = null;
+            if (root.TryGetProperty("id", out var idEl))
+            {
+                if (!TryParseRequestId(idEl, out id))
+                {
+                    // Echo the caller's raw id back so its pending promise settles instead of hanging forever.
+                    SendInvalidIdResponse(idEl);
+                    return;
+                }
+                if (idEl.ValueKind == JsonValueKind.String) stringId = idEl.Clone();
+            }
             string method = root.TryGetProperty("method", out var mEl) ? (mEl.GetString() ?? string.Empty) : string.Empty;
             JsonElement p = root.TryGetProperty("params", out var pEl) ? pEl : default;
 
@@ -318,11 +371,13 @@ public sealed partial class WebBridge : IDisposable
                 var result = await DispatchMethodAsync(method, p);
                 if (frame is not null && ReferenceEquals(frame, _vm.CurrentFrame) && frame.Password != previousPassword)
                     PushEvent("refreshLockedPreview", null);
-                if (id > 0) SendResponse(id, ok: true, data: result);
+                if (stringId is { } sid) SendRawIdResponse(sid, ok: true, data: result);
+                else if (id > 0) SendResponse(id, ok: true, data: result);
             }
             catch (Exception ex)
             {
-                if (id > 0) SendResponse(id, ok: false, error: ex.Message);
+                if (stringId is { } sid) SendRawIdResponse(sid, ok: false, error: ex.Message);
+                else if (id > 0) SendResponse(id, ok: false, error: ex.Message);
             }
         }
         catch
@@ -376,6 +431,34 @@ public sealed partial class WebBridge : IDisposable
                 // Defer out of WebView2 COM WebMessageReceived callback so WebView2 is not disposed re-entrantly
                 RunOnUiDeferred(() => _window.Close());
                 return null;
+
+            case "syncChromeTheme":
+            {
+                // Fallback from the WebUI whenever its effective theme changes (incl. prefers-color-scheme flips),
+                // so the Win32 frame, form BackColor and WebView2 default background never disagree with the page.
+                var requested = GetString(p, "theme");
+                string theme;
+                if (requested is { } r && r is "dark" or "light" or "system")
+                {
+                    theme = r;
+                }
+                else if (p.ValueKind == JsonValueKind.Object
+                    && p.TryGetProperty("dark", out var darkEl)
+                    && (darkEl.ValueKind == JsonValueKind.True || darkEl.ValueKind == JsonValueKind.False))
+                {
+                    theme = darkEl.GetBoolean() ? "dark" : "light";
+                }
+                else
+                {
+                    theme = AppSettingsStore.Shared.AppTheme;
+                }
+                var dark = await RunOnUiAsync(() =>
+                {
+                    _window.UpdateBackdropTheme(theme);
+                    return _window.IsDarkChrome;
+                });
+                return new { theme = dark ? "dark" : "light" };
+            }
 
             case "windowStartDrag":
                 // Defer out of WebView2 WebMessageReceived so Win32 modal drag loop never re-enters COM callback
@@ -517,7 +600,7 @@ public sealed partial class WebBridge : IDisposable
             case "chooseTaskFolder":
             {
                 var generation = _listingGeneration;
-                var dir = await RunOnUiAsync(() => Win32InteropHelper.PickFolder(_window));
+                var dir = await RunOnUiAsync(() => Win32InteropHelper.PickFolder(_window, title: L10n.S("选择解压目标文件夹")));
                 if (generation != _listingGeneration || string.IsNullOrEmpty(dir)) return false;
                 _chosenDirectory = dir;
                 return true;
@@ -574,7 +657,7 @@ public sealed partial class WebBridge : IDisposable
                     case "folder": await EnqueueExtractionAsync(() => _vm.ExtractCurrentArchiveAsync(ExtractMode.ToNamedFolder)); break;
                     case "custom":
                     {
-                        var dir = await RunOnUiAsync(() => Win32InteropHelper.PickFolder(_window));
+                        var dir = await RunOnUiAsync(() => Win32InteropHelper.PickFolder(_window, title: L10n.S("选择解压目标文件夹")));
                         if (!string.IsNullOrEmpty(dir)) await EnqueueExtractionAsync(() => _vm.ExtractCurrentArchiveAsync(ExtractMode.ToCustom(dir)));
                         break;
                     }
@@ -590,7 +673,7 @@ public sealed partial class WebBridge : IDisposable
                 var entries = FindVisibleEntries(GetStringArray(p, "entryIds"));
                 if (entries.Count > 0)
                 {
-                    var dir = await RunOnUiAsync(() => Win32InteropHelper.PickFolder(_window));
+                    var dir = await RunOnUiAsync(() => Win32InteropHelper.PickFolder(_window, title: L10n.S("选择解压目标文件夹")));
                     if (generation == _listingGeneration && !string.IsNullOrEmpty(dir)) await EnqueueExtractionAsync(() => _vm.ExtractSelectedEntriesAsync(entries, dir));
                 }
                 return null;
@@ -712,7 +795,7 @@ public sealed partial class WebBridge : IDisposable
                 bool folder = GetBool(p, "folder");
                 if (folder)
                 {
-                    var d = await RunOnUiAsync(() => Win32InteropHelper.PickFolder(_window));
+                    var d = await RunOnUiAsync(() => Win32InteropHelper.PickFolder(_window, title: L10n.S("选择要压缩的项目")));
                     return new { paths = string.IsNullOrEmpty(d) ? Array.Empty<string>() : new[] { d } };
                 }
                 return new { paths = await RunOnUiAsync(() => Win32InteropHelper.PickMultipleFiles(_window)) };
@@ -1300,7 +1383,7 @@ public sealed partial class WebBridge : IDisposable
         {
             foreach (var entry in iconOnly)
             {
-                var iconPath = await Task.Run(() => ShellThumbnailService.TypeIconPng(entry.FileExtension, maxDim), ct).ConfigureAwait(false);
+                var iconPath = await ShellThumbnailService.TypeIconPngAsync(entry.FileExtension, maxDim, ct).ConfigureAwait(false);
                 if (iconPath is not null) iconItems.Add(new { entryId = entry.Id, url = PreviewUrl(iconPath) });
             }
         }
@@ -1721,6 +1804,16 @@ public sealed partial class WebBridge : IDisposable
             ["archiveDirectory"] = Path.GetDirectoryName(_vm.ArchiveStack.FirstOrDefault()?.ArchivePath),
             ["searchQuery"] = _vm.SearchQuery,
             ["polyglotBadge"] = _vm.PolyglotBadgeText,
+            ["polyglot"] = _vm.Metadata?.PolyglotDetection is { IsDisguised: true } detection
+                ? new
+                {
+                    archiveType = detection.ArchiveType.DisplayName(),
+                    container = detection.DisguiseContainer,
+                    offset = detection.PayloadOffset,
+                    offsetText = detection.FormattedOffset,
+                    trailingText = detection.TrailingGarbageBytes > 0 ? ByteCountFormatter.Format(detection.TrailingGarbageBytes) : null
+                }
+                : null,
             ["archiveComment"] = _vm.ArchiveComment,
             ["canEditComment"] = _vm.CanEditArchiveComment,
             ["statusSummary"] = _vm.StatusSummary,

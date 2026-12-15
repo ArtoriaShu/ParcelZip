@@ -6,8 +6,11 @@
 
 namespace parcelzip::shell {
 
+// Preferences the IExplorerCommand (Win11 modern menu) actually consumes. The "menuStyle" flat/submenu choice is
+// deliberately absent: the modern menu is always a single "ParcelZip" root with sub-commands (one stable CLSID in
+// the SparsePackage manifest), and the flat layout only exists for the classic HKCU\...\shell verbs that
+// ShellIntegrationService writes from C#.
 struct ShellPreferences {
-    bool flatMenu = false; // false = Scheme B (Submenu), true = Scheme A (Flat + More)
     bool detectDisguised = true;
     std::string language = "system";
     std::wstring appExecutablePath;
@@ -177,34 +180,131 @@ inline std::wstring GetDllDirectory(HMODULE hModule) {
     return slash == std::wstring::npos ? std::wstring{} : full.substr(0, slash);
 }
 
-inline ShellPreferences LoadShellPreferences(HMODULE hModule) {
-    ShellPreferences prefs;
+// RAII SRWLOCK guards: copies of std::string / std::vector made under a lock may throw std::bad_alloc, and the
+// lock must still be released on that path (callers catch exceptions at the COM boundary).
+class SrwExclusiveGuard {
+public:
+    explicit SrwExclusiveGuard(SRWLOCK& lock) : m_lock(lock) { AcquireSRWLockExclusive(&m_lock); }
+    ~SrwExclusiveGuard() { ReleaseSRWLockExclusive(&m_lock); }
+    SrwExclusiveGuard(const SrwExclusiveGuard&) = delete;
+    SrwExclusiveGuard& operator=(const SrwExclusiveGuard&) = delete;
+private:
+    SRWLOCK& m_lock;
+};
 
+class SrwSharedGuard {
+public:
+    explicit SrwSharedGuard(SRWLOCK& lock) : m_lock(lock) { AcquireSRWLockShared(&m_lock); }
+    ~SrwSharedGuard() { ReleaseSRWLockShared(&m_lock); }
+    SrwSharedGuard(const SrwSharedGuard&) = delete;
+    SrwSharedGuard& operator=(const SrwSharedGuard&) = delete;
+private:
+    SRWLOCK& m_lock;
+};
+
+inline std::wstring ResolvePrefsFilePath() {
+    std::wstring path;
     PWSTR localAppData = nullptr;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &localAppData)) && localAppData) {
-        std::wstring prefsPath = std::wstring(localAppData) + L"\\ParcelZip\\explorer_prefs.json";
-        CoTaskMemFree(localAppData);
+        path = std::wstring(localAppData) + L"\\ParcelZip\\explorer_prefs.json";
+    }
+    if (localAppData) CoTaskMemFree(localAppData);
+    return path;
+}
 
-        HANDLE hFile = CreateFileW(prefsPath.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                   nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (hFile != INVALID_HANDLE_VALUE) {
-            LARGE_INTEGER sz{};
-            if (GetFileSizeEx(hFile, &sz) && sz.QuadPart > 0 && sz.QuadPart < 65536) {
-                std::string content(static_cast<size_t>(sz.QuadPart), '\0');
-                DWORD read = 0;
-                if (ReadFile(hFile, content.data(), static_cast<DWORD>(content.size()), &read, nullptr)) {
-                    content.resize(read);
-                    prefs.flatMenu = (ExtractJsonString(content, "menuStyle") == "flat");
-                    prefs.detectDisguised = ExtractJsonBool(content, "detectDisguisedArchivesInMenu", true);
-                    auto lang = ExtractJsonString(content, "appLanguage");
-                    if (!lang.empty()) prefs.language = lang;
-                    auto exeUtf8 = ExtractJsonString(content, "appExecutablePath");
-                    if (!exeUtf8.empty()) prefs.appExecutablePath = Utf8ToWide(exeUtf8);
-                }
-            }
-            CloseHandle(hFile);
+inline void ParsePrefsJson(const std::string& content, ShellPreferences& prefs) {
+    prefs.detectDisguised = ExtractJsonBool(content, "detectDisguisedArchivesInMenu", true);
+    auto lang = ExtractJsonString(content, "appLanguage");
+    if (!lang.empty()) prefs.language = lang;
+    auto exeUtf8 = ExtractJsonString(content, "appExecutablePath");
+    if (!exeUtf8.empty()) prefs.appExecutablePath = Utf8ToWide(exeUtf8);
+}
+
+// Parsed explorer_prefs.json, reused while the file's LastWriteTime and size are unchanged so GetIcon /
+// EnumSubCommands (called on every right click, often on Explorer's UI thread) do not re-read and re-parse it.
+struct PrefsCache {
+    SRWLOCK lock = SRWLOCK_INIT;
+    bool valid = false;
+    FILETIME lastWrite{};
+    ULONGLONG size = 0;
+    ShellPreferences parsed;
+    std::wstring prefsPath;
+    bool prefsPathResolved = false;
+};
+
+inline PrefsCache& GetPrefsCache() {
+    static PrefsCache cache;
+    return cache;
+}
+
+inline ShellPreferences LoadPrefsFileCached() {
+    auto& cache = GetPrefsCache();
+    std::wstring prefsPath;
+    {
+        SrwExclusiveGuard guard(cache.lock);
+        if (!cache.prefsPathResolved) {
+            cache.prefsPath = ResolvePrefsFilePath();
+            cache.prefsPathResolved = !cache.prefsPath.empty();
+        }
+        prefsPath = cache.prefsPath;
+    }
+
+    ShellPreferences prefs;
+    if (prefsPath.empty()) return prefs;
+
+    WIN32_FILE_ATTRIBUTE_DATA attrs{};
+    if (!GetFileAttributesExW(prefsPath.c_str(), GetFileExInfoStandard, &attrs)) {
+        SrwExclusiveGuard guard(cache.lock);
+        cache.valid = false;
+        return prefs;
+    }
+    const ULONGLONG size = (static_cast<ULONGLONG>(attrs.nFileSizeHigh) << 32) | attrs.nFileSizeLow;
+
+    {
+        SrwSharedGuard guard(cache.lock);
+        if (cache.valid && cache.size == size && CompareFileTime(&cache.lastWrite, &attrs.ftLastWriteTime) == 0) {
+            prefs = cache.parsed;
+            return prefs;
         }
     }
+
+    HANDLE hFile = CreateFileW(prefsPath.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                               nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (hFile == INVALID_HANDLE_VALUE) return prefs;
+    struct FileCloser {
+        HANDLE h;
+        ~FileCloser() { CloseHandle(h); }
+    } closer{ hFile };
+    bool parsedOk = false;
+    FILETIME readWrite = attrs.ftLastWriteTime;
+    ULONGLONG readSize = size;
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (GetFileInformationByHandle(hFile, &info)) {
+        readWrite = info.ftLastWriteTime;
+        readSize = (static_cast<ULONGLONG>(info.nFileSizeHigh) << 32) | info.nFileSizeLow;
+    }
+    if (readSize > 0 && readSize < 65536) {
+        std::string content(static_cast<size_t>(readSize), '\0');
+        DWORD read = 0;
+        if (ReadFile(hFile, content.data(), static_cast<DWORD>(content.size()), &read, nullptr)) {
+            content.resize(read);
+            ParsePrefsJson(content, prefs);
+            parsedOk = (read == readSize);
+        }
+    }
+
+    if (parsedOk) {
+        SrwExclusiveGuard guard(cache.lock);
+        cache.parsed = prefs;
+        cache.lastWrite = readWrite;
+        cache.size = readSize;
+        cache.valid = true;
+    }
+    return prefs;
+}
+
+inline ShellPreferences LoadShellPreferences(HMODULE hModule) {
+    ShellPreferences prefs = LoadPrefsFileCached();
 
     // The registered DLL belongs to a specific copy of ParcelZip. Prefer that copy
     // even when older versions left another executable path in shared preferences.

@@ -15,12 +15,18 @@ public static class WindowsPathSanitizer
 
     private static readonly HashSet<string> ReservedDeviceNames = new(StringComparer.OrdinalIgnoreCase)
     {
-        "CON", "PRN", "AUX", "NUL",
-        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
+        "COM0", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
         "COM\u00B9", "COM\u00B2", "COM\u00B3",
-        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+        "LPT0", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
         "LPT\u00B9", "LPT\u00B2", "LPT\u00B3"
     };
+
+    /// <summary>NTFS / ReFS limit for a single path component, in UTF-16 code units.</summary>
+    public const int MaxSegmentLength = 255;
+
+    // Extensions longer than this are treated as part of the name when shortening (e.g. "a.verylongsuffix…").
+    private const int MaxPreservedExtensionLength = 32;
 
     /// <summary>
     /// Converts an absolute Windows path to extended-length \\?\ form when needed to bypass 260-char MAX_PATH.
@@ -126,7 +132,24 @@ public static class WindowsPathSanitizer
         {
             cleaned = "_" + cleaned;
         }
-        return cleaned;
+        return TruncateSegment(cleaned);
+    }
+
+    /// <summary>
+    /// Shortens a component to <see cref="MaxSegmentLength"/> UTF-16 units, keeping its extension and never splitting
+    /// a surrogate pair. Windows rejects longer components (ERROR_FILENAME_EXCED_RANGE) even with \\?\ paths.
+    /// </summary>
+    private static string TruncateSegment(string name)
+    {
+        if (name.Length <= MaxSegmentLength) return name;
+        var dot = name.LastIndexOf('.');
+        var ext = dot > 0 && name.Length - dot <= MaxPreservedExtensionLength ? name[dot..] : string.Empty;
+        int stemBudget = MaxSegmentLength - ext.Length;
+        int cut = Math.Min(stemBudget, name.Length - ext.Length);
+        if (cut > 0 && char.IsHighSurrogate(name[cut - 1])) cut--;
+        var stem = name[..cut].TrimEnd(' ', '.');
+        if (stem.Length == 0) stem = "_";
+        return stem + ext;
     }
 
     public static string SanitizeRelativePath(string archivePath)

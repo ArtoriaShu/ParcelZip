@@ -50,7 +50,8 @@
     if (currentLang) document.documentElement.lang = currentLang;
     document.querySelectorAll('[data-i18n]').forEach((el) => {
       const key = el.getAttribute('data-i18n');
-      if (key) el.textContent = t(key);
+      // Labels that setStableLabel already drives (zoom %, 渲染/源码) keep their live text.
+      if (key && !el.dataset.stableKey) el.textContent = t(key);
     });
     // Tooltips + accessible names. Shortcuts stay language-neutral and are appended.
     document.querySelectorAll('[data-i18n-title]').forEach((el) => {
@@ -62,6 +63,10 @@
       if ((el.tagName === 'BUTTON' || el.tagName === 'SELECT') && !el.textContent.trim()) {
         el.setAttribute('aria-label', label);
       }
+    });
+    // Symbol-only buttons (−, +, ✕) have visible text that is not a name; label them explicitly.
+    document.querySelectorAll('[data-i18n-aria]').forEach((el) => {
+      el.setAttribute('aria-label', t(el.getAttribute('data-i18n-aria')));
     });
     const searchInput = dom.searchInput;
     if (searchInput) {
@@ -233,7 +238,7 @@
       revealInExplorerAfterExtract: true,
       showSidebarByDefault: true,
       showPreviewInspectorByDefault: true,
-      defaultPreviewWidthFraction: 0.32
+      defaultPreviewWidthFraction: 0.40
     },
     maximized: false,
     sidebarVisible: true,
@@ -251,7 +256,8 @@
     previewRawMode: false,
     previewReqSeq: 0,
     thumbCache: new Map(), // entryId -> image url, or { snippet } for text / code tiles
-    thumbFailed: new Set(), // entryIds skipped/uncacheable in current directory
+    thumbPx: new Map(),    // entryId -> highest requested maxSize px already cached
+    thumbFailed: new Set(), // entryIds skipped/uncacheable in current listing
     thumbLocked: new Set(), // encrypted entryIds waiting for a password (retried once one is known)
     thumbGen: 0,
     lightboxOpen: false,
@@ -269,6 +275,9 @@
     breadcrumbs: document.getElementById('breadcrumbs'),
     polyglotBadgeBtn: document.getElementById('polyglot-badge-btn'),
     polyglotBadgeText: document.getElementById('polyglot-badge-text'),
+    disguisePopover: document.getElementById('disguise-popover'),
+    btnExtractTo: document.getElementById('btn-extract-to'),
+    wsBody: document.querySelector('.ws-body'),
     statusCommentBtn: document.getElementById('status-comment-btn'),
     btnThemeToggle: document.getElementById('btn-theme-toggle'),
     iconThemeSun: document.getElementById('icon-theme-sun'),
@@ -346,7 +355,6 @@
     statusEditablePill: document.getElementById('status-editable-pill'),
 
     progressBanner: document.getElementById('progress-banner'),
-    statusWorkspaceControls: document.getElementById('status-workspace-controls'),
     progressTitle: document.getElementById('progress-title'),
     progressSpeed: document.getElementById('progress-speed'),
     progressEta: document.getElementById('progress-eta'),
@@ -411,9 +419,11 @@
     dom.iconThemeMoon.classList.toggle('hidden', isDark);
   }
 
-  darkMediaQuery.addEventListener('change', () => {
+  darkMediaQuery.addEventListener('change', (e) => {
     if (appState.settings.theme === 'system') {
       applyTheme('system');
+      // The native title bar does not follow the page; tell the host to repaint it.
+      if (hasWebViewBridge()) invokeHost('syncChromeTheme', { theme: e.matches ? 'dark' : 'light', dark: !!e.matches }).catch(() => {});
     }
   });
 
@@ -497,6 +507,10 @@
     splitter.classList.toggle('hidden', !visible);
   }
 
+  function isPaneAnimating() {
+    return !!(dom.previewPane?._pzAnim || dom.sidebarPane?._pzAnim);
+  }
+
   function animatePane(pane, splitter, visible, from, toWidth) {
     if (Math.abs(toWidth - from.width) < 1) return;
 
@@ -520,18 +534,139 @@
       if (pane._pzAnim !== anim) return;
       setPaneShown(pane, splitter, visible);
       if (pane === dom.previewPane && !visible) pauseHiddenPreview();
+      if (!isPaneAnimating()) {
+        finishPaneGridSlide();
+      }
     };
+  }
+
+  let paneGridSlideCleanup = null;
+  function finishPaneGridSlide() {
+    if (paneGridSlideCleanup) {
+      paneGridSlideCleanup();
+      paneGridSlideCleanup = null;
+    }
+    if (browserView.mode === 'grid') {
+      renderFileList();
+    }
+  }
+
+  function captureGridLocalRects() {
+    const body = dom.filelistBody;
+    const rects = new Map();
+    if (browserView.mode !== 'grid' || !body) return rects;
+    const bodyRect = body.getBoundingClientRect();
+    for (const row of body.querySelectorAll('.file-row[data-mode="grid"]')) {
+      if (!row.dataset.id) continue;
+      const r = row.getBoundingClientRect();
+      rects.set(row.dataset.id, { x: r.left - bodyRect.left, y: r.top - bodyRect.top });
+    }
+    return rects;
+  }
+
+  function computeTargetGridClientWidth(widths) {
+    const body = dom.filelistBody;
+    const wsRect = dom.workspace.getBoundingClientRect();
+    const padL = appState.sidebarVisible ? 0 : 8;
+    const padR = 8;
+    const sideTotal = appState.sidebarVisible ? (widths[0] + SPLITTER_WIDTH) : 0;
+    const prevTotal = appState.previewVisible ? (widths[1] + SPLITTER_WIDTH) : 0;
+    const scrollbarW = Math.max(0, body.offsetWidth - body.clientWidth);
+    // 2px accounts for #ws-panel's 1px left + 1px right border.
+    return Math.max(120, wsRect.width - padL - padR - sideTotal - 2 - prevTotal - scrollbarW);
+  }
+
+  function startSimultaneousGridSlide(beforeRects, targetClientWidth) {
+    if (paneGridSlideCleanup) { paneGridSlideCleanup(); paneGridSlideCleanup = null; }
+    if (browserView.mode !== 'grid' || !beforeRects.size) return;
+    const body = dom.filelistBody;
+    const targetCols = Math.max(1, Math.floor((targetClientWidth - 12) / (browserView.side + 22)));
+    const cs = getComputedStyle(body);
+    const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+    const colGap = parseFloat(cs.columnGap) || 0;
+    const colPx = Math.max(40, (targetClientWidth - padX - Math.max(0, targetCols - 1) * colGap) / targetCols);
+
+    // Lock track widths to the final target pixels so cards never rubber-band stretch/squish
+    // while the sidebar or preview pane slides over 220ms.
+    body.style.overflowX = 'hidden';
+    body.style.gridTemplateColumns = `repeat(${targetCols}, ${colPx.toFixed(2)}px)`;
+    renderFileList({ overrideWidth: targetClientWidth });
+
+    const nextBodyRect = body.getBoundingClientRect();
+    const animated = [];
+    for (const row of body.querySelectorAll('.file-row[data-mode="grid"]')) {
+      const prev = beforeRects.get(row.dataset.id);
+      if (!prev) {
+        row.style.transition = 'none';
+        row.style.opacity = '0';
+        row.style.transform = 'scale(0.96)';
+        animated.push({ row, fade: true });
+        continue;
+      }
+      const r = row.getBoundingClientRect();
+      const dx = prev.x - (r.left - nextBodyRect.left);
+      const dy = prev.y - (r.top - nextBodyRect.top);
+      if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
+      row.style.transition = 'none';
+      if (Math.abs(dy) >= 20 || Math.abs(dx) >= colPx * 0.55) {
+        // Card wrapped onto a different row or shifted across a neighbor's column: fade-settle
+        // cleanly in its new slot instead of crossing over neighboring cards mid-flight.
+        const nudgeY = Math.abs(dy) >= 20 ? (dy > 0 ? 8 : -8) : 0;
+        row.style.opacity = '0';
+        row.style.transform = `translate3d(0, ${nudgeY}px, 0) scale(0.97)`;
+        animated.push({ row, fade: true });
+      } else {
+        row.style.transform = `translate3d(${dx.toFixed(1)}px, 0, 0)`;
+        animated.push({ row, fade: false });
+      }
+    }
+
+    if (animated.length) {
+      void body.offsetWidth;
+      for (const item of animated) {
+        item.row.style.transition = item.fade
+          ? `transform ${PANE_MS}ms ${PANE_EASE}, opacity ${PANE_MS}ms ${PANE_EASE}`
+          : `transform ${PANE_MS}ms ${PANE_EASE}`;
+        item.row.style.transform = '';
+        if (item.fade) item.row.style.opacity = '';
+      }
+    }
+
+    const cleanup = () => {
+      clearTimeout(safetyTimer);
+      body.style.gridTemplateColumns = '';
+      body.style.overflowX = '';
+      for (const item of animated) {
+        item.row.style.transition = '';
+        item.row.style.transform = '';
+        item.row.style.opacity = '';
+      }
+      if (paneGridSlideCleanup === cleanup) paneGridSlideCleanup = null;
+    };
+    const safetyTimer = setTimeout(cleanup, PANE_MS + 80);
+    paneGridSlideCleanup = cleanup;
   }
 
   // The preview width is a share of the workspace, but never more than what is left once the
   // sidebar and the file list's minimum width have their room; otherwise it runs past the window.
   const FILE_LIST_MIN_WIDTH = 240;
+  // Preview share of the panel body, same bounds as the macOS split view.
+  const PREVIEW_MIN = 0.20;
+  const PREVIEW_MAX = 0.76;
+  const clampPreviewFraction = (f) => Math.max(PREVIEW_MIN, Math.min(PREVIEW_MAX, f));
   const SPLITTER_WIDTH = 5;
-  function previewPercentToApply() {
+  // The preview's share is measured against the panel body that holds the list and the preview.
+  function panelBodyWidth() {
+    const body = dom.wsBody?.getBoundingClientRect().width;
+    if (body) return body;
     const ws = dom.workspace.getBoundingClientRect().width || window.innerWidth;
-    const sidebar = appState.sidebarVisible ? appState.sidebarWidth + SPLITTER_WIDTH : 0;
-    const room = ws - sidebar - FILE_LIST_MIN_WIDTH - SPLITTER_WIDTH;
-    const frac = Math.min(appState.previewFraction, Math.max(0.20, room / Math.max(1, ws)));
+    return ws - (appState.sidebarVisible ? appState.sidebarWidth + SPLITTER_WIDTH : 0);
+  }
+
+  function previewPercentToApply() {
+    const ws = panelBodyWidth();
+    const room = ws - FILE_LIST_MIN_WIDTH - SPLITTER_WIDTH;
+    const frac = Math.min(appState.previewFraction, Math.max(PREVIEW_MIN, room / Math.max(1, ws)));
     return Math.round(frac * 1000) / 10;
   }
 
@@ -543,11 +678,11 @@
     if (browserView.mode === 'gallery') { switchView('grid', true); return; }
     appState.previewVisible = !appState.previewVisible;
     if (browserView.mode === 'grid') saveViewPref('preview', appState.previewVisible);
-    // Reversing the transition must not replace the current decoder or reset playback.
-    const sameMedia = appState.previewData?.entryId === appState.primarySelectedId &&
+    // Do not reload or flash a spinner when the exact same entry is already rendered in the stage.
+    const sameLoaded = appState.previewData?.entryId === appState.primarySelectedId &&
       appState.previewGeneration === appState.archive.listingGeneration &&
-      dom.previewStage.querySelector('video, audio');
-    if (appState.previewVisible && appState.primarySelectedId && !sameMedia) {
+      dom.previewStage.children.length > 0;
+    if (appState.previewVisible && appState.primarySelectedId && !sameLoaded) {
       loadEntryPreview(appState.primarySelectedId);
     }
     updatePaneVisibility({ animate: true });
@@ -560,9 +695,11 @@
       [dom.previewPane, dom.splitterRight, appState.previewVisible],
     ];
     const from = animate ? panes.map(([pane, splitter]) => capturePaneMotion(pane, splitter)) : null;
+    const beforeGridRects = (animate && browserView.mode === 'grid') ? captureGridLocalRects() : null;
 
     dom.btnToggleSidebar.classList.toggle('active', appState.sidebarVisible);
     dom.btnTogglePreview.classList.toggle('active', appState.previewVisible);
+    document.getElementById('app')?.classList.toggle('sidebar-collapsed', !appState.sidebarVisible);
 
     dom.sidebarPane.style.width = `${appState.sidebarWidth}px`;
     dom.previewPane.style.width = `${previewPercentToApply()}%`;
@@ -584,6 +721,10 @@
     if (from) {
       // Measure final widths before animating either pane (a closing pane targets 0).
       const widths = panes.map(([pane, , visible]) => (visible ? paneWidthNow(pane) : 0));
+      const anyMoving = widths.some((w, i) => Math.abs(w - from[i].width) >= 1);
+      if (anyMoving && beforeGridRects && beforeGridRects.size) {
+        startSimultaneousGridSlide(beforeGridRects, computeTargetGridClientWidth(widths));
+      }
       panes.forEach(([pane, splitter, visible], i) => animatePane(pane, splitter, visible, from[i], widths[i]));
     }
 
@@ -608,16 +749,19 @@
   function readLayout() {
     try { return JSON.parse(localStorage.getItem('pz-layout') || 'null'); } catch { return null; }
   }
-  // 0.38 was the old built-in default, never a deliberate choice, so it now means the new, narrower 0.32.
+  // 0.38 and 0.32 were older built-in defaults, so upgrade them smoothly to the roomier 0.40 standard width.
   function defaultPreviewFraction() {
     const f = Number(appState.settings.defaultPreviewWidthFraction);
-    return Math.abs(f - 0.38) < 1e-6 ? 0.32 : f;
+    return (Math.abs(f - 0.38) < 1e-6 || Math.abs(f - 0.32) < 1e-6) ? 0.40 : f;
   }
   function restoreLayout() {
     try {
       const v = readLayout();
       if (!v) return;
-      if (Number.isFinite(v.preview)) appState.previewFraction = Math.max(0.20, Math.min(0.80, v.preview));
+      if (Number.isFinite(v.preview)) {
+        const p = Math.abs(v.preview - 0.32) < 1e-6 ? 0.40 : v.preview;
+        appState.previewFraction = clampPreviewFraction(p);
+      }
       if (Number.isFinite(v.sidebar)) { appState.sidebarWidth = Math.max(160, Math.min(420, v.sidebar)); dom.sidebarPane.style.width = `${appState.sidebarWidth}px`; }
       updatePaneVisibility();
     } catch { }
@@ -640,7 +784,7 @@
     } else if (preset === 'focus') {
       appState.sidebarVisible = false;
       appState.previewVisible = true;
-      appState.previewFraction = 0.76;
+      appState.previewFraction = PREVIEW_MAX;
     }
     updatePaneVisibility({ animate: true });
   }
@@ -652,17 +796,16 @@
 
     function onMouseMove(e) {
       if (!dragging) return;
-      const wsRect = dom.workspace.getBoundingClientRect();
       if (dragging === 'left') {
         const nextW = Math.max(160, Math.min(420, startWidth + (e.clientX - startX)));
         appState.sidebarWidth = nextW;
         dom.sidebarPane.style.width = `${nextW}px`;
       } else if (dragging === 'right') {
         const dx = startX - e.clientX;
-        const sidebarRoom = appState.sidebarVisible ? appState.sidebarWidth + SPLITTER_WIDTH : 0;
-        const maxPx = Math.min(wsRect.width * 0.80, wsRect.width - sidebarRoom - FILE_LIST_MIN_WIDTH - SPLITTER_WIDTH);
+        const bodyWidth = panelBodyWidth();
+        const maxPx = Math.min(bodyWidth * PREVIEW_MAX, bodyWidth - FILE_LIST_MIN_WIDTH - SPLITTER_WIDTH);
         const nextPx = Math.max(260, Math.min(maxPx, startWidth + dx));
-        appState.previewFraction = Math.max(0.20, Math.min(0.80, nextPx / Math.max(1, wsRect.width)));
+        appState.previewFraction = clampPreviewFraction(nextPx / Math.max(1, bodyWidth));
         appState.activePreset = '';
         dom.previewPane.style.width = `${(appState.previewFraction * 100).toFixed(2)}%`;
         dom.layoutPresets.querySelectorAll('.seg-btn').forEach((b) => b.classList.remove('active'));
@@ -703,6 +846,7 @@
           dom.filelistPane.classList.toggle('compact', w < 360);
           dom.filelistPane.classList.toggle('medium', w >= 360 && w < 520);
           dom.filelistPane.classList.toggle('snug', w >= 520 && w < 680);
+          applyColumnVisibility();
           requestAnimationFrame(fitBreadcrumbs);
         }
         positionFloatingStack();
@@ -727,7 +871,8 @@
     const stack = document.getElementById('floating-stack');
     if (!stack) return;
     const workspaceShown = !document.getElementById('workspace')?.classList.contains('hidden');
-    const r = workspaceShown ? dom.filelistPane.getBoundingClientRect() : null;
+    const anchor = dom.workspace.classList.contains('gallery') ? dom.previewPane : dom.filelistPane;
+    const r = workspaceShown ? anchor.getBoundingClientRect() : null;
     if (r && r.width > 0) {
       const vw = window.innerWidth || 800;
       const maxW = Math.min(vw - 32, Math.max(260, Math.round(r.width - 24)));
@@ -768,7 +913,7 @@
 
   let lastDirKey = '';
   let entryPositions = new Map();
-  const fileRowHeight = 30;
+  const fileRowHeight = 40; // keep in sync with .file-row and .file-group-header height in design.css
   const LIST_TOP_PADDING = 4;
   const fileRowOverscan = 10;
   let renderedRows = { entries: null, first: -1, end: -1, columns: 1, mode: 'list', side: 128 };
@@ -871,19 +1016,33 @@
       document.getElementById('solid-thumbs').checked = false;
       cancelPendingThumbnails();
       appState.thumbCache.clear();
+      appState.thumbPx.clear();
       appState.thumbFailed.clear();
       appState.thumbLocked.clear();
       renderedRows.entries = null;
     }
     document.getElementById('image-scope').value = st.imageScope || 0;
     document.getElementById('view-toggle').classList.toggle('active', !!st.imageScope);
-    if (st.isOpen && !st.isNested && st.archivePath && oldArchivePath !== st.archivePath && viewPref('remember','0') === '1') {
-      saveViewPref('recent', JSON.stringify([st.archivePath,...recentPaths().filter(p => p !== st.archivePath)].slice(0,10)));
+    if (st.isOpen && !st.isNested && st.archivePath && oldArchivePath !== st.archivePath && viewPref('remember', '1') === '1') {
+      saveViewPref('recent', JSON.stringify([st.archivePath, ...recentPaths().filter(p => p !== st.archivePath)].slice(0, 10)));
+      const tsMap = recentTimes();
+      tsMap[st.archivePath] = Date.now();
+      saveViewPref('recentTs', JSON.stringify(tsMap));
       renderWelcomeRecentStrip();
     }
     const archiveChanged = oldArchivePath !== st.archivePath;
     const directoryChanged = archiveChanged || oldDirectory !== st.currentDirectoryPath;
+    if (archiveChangedForTabs(oldArchivePath, st, oldDirectory)) {
+      typeView.tab = 'all';
+      typeView.collapsed.clear();
+      typeView.layoutFor = null;
+    }
     if (Object.hasOwn(newState, 'entries')) {
+      st.entries = arrangeEntries(newState.entries);
+      if (typeView.tab !== 'all' && !st.entries.length && typeView.hostEntries.length) {
+        typeView.tab = 'all';
+        st.entries = arrangeEntries(typeView.hostEntries);
+      }
       entryPositions = new Map();
       (st.entries || []).forEach((entry, index) => {
         if (!entryPositions.has(entry.id)) entryPositions.set(entry.id, index);
@@ -899,7 +1058,7 @@
       const hostQuery = String(st.searchQuery || '');
       if (archiveChanged || (!hostQuery && dom.searchInput.value && document.activeElement !== dom.searchInput)) {
         dom.searchInput.value = hostQuery;
-        dom.btnSearchClear?.classList.toggle('hidden', !hostQuery);
+        document.getElementById('search-box')?.classList.toggle('open', !!hostQuery);
       }
     }
 
@@ -909,24 +1068,25 @@
     dom.welcomeView.classList.toggle('hidden', !!st.isOpen);
     dom.toolbar.classList.toggle('hidden', !st.isOpen);
     dom.workspace.classList.toggle('hidden', !st.isOpen);
-    dom.statusWorkspaceControls?.classList.toggle('hidden', !st.isOpen);
 
     // Apply default pane visibility when transitioning from closed -> open
     if (!prevOpen && st.isOpen) {
       appState.sidebarVisible = appState.settings.showSidebarByDefault !== false;
       appState.previewVisible = appState.settings.showPreviewInspectorByDefault !== false;
       const frac = defaultPreviewFraction();
-      if (Number.isFinite(frac) && frac >= 0.2 && frac <= 0.78) {
+      if (Number.isFinite(frac) && frac >= PREVIEW_MIN && frac <= PREVIEW_MAX) {
         appState.previewFraction = frac;
       }
       // A width the user dragged to wins over the default.
       const saved = readLayout();
-      if (saved && Number.isFinite(saved.preview)) appState.previewFraction = Math.max(0.20, Math.min(0.80, saved.preview));
+      if (saved && Number.isFinite(saved.preview)) appState.previewFraction = clampPreviewFraction(saved.preview);
       updatePaneVisibility();
     }
 
     renderBreadcrumbs();
     renderPolyglotBadge();
+    renderSidebarRecent();
+    renderTypeTabs();
     renderCommentButton();
     renderToolbarStates();
 
@@ -945,9 +1105,8 @@
         browserView.offsets.clear();
       }
       switchView(preferredLayout(dirKey, st.entries || []), false);
-      appState.thumbCache.clear();
-      appState.thumbFailed.clear();
-      appState.thumbLocked.clear();
+      // Keep thumbCache / thumbPx across folder switches within the same archive listing so
+      // clicking into a subfolder and returning renders thumbnails immediately without reloading.
       cancelPendingThumbnails();
       // Expand ancestors of current directory in tree
       if (st.currentDirectoryPath) {
@@ -1121,15 +1280,83 @@
     });
   }
 
+  // A disguised archive opens and extracts like any other, so the flag only explains what was
+  // found; saving a clean standard copy is a secondary action inside its popover.
   function renderPolyglotBadge() {
     const badge = appState.archive.polyglotBadge;
     if (appState.archive.isOpen && badge) {
-      dom.polyglotBadgeText.innerHTML = `${escapeHtml(badge)}<span class="pg-fix">${escapeHtml(t('剥离修复'))}</span>`;
-      dom.polyglotBadgeBtn.title = t('修复压缩包');
+      dom.polyglotBadgeText.textContent = t('伪装');
+      dom.polyglotBadgeBtn.title = badge;
       dom.polyglotBadgeBtn.classList.remove('hidden');
+      if (!dom.disguisePopover.classList.contains('hidden')) renderDisguisePopover();
     } else {
       dom.polyglotBadgeBtn.classList.add('hidden');
+      closeDisguisePopover();
     }
+  }
+
+  function renderDisguisePopover() {
+    const st = appState.archive;
+    const info = st.polyglot || {};
+    const type = info.archiveType || st.archiveType || '';
+    const path = st.archivePath || '';
+    const dot = path.lastIndexOf('.');
+    const ext = dot > Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/')) ? path.slice(dot) : '';
+    const facts = [[t('真实格式'), type]];
+    if (info.container) facts.push([t('伪装外壳'), info.container]);
+    else if (ext) facts.push([t('文件扩展名'), ext]);
+    if (info.offset > 0 && info.offsetText) facts.push([t('前置数据'), info.offsetText]);
+    if (info.trailingText) facts.push([t('尾部冗余'), info.trailingText]);
+    dom.disguisePopover.innerHTML = `
+      <div class="dp-head">
+        <span class="dp-icon" aria-hidden="true">${dom.polyglotBadgeBtn.querySelector('svg')?.outerHTML || ''}</span>
+        <div class="dp-text">
+          <div class="dp-title">${escapeHtml(t('这是一个伪装的 %@ 压缩包', type))}</div>
+          <div class="dp-sub">${escapeHtml(t('ParcelZip 可以直接浏览和解压，不需要任何处理。'))}</div>
+        </div>
+        <button type="button" class="dp-close" data-dp="close" aria-label="${escapeHtml(t('关闭'))}">
+          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+      <div class="dp-facts" style="--n:${facts.length}">${facts.map(([k, v]) => `<div><span>${escapeHtml(k)}</span><b>${escapeHtml(v)}</b></div>`).join('')}</div>
+      <div class="dp-foot">
+        <span>${escapeHtml(t('要发给没装 ParcelZip 的人？'))}</span>
+        <button type="button" class="dp-save" data-dp="save">
+          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 3.6c0-.6.5-1.1 1.1-1.1h6l2.4 2.4v7.5c0 .6-.5 1.1-1.1 1.1H4.6c-.6 0-1.1-.5-1.1-1.1z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M5.6 2.5v3h4.4v-3M5.6 13.5V10h4.8v3.5" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
+          ${escapeHtml(t('另存为标准压缩包…'))}
+        </button>
+      </div>`;
+    dom.disguisePopover.querySelector('[data-dp="close"]').addEventListener('click', closeDisguisePopover);
+    dom.disguisePopover.querySelector('[data-dp="save"]').addEventListener('click', () => {
+      closeDisguisePopover();
+      openRepairModal();
+    });
+  }
+
+  function toggleDisguisePopover(e) {
+    if (e) e.stopPropagation();
+    const willOpen = dom.disguisePopover.classList.contains('hidden');
+    closeAllPopovers();
+    if (!willOpen) return;
+    renderDisguisePopover();
+    dom.disguisePopover.classList.remove('hidden');
+    const br = dom.polyglotBadgeBtn.getBoundingClientRect();
+    const popW = dom.disguisePopover.offsetWidth || 456;
+    const minLeft = 12;
+    const maxLeft = Math.max(minLeft, window.innerWidth - popW - 12);
+    const idealLeft = br.left + br.width / 2 - 38;
+    const clampedLeft = Math.max(minLeft, Math.min(maxLeft, Math.round(idealLeft)));
+    dom.disguisePopover.style.left = `${clampedLeft - br.left}px`;
+    dom.disguisePopover.style.setProperty('--dp-arrow-x', `${Math.round(br.left + br.width / 2 - clampedLeft)}px`);
+    dom.polyglotBadgeBtn.setAttribute('aria-expanded', 'true');
+    dom.polyglotBadgeBtn.classList.add('active');
+  }
+
+  function closeDisguisePopover() {
+    if (!dom.disguisePopover || dom.disguisePopover.classList.contains('hidden')) return;
+    dom.disguisePopover.classList.add('hidden');
+    dom.polyglotBadgeBtn.setAttribute('aria-expanded', 'false');
+    dom.polyglotBadgeBtn.classList.remove('active');
   }
 
   function renderCommentButton() {
@@ -1140,8 +1367,9 @@
     if (!btn) return;
     btn.classList.toggle('hidden', !hasComment && !canEdit);
     btn.classList.toggle('has-comment', hasComment);
-    setStableLabel(btn, hasComment ? `💬 ${t('注释')}` : `＋ ${t('添加注释')}`, [`💬 ${t('注释')}`, `＋ ${t('添加注释')}`]);
-    btn.title = hasComment ? t('查看压缩包注释') : t('为当前 ZIP 添加注释');
+    const label = hasComment ? t('查看压缩包注释') : t('为当前 ZIP 添加注释');
+    btn.title = label;
+    btn.setAttribute('aria-label', label);
   }
 
   // ZIP comments are stored as UTF-8 with CRLF line endings.
@@ -1279,8 +1507,11 @@
     const frag = document.createDocumentFragment();
 
     // Archives opened on the way here (disguised video > outer zip > ...) sit above the current one.
-    const ARCHIVE_ICON = `<svg viewBox="0 0 16 16" fill="none"><rect x="1.75" y="2.5" width="12.5" height="3.5" rx="1" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.3"/><path d="M2.75 6v6a1.5 1.5 0 0 0 1.5 1.5h7.5a1.5 1.5 0 0 0 1.5-1.5V6" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M6.4 8.75h3.2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>`;
-    const DISGUISED_ICON = `<svg viewBox="0 0 16 16" fill="none"><rect x="2" y="3" width="12" height="10" rx="2" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.3"/><path d="M5.2 3v10M10.8 3v10M2 6.4h3.2M2 9.6h3.2M10.8 6.4H14M10.8 9.6H14" stroke="currentColor" stroke-width="1.1"/></svg>`;
+    // Archive nodes carry the ParcelZip mark (theme-aware); a disguised one adds a small tag after its name.
+    const ARCHIVE_ICON = `<svg class="logo-light" viewBox="0 0 392 440"><use href="#pz-logo-light"/></svg><svg class="logo-dark" viewBox="0 0 392 440"><use href="#pz-logo-dark"/></svg>`;
+    const DISGUISED_ICON = ARCHIVE_ICON;
+    const FOLDER_ICON = `<svg viewBox="0 0 24 24"><path class="folder-back" d="M2.5 6.5A2 2 0 0 1 4.5 4.5h4.2l2 2.2h8.8a2 2 0 0 1 2 2V17.5a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2z"/><path class="folder-front" d="M2.5 9.4h19v8.1a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2z"/></svg>`;
+    const disguiseTag = `<span class="tree-flag">${escapeHtml(t('伪装'))}</span>`;
     const archiveCrumbs = (appState.archive.breadcrumbs || []).filter(c => c.isArchiveFrame);
     const ancestors = archiveCrumbs.slice(0, -1);
     const currentFrame = archiveCrumbs[archiveCrumbs.length - 1];
@@ -1293,7 +1524,7 @@
       row.setAttribute('aria-expanded', 'true');
       row.innerHTML = `<span class="tree-caret expanded"><svg width="10" height="10" viewBox="0 0 10 10" fill="none"><path d="M3.2 2L6.8 5L3.2 8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span>`
         + `<span class="tree-icon${crumb.isDisguised ? ' is-disguised' : ''}">${crumb.isDisguised ? DISGUISED_ICON : ARCHIVE_ICON}</span>`
-        + `<span class="tree-label" title="${escapeHtml(crumb.label || '')}">${escapeHtml(crumb.label || '')}</span><span class="tree-count"></span>`;
+        + `<span class="tree-label" title="${escapeHtml(crumb.label || '')}">${escapeHtml(crumb.label || '')}</span>${crumb.isDisguised ? disguiseTag : ''}<span class="tree-count"></span>`;
       row.addEventListener('click', () => {
         invokeHost('navigateBreadcrumb', { frameIndex: crumb.frameIndex ?? 0, directoryPath: '' }).catch(handleHostError);
       });
@@ -1335,9 +1566,8 @@
       const isRoot = node === root;
       const rootDisguised = isRoot && !!currentFrame?.isDisguised;
       icon.className = 'tree-icon' + (rootDisguised ? ' is-disguised' : '');
-      icon.innerHTML = isRoot
-        ? (rootDisguised ? DISGUISED_ICON : ARCHIVE_ICON)
-        : `<svg viewBox="0 0 16 16" fill="none"><path d="M2 4.5A1.4 1.4 0 0 1 3.4 3.1h2.9l1.3 1.4h5A1.4 1.4 0 0 1 14 5.9v5.7A1.4 1.4 0 0 1 12.6 13H3.4A1.4 1.4 0 0 1 2 11.6V4.5Z" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/></svg>`;
+      icon.innerHTML = isRoot ? (rootDisguised ? DISGUISED_ICON : ARCHIVE_ICON) : FOLDER_ICON;
+      icon.classList.toggle('is-archive', isRoot);
 
       const label = document.createElement('span');
       label.className = 'tree-label';
@@ -1348,7 +1578,9 @@
       count.className = 'tree-count';
       count.textContent = node.totalFileCount > 0 ? String(node.totalFileCount) : '';
 
-      row.append(caret, icon, label, count);
+      row.append(caret, icon, label);
+      if (rootDisguised) row.insertAdjacentHTML('beforeend', disguiseTag);
+      row.append(count);
       row.addEventListener('click', () => {
         if (hasChildren && !appState.expandedDirs.has(node.fullPath)) {
           appState.expandedDirs.add(node.fullPath);
@@ -1428,9 +1660,10 @@
     return Math.min(512, Math.ceil(browserView.side * (window.devicePixelRatio || 1) / 128) * 128);
   }
 
-  function gridMetrics() {
+  function gridMetrics(overrideWidth) {
     const grid = browserView.mode === 'grid';
-    const columns = grid ? Math.max(1, Math.floor((dom.filelistBody.clientWidth - 12) / (browserView.side + 22))) : 1;
+    const w = typeof overrideWidth === 'number' && overrideWidth > 0 ? overrideWidth : dom.filelistBody.clientWidth;
+    const columns = grid ? Math.max(1, Math.floor((w - 12) / (browserView.side + 22))) : 1;
     return { grid, columns, height: grid ? browserView.side + 54 : fileRowHeight };
   }
 
@@ -1448,6 +1681,7 @@
   }
 
   function switchView(mode, manual) {
+    if (paneGridSlideCleanup) { paneGridSlideCleanup(); paneGridSlideCleanup = null; }
     const offsetKey = lastDirKey + '|' + (appState.archive.imageScope || 0) + '|';
     const changing = browserView.mode !== mode;
     if (manual && changing && browserView.mode !== 'gallery') {
@@ -1458,16 +1692,15 @@
       saveViewPref('last', mode);
     }
     if (browserView.mode === 'list') browserView.listPreview = appState.previewVisible;
-    if (mode === 'grid' && browserView.mode !== mode) {
-      cancelPendingThumbnails();
-      appState.thumbCache.clear();
-    }
+    const enteringGrid = mode === 'grid' && changing;
     browserView.mode = mode;
+    renderTypeTabs();
     const gallery = mode === 'gallery';
     appState.previewVisible = mode === 'list' ? browserView.listPreview : gallery || viewPref('preview', 'false') === 'true';
     dom.workspace.classList.toggle('gallery', gallery);
-    if (gallery) document.getElementById('filelist-pane').append(dom.previewPane);
-    else dom.splitterRight.after(dom.previewPane);
+    // Gallery is pure CSS (the list column and splitter collapse, the preview fills the row).
+    // The preview pane never moves in the DOM, so PDF / Markdown / HTML iframes keep their
+    // document and scroll position across view switches.
     if (manual) chooseGalleryEntry();
     dom.filelistBody.classList.toggle('icon-grid', mode === 'grid');
     document.querySelectorAll('[data-view]').forEach(b => b.setAttribute('aria-pressed', b.dataset.view === mode));
@@ -1475,13 +1708,28 @@
     renderedRows.entries = null;
     updatePaneVisibility();
     if (manual) {
-      renderFileList();
       if (changing && mode !== 'gallery') {
         dom.filelistBody.scrollTop = browserView.offsets.get(offsetKey + mode) || 0;
+      }
+      if (appState.primarySelectedId && !gallery) {
+        scrollEntryRowIntoView(appState.primarySelectedId);
+      } else {
         renderFileList();
       }
-      scrollEntryRowIntoView(appState.primarySelectedId);
-      if (appState.previewVisible && appState.primarySelectedId) loadEntryPreview(appState.primarySelectedId);
+      if (enteringGrid && gridPixels() > 128) {
+        // Keep cached lower-res thumbnails visible immediately; quietly sharpen only entries
+        // whose cached pixel size is smaller than gridPixels().
+        requestAnimationFrame(() => {
+          if (browserView.mode !== 'grid') return;
+          scheduleVisibleThumbnailLoad(true);
+        });
+      }
+      const sameLoaded = appState.previewData?.entryId === appState.primarySelectedId &&
+        appState.previewGeneration === appState.archive.listingGeneration &&
+        dom.previewStage.children.length > 0;
+      if (appState.previewVisible && appState.primarySelectedId && !sameLoaded) {
+        loadEntryPreview(appState.primarySelectedId);
+      }
     }
   }
 
@@ -1490,15 +1738,74 @@
     catch { return []; }
   }
 
+  function recentTimes() {
+    try {
+      const raw = JSON.parse(viewPref('recentTs', '{}'));
+      return raw && typeof raw === 'object' ? raw : {};
+    } catch { return {}; }
+  }
+
+  function formatRecentTime(ts) {
+    if (!ts || !Number.isFinite(ts)) return '';
+    const d = new Date(ts);
+    const now = new Date();
+    const startOfDay = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+    const dayDiff = Math.round((startOfDay(d) - startOfDay(now)) / 86400000);
+    const loc = currentLang || undefined;
+    try {
+      if (dayDiff === 0 || dayDiff === -1) {
+        return new Intl.RelativeTimeFormat(loc, { numeric: 'auto' }).format(dayDiff, 'day');
+      }
+      const sameYear = d.getFullYear() === now.getFullYear();
+      return new Intl.DateTimeFormat(loc, sameYear ? { month: 'short', day: 'numeric' } : { year: 'numeric', month: 'short', day: 'numeric' }).format(d);
+    } catch { return ''; }
+  }
+
+  function renderSidebarRecent() {
+    const box = document.getElementById('sidebar-recent');
+    if (!box) return;
+    const current = appState.archive.isNested ? null : appState.archive.archivePath;
+    const remember = viewPref('remember', '1') === '1';
+    const allPaths = remember ? recentPaths() : [];
+    const others = current ? allPaths.filter(p => p !== current) : allPaths;
+    const paths = (others.length ? others : allPaths).slice(0, 5);
+    box.classList.toggle('hidden', !paths.length);
+    if (!paths.length) { box.replaceChildren(); return; }
+    const folded = viewPref('recentFolded', '0') === '1';
+    box.classList.toggle('folded', folded);
+    const tsMap = recentTimes();
+    const logoSvg = `<svg class="recent-logo logo-light" viewBox="0 0 392 440" aria-hidden="true"><use href="#pz-logo-light"/></svg><svg class="recent-logo logo-dark" viewBox="0 0 392 440" aria-hidden="true"><use href="#pz-logo-dark"/></svg>`;
+    box.innerHTML = `<button type="button" class="sidebar-recent-title" id="sidebar-recent-toggle" aria-expanded="${!folded}"><svg class="pane-caret" viewBox="0 0 10 10" fill="none" aria-hidden="true"><path d="M2.5 6.2 5 3.7l2.5 2.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg><span>${escapeHtml(t('最近打开'))}</span><span class="sidebar-recent-count">${paths.length}</span></button><div class="sidebar-recent-wrap"><div class="sidebar-recent-list">` + paths.map((path, i) => {
+      const idx = Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/'));
+      const name = idx >= 0 ? path.slice(idx + 1) : path;
+      const isCur = path === current;
+      const timeText = formatRecentTime(tsMap[path]);
+      return `<button type="button" class="sidebar-recent-item${isCur ? ' is-current' : ''}" data-recent="${i}" title="${escapeHtml(path)}">${logoSvg}<span class="sidebar-recent-name">${escapeHtml(name)}</span>${timeText ? `<span class="sidebar-recent-time">${escapeHtml(timeText)}</span>` : ''}</button>`;
+    }).join('') + `</div></div>`;
+    box.querySelector('#sidebar-recent-toggle')?.addEventListener('click', () => {
+      const next = !box.classList.contains('folded');
+      box.classList.toggle('folded', next);
+      saveViewPref('recentFolded', next ? '1' : '0');
+      box.querySelector('#sidebar-recent-toggle')?.setAttribute('aria-expanded', String(!next));
+    });
+    box.querySelectorAll('[data-recent]').forEach((b) => b.addEventListener('click', () => {
+      const target = paths[Number(b.dataset.recent)];
+      if (target && target !== current) {
+        invokeHost('openArchivePath', { path: target }).catch(handleHostError);
+      }
+    }));
+  }
+
   function renderWelcomeRecentStrip() {
+    renderSidebarRecent();
     const splitCard = document.getElementById('welcome-split-card');
     const splitList = document.getElementById('welcome-split-list');
     const classicCard = document.querySelector('#welcome-view .welcome-card');
     const features = document.querySelector('#welcome-view .welcome-features');
     if (!splitCard || !splitList || !classicCard || !features) return;
 
-    const remember = viewPref('remember', '0') === '1';
-    const showOnWelcome = viewPref('welcomeRecent', '0') === '1';
+    const remember = viewPref('remember', '1') === '1';
+    const showOnWelcome = viewPref('welcomeRecent', '1') === '1';
     const paths = remember ? recentPaths().slice(0, 8) : [];
     const showSplit = remember && showOnWelcome && paths.length > 0;
 
@@ -1511,21 +1818,27 @@
       return;
     }
 
+    const countEl = document.getElementById('welcome-split-count');
+    if (countEl) countEl.textContent = String(paths.length);
+
     const mediaRe = /\.(mp4|m4v|mov|mkv|avi|webm|jpg|jpeg|png|gif|webp)$/i;
-    const iconZip = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 3h7l4.5 4.5V21h-11.5z"/><path d="M13.5 3v4.5H18"/><path d="M10.5 11h1M10.5 14h1M10.5 17h1"/></svg>`;
-    const iconMedia = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="M8 5.5v13M16 5.5v13M3.5 10h4.5M3.5 14h4.5M16 10h4.5M16 14h4.5"/></svg>`;
+    const logoSvg = `<svg class="welcome-rec-logo logo-light" viewBox="0 0 392 440" aria-hidden="true"><use href="#pz-logo-light"/></svg><svg class="welcome-rec-logo logo-dark" viewBox="0 0 392 440" aria-hidden="true"><use href="#pz-logo-dark"/></svg>`;
 
     splitList.innerHTML = paths.map((path, i) => {
       const idx = Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/'));
       const name = idx >= 0 ? path.slice(idx + 1) : path;
       const dir = idx > 0 ? path.slice(0, idx) : '';
       const isMedia = mediaRe.test(name);
+      const ext = getFileExtension(name).toUpperCase().slice(0, 5);
+      const flagHtml = isMedia ? `<span class="welcome-rec-flag">${escapeHtml(t('伪装'))}</span>` : '';
+      const extHtml = ext ? `<span class="welcome-rec-ext">${escapeHtml(ext)}</span>` : '';
       return `<div class="welcome-rec-row" data-reopen="${i}" title="${escapeHtml(path)}">
-        <span class="welcome-rec-ic ${isMedia ? 'is-media' : ''}">${isMedia ? iconMedia : iconZip}</span>
+        <span class="welcome-rec-ic ${isMedia ? 'is-media' : ''}">${logoSvg}</span>
         <div class="welcome-rec-meta">
-          <div class="welcome-rec-name">${escapeHtml(name)}</div>
+          <div class="welcome-rec-name"><span>${escapeHtml(name)}</span>${flagHtml}</div>
           <div class="welcome-rec-dir">${escapeHtml(dir)}</div>
         </div>
+        ${extHtml}
         <button type="button" class="welcome-rec-rm" data-forget="${i}" aria-label="${escapeHtml(t('移除记录'))}">×</button>
       </div>`;
     }).join('');
@@ -1557,8 +1870,8 @@
   function renderRecentDropdown() {
     const dd = document.getElementById('recent-dropdown');
     if (!dd) return;
-    const remember = viewPref('remember', '0') === '1';
-    const showOnWelcome = viewPref('welcomeRecent', '0') === '1';
+    const remember = viewPref('remember', '1') === '1';
+    const showOnWelcome = viewPref('welcomeRecent', '1') === '1';
     const paths = remember ? recentPaths() : [];
     const checkSvg = `<svg class="recent-dd-chk" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 4.8"/></svg>`;
     const fileSvg = `<svg class="recent-dd-chk recent-dd-file-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2h4.6L12.5 5.4V13a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z"/><path d="M9 2v3.5h3.5"/></svg>`;
@@ -1603,8 +1916,12 @@
       e.stopPropagation();
       const next = !remember;
       saveViewPref('remember', next ? '1' : '0');
-      if (!next) saveViewPref('recent', '[]');
+      if (!next) {
+        saveViewPref('recent', '[]');
+        saveViewPref('recentTs', '{}');
+      }
       renderWelcomeRecentStrip();
+      renderSidebarRecent();
       renderRecentDropdown();
     });
     dd.querySelector('[data-recent-act="welcome"]')?.addEventListener('click', (e) => {
@@ -1616,7 +1933,9 @@
     dd.querySelector('[data-recent-act="clear"]')?.addEventListener('click', (e) => {
       e.stopPropagation();
       saveViewPref('recent', '[]');
+      saveViewPref('recentTs', '{}');
       renderWelcomeRecentStrip();
+      renderSidebarRecent();
       renderRecentDropdown();
     });
     dd.querySelectorAll('[data-reopen]').forEach((row) => {
@@ -1863,13 +2182,13 @@
     };
     const toggle = document.getElementById('view-toggle');
     const panel = document.getElementById('view-panel');
-    toggle.onclick = () => {
+    panel.addEventListener('beforetoggle', (ev) => {
+      if (ev.newState !== 'open') return;
       const rect = toggle.getBoundingClientRect();
-      const panelW = Math.min(312, window.innerWidth - 16);
-      panel.style.top = `${Math.max(8, Math.min(window.innerHeight - 120, Math.round(rect.bottom + 5)))}px`;
-      panel.style.left = `${Math.max(8, Math.min(window.innerWidth - panelW - 8, Math.round(rect.right - panelW / 2)))}px`;
-      panel.togglePopover();
-    };
+      const panelW = Math.min(308, window.innerWidth - 16);
+      panel.style.top = `${Math.max(8, Math.min(window.innerHeight - 120, Math.round(rect.bottom + 6)))}px`;
+      panel.style.left = `${Math.max(8, Math.min(window.innerWidth - panelW - 8, Math.round(rect.right - panelW)))}px`;
+    });
     panel.ontoggle = event => toggle.setAttribute('aria-expanded', event.newState === 'open');
     panel.addEventListener('keydown', e => {
       if (e.key === 'Escape') {
@@ -1887,31 +2206,147 @@
       switchView(preferredLayout(lastDirKey, appState.archive.entries || []), true);
     };
     const scale = document.getElementById('tile-scale');
+    const scaleRow = panel.querySelector('.vp-scale-row');
+    const scalePresets = [64, 128, 192, 256];
     scale.value = viewPref('side', '128');
     browserView.side = scale.valueAsNumber;
-    const saveSideDebounced = debounce((val) => saveViewPref('side', val), 160);
-    scale.oninput = () => {
-      const previousPixels = gridPixels();
-      browserView.side = scale.valueAsNumber;
-      const bucketChanged = previousPixels !== gridPixels();
-      if (bucketChanged) {
-        cancelPendingThumbnails();
-        appState.thumbCache.clear();
-        appState.thumbFailed.clear();
-      }
-      saveSideDebounced(browserView.side);
-      document.querySelectorAll('[data-px]').forEach(b => b.setAttribute('aria-pressed', Number(b.dataset.px) === browserView.side));
-      if (browserView.mode === 'grid') {
-        renderedRows.entries = null;
-        renderFileList();
-        if (bucketChanged) scheduleVisibleThumbnailLoad();
-      } else {
-        switchView('grid', true);
+    let lastGridPixels = gridPixels();
+    let scaleAnimRaf = 0;
+    let gridFlipCleanup = null;
+
+    const syncSliderVisual = (px) => {
+      const min = Number(scale.min) || 64;
+      const max = Number(scale.max) || 256;
+      const pct = Math.max(0, Math.min(100, ((px - min) / (max - min)) * 100));
+      scale.style.setProperty('--slider-pct', pct.toFixed(2) + '%');
+    };
+    const syncScalePresets = (px) => {
+      const matchIdx = scalePresets.indexOf(Math.round(px));
+      document.querySelectorAll('[data-px]').forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.px) === Math.round(px))));
+      if (scaleRow) {
+        if (matchIdx >= 0) {
+          scaleRow.style.setProperty('--scale-idx', String(matchIdx));
+          scaleRow.style.setProperty('--scale-on', '1');
+        } else {
+          scaleRow.style.setProperty('--scale-on', '0');
+        }
       }
     };
+    syncSliderVisual(browserView.side);
+    syncScalePresets(browserView.side);
+
+    const saveSideDebounced = debounce((val) => saveViewPref('side', val), 160);
+    const upgradeGridThumbsDebounced = debounce(() => {
+      const nextPx = gridPixels();
+      if (nextPx === lastGridPixels) return;
+      lastGridPixels = nextPx;
+      // Keep cached thumbnails visible; scheduleVisibleThumbnailLoad upgrades only entries
+      // whose cached pixel size is smaller than nextPx.
+      if (browserView.mode === 'grid') scheduleVisibleThumbnailLoad();
+    }, 180);
+
+    const applyGridSide = (targetPx, { flip = false } = {}) => {
+      if (paneGridSlideCleanup) { paneGridSlideCleanup(); paneGridSlideCleanup = null; }
+      browserView.side = targetPx;
+      saveSideDebounced(browserView.side);
+      if (browserView.mode !== 'grid') {
+        lastGridPixels = gridPixels();
+        switchView('grid', true);
+        return;
+      }
+      if (gridFlipCleanup) { gridFlipCleanup(); gridFlipCleanup = null; }
+      const body = dom.filelistBody;
+      const beforeRects = new Map();
+      if (flip && paneMotionAllowed()) {
+        for (const row of body.querySelectorAll('.file-row[data-mode="grid"]')) {
+          if (row.dataset.id) beforeRects.set(row.dataset.id, row.getBoundingClientRect());
+        }
+      }
+      renderFileList();
+      if (flip && beforeRects.size) {
+        const animated = [];
+        for (const row of body.querySelectorAll('.file-row[data-mode="grid"]')) {
+          const prev = beforeRects.get(row.dataset.id);
+          if (!prev) {
+            row.classList.add('grid-enter');
+            animated.push({ row, enter: true });
+            continue;
+          }
+          const next = row.getBoundingClientRect();
+          if (!next.width || !next.height) continue;
+          const dx = prev.left - next.left;
+          const dy = prev.top - next.top;
+          const sx = prev.width / next.width;
+          const sy = prev.height / next.height;
+          if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && Math.abs(sx - 1) < 0.01 && Math.abs(sy - 1) < 0.01) continue;
+          row.style.transformOrigin = 'top left';
+          row.style.transition = 'none';
+          row.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0) scale(${sx.toFixed(3)}, ${sy.toFixed(3)})`;
+          animated.push({ row, enter: false });
+        }
+        if (animated.length) {
+          void body.offsetWidth;
+          for (const item of animated) {
+            if (!item.enter) {
+              item.row.style.transition = 'transform 240ms cubic-bezier(0.2, 0, 0, 1)';
+              item.row.style.transform = '';
+            }
+          }
+          const cleanup = () => {
+            clearTimeout(timer);
+            for (const item of animated) {
+              item.row.classList.remove('grid-enter');
+              item.row.style.transition = '';
+              item.row.style.transform = '';
+              item.row.style.transformOrigin = '';
+            }
+            if (gridFlipCleanup === cleanup) gridFlipCleanup = null;
+          };
+          const timer = setTimeout(cleanup, 270);
+          gridFlipCleanup = cleanup;
+        }
+      }
+      upgradeGridThumbsDebounced();
+    };
+
+    scale.oninput = () => {
+      if (scaleAnimRaf) { cancelAnimationFrame(scaleAnimRaf); scaleAnimRaf = 0; }
+      const val = scale.valueAsNumber;
+      syncSliderVisual(val);
+      syncScalePresets(val);
+      applyGridSide(val, { flip: false });
+    };
     panel.querySelectorAll('[data-px]').forEach(b => b.onclick = () => {
-      scale.value = b.dataset.px;
-      scale.oninput();
+      const targetPx = Number(b.dataset.px);
+      if (scaleAnimRaf) { cancelAnimationFrame(scaleAnimRaf); scaleAnimRaf = 0; }
+      const startPx = scale.valueAsNumber;
+      syncScalePresets(targetPx);
+      applyGridSide(targetPx, { flip: true });
+      if (!paneMotionAllowed() || startPx === targetPx) {
+        scale.value = String(targetPx);
+        syncSliderVisual(targetPx);
+        return;
+      }
+      const t0 = performance.now();
+      const dur = 220;
+      const tick = (now) => {
+        const p = Math.min(1, (now - t0) / dur);
+        const eased = 1 - Math.pow(1 - p, 3);
+        const cur = startPx + (targetPx - startPx) * eased;
+        scale.value = String(Math.round(cur));
+        syncSliderVisual(cur);
+        if (p < 1) scaleAnimRaf = requestAnimationFrame(tick);
+        else { scaleAnimRaf = 0; scale.value = String(targetPx); syncSliderVisual(targetPx); }
+      };
+      scaleAnimRaf = requestAnimationFrame(tick);
+    });
+    panel.querySelectorAll('[data-group]').forEach(b => b.onclick = () => setGroupMode(b.dataset.group));
+    renderGroupControls();
+    panel.querySelectorAll('[data-col]').forEach(b => b.onclick = () => toggleListColumn(b.dataset.col));
+    applyColumnVisibility();
+    document.querySelectorAll('.view-seg [data-view]').forEach(b => b.onclick = () => {
+      switchView(b.dataset.view, true);
+      dom.filelistBody.focus();
     });
     panel.querySelectorAll('[data-view]').forEach(b => b.onclick = () => {
       switchView(b.dataset.view, true);
@@ -1996,6 +2431,67 @@
     }, { once: true });
   }
 
+  // Document-style file icon (page with a folded corner and a coloured extension label).
+  const PAPER_COLORS = {
+    pdf: '#E5483D', office: '#3B7BE0', tabular: '#2FA05A', markdown: '#7D8BA3', html: '#E0662B',
+    subtitle: '#E08A1E', video: '#8A5CF0', audio: '#E0457B', image: '#26A17B', font: '#6E6E73',
+    archive: '#F26B2A', text: '#7D8BA3', other: '#8E929B'
+  };
+  const PAPER_EXT_COLORS = {
+    js: '#E5A72A', mjs: '#E5A72A', ts: '#3B7BE0', tsx: '#3B7BE0', py: '#3B7BE0', json: '#E5A72A',
+    xls: '#2FA05A', xlsx: '#2FA05A', csv: '#2FA05A', ppt: '#E0662B', pptx: '#E0662B', doc: '#3B7BE0', docx: '#3B7BE0'
+  };
+  function paperIconSvg(entry) {
+    const ext = getFileExtension(entry.name || '').toLowerCase();
+    const color = PAPER_EXT_COLORS[ext] || PAPER_COLORS[entry.fileType] || PAPER_COLORS.other;
+    const label = escapeHtml(ext.toUpperCase().slice(0, 4));
+    const w = label.length >= 4 ? 20 : label.length === 3 ? 18 : 14;
+    return `<svg class="file-icon paper-icon" viewBox="0 0 26 32" aria-hidden="true">
+      <path class="paper-page" d="M3.5 1h13l8 8v19.5a2.5 2.5 0 0 1-2.5 2.5H3.5A2.5 2.5 0 0 1 1 28.5v-25A2.5 2.5 0 0 1 3.5 1z"/>
+      <path class="paper-fold" d="M16.5 1v5.5a2.5 2.5 0 0 0 2.5 2.5h5.5"/>
+      ${label ? `<rect x="${(26 - w) / 2 - 1}" y="18" width="${w}" height="9.5" rx="2.4" fill="${color}"/>
+      <text x="${13 - 1}" y="25" text-anchor="middle" font-size="${label.length >= 4 ? 5.6 : 6.6}" font-weight="700" fill="#fff" font-family="Segoe UI, Arial, sans-serif">${label}</text>`
+      : `<path d="M6 19h12M6 23h9" stroke="${color}" stroke-width="1.6" stroke-linecap="round"/>`}
+    </svg>`;
+  }
+  const FOLDER_SOLID_SVG = `<svg class="file-icon folder-solid" viewBox="0 0 24 24" aria-hidden="true"><path class="folder-back" d="M2.5 6.5A2 2 0 0 1 4.5 4.5h4.2l2 2.2h8.8a2 2 0 0 1 2 2V17.5a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2z"/><path class="folder-front" d="M2.5 9.4h19v8.1a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2z"/></svg>`;
+  const ROW_VIDEO_PLAY_SVG = `<span class="row-thumb-play" aria-hidden="true"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M5.5 3.8v8.4l7-4.2z"/></svg></span>`;
+  function listIconHtml(entry) {
+    if (entry.isDirectory) return FOLDER_SOLID_SVG;
+    if (entry.fileType === 'image' || entry.fileType === 'video') {
+      const cached = getThumbCached(entry.id);
+      const url = typeof cached === 'string' ? cached : (cached && cached.url) || null;
+      const play = entry.fileType === 'video' ? ROW_VIDEO_PLAY_SVG : '';
+      return `<span class="row-thumb${entry.fileType === 'video' ? ' is-video' : ''}" data-thumb="1">${url ? `<img src="${escapeHtml(url)}" alt="" decoding="async">${play}` : paperIconSvg(entry)}</span>`;
+    }
+    return paperIconSvg(entry);
+  }
+  function shortModified(text) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})(?: (\d{2}):(\d{2}))?$/.exec(text || '');
+    if (!m) return text || '—';
+    const d = new Date(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0));
+    const sameYear = d.getFullYear() === new Date().getFullYear();
+    if (!sameYear) return `${+m[1]}/${+m[2]}/${+m[3]}`;
+    try {
+      return new Intl.DateTimeFormat(currentLang || undefined, { month: 'short', day: 'numeric' }).format(d);
+    } catch { return text; }
+  }
+
+  function ratioRing(ratio) {
+    if (typeof ratio !== 'number' || !Number.isFinite(ratio)) return '';
+    const c = 2 * Math.PI * 4.2;
+    const filled = Math.max(0, Math.min(1, ratio / 100)) * c;
+    return `<svg class="ratio-ring" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4.2"/><circle class="ratio-fill" cx="6" cy="6" r="4.2" stroke-dasharray="${filled.toFixed(2)} ${c.toFixed(2)}"/></svg>`;
+  }
+
+  function ratioCellHtml(entry) {
+    if (entry.isDirectory || typeof entry.compressionRatio !== 'number' || !Number.isFinite(entry.compressionRatio)) {
+      return `<span class="ratio-dash">${escapeHtml(entry.formattedRatio || '—')}</span>`;
+    }
+    const good = entry.compressionRatio <= 60;
+    return `<span class="ratio-pill${good ? ' is-good' : ''}">${ratioRing(entry.compressionRatio)}<span>${escapeHtml(entry.formattedRatio || '—')}</span></span>`;
+  }
+
   function createFileRowElement(entry, index, total, grid) {
     const row = document.createElement('div');
     row.className = 'file-row' + (entry.isDirectory ? ' is-dir' : '');
@@ -2022,15 +2518,16 @@
       <div class="tile-face">${getEntryIconSvg(entry)}</div>
       <div class="tile-name">${lockBadge}${escapeHtml(entry.name)} ${nestedBadge}</div>` : `
       <div class="file-cell file-cell-name">
-        ${getEntryIconSvg(entry)}
+        <span class="file-ext">${entry.isDirectory ? '' : escapeHtml(getFileExtension(entry.name || '').toUpperCase().slice(0, 4))}</span>
+        ${listIconHtml(entry)}
         <span class="file-name-text" title="${escapeHtml(entry.name)}">${escapeHtml(entry.name)}</span>
         ${lockBadge}
         ${nestedBadge}
       </div>
       <div class="file-cell file-cell-num cell-size">${escapeHtml(entry.formattedSize || '—')}</div>
-      <div class="file-cell file-cell-num cell-ratio"${entry.isDirectory ? '' : ` title="${escapeHtml(t('压缩后：%@', entry.formattedPackedSize || '—'))}"`}>${escapeHtml(entry.formattedRatio || '—')}</div>
+      <div class="file-cell file-cell-num cell-ratio"${entry.isDirectory ? '' : ` title="${escapeHtml(t('压缩后：%@', entry.formattedPackedSize || '—'))}"`}>${ratioCellHtml(entry)}</div>
       <div class="file-cell file-cell-meta cell-kind">${escapeHtml(entry.kindLabel || '')}</div>
-      <div class="file-cell file-cell-meta cell-modified">${escapeHtml(entry.formattedModified || '—')}</div>
+      <div class="file-cell file-cell-meta cell-modified" title="${escapeHtml(entry.formattedModified || '')}">${escapeHtml(shortModified(entry.formattedModified))}</div>
     `;
 
     const content = grid && getThumbCached(entry.id);
@@ -2038,16 +2535,420 @@
     return row;
   }
 
-  function renderFileList() {
+  // =========================================================================
+  // List column visibility (Display menu pills + column header context menu)
+  // =========================================================================
+  const LIST_COL_KEYS = ['ext', 'size', 'ratio', 'modified'];
+  const listCols = (() => {
+    const defaults = { ext: true, size: true, ratio: true, modified: true };
+    try {
+      const parsed = JSON.parse(viewPref('cols', ''));
+      if (parsed && typeof parsed === 'object') {
+        for (const k of LIST_COL_KEYS) {
+          if (typeof parsed[k] === 'boolean') defaults[k] = parsed[k];
+        }
+      }
+    } catch { }
+    return defaults;
+  })();
+
+  function listColLabel(key) {
+    return ({ ext: t('类型'), size: t('原始大小'), ratio: t('压缩率'), modified: t('修改时间') })[key] || key;
+  }
+
+  function applyColumnVisibility() {
+    if (!dom.filelistPane) return;
+    document.querySelectorAll('#view-panel [data-col]').forEach(b => {
+      b.setAttribute('aria-pressed', String(!!listCols[b.dataset.col]));
+    });
+    const isCompact = dom.filelistPane.classList.contains('compact');
+    const isMedium = dom.filelistPane.classList.contains('medium');
+    const showExt = !!listCols.ext;
+    const showSize = !!listCols.size;
+    const showRatio = !!listCols.ratio && !isCompact;
+    const showModified = !!listCols.modified && !isCompact && !isMedium;
+
+    dom.filelistPane.classList.toggle('hide-col-ext', !showExt);
+    dom.filelistPane.classList.toggle('hide-col-size', !showSize);
+    dom.filelistPane.classList.toggle('hide-col-ratio', !showRatio);
+    dom.filelistPane.classList.toggle('hide-col-modified', !showModified);
+
+    const tracks = [isCompact ? 'minmax(120px, 1fr)' : 'minmax(140px, 1fr)'];
+    if (showSize) tracks.push('76px');
+    if (showRatio) tracks.push('64px');
+    if (showModified) tracks.push('72px');
+    dom.filelistPane.style.setProperty('--list-cols', tracks.join(' '));
+  }
+
+  function toggleListColumn(key) {
+    if (!LIST_COL_KEYS.includes(key)) return;
+    listCols[key] = !listCols[key];
+    saveViewPref('cols', JSON.stringify(listCols));
+    applyColumnVisibility();
+  }
+
+  function openColumnContextMenu(x, y) {
+    const returnFocus = contextMenuReturnTarget();
+    closeDropdowns();
+    dom.contextMenu.innerHTML = '';
+    for (const key of LIST_COL_KEYS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.setAttribute('role', 'menuitemcheckbox');
+      btn.setAttribute('aria-checked', String(!!listCols[key]));
+      btn.tabIndex = -1;
+      btn.className = 'ctx-item';
+      const mark = listCols[key] ? '✓' : '';
+      btn.innerHTML = `<span>${escapeHtml(listColLabel(key))}</span><span class="ctx-shortcut">${mark}</span>`;
+      btn.addEventListener('click', () => {
+        closeContextMenu(true);
+        toggleListColumn(key);
+      });
+      dom.contextMenu.appendChild(btn);
+    }
+    presentContextMenu(x, y, returnFocus);
+  }
+
+  // =========================================================================
+  // Type tabs and grouping. The host sends entries in its sort order; the list
+  // view can narrow them to one kind (tabs) and partition them by kind (groups).
+  // Group headers take one row slot each so the fixed-height virtualization holds.
+  // Paged listings (very large folders) fetch rows by host index, so they stay flat.
+  // =========================================================================
+  const TYPE_GROUPS = ['dir', 'image', 'media', 'doc', 'archive', 'other'].map(key => ({ key }));
+  // Literal t() calls keep these keys visible to the localization check.
+  const typeLabel = key => ({
+    all: t('全部'), dir: t('文件夹'), image: t('图片'), media: t('媒体'),
+    doc: t('文档'), archive: t('压缩包'), other: t('其他')
+  })[key] || key;
+  const TYPE_TABS = ['all', 'dir', 'image', 'media', 'doc', 'archive', 'other'];
+  const typeView = {
+    tab: 'all',
+    group: viewPref('group', 'type') === 'none' ? 'none' : 'type',
+    collapsed: new Set(),
+    hostEntries: null,
+    layoutFor: null,
+    layout: null
+  };
+
+  function entryTypeGroup(entry) {
+    if (entry.isDirectory) return 'dir';
+    switch (entry.fileType) {
+      case 'image': return 'image';
+      case 'video': case 'audio': case 'subtitle': return 'media';
+      case 'pdf': case 'font': case 'office': case 'markdown': case 'tabular': case 'html': case 'text': return 'doc';
+      case 'archive': return 'archive';
+      default: return entry.isKnownArchive ? 'archive' : 'other';
+    }
+  }
+
+  function arrangeEntries(hostEntries) {
+    typeView.hostEntries = hostEntries || [];
+    if (detailCache) return typeView.hostEntries;
+    let list = typeView.tab === 'all' ? typeView.hostEntries : typeView.hostEntries.filter(e => entryTypeGroup(e) === typeView.tab);
+    if (typeView.group === 'type' && typeView.tab === 'all') {
+      const buckets = new Map(TYPE_GROUPS.map(g => [g.key, []]));
+      for (const e of list) buckets.get(entryTypeGroup(e)).push(e);
+      list = TYPE_GROUPS.flatMap(g => buckets.get(g.key));
+    }
+    return list;
+  }
+
+  // Slot layout for the grouped list: slot >= 0 is an entry index, slot < 0 a group header.
+  // Entries in collapsed groups get slotOf[i] = -1 and are omitted from slots.
+  function listLayout(entries, grid) {
+    if (grid || detailCache || typeView.group !== 'type' || typeView.tab !== 'all' || !entries.length) return null;
+    if (typeView.layoutFor === entries) return typeView.layout;
+    const slots = [];
+    const slotOf = new Int32Array(entries.length).fill(-1);
+    const counts = new Map();
+    for (const e of entries) {
+      const g = entryTypeGroup(e);
+      counts.set(g, (counts.get(g) || 0) + 1);
+    }
+    let current = null;
+    entries.forEach((e, i) => {
+      const g = entryTypeGroup(e);
+      if (g !== current) {
+        current = g;
+        slots.push(-(TYPE_GROUPS.findIndex(x => x.key === g) + 1));
+      }
+      if (!typeView.collapsed.has(g)) {
+        slotOf[i] = slots.length;
+        slots.push(i);
+      }
+    });
+    typeView.layoutFor = entries;
+    typeView.layout = { slots, slotOf, counts };
+    return typeView.layout;
+  }
+
+  let groupAnimCleanup = null;
+  function cancelGroupAnim() {
+    if (groupAnimCleanup) {
+      const fn = groupAnimCleanup;
+      groupAnimCleanup = null;
+      fn(true);
+    }
+  }
+
+  function collectGroupSiblingRows(hdr) {
+    const rows = [];
+    let node = hdr?.nextElementSibling;
+    while (node && node.classList.contains('file-row')) {
+      rows.push(node);
+      node = node.nextElementSibling;
+    }
+    return rows;
+  }
+
+  function toggleTypeGroupCollapsed(key) {
+    cancelGroupAnim();
+    const collapsing = !typeView.collapsed.has(key);
+    const body = dom.filelistBody;
+
+    if (!paneMotionAllowed()) {
+      if (collapsing) typeView.collapsed.add(key);
+      else typeView.collapsed.delete(key);
+      typeView.layoutFor = null;
+      renderedRows.entries = null;
+      renderFileList();
+      return;
+    }
+
+    if (collapsing) {
+      const hdr = body.querySelector(`.file-group-header[data-group-key="${key}"]`);
+      const rows = collectGroupSiblingRows(hdr);
+      if (!hdr || !rows.length) {
+        typeView.collapsed.add(key);
+        typeView.layoutFor = null;
+        renderedRows.entries = null;
+        renderFileList();
+        return;
+      }
+      hdr.classList.add('collapsed');
+      hdr.setAttribute('aria-expanded', 'false');
+      const wrap = document.createElement('div');
+      wrap.className = 'group-anim-wrap';
+      const inner = document.createElement('div');
+      inner.className = 'group-anim-inner';
+      wrap.appendChild(inner);
+      hdr.after(wrap);
+      for (const r of rows) inner.appendChild(r);
+      const startH = Math.min(wrap.scrollHeight, body.clientHeight + 80);
+      wrap.style.height = `${startH}px`;
+      wrap.style.opacity = '1';
+      inner.style.transform = 'translateY(0)';
+      void wrap.offsetHeight;
+      wrap.style.height = '0px';
+      wrap.style.opacity = '0';
+      inner.style.transform = 'translateY(-6px)';
+
+      let done = false;
+      const finish = (aborted = false) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        wrap.removeEventListener('transitionend', onEnd);
+        if (groupAnimCleanup === finish) groupAnimCleanup = null;
+        typeView.collapsed.add(key);
+        typeView.layoutFor = null;
+        renderedRows.entries = null;
+        if (!aborted) renderFileList();
+      };
+      const onEnd = (ev) => { if (ev.target === wrap && ev.propertyName === 'height') finish(false); };
+      wrap.addEventListener('transitionend', onEnd);
+      const timer = setTimeout(() => finish(false), 240);
+      groupAnimCleanup = finish;
+      return;
+    }
+
+    // Expanding: render the newly visible rows, then glide them open from height 0 -> targetH.
+    typeView.collapsed.delete(key);
+    typeView.layoutFor = null;
+    renderedRows.entries = null;
+    renderFileList();
+
+    const hdr = body.querySelector(`.file-group-header[data-group-key="${key}"]`);
+    const rows = collectGroupSiblingRows(hdr);
+    if (!hdr || !rows.length) return;
+    const caret = hdr.querySelector('.group-caret');
+    if (caret) {
+      caret.style.transition = 'none';
+      caret.style.transform = 'rotate(-90deg)';
+    }
+    const wrap = document.createElement('div');
+    wrap.className = 'group-anim-wrap';
+    const inner = document.createElement('div');
+    inner.className = 'group-anim-inner';
+    wrap.appendChild(inner);
+    hdr.after(wrap);
+    for (const r of rows) inner.appendChild(r);
+
+    const targetH = Math.min(wrap.scrollHeight, body.clientHeight + 80);
+    wrap.style.transition = 'none';
+    inner.style.transition = 'none';
+    wrap.style.height = '0px';
+    wrap.style.opacity = '0';
+    inner.style.transform = 'translateY(-6px)';
+    void wrap.offsetHeight;
+
+    if (caret) {
+      caret.style.transition = '';
+      caret.style.transform = '';
+    }
+    wrap.style.transition = '';
+    inner.style.transition = '';
+    wrap.style.height = `${targetH}px`;
+    wrap.style.opacity = '1';
+    inner.style.transform = 'translateY(0)';
+
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      wrap.removeEventListener('transitionend', onEnd);
+      if (groupAnimCleanup === finish) groupAnimCleanup = null;
+      if (wrap.parentNode) {
+        const frag = document.createDocumentFragment();
+        while (inner.firstChild) frag.appendChild(inner.firstChild);
+        wrap.replaceWith(frag);
+      }
+    };
+    const onEnd = (ev) => { if (ev.target === wrap && ev.propertyName === 'height') finish(); };
+    wrap.addEventListener('transitionend', onEnd);
+    const timer = setTimeout(finish, 250);
+    groupAnimCleanup = finish;
+  }
+
+  function nextVisibleEntryIndex(entries, currentIdx, key, columns, pageStep) {
+    if (!entries.length) return -1;
+    const grid = browserView.mode === 'grid';
+    const layout = listLayout(entries, grid);
+    if (!layout) {
+      if (key === 'Home') return 0;
+      if (key === 'End') return entries.length - 1;
+      if (currentIdx < 0) return (key === 'ArrowDown' || key === 'ArrowRight' || key === 'PageDown') ? 0 : entries.length - 1;
+      const deltaMap = { ArrowDown: columns, ArrowUp: -columns, ArrowRight: 1, ArrowLeft: -1, PageDown: pageStep, PageUp: -pageStep };
+      return Math.max(0, Math.min(entries.length - 1, currentIdx + (deltaMap[key] || 0)));
+    }
+    const visible = layout.slots.filter(s => s >= 0);
+    if (!visible.length) return -1;
+    if (key === 'Home') return visible[0];
+    if (key === 'End') return visible[visible.length - 1];
+    const forward = key === 'ArrowDown' || key === 'ArrowRight' || key === 'PageDown';
+    const pos = visible.indexOf(currentIdx);
+    if (pos < 0) {
+      if (currentIdx < 0) return forward ? visible[0] : visible[visible.length - 1];
+      if (forward) return visible.find(i => i > currentIdx) ?? visible[visible.length - 1];
+      for (let k = visible.length - 1; k >= 0; k--) if (visible[k] < currentIdx) return visible[k];
+      return visible[0];
+    }
+    const deltaMap = { ArrowDown: 1, ArrowUp: -1, ArrowRight: 1, ArrowLeft: -1, PageDown: pageStep, PageUp: -pageStep };
+    const nextPos = Math.max(0, Math.min(visible.length - 1, pos + (deltaMap[key] || 0)));
+    return visible[nextPos];
+  }
+
+  function createGroupHeaderElement(groupIndex, layout) {
+    const g = TYPE_GROUPS[groupIndex];
+    const collapsed = typeView.collapsed.has(g.key);
+    const el = document.createElement('div');
+    el.className = `file-group-header group-${g.key}${collapsed ? ' collapsed' : ''}`;
+    el.dataset.groupKey = g.key;
+    el.setAttribute('role', 'button');
+    el.setAttribute('aria-expanded', String(!collapsed));
+    const caret = `<svg class="group-caret" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 4.5 3 3 3-3"/></svg>`;
+    el.innerHTML = `${caret}${getEntryIconSvg(g.key === 'dir' ? { isDirectory: true, fileType: 'dir', name: '' } : groupSampleEntry(g.key))}<span class="group-name">${escapeHtml(typeLabel(g.key))}</span><span class="group-count">${layout.counts.get(g.key) || 0}</span>`;
+    return el;
+  }
+
+  function groupSampleEntry(key) {
+    const type = { image: 'image', media: 'video', doc: 'text', archive: 'archive', other: 'other' }[key] || 'other';
+    return { isDirectory: false, fileType: type, name: key === 'archive' ? 'a.zip' : '', isKnownArchive: key === 'archive' };
+  }
+
+  function renderTypeTabs() {
+    const box = document.getElementById('type-tabs');
+    if (!box) return;
+    const host = typeView.hostEntries || [];
+    if (!appState.archive.isOpen || detailCache || browserView.mode === 'gallery' || !host.length) {
+      box.classList.add('hidden');
+      return;
+    }
+    const counts = { all: host.length, dir: 0, image: 0, media: 0, doc: 0, archive: 0, other: 0 };
+    for (const e of host) {
+      const g = entryTypeGroup(e);
+      if (g in counts) counts[g]++;
+    }
+    const tabs = TYPE_TABS.filter(k => k === 'all' || counts[k] > 0);
+    box.classList.remove('hidden');
+    box.innerHTML = tabs.map(k => `<button type="button" class="type-tab${typeView.tab === k ? ' active' : ''}" data-tab="${k}" aria-pressed="${typeView.tab === k}">${escapeHtml(typeLabel(k))}<span>${counts[k]}</span></button>`).join('');
+    box.querySelectorAll('[data-tab]').forEach(b => b.addEventListener('click', () => setTypeTab(b.dataset.tab)));
+  }
+
+  function renderGroupControls() {
+    document.querySelectorAll('[data-group]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.group === typeView.group)));
+  }
+
+  function setTypeTab(tab) {
+    if (typeView.tab === tab) return;
+    typeView.tab = tab;
+    applyArrangement();
+  }
+
+  function setGroupMode(mode) {
+    typeView.group = mode === 'none' ? 'none' : 'type';
+    saveViewPref('group', typeView.group);
+    renderGroupControls();
+    applyArrangement();
+  }
+
+  function applyArrangement() {
+    if (!typeView.hostEntries) return;
+    if (paneGridSlideCleanup) { paneGridSlideCleanup(); paneGridSlideCleanup = null; }
+    const st = appState.archive;
+    st.entries = arrangeEntries(typeView.hostEntries);
+    entryPositions = new Map();
+    st.entries.forEach((entry, index) => { if (!entryPositions.has(entry.id)) entryPositions.set(entry.id, index); });
+    for (const id of Array.from(appState.selectedIds)) if (!entryPositions.has(id)) appState.selectedIds.delete(id);
+    if (appState.primarySelectedId && !entryPositions.has(appState.primarySelectedId)) {
+      appState.primarySelectedId = appState.selectedIds.values().next().value || null;
+      if (appState.primarySelectedId) loadEntryPreview(appState.primarySelectedId);
+      else clearPreview();
+    }
+    appState.lastClickedIndex = entryPositions.get(appState.primarySelectedId) ?? -1;
+    renderedRows.entries = null;
+    dom.filelistBody.scrollTop = 0;
+    renderTypeTabs();
+    renderFileList();
+    renderFilmstrip();
+    updateSelectionUI();
+  }
+
+  // Row-slot position of an entry index in the current list (headers included).
+  function entrySlot(index) {
+    const layout = listLayout(appState.archive.entries || [], browserView.mode === 'grid');
+    return layout ? layout.slotOf[index] : index;
+  }
+
+  function archiveChangedForTabs(oldArchivePath, st, oldDirectory) {
+    return oldArchivePath !== st.archivePath || oldDirectory !== st.currentDirectoryPath;
+  }
+
+  function renderFileList(opts) {
+    cancelGroupAnim();
     const entries = appState.archive.entries || [];
     const body = dom.filelistBody;
-    const { grid, columns, height } = gridMetrics();
+    const { grid, columns, height } = gridMetrics(opts?.overrideWidth);
+    const layout = listLayout(entries, grid);
+    const units = layout ? layout.slots.length : entries.length;
     const visible = Math.ceil(body.clientHeight / height);
     const effectiveScroll = Math.max(0, body.scrollTop - LIST_TOP_PADDING);
-    const top = Math.min(Math.floor(effectiveScroll / height), Math.max(0, Math.ceil(entries.length / columns) - visible));
+    const top = Math.min(Math.floor(effectiveScroll / height), Math.max(0, Math.ceil(units / columns) - visible));
     const margin = grid ? 1 : fileRowOverscan;
     const first = Math.max(0, top - margin) * columns;
-    const end = Math.min(entries.length, (top + visible + margin + 1) * columns);
+    const end = Math.min(units, (top + visible + margin + 1) * columns);
     const modeKey = grid ? 'grid' : 'list';
     if (!grid && detailCache) {
       const size = detailCache.size;
@@ -2061,6 +2962,21 @@
     if (grid) {
       body.style.setProperty('--cols', columns);
       body.style.setProperty('--tile', browserView.side + 'px');
+      // Fast-path: when the exact same grid slice is already mounted (e.g. only --cols or --tile changed),
+      // avoid detaching/re-attaching DOM nodes so WebView2 never flashes decoded thumbnail images.
+      if (renderedRows.entries === entries && renderedRows.mode === modeKey &&
+          renderedRows.first === first && renderedRows.end === end && entries.length > 0 && body.children.length > 0) {
+        const expectedTopSpacer = first > 0;
+        const expectedBottomSpacer = (units - end) > 0;
+        const firstChildSpacer = body.firstElementChild?.getAttribute('aria-hidden') === 'true';
+        const lastChildSpacer = body.lastElementChild?.getAttribute('aria-hidden') === 'true';
+        if (expectedTopSpacer === firstChildSpacer && expectedBottomSpacer === lastChildSpacer) {
+          if (firstChildSpacer) body.firstElementChild.style.height = `${Math.ceil(first / columns) * height}px`;
+          if (lastChildSpacer) body.lastElementChild.style.height = `${Math.ceil((units - end) / columns) * height}px`;
+          renderedRows = { entries, first, end, columns, mode: modeKey, side: browserView.side };
+          return;
+        }
+      }
     }
 
     if (!entries.length) {
@@ -2068,9 +2984,10 @@
       body.replaceChildren();
       body.classList.add('hidden');
       dom.filelistEmpty.classList.remove('hidden');
-      dom.filelistEmptyText.textContent = dom.searchInput.value.trim()
-        ? t('查找文件名') + ': 0'
-        : t('当前目录') + ' (0)';
+      const query = dom.searchInput.value.trim();
+      dom.filelistEmptyText.textContent = query
+        ? t('没有与「%@」匹配的项目', query)
+        : t('此文件夹为空');
       return;
     }
 
@@ -2097,7 +3014,12 @@
       frag.appendChild(spacer);
     }
     addSpacer(first);
-    for (let index = first; index < end; index++) {
+    for (let unit = first; unit < end; unit++) {
+      const index = layout ? layout.slots[unit] : unit;
+      if (index < 0) {
+        frag.appendChild(createGroupHeaderElement(-index - 1, layout));
+        continue;
+      }
       const entry = entryAt(index);
       let row = existingById.get(entry.id);
       if (row) {
@@ -2113,9 +3035,9 @@
       frag.appendChild(row);
     }
 
-    addSpacer(entries.length - end);
+    addSpacer(units - end);
     body.replaceChildren(frag);
-    if (grid) scheduleVisibleThumbnailLoad();
+    if (grid || body.querySelector('.row-thumb:not(:has(img))')) scheduleVisibleThumbnailLoad();
   }
 
   function scheduleFileListUpdate() {
@@ -2169,8 +3091,10 @@
     if (e.shiftKey && appState.lastClickedIndex >= 0 && appState.lastClickedIndex < entries.length) {
       const start = Math.min(appState.lastClickedIndex, index);
       const end = Math.max(appState.lastClickedIndex, index);
+      const layout = listLayout(entries, browserView.mode === 'grid');
       if (!e.ctrlKey && !e.metaKey) appState.selectedIds.clear();
       for (let i = start; i <= end; i++) {
+        if (layout && layout.slotOf[i] < 0) continue;
         appState.selectedIds.add(entries[i].id);
       }
       appState.primarySelectedId = entry.id;
@@ -2243,6 +3167,7 @@
   }
 
   function updateSelectionUI(options = {}) {
+    dom.workspace.classList.toggle('multi-select', appState.selectedIds.size > 1);
     const fromFilmstrip = !!options.fromFilmstrip;
     dom.filelistBody.querySelectorAll('.file-row').forEach((row) => {
       const sel = appState.selectedIds.has(row.dataset.id);
@@ -2263,9 +3188,12 @@
     picked.textContent = t('提取所选（%d）', appState.selectedIds.size);
 
     dom.menuExtractSelected.disabled = appState.selectedIds.size === 0;
+    const canDelete = !!appState.archive.isEditable && appState.selectedIds.size > 0;
     if (dom.btnDeleteEntries) {
-      dom.btnDeleteEntries.disabled = !appState.archive.isEditable || appState.selectedIds.size === 0;
+      dom.btnDeleteEntries.disabled = !canDelete;
     }
+    const selDel = document.getElementById('btn-sel-delete');
+    if (selDel) selDel.disabled = !canDelete;
     renderStatusBar();
   }
 
@@ -2367,6 +3295,10 @@
     el.querySelector('.pz-stable-text').textContent = text;
   }
 
+  const ZOOM_MIN = 0.1;
+  const ZOOM_MAX = 8.0;
+  const ZOOM_STEP = 1.25;
+
   class ImageZoomController {
     constructor(viewportEl, imgEl, labelEl) {
       this.viewport = viewportEl;
@@ -2380,6 +3312,7 @@
       this.isPanning = false;
       this.startX = 0;
       this.startY = 0;
+      this._panFrame = 0;
       this._onWheel = this._onWheel.bind(this);
       this._onDblClick = this._onDblClick.bind(this);
       this._onMouseDown = this._onMouseDown.bind(this);
@@ -2417,16 +3350,52 @@
       this.update();
     }
 
-    setZoom(nextScale) {
+    // Size of the image on screen at `scale`, accounting for a quarter-turn rotation.
+    _displaySize(scale) {
+      const sideways = this.rotation % 180 !== 0;
+      const w = (sideways ? this.img.naturalHeight : this.img.naturalWidth) || 1;
+      const h = (sideways ? this.img.naturalWidth : this.img.naturalHeight) || 1;
+      return { w: w * scale, h: h * scale };
+    }
+
+    // Keep the picture on screen: a larger-than-viewport image cannot be dragged past its edges,
+    // a smaller one cannot leave the viewport.
+    _clampPan() {
+      const rect = this.viewport.getBoundingClientRect();
+      const { w, h } = this._displaySize(this.scale);
+      const maxX = Math.abs(w - rect.width) / 2;
+      const maxY = Math.abs(h - rect.height) / 2;
+      this.panX = Math.max(-maxX, Math.min(maxX, this.panX));
+      this.panY = Math.max(-maxY, Math.min(maxY, this.panY));
+    }
+
+    // Zoom to `nextScale`, keeping the image point under (clientX, clientY) fixed; without a
+    // point the viewport centre is the anchor. Range 0.1–8.0, same as the macOS viewer.
+    setZoom(nextScale, clientX, clientY) {
+      const prevScale = this.mode === 'fit' ? this.getFitScale() : this.scale;
+      if (this.mode === 'fit') { this.panX = 0; this.panY = 0; }
+      const scale = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, nextScale));
+      if (Number.isFinite(clientX) && Number.isFinite(clientY) && prevScale > 0) {
+        const rect = this.viewport.getBoundingClientRect();
+        const dx = clientX - (rect.left + rect.width / 2);
+        const dy = clientY - (rect.top + rect.height / 2);
+        const k = scale / prevScale;
+        this.panX = dx - (dx - this.panX) * k;
+        this.panY = dy - (dy - this.panY) * k;
+      } else if (prevScale > 0) {
+        const k = scale / prevScale;
+        this.panX *= k;
+        this.panY *= k;
+      }
       this.mode = 'zoom';
-      const minScale = Math.min(0.1, this.getFitScale() * 0.5);
-      this.scale = Math.max(minScale, Math.min(8.0, nextScale));
+      this.scale = scale;
+      this._clampPan();
       this.update();
     }
 
-    stepZoom(factor) {
+    stepZoom(factor, clientX, clientY) {
       const base = this.mode === 'fit' ? this.getFitScale() : this.scale;
-      this.setZoom(base * factor);
+      this.setZoom(base * factor, clientX, clientY);
     }
 
     toggleFitOneToOne() {
@@ -2463,8 +3432,11 @@
 
     _onWheel(e) {
       e.preventDefault();
-      const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
-      this.stepZoom(factor);
+      // Lines/pages → pixels so mouse wheels and precision touchpads zoom at a similar rate.
+      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? this.viewport.clientHeight || 400 : 1;
+      const delta = Math.max(-300, Math.min(300, e.deltaY * unit));
+      if (!delta) return;
+      this.stepZoom(Math.exp(-delta * 0.002), e.clientX, e.clientY);
     }
 
     _onDblClick(e) {
@@ -2487,10 +3459,19 @@
       if (!this.isPanning) return;
       this.panX = e.clientX - this.startX;
       this.panY = e.clientY - this.startY;
-      this.update();
+      this._clampPan();
+      // Coalesce mousemove bursts into one transform write per frame.
+      if (!this._panFrame) {
+        this._panFrame = requestAnimationFrame(() => {
+          this._panFrame = 0;
+          if (this.mode === 'zoom') this.update();
+        });
+      }
     }
 
     _onMouseUp() {
+      if (this._panFrame) { cancelAnimationFrame(this._panFrame); this._panFrame = 0; }
+      if (this.isPanning && this.mode === 'zoom') this.update();
       this.isPanning = false;
       this.viewport.classList.remove('panning');
       window.removeEventListener('mousemove', this._onMouseMove);
@@ -2498,6 +3479,7 @@
     }
 
     destroy() {
+      if (this._panFrame) { cancelAnimationFrame(this._panFrame); this._panFrame = 0; }
       this.viewport.removeEventListener('wheel', this._onWheel);
       this.viewport.removeEventListener('dblclick', this._onDblClick);
       this.viewport.removeEventListener('mousedown', this._onMouseDown);
@@ -2508,6 +3490,16 @@
 
   let inlineZoomCtrl = null;
   let lightboxZoomCtrl = null;
+
+  // +/= zoom in, - zoom out (×/÷1.25), 0 back to fit. Returns true when the key was handled.
+  function lightboxZoomKey(e) {
+    const ctrl = lightboxZoomCtrl;
+    if (!ctrl || !ctrl.img?.isConnected) return false;
+    if (e.key === '+' || e.key === '=' || e.code === 'NumpadAdd') { ctrl.stepZoom(ZOOM_STEP); return true; }
+    if (e.key === '-' || e.key === '_' || e.code === 'NumpadSubtract') { ctrl.stepZoom(1 / ZOOM_STEP); return true; }
+    if (e.key === '0' || e.code === 'Numpad0') { ctrl.setFit(); return true; }
+    return false;
+  }
 
   // =========================================================================
   // 10. Rich Preview Renderers (Subtitle / Markdown / Code / Media / Image)
@@ -2949,13 +3941,23 @@
       ? `<span class="meta-footer-lock" title="${escapeHtml(t('加密'))}"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><rect x="3.2" y="7.2" width="9.6" height="6.6" rx="1.6" stroke="currentColor" stroke-width="1.4"/><path d="M5.2 7.2V5.2a2.8 2.8 0 0 1 5.6 0v2" stroke="currentColor" stroke-width="1.4"/></svg></span>`
       : '';
 
-    const gridHtml = rows.map((r) =>
-      `<span class="meta-footer-label">${escapeHtml(r.label)}</span><span class="meta-footer-value">${r.valueHtml}</span>`
-    ).join('');
+    const PROP_ICONS = {
+      [t('分辨率')]: '<rect x="2.5" y="3" width="11" height="10" rx="2"/><circle cx="6" cy="6.6" r="1"/><path d="m3 11.6 3.2-2.8 2.2 1.8 1.6-1.3 3 2.4"/>',
+      [t('格式')]: '<path d="M9 2.5H4.8a1.3 1.3 0 0 0-1.3 1.3v8.4a1.3 1.3 0 0 0 1.3 1.3h6.4a1.3 1.3 0 0 0 1.3-1.3V6z"/><path d="M9 2.5V6h3.5"/>',
+      [t('原始大小')]: '<path d="M3 13V8M6.3 13V5M9.7 13V7M13 13V3"/>',
+      [t('压缩后')]: '<circle cx="8" cy="8" r="5"/><path d="M8 3a5 5 0 0 1 5 5H8z" fill="currentColor" stroke="none"/>',
+      [t('方式')]: '<path d="m8 2.5 5.5 3L8 8.5l-5.5-3z"/><path d="m2.5 8.3 5.5 3 5.5-3"/><path d="m2.5 11 5.5 3 5.5-3"/>',
+      'CRC32': '<path d="M3 6h10M3 10h10M6.5 2.5l-1 11M10.5 2.5l-1 11"/>'
+    };
+    const gridHtml = rows.map((r) => {
+      const glyph = PROP_ICONS[r.label];
+      const icon = glyph ? `<svg class="meta-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${glyph}</svg>` : '';
+      return `<span class="meta-footer-label">${escapeHtml(r.label)}</span><span class="meta-footer-value">${icon}<span class="meta-footer-text">${r.valueHtml}</span></span>`;
+    }).join('');
 
     footer.innerHTML = `
       <div class="meta-footer-header">
-        <span class="meta-footer-filename" title="${escapeHtml(entry.name || '')}">${escapeHtml(entry.name || '')}</span>
+        <span class="meta-footer-filename" title="${escapeHtml(entry.name || '')}">${escapeHtml(t('属性'))}</span>
         ${lockHtml}
       </div>
       <div class="meta-footer-grid">${gridHtml}</div>
@@ -4081,7 +5083,20 @@
       frag.appendChild(createFilmstripSpacer((images.length - win.renderEnd) * FILMSTRIP_THUMB_STRIDE - FILMSTRIP_THUMB_GAP));
     }
     track.replaceChildren(frag);
+    updateFilmstripFade(track);
     return true;
+  }
+
+  function updateFilmstripFade(track) {
+    if (!track) return;
+    const overflow = track.scrollWidth > track.clientWidth + 2;
+    const atStart = track.scrollLeft <= 2;
+    const atEnd = track.scrollLeft + track.clientWidth >= track.scrollWidth - 2;
+    track.classList.remove('fade-l', 'fade-r', 'fade-lr');
+    if (!overflow) return;
+    if (!atStart && !atEnd) track.classList.add('fade-lr');
+    else if (!atEnd) track.classList.add('fade-r');
+    else if (!atStart) track.classList.add('fade-l');
   }
 
   function ensureFilmstripIndexVisible(bar, track, trackState, imgIdx, center = false) {
@@ -4166,23 +5181,31 @@
     }
   }
 
+  function needsThumbLoad(id, requiredPx) {
+    if (appState.thumbFailed.has(id) || appState.thumbLocked.has(id)) return false;
+    if (!appState.thumbCache.has(id)) return true;
+    const cached = appState.thumbCache.get(id);
+    if (cached && typeof cached === 'object' && typeof cached.snippet === 'string') return false;
+    return (appState.thumbPx.get(id) || 0) < requiredPx;
+  }
+
   function collectVisibleUncachedThumbIds(track, images) {
     const { visibleFirst, visibleEnd } = computeFilmstripWindow(track, images.length);
     const orderedIds = [];
     for (let i = visibleFirst; i < visibleEnd; i++) {
       const id = images[i].id;
-      if (!appState.thumbCache.has(id) && !appState.thumbFailed.has(id) && !appState.thumbLocked.has(id)) orderedIds.push(id);
+      if (needsThumbLoad(id, FILMSTRIP_THUMB_MAX_PX)) orderedIds.push(id);
     }
     for (let d = 1; d <= FILMSTRIP_LOAD_OVERSCAN; d++) {
       const rightIdx = visibleEnd - 1 + d;
       if (rightIdx < images.length) {
         const id = images[rightIdx].id;
-        if (!appState.thumbCache.has(id) && !appState.thumbFailed.has(id) && !appState.thumbLocked.has(id)) orderedIds.push(id);
+        if (needsThumbLoad(id, FILMSTRIP_THUMB_MAX_PX)) orderedIds.push(id);
       }
       const leftIdx = visibleFirst - d;
       if (leftIdx >= 0) {
         const id = images[leftIdx].id;
-        if (!appState.thumbCache.has(id) && !appState.thumbFailed.has(id) && !appState.thumbLocked.has(id)) orderedIds.push(id);
+        if (needsThumbLoad(id, FILMSTRIP_THUMB_MAX_PX)) orderedIds.push(id);
       }
     }
     return orderedIds;
@@ -4199,6 +5222,7 @@
       thumbLoadTimer = null;
       const { images } = syncFilmstripModel();
       const grid = browserView.mode === 'grid' && !appState.lightboxOpen;
+      const listThumbs = browserView.mode === 'list' && !appState.lightboxOpen;
       let activeTrack = null;
       if (appState.lightboxOpen && dom.lightboxFilmstripTrack && !dom.lightboxFilmstripBar?.classList.contains('hidden')) {
         activeTrack = dom.lightboxFilmstripTrack;
@@ -4206,16 +5230,18 @@
         activeTrack = dom.filmstripTrack;
       }
 
-      if (!activeTrack && !grid) {
+      if (!activeTrack && !grid && !listThumbs) {
         cancelPendingThumbnails();
         return;
       }
 
       const wanted = new Set(activeTrack ? collectVisibleUncachedThumbIds(activeTrack, images) : []);
-      if (grid) {
-        for (const row of dom.filelistBody.querySelectorAll('.file-row:not(.is-dir)')) {
-          const id = row.dataset.id;
-          if (!appState.thumbCache.has(id) && !appState.thumbFailed.has(id) && !appState.thumbLocked.has(id)) wanted.add(id);
+      const rowReqPx = grid ? gridPixels() : FILMSTRIP_THUMB_MAX_PX;
+      if (grid || listThumbs) {
+        const rows = dom.filelistBody.querySelectorAll(grid ? '.file-row:not(.is-dir)' : '.file-row .row-thumb');
+        for (const node of rows) {
+          const id = (grid ? node : node.closest('.file-row')).dataset.id;
+          if (needsThumbLoad(id, rowReqPx)) wanted.add(id);
         }
       }
       const selected = appState.primarySelectedId;
@@ -4243,6 +5269,16 @@
     if (!entry) return;
     const face = dom.filelistBody.querySelector(`.file-row[data-id="${CSS.escape(entryId)}"] .tile-face`);
     if (face) fillFilmstripTile(face, entry, content);
+    const rowThumb = dom.filelistBody.querySelector(`.file-row[data-id="${CSS.escape(entryId)}"] .row-thumb`);
+    const thumbUrl = typeof content === 'string' ? content : content?.url;
+    if (rowThumb && typeof thumbUrl === 'string' && rowThumb.querySelector('img')?.getAttribute('src') !== thumbUrl) {
+      const img = document.createElement('img');
+      img.src = thumbUrl;
+      img.alt = '';
+      img.decoding = 'async';
+      rowThumb.replaceChildren(img);
+      if (entry.fileType === 'video') rowThumb.insertAdjacentHTML('beforeend', ROW_VIDEO_PLAY_SVG);
+    }
     [dom.filmstripTrack, dom.lightboxFilmstripTrack].forEach((trk) => {
       const thumbBtn = trk?.querySelector(`.film-thumb[data-id="${CSS.escape(entryId)}"]`);
       if (!thumbBtn) return;
@@ -4257,9 +5293,10 @@
       for (let i = 0; i < ids.length; i += FILMSTRIP_THUMB_BATCH_SIZE) {
         if (gen !== appState.thumbGen) return;
         const chunk = ids.slice(i, i + FILMSTRIP_THUMB_BATCH_SIZE);
+        const reqMaxSize = browserView.mode === 'grid' ? gridPixels() : FILMSTRIP_THUMB_MAX_PX;
         const res = await invokeHost('preloadThumbnails', {
           entryIds: chunk,
-          maxSize: browserView.mode === 'grid' ? gridPixels() : FILMSTRIP_THUMB_MAX_PX,
+          maxSize: reqMaxSize,
           allFiles: browserView.mode === 'grid' || filmstripShowsAllFiles()
         });
         if (gen !== appState.thumbGen) return;
@@ -4271,7 +5308,12 @@
           if (!content) continue;
           appState.thumbFailed.delete(item.entryId);
           appState.thumbCache.set(item.entryId, content);
-          if (appState.thumbCache.size > 512) appState.thumbCache.delete(appState.thumbCache.keys().next().value);
+          appState.thumbPx.set(item.entryId, Math.max(reqMaxSize, appState.thumbPx.get(item.entryId) || 0));
+          if (appState.thumbCache.size > 2048) {
+            const oldestKey = appState.thumbCache.keys().next().value;
+            appState.thumbCache.delete(oldestKey);
+            appState.thumbPx.delete(oldestKey);
+          }
           applyLoadedThumbnail(item.entryId, content);
         }
         const skippedIds = (res && Array.isArray(res.skippedIds)) ? res.skippedIds : [];
@@ -4318,11 +5360,22 @@
     const index = entryPositions.get(entryId);
     if (index === undefined) return;
     const body = dom.filelistBody;
-    const total = (appState.archive.entries || []).length;
-    const { columns, height } = gridMetrics();
-    const rowTop = Math.floor(index / columns) * height + 4;
-    const targetTop = index === 0 ? 0 : rowTop;
-    const targetBottom = index === total - 1 ? rowTop + height + 4 : rowTop + height;
+    const entries = appState.archive.entries || [];
+    const { grid, columns, height } = gridMetrics();
+    let layout = listLayout(entries, grid);
+    if (layout && layout.slotOf[index] < 0 && entries[index]) {
+      typeView.collapsed.delete(entryTypeGroup(entries[index]));
+      typeView.layoutFor = null;
+      renderedRows.entries = null;
+      layout = listLayout(entries, grid);
+    }
+    const unit = layout ? layout.slotOf[index] : index;
+    if (unit < 0) return;
+    const total = layout ? layout.slots.length : entries.length;
+    const rowTop = Math.floor(unit / columns) * height + 4;
+    // The first entry of a group also brings its header into view.
+    const targetTop = unit <= 1 ? 0 : (layout && layout.slots[unit - 1] < 0 ? rowTop - height : rowTop);
+    const targetBottom = unit === total - 1 ? rowTop + height + 4 : rowTop + height;
     if (targetTop < body.scrollTop) body.scrollTop = targetTop;
     else if (targetBottom > body.scrollTop + body.clientHeight)
       body.scrollTop = targetBottom - body.clientHeight;
@@ -4437,11 +5490,15 @@
   function stepPreviewEntry(delta) {
     const entries = appState.archive.entries || [];
     if (!entries.length) return;
-    let idx = entryPositions.get(appState.primarySelectedId) ?? -1;
-    if (idx < 0) {
+    const cur = entryPositions.get(appState.primarySelectedId) ?? -1;
+    let idx;
+    if (browserView.mode === 'list') {
+      idx = nextVisibleEntryIndex(entries, cur, delta > 0 ? 'ArrowDown' : 'ArrowUp', 1, 1);
+      if (idx < 0) return;
+    } else if (cur < 0) {
       idx = delta > 0 ? 0 : entries.length - 1;
     } else {
-      idx = Math.max(0, Math.min(entries.length - 1, idx + delta));
+      idx = Math.max(0, Math.min(entries.length - 1, cur + delta));
     }
     const target = entries[idx];
     selectSingleEntry(target.id, idx, true);
@@ -4490,12 +5547,94 @@
   // =========================================================================
   // 14. Right-Click Context Menu
   // =========================================================================
-  function closeContextMenu() {
+  let contextMenuReturnFocus = null;
+  let contextMenuScrollTop = 0;
+  function closeContextMenu(restoreFocus = false) {
+    if (dom.contextMenu.classList.contains('hidden')) return;
+    const hadFocus = dom.contextMenu.contains(document.activeElement);
     dom.contextMenu.classList.add('hidden');
     dom.contextMenu.innerHTML = '';
+    const back = contextMenuReturnFocus;
+    contextMenuReturnFocus = null;
+    // Keyboard dismissal hands focus back to where the menu was opened from.
+    if ((restoreFocus || hadFocus) && back && back.isConnected) {
+      try { back.focus({ preventScroll: true }); } catch { }
+    }
+  }
+
+  function contextMenuItems() {
+    return Array.from(dom.contextMenu.querySelectorAll('.ctx-item:not(:disabled)'));
+  }
+
+  function focusContextMenuItem(index) {
+    const items = contextMenuItems();
+    if (!items.length) return;
+    const n = items.length;
+    const target = items[((index % n) + n) % n];
+    for (const it of dom.contextMenu.querySelectorAll('.ctx-item')) it.tabIndex = -1;
+    target.tabIndex = 0;
+    try { target.focus({ preventScroll: true }); } catch { }
+  }
+
+  // Roving tabindex: arrows cycle, Home/End jump, Enter/Space activate, Esc/Tab close.
+  function onContextMenuKeyDown(e) {
+    const items = contextMenuItems();
+    const current = items.indexOf(document.activeElement);
+    switch (e.key) {
+      case 'ArrowDown': focusContextMenuItem(current + 1); break;
+      case 'ArrowUp': focusContextMenuItem(current < 0 ? -1 : current - 1); break;
+      case 'Home': focusContextMenuItem(0); break;
+      case 'End': focusContextMenuItem(-1); break;
+      case 'Enter':
+      case ' ':
+        if (current >= 0) items[current].click();
+        break;
+      case 'Escape':
+      case 'Tab':
+        closeContextMenu(true);
+        break;
+      default: return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+  }
+
+  // Shared by the row menu and the column-header menu: remember focus, place, focus first item.
+  function presentContextMenu(x, y, returnFocus) {
+    contextMenuReturnFocus = returnFocus;
+    contextMenuScrollTop = dom.filelistBody.scrollTop;
+    dom.contextMenu.classList.remove('hidden');
+    // Layout size, not getBoundingClientRect(): the open animation starts scaled down, which
+    // would under-measure the menu and let it end up flush against the window edge.
+    const menuWidth = dom.contextMenu.offsetWidth;
+    const menuHeight = dom.contextMenu.offsetHeight;
+    const left = Math.min(x, window.innerWidth - menuWidth - 8);
+    const top = Math.min(y, window.innerHeight - menuHeight - 8);
+    dom.contextMenu.style.left = `${Math.max(8, left)}px`;
+    dom.contextMenu.style.top = `${Math.max(8, top)}px`;
+    focusContextMenuItem(0);
+  }
+
+  function contextMenuReturnTarget() {
+    return dom.contextMenu.contains(document.activeElement) ? contextMenuReturnFocus : document.activeElement;
+  }
+
+  // Shift+F10 / the Menu key: open the menu for the focused selection, anchored to its row.
+  function openContextMenuFromKeyboard() {
+    const id = appState.primarySelectedId || appState.selectedIds.values().next().value;
+    const index = id === undefined ? undefined : entryPositions.get(id);
+    const entry = index === undefined ? null : (appState.archive.entries || [])[index];
+    if (!entry) return false;
+    if (!appState.selectedIds.has(entry.id)) selectSingleEntry(entry.id, index, true);
+    scrollEntryRowIntoView(entry.id);
+    const row = document.getElementById(`file-row-${index}`);
+    const r = (row || dom.filelistBody).getBoundingClientRect();
+    openContextMenu(Math.round(r.left + Math.min(48, r.width / 2)), Math.round(row ? r.bottom - 4 : r.top + 8), entry);
+    return true;
   }
 
   function openContextMenu(x, y, entry) {
+    const returnFocus = contextMenuReturnTarget();
     closeDropdowns();
     const selIds = Array.from(appState.selectedIds);
     const single = selIds.length === 1;
@@ -4584,25 +5723,19 @@
       }
       const btn = document.createElement('button');
       btn.type = 'button';
+      btn.setAttribute('role', 'menuitem');
+      btn.tabIndex = -1;
       btn.className = 'ctx-item' + (item.danger ? ' danger' : '');
       btn.disabled = !!item.disabled;
       btn.innerHTML = `<span>${escapeHtml(item.label)}</span>${item.shortcut ? `<span class="ctx-shortcut">${escapeHtml(item.shortcut)}</span>` : ''}`;
       btn.addEventListener('click', () => {
-        closeContextMenu();
+        closeContextMenu(true);
         item.action();
       });
       dom.contextMenu.appendChild(btn);
     }
 
-    dom.contextMenu.classList.remove('hidden');
-    // Layout size, not getBoundingClientRect(): the open animation starts scaled down, which
-    // would under-measure the menu and let it end up flush against the window edge.
-    const menuWidth = dom.contextMenu.offsetWidth;
-    const menuHeight = dom.contextMenu.offsetHeight;
-    const left = Math.min(x, window.innerWidth - menuWidth - 8);
-    const top = Math.min(y, window.innerHeight - menuHeight - 8);
-    dom.contextMenu.style.left = `${Math.max(8, left)}px`;
-    dom.contextMenu.style.top = `${Math.max(8, top)}px`;
+    presentContextMenu(x, y, returnFocus);
   }
 
   // =========================================================================
@@ -4610,6 +5743,8 @@
   // =========================================================================
   function handleProgressUpdate(data) {
     liveProgress = data;
+    const dot = document.getElementById('strip-job-dot');
+    if (dot) dot.classList.toggle('hidden', !data);
     if (!data) {
       hideAnimated(dom.progressBanner);
       return;
@@ -4640,12 +5775,13 @@
   function showModal(type, sizeClass, html, onClose) {
     closeAllPopovers();
     // Cleanly settle any previously active modal (e.g. pending password TCS) before replacing
+    // Remember where focus was only when no dialog is up yet; a dialog replacing another must not
+    // overwrite it with a node inside the outgoing dialog.
+    if (!appState.activeModal) modalPrevFocus = document.activeElement;
     if (appState.activeModal && typeof appState.activeModal.onClose === 'function') {
       const prevClose = appState.activeModal.onClose;
       appState.activeModal = null;
       try { prevClose(); } catch { }
-    } else {
-      modalPrevFocus = document.activeElement;
     }
     appState.activeModal = { type, onClose };
     document.body.classList.add('modal-open');
@@ -5427,6 +6563,14 @@
     let activeTab = 'explorer';
     let settingsData = { ...appState.settings };
     let shellStatus = { isEnabled: false, statusMessage: '' };
+    // 'modern' | 'classic' | 'none' | 'unknown' — the flat (top-level) layout only exists in the classic menu.
+    let integrationMode = 'unknown';
+    const refreshIntegrationMode = async () => {
+      try {
+        const res = await invokeHost('integrationState');
+        integrationMode = (res && res.explorer && res.explorer.mode) || 'unknown';
+      } catch { integrationMode = 'unknown'; }
+    };
     let assocPanel = null;
     const destroyAssocPanel = () => {
       if (assocPanel) { assocPanel.destroy(); assocPanel = null; }
@@ -5457,6 +6601,8 @@
       if (res && res.shellStatus) shellStatus = res.shellStatus;
     } catch {}
     if (appState.activeModal !== settingsModalRef) return;
+    await refreshIntegrationMode();
+    if (appState.activeModal !== settingsModalRef) return;
 
     async function patchSettings(partial) {
       settingsData = { ...settingsData, ...partial };
@@ -5485,8 +6631,10 @@
       if (!body) return;
       destroyAssocPanel();
 
-      const pctWidth = Math.round((settingsData.defaultPreviewWidthFraction || 0.32) * 100);
+      const pctWidth = Math.round((settingsData.defaultPreviewWidthFraction || 0.40) * 100);
       const curTheme = settingsData.theme || 'light';
+      const flatUnavailable = integrationMode === 'modern';
+      const menuStyleFlat = settingsData.explorerMenuStyle === 'flat';
 
       body.innerHTML = `
         <div class="modal-tabs">
@@ -5517,19 +6665,20 @@
           <div class="form-group">
             <span class="form-label">${escapeHtml(t('右键菜单风格'))}</span>
             <div class="radio-cards">
-              <label class="radio-card ${settingsData.explorerMenuStyle !== 'flat' ? 'selected' : ''}" data-style="submenu">
-                <input type="radio" name="menu-style" value="submenu" ${settingsData.explorerMenuStyle !== 'flat' ? 'checked' : ''} />
+              <label class="radio-card ${!menuStyleFlat ? 'selected' : ''}" data-style="submenu">
+                <input type="radio" name="menu-style" value="submenu" ${!menuStyleFlat ? 'checked' : ''} />
                 <div>
                   <div class="radio-card-title">${escapeHtml(t('收进一个子菜单（推荐）'))}</div>
                 </div>
               </label>
-              <label class="radio-card ${settingsData.explorerMenuStyle === 'flat' ? 'selected' : ''}" data-style="flat">
-                <input type="radio" name="menu-style" value="flat" ${settingsData.explorerMenuStyle === 'flat' ? 'checked' : ''} />
+              <label class="radio-card ${menuStyleFlat ? 'selected' : ''} ${flatUnavailable ? 'disabled' : ''}" data-style="flat" ${flatUnavailable ? 'aria-disabled="true"' : ''}>
+                <input type="radio" name="menu-style" value="flat" ${menuStyleFlat ? 'checked' : ''} ${flatUnavailable ? 'disabled' : ''} />
                 <div>
                   <div class="radio-card-title">${escapeHtml(t('在顶层显示常用操作'))}</div>
                 </div>
               </label>
             </div>
+            ${flatUnavailable ? `<div class="form-hint">${escapeHtml(t('该布局仅在经典右键菜单中生效。'))}</div>` : ''}
           </div>
 
           <div class="card-box">
@@ -5618,7 +6767,7 @@
             <div class="form-group" style="margin-top:4px">
               <span class="form-label">${escapeHtml(t('默认右侧预览宽度'))}</span>
               <div class="range-row">
-                <input id="set-preview-width" type="range" min="20" max="72" value="${pctWidth}" />
+                <input id="set-preview-width" type="range" min="${Math.round(PREVIEW_MIN * 100)}" max="72" value="${pctWidth}" />
                 <span id="set-preview-width-val" class="range-val">${pctWidth}%</span>
               </div>
             </div>
@@ -5664,6 +6813,8 @@
             const res = await invokeHost('enableShellExt');
             if (res && res.shellStatus) shellStatus = res.shellStatus;
             if (res && res.message) showToast(res.message);
+            await refreshIntegrationMode();
+            if (appState.activeModal !== settingsModalRef) return;
             renderSettingsBody();
           } catch (e) { handleHostError(e); }
         });
@@ -5672,6 +6823,8 @@
             const res = await invokeHost('disableShellExt');
             if (res && res.shellStatus) shellStatus = res.shellStatus;
             if (res && res.message) showToast(res.message);
+            await refreshIntegrationMode();
+            if (appState.activeModal !== settingsModalRef) return;
             renderSettingsBody();
           } catch (e) { handleHostError(e); }
         });
@@ -5679,6 +6832,8 @@
           try {
             const res = await invokeHost('refreshShellStatus');
             if (res) shellStatus = res;
+            await refreshIntegrationMode();
+            if (appState.activeModal !== settingsModalRef) return;
             renderSettingsBody();
           } catch (e) { handleHostError(e); }
         });
@@ -5751,7 +6906,7 @@
         range?.addEventListener('change', () => {
           const frac = Number(range.value) / 100;
           patchSettings({ defaultPreviewWidthFraction: frac });
-          appState.previewFraction = frac;
+          appState.previewFraction = clampPreviewFraction(frac);
           updatePaneVisibility();
         });
         document.getElementById('set-rerun-onboarding')?.addEventListener('click', () => {
@@ -5762,14 +6917,17 @@
           try {
             const res = await invokeHost('clearCache');
             appState.thumbCache.clear();
+            appState.thumbPx.clear();
             appState.thumbFailed.clear();
-      appState.thumbLocked.clear();
+            appState.thumbLocked.clear();
             cancelPendingThumbnails();
             renderVirtualFilmstripTrack(dom.filmstripBar, dom.filmstripTrack, mainFilmstripState, true);
             if (appState.lightboxOpen) {
               renderVirtualFilmstripTrack(dom.lightboxFilmstripBar, dom.lightboxFilmstripTrack, lightboxFilmstripState, true);
             }
-            if (appState.previewVisible || appState.lightboxOpen) {
+            if (appState.archive.isOpen) {
+              renderedRows.entries = null;
+              renderFileList();
               scheduleVisibleThumbnailLoad(true);
             }
             showToast((res && res.message) || t('已全部清理'));
@@ -6033,7 +7191,9 @@
     saveSettings,
     getSettings: () => appState.settings,
     setStableLabel,
-    hasActiveModal: () => !!appState.activeModal
+    hasActiveModal: () => !!appState.activeModal,
+    // Exposed for windows/scripts/test-listing.cjs so the virtual-list test follows the row height.
+    fileRowHeight
   };
 
   // =========================================================================
@@ -6070,6 +7230,7 @@
 
   function closeAllPopovers() {
     closeDropdowns();
+    closeDisguisePopover();
     closeContextMenu();
     for (const id of ['view-panel', 'job-panel']) {
       const p = document.getElementById(id);
@@ -6098,6 +7259,11 @@
     };
     dom.filelistBody.addEventListener('click', (e) => {
       if (Date.now() < appState.suppressDragClickUntil) return;
+      const groupHdr = e.target?.closest?.('.file-group-header');
+      if (groupHdr && dom.filelistBody.contains(groupHdr)) {
+        if (groupHdr.dataset.groupKey) toggleTypeGroupCollapsed(groupHdr.dataset.groupKey);
+        return;
+      }
       const hit = resolveRowTarget(e.target);
       if (!hit) return;
       handleRowClick(e, hit.entry, hit.index);
@@ -6108,8 +7274,25 @@
       e.preventDefault();
       handleRowDoubleClick(hit.entry);
     });
+    dom.contextMenu.addEventListener('keydown', onContextMenuKeyDown);
+    // A menu left hanging over rows that scrolled away points at the wrong items.
+    dom.filelistBody.addEventListener('scroll', () => {
+      if (!dom.contextMenu.classList.contains('hidden') && dom.filelistBody.scrollTop !== contextMenuScrollTop) closeContextMenu();
+    }, { passive: true });
+    dom.filelistBody.addEventListener('keydown', (e) => {
+      if (e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10')) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      e.preventDefault();
+      openContextMenuFromKeyboard();
+    });
     dom.filelistBody.addEventListener('contextmenu', (e) => {
       const hit = resolveRowTarget(e.target);
+      // Keyboard-invoked contextmenu events target the list itself, not a row.
+      if (!hit && e.target === dom.filelistBody) {
+        e.preventDefault();
+        if (dom.contextMenu.classList.contains('hidden')) openContextMenuFromKeyboard();
+        return;
+      }
       if (!hit) return;
       e.preventDefault();
       if (!appState.selectedIds.has(hit.entry.id)) {
@@ -6231,6 +7414,9 @@
       // when filtering removes the scrollbar or Windows uses overlay scrollbars.
       const gutter = dom.filelistBody.offsetWidth - dom.filelistBody.clientWidth;
       dom.filelistHeader.style.setProperty('--list-gutter', gutter + 'px');
+      // Skip mid-flight grid reflow while a pane slide animation is running; animatePane.onfinish
+      // runs a single smooth FLIP reflow once the final width settles (prevents multi-step flicker).
+      if (browserView.mode === 'grid' && isPaneAnimating()) return;
       scheduleFileListUpdate();
       if (browserView.mode === 'grid' && renderedRows.columns !== gridMetrics().columns) {
         const i = entryPositions.get(appState.primarySelectedId);
@@ -6239,8 +7425,8 @@
             top < dom.filelistBody.scrollTop + dom.filelistBody.clientHeight) scrollEntryRowIntoView(appState.primarySelectedId);
       }
     }).observe(dom.filelistBody);
-    dom.filmstripTrack?.addEventListener('scroll', () => scheduleFilmstripRender(false), { passive: true });
-    dom.lightboxFilmstripTrack?.addEventListener('scroll', () => scheduleFilmstripRender(true), { passive: true });
+    dom.filmstripTrack?.addEventListener('scroll', () => { updateFilmstripFade(dom.filmstripTrack); scheduleFilmstripRender(false); }, { passive: true });
+    dom.lightboxFilmstripTrack?.addEventListener('scroll', () => { updateFilmstripFade(dom.lightboxFilmstripTrack); scheduleFilmstripRender(true); }, { passive: true });
     if (typeof ResizeObserver !== 'undefined') {
       if (dom.filmstripTrack) new ResizeObserver(() => scheduleFilmstripRender(false)).observe(dom.filmstripTrack);
       [dom.filmstripTrack, dom.lightboxFilmstripTrack].forEach((trk) => trk?.addEventListener('wheel', (e) => {
@@ -6271,7 +7457,37 @@
     dom.winClose.addEventListener('click', () => invokeHost('windowClose').catch(() => {}));
 
     // Titlebar badges & buttons
-    dom.polyglotBadgeBtn.addEventListener('click', () => openRepairModal());
+    dom.polyglotBadgeBtn.addEventListener('click', toggleDisguisePopover);
+    // Top-right Task Center button (fixed across Welcome & Workspace; uses native popovertarget="job-panel")
+    const jobsBtn = document.getElementById('btn-jobs-top');
+    const jobPanel = document.getElementById('job-panel');
+    jobPanel?.addEventListener('beforetoggle', (ev) => {
+      if (ev.newState !== 'open' || !jobsBtn) return;
+      const r = jobsBtn.getBoundingClientRect();
+      const panelW = Math.min(340, window.innerWidth - 16);
+      const left = Math.max(8, Math.min(window.innerWidth - panelW - 8, Math.round(r.right - panelW)));
+      jobPanel.style.inset = `${Math.round(r.bottom + 6)}px auto auto ${left}px`;
+    });
+    document.getElementById('btn-clear-selection')?.addEventListener('click', () => {
+      if (appState.primarySelectedId) {
+        const idx = entryPositions.get(appState.primarySelectedId) ?? -1;
+        selectSingleEntry(appState.primarySelectedId, idx, false);
+      } else {
+        appState.selectedIds.clear();
+        updateSelectionUI();
+      }
+    });
+    document.getElementById('btn-sel-delete')?.addEventListener('click', () => {
+      if (appState.archive.isEditable && appState.selectedIds.size > 0) {
+        openDeleteConfirmModal(Array.from(appState.selectedIds));
+      }
+    });
+    dom.disguisePopover.addEventListener('click', (e) => e.stopPropagation());
+    document.addEventListener('click', closeDisguisePopover);
+    dom.btnExtractTo?.addEventListener('click', () => {
+      closeAllPopovers();
+      invokeHost('extractArchive', { mode: 'custom' }).catch(handleHostError);
+    });
     if (dom.statusCommentBtn) dom.statusCommentBtn.addEventListener('click', () => openCommentModal());
     dom.btnThemeToggle.addEventListener('click', () => {
       const currentEff = resolveEffectiveTheme(appState.settings.theme);
@@ -6360,7 +7576,7 @@
           } else {
             appState.sidebarVisible = true;
             appState.activePreset = '';
-            appState.previewFraction = defaultPreviewFraction();
+            appState.previewFraction = clampPreviewFraction(defaultPreviewFraction());
             updatePaneVisibility({ animate: true });
           }
           break;
@@ -6404,18 +7620,35 @@
       });
     });
 
-    // Search
+    // Search (expandable icon -> input field)
+    const searchBoxEl = document.getElementById('search-box');
+    const openSearchBox = () => {
+      if (!searchBoxEl) return;
+      searchBoxEl.classList.add('open');
+      dom.searchInput.focus();
+      dom.searchInput.select();
+    };
+    const closeSearchBox = (clearText = true) => {
+      if (clearText && dom.searchInput.value) {
+        sendSearch.cancel();
+        dom.searchInput.value = '';
+        invokeHost('setSearch', { query: '' }).catch(handleHostError);
+      }
+      if (!dom.searchInput.value) searchBoxEl?.classList.remove('open');
+    };
+    document.getElementById('btn-search-expand')?.addEventListener('click', openSearchBox);
     dom.searchInput.addEventListener('input', () => {
       const q = dom.searchInput.value;
-      dom.btnSearchClear.classList.toggle('hidden', !q);
+      if (q) searchBoxEl?.classList.add('open');
       sendSearch(q);
     });
+    dom.searchInput.addEventListener('blur', () => {
+      if (!dom.searchInput.value.trim()) searchBoxEl?.classList.remove('open');
+    });
+    dom.btnSearchClear.addEventListener('mousedown', (e) => e.preventDefault());
     dom.btnSearchClear.addEventListener('click', () => {
-      sendSearch.cancel();
-      dom.searchInput.value = '';
-      dom.btnSearchClear.classList.add('hidden');
-      invokeHost('setSearch', { query: '' }).catch(handleHostError);
-      dom.searchInput.focus();
+      closeSearchBox(true);
+      dom.filelistBody?.focus({ preventScroll: true });
     });
 
     // Codepage
@@ -6428,18 +7661,22 @@
       btn.addEventListener('click', () => applyLayoutPreset(btn.dataset.preset));
     });
 
-    // Sortable Column Headers
+    // Sortable Column Headers & Right-Click Column Picker
     dom.filelistHeader.querySelectorAll('.col-header').forEach((btn) => {
       btn.addEventListener('click', () => {
         invokeHost('setSort', { column: btn.dataset.sort }).catch(handleHostError);
       });
     });
+    dom.filelistHeader.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      openColumnContextMenu(e.clientX, e.clientY);
+    });
 
     // Preview Header Actions
     dom.btnPreviewPrev?.addEventListener('click', () => stepPreviewEntry(-1));
     dom.btnPreviewNext?.addEventListener('click', () => stepPreviewEntry(1));
-    dom.btnZoomIn.addEventListener('click', () => inlineZoomCtrl && inlineZoomCtrl.stepZoom(1.25));
-    dom.btnZoomOut.addEventListener('click', () => inlineZoomCtrl && inlineZoomCtrl.stepZoom(1 / 1.25));
+    dom.btnZoomIn.addEventListener('click', () => inlineZoomCtrl && inlineZoomCtrl.stepZoom(ZOOM_STEP));
+    dom.btnZoomOut.addEventListener('click', () => inlineZoomCtrl && inlineZoomCtrl.stepZoom(1 / ZOOM_STEP));
     dom.btnZoomReset.addEventListener('click', () => inlineZoomCtrl && inlineZoomCtrl.toggleFitOneToOne());
 
     dom.btnPreviewModeToggle.addEventListener('click', () => {
@@ -6472,8 +7709,8 @@
     dom.lbClose.addEventListener('click', closeLightbox);
     dom.lbPrev.addEventListener('click', () => stepLightbox(-1));
     dom.lbNext.addEventListener('click', () => stepLightbox(1));
-    dom.lbZoomIn.addEventListener('click', () => lightboxZoomCtrl && lightboxZoomCtrl.stepZoom(1.25));
-    dom.lbZoomOut.addEventListener('click', () => lightboxZoomCtrl && lightboxZoomCtrl.stepZoom(1 / 1.25));
+    dom.lbZoomIn.addEventListener('click', () => lightboxZoomCtrl && lightboxZoomCtrl.stepZoom(ZOOM_STEP));
+    dom.lbZoomOut.addEventListener('click', () => lightboxZoomCtrl && lightboxZoomCtrl.stepZoom(1 / ZOOM_STEP));
     dom.lbZoomReset.addEventListener('click', () => lightboxZoomCtrl && lightboxZoomCtrl.toggleFitOneToOne());
     dom.lbModeToggle?.addEventListener('click', () => {
       if (!appState.previewData) return;
@@ -6496,8 +7733,14 @@
       if (!e.target.closest('#extract-split-wrap') && !e.target.closest('.preview-more-wrap') && !e.target.closest('#recent-menu-wrap')) closeDropdowns();
       if (!e.target.closest('#context-menu')) closeContextMenu();
     });
+    // Only read-only report dialogs close from the backdrop. Dialogs that take input or ask for a
+    // decision (create, rename, comment, settings, password, delete, drop…) shake instead, so a
+    // stray click never throws away what the user typed.
+    const BACKDROP_DISMISSIBLE_MODALS = new Set(['integrity', 'batchResults']);
     dom.modalBackdrop.addEventListener('mousedown', (e) => {
-      if (e.target === dom.modalBackdrop) closeModal(true);
+      if (e.target !== dom.modalBackdrop || !appState.activeModal) return;
+      if (BACKDROP_DISMISSIBLE_MODALS.has(appState.activeModal.type)) closeModal(true);
+      else shakeModal();
     });
 
     // Keyboard Shortcuts
@@ -6529,9 +7772,9 @@
           if (dom.searchInput.value) {
             sendSearch.cancel();
             dom.searchInput.value = '';
-            dom.btnSearchClear.classList.add('hidden');
             invokeHost('setSearch', { query: '' }).catch(() => {});
           }
+          document.getElementById('search-box')?.classList.remove('open');
           dom.searchInput.blur();
           dom.filelistBody?.focus({ preventScroll: true });
         }
@@ -6546,7 +7789,15 @@
         const k = e.key.toLowerCase();
         if (k === 'o' && !e.altKey) {
           e.preventDefault();
+          if (appState.lightboxOpen) closeLightbox();
           invokeHost('openArchivePicker', { newWindow: e.shiftKey }).catch(handleHostError);
+          return;
+        }
+        // The lightbox owns the keyboard: Ctrl+F/N/, and the pane toggles must not act on the
+        // window underneath. Ctrl +/−/0 zoom the image instead of the WebView.
+        if (appState.lightboxOpen) {
+          if (!e.altKey && lightboxZoomKey(e)) e.preventDefault();
+          else if (['f', 'n', ',', 's', 'p'].includes(k)) e.preventDefault();
           return;
         }
         if (k === 'n' && !e.shiftKey && !e.altKey) {
@@ -6557,6 +7808,7 @@
         if (k === 'f' && !e.altKey) {
           e.preventDefault();
           if (appState.archive.isOpen) {
+            document.getElementById('search-box')?.classList.add('open');
             dom.searchInput.focus();
             dom.searchInput.select();
           }
@@ -6593,6 +7845,10 @@
 
       // Lightbox navigation
       if (appState.lightboxOpen) {
+        if (!e.altKey && !isTyping && lightboxZoomKey(e)) {
+          e.preventDefault();
+          return;
+        }
         if ((e.key === ' ' || e.code === 'Space') && tag !== 'video' && tag !== 'audio' && tag !== 'button') {
           e.preventDefault();
           closeLightbox();
@@ -6648,17 +7904,9 @@
         if (!entries.length) return;
         const { columns, height } = gridMetrics();
         const pageStep = Math.max(1, Math.floor(dom.filelistBody.clientHeight / height)) * columns;
-        let idx = entryPositions.get(appState.primarySelectedId) ?? -1;
-        if (e.key === 'Home') {
-          idx = 0;
-        } else if (e.key === 'End') {
-          idx = entries.length - 1;
-        } else if (idx < 0) {
-          idx = (e.key === 'ArrowDown' || e.key === 'ArrowRight' || e.key === 'PageDown') ? 0 : entries.length - 1;
-        } else {
-          const deltaMap = { ArrowDown: columns, ArrowUp: -columns, ArrowRight: 1, ArrowLeft: -1, PageDown: pageStep, PageUp: -pageStep };
-          idx = Math.max(0, Math.min(entries.length - 1, idx + (deltaMap[e.key] || 0)));
-        }
+        const cur = entryPositions.get(appState.primarySelectedId) ?? -1;
+        const idx = nextVisibleEntryIndex(entries, cur, e.key, columns, pageStep);
+        if (idx < 0) return;
         const target = entries[idx];
         handleRowClick(e, target, idx);
         scrollEntryRowIntoView(target.id);
@@ -6746,6 +7994,12 @@
           case 'windowMaximized':
             updateMaximizedUI(msg.data && msg.data.maximized);
             break;
+          case 'systemThemeChanged':
+            if (appState.settings.theme === 'system') {
+              const t = msg.data && (msg.data.theme === 'dark' || msg.data.theme === 'light') ? msg.data.theme : 'system';
+              applyTheme(t);
+            }
+            break;
           case 'dragOutState':
             appState.isNativeDraggingOut = !!(msg.data && msg.data.active);
             if (appState.isNativeDraggingOut) {
@@ -6819,7 +8073,9 @@
   }
 
   async function boot() {
-    applyTheme('light');
+    // The host stamps data-theme before the page loads (AddScriptToExecuteOnDocumentCreatedAsync);
+    // honour it, else follow the OS, so dark/system users never see a light first frame.
+    applyTheme(document.documentElement.dataset.theme || (darkMediaQuery.matches ? 'dark' : 'light'));
     applyStaticI18n();
     setupSplitters();
     bindEvents();
@@ -6847,7 +8103,7 @@
         appState.sidebarVisible = appState.settings.showSidebarByDefault !== false;
         appState.previewVisible = appState.settings.showPreviewInspectorByDefault !== false;
         if (typeof appState.settings.defaultPreviewWidthFraction === 'number') {
-          appState.previewFraction = Math.max(0.20, Math.min(0.75, defaultPreviewFraction()));
+          appState.previewFraction = clampPreviewFraction(defaultPreviewFraction());
         }
         updatePaneVisibility();
       }

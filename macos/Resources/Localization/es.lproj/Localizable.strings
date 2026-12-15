@@ -30,6 +30,7 @@
 "PNG 图片" = "Imagen PNG";
 "ParcelZip 不保存密码本，密码仅在当前打开会话的内存中临时使用。" = "ParcelZip no guarda contraseñas. Solo se mantienen en memoria durante la sesión actual.";
 "ParcelZip 修复报告" = "Informe de reparación de ParcelZip";
+"ParcelZip 可以直接浏览和解压，不需要任何处理。" = "ParcelZip puede explorarlo y extraerlo tal cual; no hace falta repararlo.";
 "ParcelZip 已是 %d 种所选格式的默认应用。" = "ParcelZip es ahora la app predeterminada para %d formatos seleccionados.";
 "TAR 归档" = "Archivo TAR";
 "The quick brown fox jumps over the lazy dog. 0123456789\n敏捷的棕色狐狸跳过懒狗 · 素纸墨线包裹" = "The quick brown fox jumps over the lazy dog. 0123456789\nBenjamín pidió una bebida de kiwi y fresa.";
@@ -68,6 +69,7 @@
 "下一项" = "Elemento siguiente";
 "下一项 / 下一张图 (↓)" = "Elemento / imagen siguiente (↓)";
 "不会修改或破坏原始文件。" = "No se modificará ni dañará el archivo original.";
+"不分组" = "Ninguna";
 "不支持" = "No compatible";
 "专辑" = "Álbum";
 "两次输入的密码不一致" = "Las contraseñas no coinciden";
@@ -86,6 +88,7 @@
 "以 UTF-8 编码保存，留空则删除注释。" = "Se guarda en UTF-8. Déjelo vacío para eliminar el comentario.";
 "以下是系统中实际生效的结果。未完成的项目可以随时在设置中继续。" = "Esto es lo que se aplicó realmente en tu sistema. Lo pendiente puede completarse luego en Ajustes.";
 "任务中心" = "Tareas";
+"伪装" = "Camuflado";
 "伪装外壳：%@" = "Contenedor camuflado: %@";
 "作词" = "Letrista";
 "你可以将它们直接添加到当前压缩包，或打包成新的压缩包。" = "Puedes añadirlos directamente al archivo actual o crear un archivo comprimido nuevo.";
@@ -116,6 +119,7 @@
 "全窗口预览" = "Vista previa a ventana completa";
 "全窗口预览 (空格)" = "Vista previa a ventana completa (Espacio)";
 "全选" = "Seleccionar todo";
+"全部" = "Todo";
 "全部文件" = "Todos los archivos";
 "全部格式" = "Todos los formatos";
 "全部解压" = "Extraer todo";
@@ -123,14 +127,17 @@
 "共 %d 个文件 · %@" = "%d archivos · %@";
 "关联常见压缩格式" = "Asociar formatos de archivo comunes";
 "关闭" = "Cerrar";
+"其他" = "Otros";
 "其他压缩格式" = "Otros formatos de archivo";
 "其他应用" = "Otra app";
 "内层压缩包「%@」受密码保护。" = "El archivo interno «%@» está protegido con contraseña.";
 "内层压缩包需要密码" = "El archivo interno requiere contraseña";
+"内嵌格式" = "Formato incrustado";
 "准备就绪" = "Todo listo";
 "分卷 ZIP 不支持修改注释。" = "No se puede cambiar el comentario de un ZIP dividido en volúmenes.";
 "分卷压缩" = "Dividir en volúmenes";
 "分卷压缩包暂不支持写入注释。" = "Los comentarios no son compatibles con archivos divididos en volúmenes.";
+"分组" = "Agrupación";
 "分辨率" = "Dimensiones";
 "切换为渲染视图" = "Cambiar a vista renderizada";
 "切换为源码视图" = "Cambiar a vista de código fuente";
@@ -153,6 +160,7 @@
 "勾选只表示本次要设置的格式。其他应用已占用的格式需要在 Windows 设置中确认。" = "Marcar un formato solo lo incluye en este cambio. Los formatos que ya usa otra app se confirman en Configuración de Windows.";
 "勾选只表示本次要设置的格式。同一类型的多个扩展名会一起更改。" = "Marcar un formato solo lo incluye en este cambio. Las extensiones del mismo tipo cambian juntas.";
 "勾选只表示本次要设置的格式，点击按钮后才会生效。" = "Marcar un formato solo lo incluye en este cambio; no se aplica hasta que pulses el botón.";
+"包体积 %@" = "Archivo %@";
 "包体积：%@" = "Tamaño del archivo: %@";
 "包内图片预览" = "Vista previa de imágenes en el archivo";
 "包含内层包" = "Incluir archivos anidados";
@@ -160,6 +168,7 @@
 "半屏预览（55% 宽）" = "Vista previa media pantalla (55 %)";
 "压缩为 .7z" = "Comprimir en .7z";
 "压缩为 .zip" = "Comprimir en .zip";
+"压缩包" = "Archivos comprimidos";
 "压缩包中找不到文件「%@」。" = "No se encontró el archivo «%@» en el archivo comprimido.";
 "压缩包修复与伪装剥离" = "Reparar archivo y quitar camuflaje";
 "压缩包包含不安全的路径或链接「%@」。" = "El archivo contiene una ruta o enlace no seguro: «%@».";
@@ -184,6 +193,7 @@
 "取消" = "Cancelar";
 "取消全部" = "Cancelar todo";
 "另存为标准压缩包" = "Guardar como archivo estándar";
+"另存为标准压缩包…" = "Guardar como archivo estándar…";
 "可以打开内层压缩包浏览，或将所有层级逐层解压到原目录。" = "Abre el archivo interno para explorarlo o extrae todas las capas en la carpeta original.";
 "可编辑" = "Editable";
 "右键菜单已经启用，无需再次注册。" = "El menú contextual ya está activado.";
@@ -200,6 +210,7 @@
 "启用资源管理器右键菜单" = "Activar el menú contextual del Explorador";
 "固实压缩包缩略图（可能较慢）" = "Miniaturas de archivos sólidos (puede tardar)";
 "图标大小" = "Tamaño de iconos";
+"图片" = "Imágenes";
 "在 Windows 11 中，经典右键菜单位于「显示更多选项」中（或按住 Shift 右键）。" = "En Windows 11 el menú clásico está en «Mostrar más opciones» (o Mayús + clic derecho).";
 "在原目录中显示" = "Mostrar en la carpeta original";
 "在右键菜单中识别伪装成视频或图片的压缩包" = "Detectar en el menú contextual archivos camuflados como vídeo o imagen";
@@ -226,6 +237,7 @@
 "失败" = "Error";
 "好" = "Aceptar";
 "如何处理拖入的 %d 个项目？" = "¿Cómo deseas gestionar los %d elementos soltados?";
+"媒体" = "Multimedia";
 "字符集" = "Juego de caracteres";
 "完成" = "Listo";
 "完整性校验发现 %d 处错误：%@" = "La comprobación detectó %d errores: %@";
@@ -249,6 +261,7 @@
 "尚未注册" = "No registrado";
 "尚未注册 Finder 扩展。" = "La extensión de Finder aún no está registrada.";
 "尾部冗余：%@" = "Basura final: %@";
+"属性" = "Propiedades";
 "嵌套临时层为只读，请导出后再编辑。" = "Los niveles anidados temporales son de solo lectura. Exporta este nivel para editarlo.";
 "嵌套压缩包逐层解压" = "Extracción de archivos anidados";
 "嵌套只读" = "Anidado (Solo lectura)";
@@ -368,10 +381,12 @@
 "抢救恢复" = "rescatado";
 "抢救提取目标文件夹" = "Carpeta de destino para archivos rescatados";
 "拖入 .mp4、.jpg 等文件即可识别" = "Arrastra archivos .mp4, .jpg y similares";
+"拖入压缩包或伪装文件" = "Suelta aquí un archivo comprimido o camuflado";
 "拖出任意文件到访达直接提取 · 空格快速查看 · ⌘↑ 返回上级" = "Arrastra al Finder para extraer · Espacio para Vista rápida · ⌘↑ Subir";
 "拖出提取失败：%@" = "Error al extraer al arrastrar: %@";
 "按 ↑↓ 切换文件，按空格键快速查看" = "↑↓ para cambiar de archivo, Espacio para la vista previa";
 "按空格键时使用全窗口预览（关闭则使用系统快速查看）" = "Espacio abre la vista previa a ventana completa (desactivado: Vista rápida)";
+"按类型" = "Por tipo";
 "损坏/跳过条目" = "Dañados / Omitidos";
 "损坏条目报告" = "Informe de elementos dañados";
 "损坏条目（%d）：" = "Elementos dañados (%d):";
@@ -405,9 +420,11 @@
 "文件关联失败：%@" = "Error de asociación: %@";
 "文件关联（当前已默认关联 %d / %d）" = "Asociaciones de archivos (actualmente predeterminada para %d de %d)";
 "文件列表不能包含空路径或换行符。" = "La lista de archivos no puede contener rutas vacías ni saltos de línea.";
+"文件名编码" = "Codificación de nombres";
 "文件夹" = "Carpeta";
 "文件已改变，请重新打开" = "Archivo modificado. Vuelva a abrirlo.";
 "文件较大，仅展示前 512 KB 预览" = "Archivo grande: se muestran solo los primeros 512 KB";
+"文档" = "Documentos";
 "新建" = "Nuevo";
 "新建压缩包" = "Nuevo archivo";
 "新建压缩包…" = "Nuevo archivo…";
@@ -432,9 +449,12 @@
 "无默认应用" = "Sin app predeterminada";
 "日文 (Shift-JIS)" = "Japonés (Shift-JIS)";
 "时长" = "Duración";
+"显示" = "Mostrar";
+"显示列" = "Columnas";
 "显示密码" = "Mostrar contraseña";
 "显示或隐藏左侧目录树 (⌥⌘S)" = "Mostrar u ocultar la barra lateral de carpetas (⌥⌘S)";
 "显示模式" = "Estilo de menú";
+"显示范围" = "Mostrar";
 "显示详情" = "Mostrar detalles";
 "智能解压" = "Extracción inteligente";
 "智能解压到此处" = "Extracción inteligente aquí";

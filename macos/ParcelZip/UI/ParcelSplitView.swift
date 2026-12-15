@@ -43,12 +43,12 @@ public struct ParcelThreePaneSplitView<Left: View, Center: View, Right: View>: V
     ) {
         self.showLeft = showLeft
         self.showRight = showRight
-        self.initialRightFraction = min(max(initialRightFraction, 0.18), 0.78)
+        self.initialRightFraction = Self.clampFraction(initialRightFraction)
         self.proportionRequest = proportionRequest
         self.left = left()
         self.center = center()
         self.right = right()
-        self._rightFraction = State(initialValue: min(max(initialRightFraction, 0.18), 0.78))
+        self._rightFraction = State(initialValue: Self.clampFraction(initialRightFraction))
     }
 
     public var body: some View {
@@ -108,7 +108,7 @@ public struct ParcelThreePaneSplitView<Left: View, Center: View, Right: View>: V
                             let base = dragStartRightWidth ?? layout.right
                             let maxAllowedRight = max(minRightWidth, totalWidth - (showLeft ? layout.left + 1 : 0) - minCenterWidth - 1)
                             let newRight = min(max(minRightWidth, base - translationX), maxAllowedRight)
-                            rightFraction = newRight / totalWidth
+                            rightFraction = Self.clampFraction(newRight / totalWidth)
                         },
                         onEnd: {
                             dragStartRightWidth = nil
@@ -134,7 +134,7 @@ public struct ParcelThreePaneSplitView<Left: View, Center: View, Right: View>: V
             guard let req, req.id != lastProportionID else { return }
             lastProportionID = req.id
             withPZAnimation(PZMotion.smooth) {
-                rightFraction = min(max(req.rightFraction, 0.18), 0.78)
+                rightFraction = Self.clampFraction(req.rightFraction)
             }
         }
     }
@@ -193,8 +193,182 @@ public struct ParcelThreePaneSplitView<Left: View, Center: View, Right: View>: V
     }
 }
 
+/// Linear Mist-White Inset Workspace Split:
+/// Outer split separates the chrome-surface `sidebar` from the elevated rounded `panel` card;
+/// inside the `panel` card, `panelTop` spans full width above the inner `center | right` split.
+public struct ParcelInsetWorkspaceSplitView<Sidebar: View, PanelTop: View, Center: View, Right: View>: View {
+    public let showSidebar: Bool
+    public let showPreview: Bool
+    public let initialRightFraction: CGFloat
+    public let proportionRequest: SplitProportionRequest?
+    public let sidebar: Sidebar
+    public let panelTop: PanelTop
+    public let center: Center
+    public let right: Right
+
+    @State private var sidebarWidth: CGFloat = 216
+    @State private var rightFraction: CGFloat
+    @State private var dragStartSidebarWidth: CGFloat?
+    @State private var dragStartRightWidth: CGFloat?
+    @State private var lastProportionID: UUID?
+
+    private let minSidebarWidth: CGFloat = 168
+    private let maxSidebarWidth: CGFloat = 330
+    private let minCenterWidth: CGFloat = 280
+    private let minRightWidth: CGFloat = 260
+    private let insetPad: CGFloat = 8
+
+    public init(
+        showSidebar: Bool,
+        showPreview: Bool,
+        initialRightFraction: CGFloat = 0.40,
+        proportionRequest: SplitProportionRequest? = nil,
+        @ViewBuilder sidebar: () -> Sidebar,
+        @ViewBuilder panelTop: () -> PanelTop,
+        @ViewBuilder center: () -> Center,
+        @ViewBuilder right: () -> Right
+    ) {
+        self.showSidebar = showSidebar
+        self.showPreview = showPreview
+        self.initialRightFraction = Self.clampFraction(initialRightFraction)
+        self.proportionRequest = proportionRequest
+        self.sidebar = sidebar()
+        self.panelTop = panelTop()
+        self.center = center()
+        self.right = right()
+        self._rightFraction = State(initialValue: Self.clampFraction(initialRightFraction))
+    }
+
+    public var body: some View {
+        GeometryReader { geo in
+            let totalW = max(geo.size.width, 1)
+            let totalH = max(geo.size.height, 1)
+            let maxAllowedSidebar = min(maxSidebarWidth, totalW * 0.34, max(minSidebarWidth, totalW - minCenterWidth - (showPreview ? minRightWidth : 0) - 24))
+            let expandedSide = min(max(minSidebarWidth, sidebarWidth), max(minSidebarWidth, maxAllowedSidebar))
+            let activeSide = showSidebar ? expandedSide : 0
+            let gutterW: CGFloat = showSidebar ? 6 : insetPad
+            let panelW = max(1, totalW - activeSide - gutterW - insetPad)
+            let panelH = max(1, totalH - insetPad)
+
+            HStack(spacing: 0) {
+                sidebar
+                    .frame(width: expandedSide, height: totalH)
+                    .modifier(AnimatedSplitWidth(width: activeSide, height: totalH, alignment: .trailing))
+                    .clipped()
+                    .allowsHitTesting(showSidebar)
+                    .accessibilityHidden(!showSidebar)
+
+                SplitDividerHandle(
+                    isInvisibleResting: true,
+                    onDrag: { dx in
+                        if dragStartSidebarWidth == nil { dragStartSidebarWidth = activeSide }
+                        let base = dragStartSidebarWidth ?? activeSide
+                        sidebarWidth = min(max(minSidebarWidth, base + dx), max(minSidebarWidth, maxAllowedSidebar))
+                    },
+                    onEnd: { dragStartSidebarWidth = nil },
+                    onReset: { withPZAnimation(PZMotion.smooth) { sidebarWidth = 216 } }
+                )
+                .modifier(AnimatedSplitWidth(width: gutterW, height: totalH, alignment: .leading))
+                .allowsHitTesting(showSidebar)
+
+                // Rounded Mist-White Inset Panel
+                VStack(spacing: 0) {
+                    panelTop
+
+                    GeometryReader { innerGeo in
+                        let bodyW = max(innerGeo.size.width, 1)
+                        let bodyH = max(innerGeo.size.height, 1)
+                        let innerLayout = computeInnerWidths(bodyWidth: bodyW)
+                        let expandedRight = computeExpandedRight(bodyWidth: bodyW)
+
+                        HStack(spacing: 0) {
+                            center
+                                .modifier(AnimatedSplitWidth(width: innerLayout.center, height: bodyH, alignment: .leading))
+                                .clipped()
+
+                            HStack(spacing: 0) {
+                                SplitDividerHandle(
+                                    onDrag: { dx in
+                                        if dragStartRightWidth == nil { dragStartRightWidth = innerLayout.right }
+                                        let base = dragStartRightWidth ?? innerLayout.right
+                                        let maxR = max(minRightWidth, bodyW - minCenterWidth - 1)
+                                        let nextR = min(max(minRightWidth, base - dx), maxR)
+                                        rightFraction = Self.clampFraction(nextR / bodyW)
+                                    },
+                                    onEnd: { dragStartRightWidth = nil },
+                                    onReset: { withPZAnimation(PZMotion.smooth) { rightFraction = initialRightFraction } }
+                                )
+                                .modifier(AnimatedSplitWidth(width: showPreview ? 1 : 0, height: bodyH, alignment: .leading))
+                                .opacity(showPreview ? 1 : 0)
+
+                                right
+                                    .frame(width: expandedRight, height: bodyH)
+                                    .modifier(AnimatedSplitWidth(width: innerLayout.right, height: bodyH, alignment: .leading))
+                                    .clipped()
+                            }
+                            .allowsHitTesting(showPreview)
+                            .accessibilityHidden(!showPreview)
+                        }
+                        .frame(width: bodyW, height: bodyH, alignment: .leading)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .modifier(AnimatedSplitWidth(width: panelW, height: panelH, alignment: .leading))
+                .background(PZPalette.panel)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(PZPalette.line, lineWidth: 1)
+                        .allowsHitTesting(false)
+                )
+                .shadow(color: .black.opacity(0.045), radius: 2, x: 0, y: 1)
+                .padding(.bottom, insetPad)
+                .padding(.trailing, insetPad)
+            }
+            .frame(width: totalW, height: totalH, alignment: .topLeading)
+        }
+        .onChange(of: proportionRequest) { _, req in
+            guard let req, req.id != lastProportionID else { return }
+            lastProportionID = req.id
+            withPZAnimation(PZMotion.smooth) {
+                rightFraction = Self.clampFraction(req.rightFraction)
+            }
+        }
+    }
+
+    private func computeExpandedRight(bodyWidth: CGFloat) -> CGFloat {
+        let usable = max(bodyWidth - 1, 1)
+        let maxR = max(minRightWidth, usable - minCenterWidth)
+        return min(max(minRightWidth, bodyWidth * rightFraction), maxR)
+    }
+
+    private func computeInnerWidths(bodyWidth: CGFloat) -> (center: CGFloat, right: CGFloat) {
+        guard showPreview else { return (bodyWidth, 0) }
+        let usable = max(bodyWidth - 1, 1)
+        var r = computeExpandedRight(bodyWidth: bodyWidth)
+        if r + minCenterWidth > usable {
+            r = max(min(200, usable * 0.45), usable - minCenterWidth)
+        }
+        let c = max(1, usable - r)
+        return (c, r)
+    }
+}
+
 /// Interpolates pane width per animation frame so collapsing/expanding panes stay locked
 /// edge-to-edge without snapping the outgoing pane to 0pt on frame 0.
+/// Preview-panel width fraction bounds, identical to `AppSettings.previewFractionRange` and the Windows app.
+private func clampPreviewFraction(_ value: CGFloat) -> CGFloat {
+    min(max(value, CGFloat(AppSettings.previewFractionRange.lowerBound)), CGFloat(AppSettings.previewFractionRange.upperBound))
+}
+
+extension ParcelThreePaneSplitView {
+    static func clampFraction(_ value: CGFloat) -> CGFloat { clampPreviewFraction(value) }
+}
+
+extension ParcelInsetWorkspaceSplitView {
+    static func clampFraction(_ value: CGFloat) -> CGFloat { clampPreviewFraction(value) }
+}
+
 private struct AnimatedSplitWidth: ViewModifier, Animatable {
     var width: CGFloat
     let height: CGFloat
@@ -212,6 +386,7 @@ private struct AnimatedSplitWidth: ViewModifier, Animatable {
 }
 
 private struct SplitDividerHandle: View {
+    var isInvisibleResting: Bool = false
     let onDrag: (CGFloat) -> Void
     let onEnd: () -> Void
     let onReset: () -> Void
@@ -233,8 +408,8 @@ private struct SplitDividerHandle: View {
 
     var body: some View {
         Rectangle()
-            .fill((isHovering || isDragging) ? Color.accentColor.opacity(0.6) : Color(nsColor: .separatorColor))
-            .frame(width: 1)
+            .fill((isHovering || isDragging) ? PZPalette.brand.opacity(0.65) : (isInvisibleResting ? Color.clear : PZPalette.line))
+            .frame(width: isInvisibleResting ? 6 : 1)
             .animation(PZMotion.hover, value: isHovering || isDragging)
             .padding(.horizontal, 0)
             .overlay(

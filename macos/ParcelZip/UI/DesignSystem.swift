@@ -46,6 +46,258 @@ enum PZMotion {
     }
 }
 
+// MARK: - Unified Linear Mist-White / Dark-Obsidian Palette
+
+enum PZPalette {
+    static func dynamic(light: UInt32, dark: UInt32, lightAlpha: CGFloat = 1, darkAlpha: CGFloat = 1) -> NSColor {
+        NSColor(name: nil) { appearance in
+            let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let hex = isDark ? dark : light
+            let alpha = isDark ? darkAlpha : lightAlpha
+            let r = CGFloat((hex >> 16) & 0xFF) / 255
+            let g = CGFloat((hex >> 8) & 0xFF) / 255
+            let b = CGFloat(hex & 0xFF) / 255
+            return NSColor(srgbRed: r, green: g, blue: b, alpha: alpha)
+        }
+    }
+
+    static let nsChrome = dynamic(light: 0xF9F9FA, dark: 0x111215)
+    static let nsPanel = dynamic(light: 0xFFFFFF, dark: 0x16171B)
+    static let nsSub = dynamic(light: 0xFAFAFB, dark: 0x1A1B1F)
+    static let nsPop = dynamic(light: 0xFFFFFF, dark: 0x1E1F23)
+    static let nsGroup = dynamic(light: 0x000000, dark: 0xFFFFFF, lightAlpha: 0.022, darkAlpha: 0.026)
+    static let nsT1 = dynamic(light: 0x17181B, dark: 0xF3F4F6)
+    static let nsT2 = dynamic(light: 0x555961, dark: 0xA6AAB3)
+    static let nsT3 = dynamic(light: 0x848993, dark: 0x7D828D)
+    static let nsSide = dynamic(light: 0x52565E, dark: 0x9599A3)
+    static let nsLine = dynamic(light: 0x000000, dark: 0xFFFFFF, lightAlpha: 0.068, darkAlpha: 0.068)
+    static let nsLine2 = dynamic(light: 0x000000, dark: 0xFFFFFF, lightAlpha: 0.11, darkAlpha: 0.11)
+    static let nsHover = dynamic(light: 0x000000, dark: 0xFFFFFF, lightAlpha: 0.032, darkAlpha: 0.04)
+    static let nsSelection = dynamic(light: 0x000000, dark: 0xFFFFFF, lightAlpha: 0.055, darkAlpha: 0.072)
+    static let nsSelectionFocus = dynamic(light: 0x000000, dark: 0xFFFFFF, lightAlpha: 0.078, darkAlpha: 0.098)
+    static let nsGhost = dynamic(light: 0x000000, dark: 0xFFFFFF, lightAlpha: 0.03, darkAlpha: 0.05)
+    static let nsGhostRing = dynamic(light: 0x000000, dark: 0xFFFFFF, lightAlpha: 0.09, darkAlpha: 0.085)
+    static let nsBrand = dynamic(light: 0xEE6424, dark: 0xFF7A3D)
+    static let nsBrandText = dynamic(light: 0xC9521A, dark: 0xFF9A66)
+    static let nsFolder = dynamic(light: 0x5E8FDB, dark: 0x7EA6E6)
+    static let nsInkA = dynamic(light: 0x2A2B2F, dark: 0xFFFFFF)
+    static let nsInkB = dynamic(light: 0x16171A, dark: 0xE4E5E8)
+    static let nsInkText = dynamic(light: 0xFFFFFF, dark: 0x0E0F11)
+    static let nsStage = dynamic(light: 0x000000, dark: 0xFFFFFF, lightAlpha: 0.025, darkAlpha: 0.025)
+
+    static let chrome = Color(nsColor: nsChrome)
+    static let panel = Color(nsColor: nsPanel)
+    static let sub = Color(nsColor: nsSub)
+    static let pop = Color(nsColor: nsPop)
+    static let group = Color(nsColor: nsGroup)
+    static let t1 = Color(nsColor: nsT1)
+    static let t2 = Color(nsColor: nsT2)
+    static let t3 = Color(nsColor: nsT3)
+    static let side = Color(nsColor: nsSide)
+    static let line = Color(nsColor: nsLine)
+    static let line2 = Color(nsColor: nsLine2)
+    static let hover = Color(nsColor: nsHover)
+    static let selection = Color(nsColor: nsSelection)
+    static let selectionFocus = Color(nsColor: nsSelectionFocus)
+    static let ghost = Color(nsColor: nsGhost)
+    static let ghostRing = Color(nsColor: nsGhostRing)
+    static let brand = Color(nsColor: nsBrand)
+    static let brandText = Color(nsColor: nsBrandText)
+    static let folder = Color(nsColor: nsFolder)
+    static let inkA = Color(nsColor: nsInkA)
+    static let inkB = Color(nsColor: nsInkB)
+    static let inkText = Color(nsColor: nsInkText)
+    static let stage = Color(nsColor: nsStage)
+}
+
+// MARK: - Bare Brand Cube Mark (matches logo-icon-light.svg / logo-icon-dark.svg)
+
+struct PZBrandLogoView: View {
+    var size: CGFloat = 18
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var bodyColor: Color {
+        colorScheme == .dark
+            ? Color(red: 0.957, green: 0.957, blue: 0.961)
+            : Color(red: 0.118, green: 0.125, blue: 0.133)
+    }
+
+    private var accentColor: Color {
+        Color(red: 0.957, green: 0.443, blue: 0.239)
+    }
+
+    var body: some View {
+        Canvas { context, canvasSize in
+            let sx = canvasSize.width / 392.0
+            let sy = canvasSize.height / 440.0
+            let scale = min(sx, sy)
+            let ox = (canvasSize.width - 392.0 * scale) / 2.0 - 60.0 * scale
+            let oy = (canvasSize.height - 440.0 * scale) / 2.0 - 32.0 * scale
+            func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+                CGPoint(x: ox + x * scale, y: oy + y * scale)
+            }
+
+            // Top face
+            var top = Path()
+            top.move(to: pt(256.0, 44.0))
+            top.addLine(to: pt(426.1, 142.21))
+            top.addLine(to: pt(256.0, 240.41))
+            top.addLine(to: pt(85.9, 142.21))
+            top.closeSubpath()
+            context.fill(top, with: .color(bodyColor))
+
+            // Left hollow frame (even-odd)
+            var left = Path()
+            left.move(to: pt(72.4, 165.59))
+            left.addLine(to: pt(72.4, 362.0))
+            left.addLine(to: pt(242.5, 460.21))
+            left.addLine(to: pt(242.5, 263.79))
+            left.closeSubpath()
+            left.move(to: pt(95.4, 205.43))
+            left.addLine(to: pt(95.4, 348.72))
+            left.addLine(to: pt(219.5, 420.37))
+            left.addLine(to: pt(219.5, 277.07))
+            left.closeSubpath()
+            context.fill(left, with: .color(bodyColor), style: FillStyle(eoFill: true))
+
+            // Orange inner ribbon
+            var ribbon = Path()
+            ribbon.move(to: pt(330.74, 228.44))
+            ribbon.addLine(to: pt(368.16, 250.05))
+            ribbon.addLine(to: pt(368.16, 338.43))
+            ribbon.addLine(to: pt(269.5, 395.39))
+            ribbon.addLine(to: pt(269.5, 281.11))
+            ribbon.addLine(to: pt(254.5, 272.45))
+            ribbon.closeSubpath()
+            context.fill(ribbon, with: .color(accentColor))
+
+            // Right face
+            var right = Path()
+            right.move(to: pt(439.6, 165.59))
+            right.addLine(to: pt(439.6, 362.0))
+            right.addLine(to: pt(269.5, 460.21))
+            right.addLine(to: pt(269.5, 395.39))
+            right.addLine(to: pt(368.16, 338.43))
+            right.addLine(to: pt(368.16, 250.05))
+            right.addLine(to: pt(330.74, 228.44))
+            right.closeSubpath()
+            context.fill(right, with: .color(bodyColor))
+        }
+        .frame(width: size * (392.0 / 440.0), height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Crisp two-state Lucide-style panel toggle icon (PanelLeftClose/PanelLeft or PanelRightClose/PanelRight).
+struct PZPanelToggleIcon: View {
+    enum Side { case left, right }
+    let side: Side
+    let isOpen: Bool
+    var size: CGFloat = 15
+
+    var body: some View {
+        Canvas { context, sz in
+            let s = min(sz.width, sz.height) / 24.0
+            let stroke = StrokeStyle(lineWidth: 1.75 * s, lineCap: .round, lineJoin: .round)
+
+            let rect = Path(roundedRect: CGRect(x: 3 * s, y: 3 * s, width: 18 * s, height: 18 * s), cornerRadius: 3 * s)
+            context.stroke(rect, with: .foreground, style: stroke)
+
+            let divX: CGFloat = side == .left ? 9 * s : 15 * s
+            var divider = Path()
+            divider.move(to: CGPoint(x: divX, y: 3 * s))
+            divider.addLine(to: CGPoint(x: divX, y: 21 * s))
+            context.stroke(divider, with: .foreground, style: stroke)
+
+            if isOpen {
+                var chev = Path()
+                if side == .left {
+                    chev.move(to: CGPoint(x: 16 * s, y: 15 * s))
+                    chev.addLine(to: CGPoint(x: 13 * s, y: 12 * s))
+                    chev.addLine(to: CGPoint(x: 16 * s, y: 9 * s))
+                } else {
+                    chev.move(to: CGPoint(x: 8 * s, y: 9 * s))
+                    chev.addLine(to: CGPoint(x: 11 * s, y: 12 * s))
+                    chev.addLine(to: CGPoint(x: 8 * s, y: 15 * s))
+                }
+                context.stroke(chev, with: .foreground, style: stroke)
+            }
+        }
+        .frame(width: size, height: size)
+    }
+}
+
+/// Quiet borderless icon button (transparent at rest, subtle hover fill only).
+struct PZQuietIconButton<Content: View>: View {
+    let width: CGFloat
+    let height: CGFloat
+    let help: String?
+    let disabled: Bool
+    let action: () -> Void
+    @ViewBuilder let content: () -> Content
+    @State private var isHovering = false
+
+    init(
+        width: CGFloat = 28,
+        height: CGFloat = 26,
+        help: String? = nil,
+        disabled: Bool = false,
+        action: @escaping () -> Void,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.width = width
+        self.height = height
+        self.help = help
+        self.disabled = disabled
+        self.action = action
+        self.content = content
+    }
+
+    var body: some View {
+        let base = Button(action: action) {
+            content()
+                .frame(width: width, height: height)
+                .foregroundStyle(disabled ? PZPalette.t3.opacity(0.42) : (isHovering ? PZPalette.t1 : PZPalette.t2))
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(isHovering && !disabled ? PZPalette.hover : .clear)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .onHover { over in
+            withAnimation(PZMotion.hover) { isHovering = over }
+        }
+
+        if let help {
+            // VoiceOver reads the action, not the SF Symbol's own name ("Move", "Do Not Disturb", …).
+            base.pzHelp(help).accessibilityLabel(Text(help))
+        } else {
+            base
+        }
+    }
+}
+
+/// Native NSWindow drag region for empty space in the custom unified titlebar.
+struct PZWindowDragArea: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        DragRegionView()
+    }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    private final class DragRegionView: NSView {
+        override var mouseDownCanMoveWindow: Bool { true }
+        override func mouseDown(with event: NSEvent) {
+            if event.clickCount == 2 {
+                window?.performZoom(nil)
+            } else {
+                window?.performDrag(with: event)
+            }
+        }
+    }
+}
+
 // MARK: - Shape tokens
 
 enum PZRadius {

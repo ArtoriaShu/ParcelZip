@@ -1,1047 +1,1068 @@
 {
- "name": "English",
- "html": "en",
- "img": "en",
- "ui": {
-  "nav.map": "Feature map",
-  "nav.flow": "How it flows",
-  "nav.arch": "Architecture",
-  "nav.iter": "Releases",
-  "nav.dl": "Download",
-  "hero.h1": "Open archives.<br>Even the hidden ones.",
-  "hero.tag": "Beyond extraction.",
-  "meta.title": "Free archive manager for macOS and Windows",
-  "hero.lede": "Opens archives disguised as videos and images without renaming, unwraps nested archives in one click, and previews photos, RAW, Office files and subtitles without extracting.",
-  "hero.dl.mac": "Download for macOS",
-  "hero.dl.win": "Download for Windows",
-  "hero.other.mac": "Windows and other builds →",
-  "hero.other.win": "macOS and other builds →",
-  "hero.req": "macOS 14+ Apple silicon · Windows 10/11 x64 · Free, GPL-3.0 · 7-Zip 26.02 engine",
-  "sc.s0": "Inspecting…",
-  "sc.s1": "Hidden ZIP64 found",
-  "sc.s2": "3 layers open",
-  "sc.eocd": "EOCD found from the tail, usually under 1 ms",
-  "sc.a1": "Unwrap all layers",
-  "sc.a2": "Strip disguise",
-  "sc.a3": "Test CRC",
-  "shot.alt": "ParcelZip three-pane workspace",
-  "map.h": "40 capabilities, six areas",
-  "map.p": "Drag the timeline to see what each release could do. Pick any item for details.",
-  "map.asof": "As of {v} · {n} features",
-  "map.planned": "Planned",
-  "map.indev": "In development",
-  "map.since": "Since {v}",
-  "map.next": "Next",
-  "flow.h": "From right-click to finished extract",
-  "flow.p": "Pick a scenario and watch the path it takes through the app, on macOS or Windows.",
-  "flow.c0": "Entry",
-  "flow.c1": "Route",
-  "flow.c2": "Workspace",
-  "flow.c3": "Action",
-  "flow.c4": "Result",
-  "e.extract": "extract",
-  "e.open": "open",
-  "e.openui": "open UI",
-  "e.enc": "encrypted",
-  "e.unwrap": "unwrap",
-  "e.cfg": "configures",
-  "arch.h": "Two platform apps, one design",
-  "arch.p": "The same layers and services in Swift and C#, sharing tests, tooling and the 7-Zip engine.",
-  "arch.shared": "Shared and infrastructure",
-  "arch.play": "Trace an extract",
-  "arch.hint": "Hover a module to see what it does.",
-  "iter.h": "What each release changed",
-  "iter.p": "Where each release started, what changed, and where it ended up.",
-  "iter.before": "Before",
-  "iter.changed": "What changed",
-  "iter.after": "After",
-  "iter.play": "▶ Play all",
-  "iter.current": "current",
-  "t.add": "New",
-  "t.imp": "Improved",
-  "t.fix": "Fixed",
-  "t.ref": "Refactor",
-  "t.perf": "Speed",
-  "d.dec7": "Dec 7",
-  "d.dec8": "Dec 8",
-  "d.dec9": "Dec 9",
-  "d.dec10": "Dec 10",
-  "d.prog": "In progress",
-  "dl.h": "Download ParcelZip {rel}",
-  "dl.p": "Released {date}. Every file ships with a SHA-256 checksum.",
-  "dl.chip": "Apple silicon",
-  "dl.mac.d": "App + Finder extension",
-  "dl.win.t": "Installer",
-  "dl.win.d": "Self-contained, nothing else needed",
-  "dl.port.t": "Portable",
-  "dl.port.d": "Unzip and run",
-  "dl.lite.t": "Lightweight",
-  "dl.lite.d": "Needs .NET 10 Desktop Runtime",
-  "dl.rec": "For this computer",
-  "dl.planned": "planned",
-  "dl.sums": "SHA-256 checksums",
-  "ft.engine": "Powered by 7-Zip 26.02",
-  "ft.all": "All releases",
-  "ft.issue": "Report an issue",
-  "lang": "Language",
-  "dl.review": "under review",
-  "hero.badge": "What’s new in {v}: {t}",
-  "dl.pm.h": "Install with a package manager",
-  "dl.brew.trust": "brew trust only needs to run once. The install command also clears the quarantine flag.",
-  "dl.step.trust": "Trust the tap",
-  "dl.step.wait": "Awaiting approval",
-  "dl.up": "Update",
-  "dl.src.pr": "View PR",
-  "dl.step.install": "Install",
-  "dl.step.tap": "Add the bucket",
-  "dl.scoop.note": "Turn on the right-click menu in Settings. scoop uninstall removes it again.",
-  "ft.tag": "An open-source desktop archive manager for macOS and Windows.",
-  "ft.product": "Product",
-  "ft.res": "Resources",
-  "ft.src": "Source code",
-  "ft.license": "License",
-  "nav.menu": "Menu",
-  "nav.skip": "Skip to content",
-  "ui.copy": "Copy",
-  "dl.note": "First launch from the DMG: ParcelZip isn’t notarized by Apple, so macOS asks you to confirm it once. Open ParcelZip, then go to System Settings → Privacy & Security and click Open Anyway.",
-  "flow.step": "Step {i} of {n}",
-  "flow.play": "Play",
-  "flow.pause": "Pause",
-  "flow.replay": "Replay",
-  "shot.l1": "Tree: nested archives, layer by layer",
-  "shot.l2": "File list: browse without extracting",
-  "shot.l3": "Preview: RAW, Office, subtitles in one click",
-  "egg.h": "Keep scrolling to extract the last layer",
-  "egg.t": "You’ve reached the innermost layer.",
-  "egg.s": "Nothing left to extract. Thanks for scrolling all the way down.",
-  "arch.tap": "Tap a module to see what it does.",
-  "dl.wg.s1": "Submitted",
-  "dl.wg.s2": "Automated checks passed",
-  "dl.wg.s3": "Microsoft review",
-  "dl.wg.s4": "In winget",
-  "dl.wg.m0": "Packed and waiting at Microsoft's review desk. Give it a poke.",
-  "dl.wg.m1": "Poking doesn't make review faster, but thanks for caring.",
-  "dl.wg.m2": "Still in line. It's a very patient parcel.",
-  "dl.wg.m3": "Need it today? Scoop already works.",
-  "dl.wg.go": "Switch to Scoop",
-  "dl.wg.poke": "Poke the parcel",
-  "dl.note2": "Advanced: if you trust this build, you can clear the quarantine flag in Terminal instead:",
-  "dl.src": "Source",
-  "nav.feat": "Features",
-  "feat.h": "Beyond extraction",
-  "feat.p": "Three things ordinary archive tools can't do, plus the details you'll use every day.",
-  "fx1.t": "Disguised archives, opened as they are",
-  "fx1.d": "Archives hidden in .mp4, .jpg or extension-less files are found, opened and repaired without renaming.",
-  "fx1.b1": "Found from the file's tail, usually in under 1 ms",
-  "fx1.b2": "Strip the disguise into a clean archive any tool opens",
-  "fx1.b3": "Check every CRC to confirm the files are intact",
-  "fx2.t": "Nested archives, one click to the core",
-  "fx2.d": "Browse the layers like folders, or extract straight to the innermost files in one go.",
-  "fx2.b1": "Any mix of ZIP, 7z and RAR",
-  "fx2.b2": "Remembers the password of each layer",
-  "fx2.b3": "Intermediate archives are cleaned up afterwards",
-  "fx3.t": "Look inside without extracting",
-  "fx3.d": "Photos, RAW, PDF, Office, subtitles, fonts and code preview the moment you select them.",
-  "fx3.b1": "Reads only the selected file, never the whole archive",
-  "fx3.b2": "The filmstrip shows each file's content and format",
-  "fx3.b3": "Full-window preview; arrow keys step through files",
-  "fxv.open": "Open",
-  "fxv.files": "files",
-  "f8.1t": "Code highlighting",
-  "f8.1d": "36 languages, the same light and dark colours on both platforms.",
-  "f8.2t": "Smart extract",
-  "f8.2d": "A single top-level folder comes out as is, never wrapped in another.",
-  "f8.3t": "Fix garbled names",
-  "f8.3d": "Switch between GBK, Shift-JIS, Big5 and EUC-KR at any time.",
-  "f8.4t": "Passwords stay private",
-  "f8.4d": "Handed to 7-Zip over standard input, not on the command line.",
-  "f8.5t": "Download origin kept",
-  "f8.5d": "Extracted files keep the quarantine or Mark-of-the-Web flag.",
-  "f8.6t": "Right-click ready",
-  "f8.6d": "Extract, compress and test from the Finder or Explorer menu.",
-  "f8.7t": "Desktop apps for both platforms",
-  "f8.7d": "Native Swift on macOS, .NET 10 + WebView2 on Windows, 8 languages, light and dark mode.",
-  "f8.8t": "Free and open source",
-  "f8.8d": "GPL-3.0, with the official 7-Zip 26.02 engine inside.",
-  "pvx.h": "What preview can show",
-  "pvx.p": "Select a file and see it as it is meant to look. Markdown, lyrics, subtitles and tables switch between rendered and source views.",
-  "pvx.code.t": "Code",
-  "pvx.code.d": "Syntax highlighting for 36 languages, with line numbers",
-  "pvx.md.t": "Markdown",
-  "pvx.md.d": "Headings, lists, tables and code blocks, laid out",
-  "pvx.lrc.t": "Lyrics",
-  "pvx.lrc.d": "Line by line on the timeline, with title, artist and album",
-  "pvx.sub.t": "Subtitles",
-  "pvx.sub.d": "Every cue with its timing and text",
-  "pvx.csv.t": "Tables",
-  "pvx.csv.d": "CSV and TSV shown as a table",
-  "pvx.img.t": "Images and RAW",
-  "pvx.img.d": "Common formats, PSD, animated images and camera RAW",
-  "pvx.doc.t": "PDF and Office",
-  "pvx.doc.d": "PDF as it is; Word, Excel and PowerPoint as text",
-  "pvx.font.t": "Fonts",
-  "pvx.font.d": "A type specimen of the font",
-  "pvx.render": "Rendered",
-  "pvx.source": "Source",
-  "pvx.ti": "Title",
-  "pvx.ar": "Artist",
-  "pvx.al": "Album",
-  "pvx.foot": "Audio and video play right in the preview. Any other file shows an info card, or its bytes in HEX.",
-  "pvx.csvinfo": "3 columns · 6 rows",
-  "pvx.res": "Resolution",
-  "d.dec11": "Dec 11",
-  "d.dec12": "Dec 12",
-  "film.eb": "Product film",
-  "film.h": "Two archives, hidden in one photo.",
-  "film.hint": "Scroll to watch the film",
-  "film.play": "Play the film",
-  "film.pause": "Pause",
-  "film.resume": "Resume",
-  "film.replay": "Replay",
-  "film.full": "Full screen",
-  "film.seek": "Playback position",
-  "gk.h": "Opening the Mac app for the first time: allow it once",
-  "gk.p": "ParcelZip isn’t notarized by Apple, so macOS blocks it the first time it opens. Allow it once with the three steps below; after that it opens normally. Installs through Homebrew skip this.",
-  "gk.s1": "Double-click ParcelZip. When the alert appears, click Done, not the blue Move to Trash.",
-  "gk.s2": "Open System Settings → Privacy & Security, scroll down to Security and click Open Anyway.",
-  "gk.s3": "Click Open Anyway again in the confirmation, then enter your login password or use Touch ID.",
-  "gk.t": "Your download has started. macOS will block the first launch once:",
-  "gk.more": "See the illustrated steps →",
-  "gk.close": "Close",
-  "gk.m.title": "“ParcelZip.app” Not Opened",
-  "gk.m.trash": "Move to Trash",
-  "gk.m.done": "Done",
-  "gk.m.ps": "Privacy & Security",
-  "gk.m.sec": "Security",
-  "gk.m.blocked": "“ParcelZip.app” was blocked to protect your Mac.",
-  "gk.m.open": "Open Anyway",
-  "gk.m.q": "Open “ParcelZip.app”?",
-  "hero.sys": "macOS 14+ Apple silicon · Windows 10/11 x64",
-  "hero.rel": "Released {date}",
-  "hero.lic": "Free and open source · GPL-3.0",
-  "film.c1": "Spot the disguise",
-  "film.c2": "Layer by layer",
-  "film.c3": "Instant preview",
-  "film.c4": "macOS and Windows",
-  "film.chap": "Chapters",
-  "hero.dl.all": "See all downloads",
-  "hero.note.intel": "The Mac version currently needs an Apple silicon Mac.",
-  "hero.note.mobile": "ParcelZip is a desktop app. Download it on a Mac or Windows PC.",
-  "hero.copy.link": "Copy link for desktop",
-  "hero.copy.done": "Link copied",
-  "hero.note.other": "This system isn’t supported yet. ParcelZip runs on macOS and Windows.",
-  "next.state": "Interactive showcase · Icons, gallery & search",
-  "next.h": "Find photos inside archives",
-  "next.grid": "Large icons",
-  "next.gridText": "Image folders switch to a thumbnail grid automatically. Drag the slider to resize the icons.",
-  "next.gallery": "Gallery",
-  "next.galleryText": "Select a thumbnail to see it at a larger size. Use the arrows to browse photos inside the archive.",
-  "next.search": "Nested search",
-  "next.searchText": "Search by filename across nested archives and see the full path to each match.",
-  "next.demo": "Interactive archive browsing preview",
-  "next.prev": "Previous image",
-  "next.forward": "Next image",
-  "next.size": "Thumbnail size",
-  "next.empty": "No matching files",
-  "iter.previous": "Previous release",
-  "iter.next": "Next release",
-  "d.dec13": "Dec 13",
-  "d.dec14": "Dec 14",
-  "dl.preparing": "Starting download",
-  "dl.started": "Download started",
-  "dl.fb.win.setup": "Run the installer once finished — includes all 8 languages and runtime.",
-  "dl.fb.win.port": "Extract the ZIP anywhere and run ParcelZip.exe — no installation needed.",
-  "dl.fb.win.lite": "Extract and run ParcelZip.exe (requires .NET 10 Desktop Runtime).",
-  "dl.fb.copysha": "Copy SHA-256",
-  "dl.fb.copied": "SHA-256 copied",
-  "dl.fb.retry": "Restart download"
- },
- "lanes": {
-  "engine": "Engine",
-  "integration": "System",
-  "security": "Security",
-  "preview": "Preview",
-  "workspace": "Workspace",
-  "delivery": "Delivery"
- },
- "f": {
-  "e7z": [
-   "7-Zip 26.02 engine",
-   "Official 7-Zip on both platforms, checksum-verified at build time, for 60+ archive and disk image formats."
+  "name": "English",
+  "html": "en",
+  "img": "en",
+  "ui": {
+    "nav.map": "Feature map",
+    "nav.flow": "How it flows",
+    "nav.arch": "Architecture",
+    "nav.iter": "Releases",
+    "nav.dl": "Download",
+    "hero.h1": "Open archives.<br>Even the hidden ones.",
+    "hero.tag": "Beyond extraction.",
+    "meta.title": "Free archive manager for macOS and Windows",
+    "hero.lede": "Opens archives disguised as videos and images without renaming, unwraps nested archives in one click, and previews photos, RAW, Office files and subtitles without extracting.",
+    "hero.dl.mac": "Download for macOS",
+    "hero.dl.win": "Download for Windows",
+    "hero.other.mac": "Windows and other builds →",
+    "hero.other.win": "macOS and other builds →",
+    "hero.req": "macOS 14+ Apple silicon · Windows 10/11 x64 · Free, GPL-3.0 · 7-Zip 26.02 engine",
+    "sc.s0": "Inspecting…",
+    "sc.s1": "Hidden ZIP64 found",
+    "sc.s2": "3 layers open",
+    "sc.eocd": "EOCD found from the tail, usually under 1 ms",
+    "sc.a1": "Unwrap all layers",
+    "sc.a2": "Strip disguise",
+    "sc.a3": "Test CRC",
+    "shot.alt": "ParcelZip three-pane workspace",
+    "map.h": "40 capabilities, six areas",
+    "map.p": "Drag the timeline to see what each release could do. Pick any item for details.",
+    "map.asof": "As of {v} · {n} features",
+    "map.planned": "Planned",
+    "map.indev": "In development",
+    "map.since": "Since {v}",
+    "map.next": "Next",
+    "flow.h": "From right-click to finished extract",
+    "flow.p": "Pick a scenario and watch the path it takes through the app, on macOS or Windows.",
+    "flow.c0": "Entry",
+    "flow.c1": "Route",
+    "flow.c2": "Workspace",
+    "flow.c3": "Action",
+    "flow.c4": "Result",
+    "e.extract": "extract",
+    "e.open": "open",
+    "e.openui": "open UI",
+    "e.enc": "encrypted",
+    "e.unwrap": "unwrap",
+    "e.cfg": "configures",
+    "arch.h": "Two platform apps, one design",
+    "arch.p": "The same layers and services in Swift and C#, sharing tests, tooling and the 7-Zip engine.",
+    "arch.shared": "Shared and infrastructure",
+    "arch.play": "Trace an extract",
+    "arch.hint": "Hover a module to see what it does.",
+    "iter.h": "What each release changed",
+    "iter.p": "Where each release started, what changed, and where it ended up.",
+    "iter.before": "Before",
+    "iter.changed": "What changed",
+    "iter.after": "After",
+    "iter.play": "▶ Play all",
+    "iter.current": "current",
+    "t.add": "New",
+    "t.imp": "Improved",
+    "t.fix": "Fixed",
+    "t.ref": "Refactor",
+    "t.perf": "Speed",
+    "d.dec7": "Dec 7",
+    "d.dec8": "Dec 8",
+    "d.dec9": "Dec 9",
+    "d.dec10": "Dec 10",
+    "d.prog": "In progress",
+    "dl.h": "Download ParcelZip {rel}",
+    "dl.p": "Released {date}. Every file ships with a SHA-256 checksum.",
+    "dl.chip": "Apple silicon",
+    "dl.mac.d": "App + Finder extension",
+    "dl.win.t": "Installer",
+    "dl.win.d": "Self-contained, nothing else needed",
+    "dl.port.t": "Portable",
+    "dl.port.d": "Unzip and run",
+    "dl.lite.t": "Lightweight",
+    "dl.lite.d": "Needs .NET 10 Desktop Runtime",
+    "dl.rec": "For this computer",
+    "dl.planned": "planned",
+    "dl.sums": "SHA-256 checksums",
+    "ft.engine": "Powered by 7-Zip 26.02",
+    "ft.all": "All releases",
+    "ft.issue": "Report an issue",
+    "lang": "Language",
+    "dl.review": "under review",
+    "hero.badge": "What’s new in {v}: {t}",
+    "dl.pm.h": "Install with a package manager",
+    "dl.brew.trust": "brew trust only needs to run once. The install command also clears the quarantine flag.",
+    "dl.step.trust": "Trust the tap",
+    "dl.step.wait": "Awaiting approval",
+    "dl.up": "Update",
+    "dl.src.pr": "View PR",
+    "dl.step.install": "Install",
+    "dl.step.tap": "Add the bucket",
+    "dl.scoop.note": "Turn on the right-click menu in Settings. scoop uninstall removes it again.",
+    "ft.tag": "An open-source desktop archive manager for macOS and Windows.",
+    "ft.product": "Product",
+    "ft.res": "Resources",
+    "ft.src": "Source code",
+    "ft.license": "License",
+    "nav.menu": "Menu",
+    "nav.skip": "Skip to content",
+    "ui.copy": "Copy",
+    "dl.note": "First launch from the DMG: ParcelZip isn’t notarized by Apple, so macOS asks you to confirm it once. Open ParcelZip, then go to System Settings → Privacy & Security and click Open Anyway.",
+    "flow.step": "Step {i} of {n}",
+    "flow.play": "Play",
+    "flow.pause": "Pause",
+    "flow.replay": "Replay",
+    "shot.l1": "Tree: nested archives, layer by layer",
+    "shot.l2": "File list: browse without extracting",
+    "shot.l3": "Preview: RAW, Office, subtitles in one click",
+    "egg.h": "Keep scrolling to extract the last layer",
+    "egg.t": "You’ve reached the innermost layer.",
+    "egg.s": "Nothing left to extract. Thanks for scrolling all the way down.",
+    "arch.tap": "Tap a module to see what it does.",
+    "dl.wg.s1": "Submitted",
+    "dl.wg.s2": "Automated checks passed",
+    "dl.wg.s3": "Microsoft review",
+    "dl.wg.s4": "In winget",
+    "dl.wg.m0": "Packed and waiting at Microsoft's review desk. Give it a poke.",
+    "dl.wg.m1": "Poking doesn't make review faster, but thanks for caring.",
+    "dl.wg.m2": "Still in line. It's a very patient parcel.",
+    "dl.wg.m3": "Need it today? Scoop already works.",
+    "dl.wg.go": "Switch to Scoop",
+    "dl.wg.poke": "Poke the parcel",
+    "dl.note2": "Advanced: if you trust this build, you can clear the quarantine flag in Terminal instead:",
+    "dl.src": "Source",
+    "nav.feat": "Features",
+    "feat.h": "Beyond extraction",
+    "feat.p": "Three things ordinary archive tools can't do, plus the details you'll use every day.",
+    "fx1.t": "Disguised archives, opened as they are",
+    "fx1.d": "Archives hidden in .mp4, .jpg or extension-less files are found, opened and repaired without renaming.",
+    "fx1.b1": "Found from the file's tail, usually in under 1 ms",
+    "fx1.b2": "Strip the disguise into a clean archive any tool opens",
+    "fx1.b3": "Check every CRC to confirm the files are intact",
+    "fx2.t": "Nested archives, one click to the core",
+    "fx2.d": "Browse the layers like folders, or extract straight to the innermost files in one go.",
+    "fx2.b1": "Any mix of ZIP, 7z and RAR",
+    "fx2.b2": "Remembers the password of each layer",
+    "fx2.b3": "Intermediate archives are cleaned up afterwards",
+    "fx3.t": "Look inside without extracting",
+    "fx3.d": "Photos, RAW, PDF, Office, subtitles, fonts and code preview the moment you select them.",
+    "fx3.b1": "Reads only the selected file, never the whole archive",
+    "fx3.b2": "The filmstrip shows each file's content and format",
+    "fx3.b3": "Full-window preview; arrow keys step through files",
+    "fxv.open": "Open",
+    "fxv.files": "files",
+    "f8.1t": "Code highlighting",
+    "f8.1d": "36 languages, the same light and dark colours on both platforms.",
+    "f8.2t": "Smart extract",
+    "f8.2d": "A single top-level folder comes out as is, never wrapped in another.",
+    "f8.3t": "Fix garbled names",
+    "f8.3d": "Switch between GBK, Shift-JIS, Big5 and EUC-KR at any time.",
+    "f8.4t": "Passwords stay private",
+    "f8.4d": "Handed to 7-Zip over standard input, not on the command line.",
+    "f8.5t": "Download origin kept",
+    "f8.5d": "Extracted files keep the quarantine or Mark-of-the-Web flag.",
+    "f8.6t": "Right-click ready",
+    "f8.6d": "Extract, compress and test from the Finder or Explorer menu.",
+    "f8.7t": "Desktop apps for both platforms",
+    "f8.7d": "Native Swift on macOS, .NET 10 + WebView2 on Windows, 8 languages, light and dark mode.",
+    "f8.8t": "Free and open source",
+    "f8.8d": "GPL-3.0, with the official 7-Zip 26.02 engine inside.",
+    "pvx.h": "What preview can show",
+    "pvx.p": "Select a file and see it as it is meant to look. Markdown, lyrics, subtitles and tables switch between rendered and source views.",
+    "pvx.code.t": "Code",
+    "pvx.code.d": "Syntax highlighting for 36 languages, with line numbers",
+    "pvx.md.t": "Markdown",
+    "pvx.md.d": "Headings, lists, tables and code blocks, laid out",
+    "pvx.lrc.t": "Lyrics",
+    "pvx.lrc.d": "Line by line on the timeline, with title, artist and album",
+    "pvx.sub.t": "Subtitles",
+    "pvx.sub.d": "Every cue with its timing and text",
+    "pvx.csv.t": "Tables",
+    "pvx.csv.d": "CSV and TSV shown as a table",
+    "pvx.img.t": "Images and RAW",
+    "pvx.img.d": "Common formats, PSD, animated images and camera RAW",
+    "pvx.doc.t": "PDF and Office",
+    "pvx.doc.d": "PDF as it is; Word, Excel and PowerPoint as text",
+    "pvx.font.t": "Fonts",
+    "pvx.font.d": "A type specimen of the font",
+    "pvx.render": "Rendered",
+    "pvx.source": "Source",
+    "pvx.ti": "Title",
+    "pvx.ar": "Artist",
+    "pvx.al": "Album",
+    "pvx.foot": "Audio and video play right in the preview. Any other file shows an info card, or its bytes in HEX.",
+    "pvx.csvinfo": "3 columns · 6 rows",
+    "pvx.res": "Resolution",
+    "d.dec11": "Dec 11",
+    "d.dec12": "Dec 12",
+    "film.eb": "Product film",
+    "film.h": "Two archives, hidden in one photo.",
+    "film.hint": "Scroll to watch the film",
+    "film.play": "Play the film",
+    "film.pause": "Pause",
+    "film.resume": "Resume",
+    "film.replay": "Replay",
+    "film.full": "Full screen",
+    "film.seek": "Playback position",
+    "gk.h": "Opening the Mac app for the first time: allow it once",
+    "gk.p": "ParcelZip isn’t notarized by Apple, so macOS blocks it the first time it opens. Allow it once with the three steps below; after that it opens normally. Installs through Homebrew skip this.",
+    "gk.s1": "Double-click ParcelZip. When the alert appears, click Done, not the blue Move to Trash.",
+    "gk.s2": "Open System Settings → Privacy & Security, scroll down to Security and click Open Anyway.",
+    "gk.s3": "Click Open Anyway again in the confirmation, then enter your login password or use Touch ID.",
+    "gk.t": "Your download has started. macOS will block the first launch once:",
+    "gk.more": "See the illustrated steps →",
+    "gk.close": "Close",
+    "gk.m.title": "“ParcelZip.app” Not Opened",
+    "gk.m.trash": "Move to Trash",
+    "gk.m.done": "Done",
+    "gk.m.ps": "Privacy & Security",
+    "gk.m.sec": "Security",
+    "gk.m.blocked": "“ParcelZip.app” was blocked to protect your Mac.",
+    "gk.m.open": "Open Anyway",
+    "gk.m.q": "Open “ParcelZip.app”?",
+    "hero.sys": "macOS 14+ Apple silicon · Windows 10/11 x64",
+    "hero.rel": "Released {date}",
+    "hero.lic": "Free and open source · GPL-3.0",
+    "film.c1": "Spot the disguise",
+    "film.c2": "Layer by layer",
+    "film.c3": "Instant preview",
+    "film.c4": "macOS and Windows",
+    "film.chap": "Chapters",
+    "hero.dl.all": "See all downloads",
+    "hero.note.intel": "The Mac version currently needs an Apple silicon Mac.",
+    "hero.note.mobile": "ParcelZip is a desktop app. Download it on a Mac or Windows PC.",
+    "hero.copy.link": "Copy link for desktop",
+    "hero.copy.done": "Link copied",
+    "hero.note.other": "This system isn’t supported yet. ParcelZip runs on macOS and Windows.",
+    "next.state": "Interactive showcase · Icons, gallery & search",
+    "next.h": "Find photos inside archives",
+    "next.grid": "Large icons",
+    "next.gridText": "Image folders switch to a thumbnail grid automatically. Drag the slider to resize the icons.",
+    "next.gallery": "Gallery",
+    "next.galleryText": "Select a thumbnail to see it at a larger size. Use the arrows to browse photos inside the archive.",
+    "next.search": "Nested search",
+    "next.searchText": "Search by filename across nested archives and see the full path to each match.",
+    "next.demo": "Interactive archive browsing preview",
+    "next.prev": "Previous image",
+    "next.forward": "Next image",
+    "next.size": "Thumbnail size",
+    "next.empty": "No matching files",
+    "iter.previous": "Previous release",
+    "iter.next": "Next release",
+    "d.dec13": "Dec 13",
+    "d.dec14": "Dec 14",
+    "d.dec15": "Dec 15",
+    "dl.preparing": "Starting download",
+    "dl.started": "Download started",
+    "dl.fb.win.setup": "Run the installer once finished — includes all 8 languages and runtime.",
+    "dl.fb.win.port": "Extract the ZIP anywhere and run ParcelZip.exe — no installation needed.",
+    "dl.fb.win.lite": "Extract and run ParcelZip.exe (requires .NET 10 Desktop Runtime).",
+    "dl.fb.copysha": "Copy SHA-256",
+    "dl.fb.copied": "SHA-256 copied",
+    "dl.fb.retry": "Restart download"
+  },
+  "lanes": {
+    "engine": "Engine",
+    "integration": "System",
+    "security": "Security",
+    "preview": "Preview",
+    "workspace": "Workspace",
+    "delivery": "Delivery"
+  },
+  "f": {
+    "e7z": [
+      "7-Zip 26.02 engine",
+      "Official 7-Zip on both platforms, checksum-verified at build time, for 60+ archive and disk image formats."
+    ],
+    "fastzip": [
+      "Native ZIP fast path",
+      "Plain ZIPs use a native multi-threaded path with password pre-check; other methods fall back to 7-Zip. Hot paths moved to C in 1.3.7."
+    ],
+    "polyglot": [
+      "Disguised archives",
+      "Finds ZIP from the file tail and scans for 7z and RAR signatures, so archives behind videos or images open directly. Office files are never flagged."
+    ],
+    "nested": [
+      "Recursive unpack",
+      "Step into inner archives, or unwrap to the core in one go. Temp layers are cleaned and disk space is checked first."
+    ],
+    "smart": [
+      "Smart extract",
+      "Single-root archives extract in place, multi-item ones get a folder. Conflicts: keep both, skip or overwrite, never the source."
+    ],
+    "repair": [
+      "Strip and salvage",
+      "Mode 1 strips extra bytes and fixes offsets; Mode 2 salvages intact files from damaged archives with a report."
+    ],
+    "encoding": [
+      "Filename encoding",
+      "Switch UTF-8, GBK, Shift-JIS, Big5, EUC-KR in one click. macOS auto-detects legacy code pages since 1.3.6."
+    ],
+    "create": [
+      "Create and edit",
+      "Create zip, 7z and tar with AES-256, encrypted names and split volumes; rename or delete inside zip, 7z and tar."
+    ],
+    "sfx": [
+      "SFX .exe and comments",
+      "Turn a 7z into a self-extracting Windows .exe on either platform; view ZIP and RAR comments and edit ZIP comments, with legacy encodings decoded."
+    ],
+    "finder": [
+      "Finder extension",
+      "Submenu or flat layout. Disguised files get extract actions, and split volumes appear once."
+    ],
+    "explorer": [
+      "Windows 11 menu",
+      "Native top-level menu written in C++20, no .NET inside Explorer, with a classic menu fallback."
+    ],
+    "ipc": [
+      "Single instance",
+      "Shell commands are handed to the running app. Commands are signed since 1.3.3."
+    ],
+    "slip": [
+      "Zip Slip guards",
+      "Blocks path traversal, chained symlinks and reparse points, DOS reserved names and NTFS alternate streams."
+    ],
+    "pwd": [
+      "Passwords in memory",
+      "Passwords never touch disk or the Keychain. They live only for the current window or batch."
+    ],
+    "bomb": [
+      "Zip bomb cap",
+      "Streaming previews cap at 512 MB, and HTML previews run in an offline sandbox."
+    ],
+    "motw": [
+      "Download provenance",
+      "Extracted files inherit the archive’s download mark (Mark-of-the-Web on Windows)."
+    ],
+    "hmac": [
+      "Signed commands",
+      "Commands from the shell extension are HMAC-SHA256 signed; forged ones are ignored."
+    ],
+    "inspect": [
+      "Instant preview",
+      "Reads only the selected entry on demand, never the whole archive."
+    ],
+    "ql": [
+      "Quick Look",
+      "Space opens system Quick Look on macOS, or the full-window lightbox if you prefer."
+    ],
+    "raw": [
+      "Animated and RAW",
+      "Animated GIF, WebP and APNG, plus camera RAW such as CR3, NEF, ARW and DNG."
+    ],
+    "lyrics": [
+      "Subtitles and hex",
+      "LRC, SRT, ASS, VTT and more; unknown files open in a hex inspector."
+    ],
+    "film": [
+      "Filmstrip and lightbox",
+      "Bottom filmstrip of every file (photos, PDF pages, the first lines of text and code, each with a format badge) and a full-window lightbox with arrow-key paging and file details."
+    ],
+    "hl": [
+      "Syntax highlighting",
+      "Code and text previews in GitHub's light and dark colours, 36 languages, identical on macOS and Windows."
+    ],
+    "office": [
+      "Office and fonts",
+      "DOCX, XLSX, PPTX, ODF, CSV and font specimens, with sheet tabs and slide cards."
+    ],
+    "cache": [
+      "Preview cache",
+      "Previews and ZIP directory indexes are cached in memory, so revisits are fast."
+    ],
+    "panes": [
+      "Three panes",
+      "Folder tree, file list and preview, each collapsible, with adjustable widths."
+    ],
+    "crumb": [
+      "Breadcrumbs",
+      "Breadcrumbs show the current layer and folder; click to jump back out."
+    ],
+    "hud": [
+      "Windows and HUD",
+      "Multiple windows; since 1.3.4 a compact HUD shows progress for direct extraction."
+    ],
+    "dbl": [
+      "Double-click action",
+      "Double-click opens the app, smart-extracts, or extracts to a named folder, with no window flash."
+    ],
+    "i18n": [
+      "8 languages",
+      "English, Simplified and Traditional Chinese, Japanese, Korean, German, French, Spanish, switched live, menus included."
+    ],
+    "theme": [
+      "Light and dark",
+      "Follow the system, or pin light or dark."
+    ],
+    "pkgs": [
+      "DMG and Windows builds",
+      "A macOS DMG; Windows installer, portable and an ~8 MB lightweight build."
+    ],
+    "ci": [
+      "CI and test corpus",
+      "GitHub Actions builds both platforms, and both test against one synthetic corpus."
+    ],
+    "bench": [
+      "Benchmarks",
+      "Reproducible 10k and 100k entry benchmarks to run on your own hardware."
+    ],
+    "notary": [
+      "Notarization",
+      "With a Developer ID the DMG can be signed and notarized; default builds are ad-hoc signed."
+    ],
+    "pm": [
+      "Package managers",
+      "Install with Homebrew or Scoop in one line; winget is under review."
+    ],
+    "assoc": [
+      "File associations",
+      "See which app opens each archive format and switch defaults with one confirmation; on Windows, formats owned by other apps open the right Settings page."
+    ],
+    "gallery": [
+      "Icons and gallery",
+      "Image folders switch to a thumbnail grid automatically with a continuous size slider, gallery browsing, and opt-in solid archive thumbnails."
+    ],
+    "advsearch": [
+      "Nested and advanced search",
+      "Filter by extension, size and date across up to 4 nested archive levels, and jump straight to the original folder."
+    ],
+    "tasks": [
+      "Tasks and partial extract",
+      "Extract only selected entries, inspect destination and temp disk headroom, and cancel queued jobs."
+    ]
+  },
+  "n": {
+    "ctx": [
+      "Context menu",
+      "Finder · submenu or flat",
+      "Explorer · Win11 top level"
+    ],
+    "dbl": [
+      "Double-click",
+      "File association"
+    ],
+    "open": [
+      "Open a file",
+      "⌘O · ⇧⌘O new window · drop",
+      "Ctrl+O · Ctrl+Shift+O · drop"
+    ],
+    "new": [
+      "New archive",
+      "⌘N · or right-click Compress",
+      "Ctrl+N · or right-click Compress"
+    ],
+    "set": [
+      "Settings",
+      "⌘, · language · theme · menus",
+      "Ctrl+, · language · theme · menus"
+    ],
+    "cmd": [
+      "11 shell commands",
+      "Open · extract ×5 · test · repair · compress"
+    ],
+    "route": [
+      "Double-click action",
+      "Open · smart extract · named folder"
+    ],
+    "detect": [
+      "Detect format",
+      "Tail EOCD · 7z / RAR signatures"
+    ],
+    "head": [
+      "Headless extract",
+      "No main window"
+    ],
+    "win": [
+      "Main window",
+      "Breadcrumbs · toolbar · encoding"
+    ],
+    "pwd": [
+      "Password",
+      "Memory only · pre-checked"
+    ],
+    "pv": [
+      "Select → preview",
+      "Single-entry stream · filmstrip"
+    ],
+    "space": [
+      "Space",
+      "Quick Look (default) / lightbox",
+      "Full-window lightbox · arrow keys"
+    ],
+    "nest": [
+      "Step in / unwrap all",
+      "⌘↑ goes back",
+      "Backspace / Alt+↑ back"
+    ],
+    "ext": [
+      "Extract / drag out",
+      "Smart · here · folder · custom"
+    ],
+    "rep": [
+      "Repair",
+      "Mode 1 strip · Mode 2 salvage"
+    ],
+    "edit": [
+      "Edit in place",
+      "Add, rename, delete"
+    ],
+    "crt": [
+      "Create sheet",
+      "Format · level · AES-256 · split"
+    ],
+    "done": [
+      "Done",
+      "Reveal in Finder · summary",
+      "Reveal in Explorer · summary"
+    ],
+    "hud": [
+      "Progress",
+      "Overlay / compact HUD"
+    ],
+    "conf": [
+      "Conflicts",
+      "Keep both · skip · overwrite"
+    ],
+    "rpt": [
+      "Report + CRC",
+      "Copyable per-entry report"
+    ],
+    "gen": [
+      "New archive",
+      "Split / encrypted"
+    ]
+  },
+  "sc": {
+    "video": [
+      "Open a disguised video",
+      "The .mp4 is recognised as an archive, the password is checked in memory, files go out with the conflict policy you chose."
+    ],
+    "ctx": [
+      "Right-click extract",
+      "A signed command reaches the app, which extracts without opening a window and shows a compact HUD."
+    ],
+    "dbl": [
+      "Double-click extract",
+      "With the double-click action set to extract, the archive unpacks in place without opening the app."
+    ],
+    "nest": [
+      "Unwrap nested",
+      "Each inner archive opens as a new layer; one click unwraps everything and removes temp files."
+    ],
+    "pv": [
+      "Preview only",
+      "Only the selected entry is read. Space opens Quick Look or the lightbox."
+    ],
+    "rep": [
+      "Repair a broken one",
+      "Strip the disguise into a clean archive, or salvage what is intact with a report."
+    ],
+    "new": [
+      "Create encrypted",
+      "Pick format, level, AES-256 and split size; 7-Zip writes the archive."
+    ]
+  },
+  "al": [
+    "Shell entry",
+    "App host",
+    "Interface",
+    "State",
+    "Core services",
+    "Engines",
+    "OS frameworks"
   ],
-  "fastzip": [
-   "Native ZIP fast path",
-   "Plain ZIPs use a native multi-threaded path with password pre-check; other methods fall back to 7-Zip. Hot paths moved to C in 1.3.7."
-  ],
-  "polyglot": [
-   "Disguised archives",
-   "Finds ZIP from the file tail and scans for 7z and RAR signatures, so archives behind videos or images open directly. Office files are never flagged."
-  ],
-  "nested": [
-   "Recursive unpack",
-   "Step into inner archives, or unwrap to the core in one go. Temp layers are cleaned and disk space is checked first."
-  ],
-  "smart": [
-   "Smart extract",
-   "Single-root archives extract in place, multi-item ones get a folder. Conflicts: keep both, skip or overwrite, never the source."
-  ],
-  "repair": [
-   "Strip and salvage",
-   "Mode 1 strips extra bytes and fixes offsets; Mode 2 salvages intact files from damaged archives with a report."
-  ],
-  "encoding": [
-   "Filename encoding",
-   "Switch UTF-8, GBK, Shift-JIS, Big5, EUC-KR in one click. macOS auto-detects legacy code pages since 1.3.6."
-  ],
-  "create": [
-   "Create and edit",
-   "Create zip, 7z and tar with AES-256, encrypted names and split volumes; rename or delete inside zip, 7z and tar."
-  ],
-  "sfx": [
-   "SFX .exe and comments",
-   "Turn a 7z into a self-extracting Windows .exe on either platform; view ZIP and RAR comments and edit ZIP comments, with legacy encodings decoded."
-  ],
-  "finder": [
-   "Finder extension",
-   "Submenu or flat layout. Disguised files get extract actions, and split volumes appear once."
-  ],
-  "explorer": [
-   "Windows 11 menu",
-   "Native top-level menu written in C++20, no .NET inside Explorer, with a classic menu fallback."
-  ],
-  "ipc": [
-   "Single instance",
-   "Shell commands are handed to the running app. Commands are signed since 1.3.3."
-  ],
-  "slip": [
-   "Zip Slip guards",
-   "Blocks path traversal, chained symlinks and reparse points, DOS reserved names and NTFS alternate streams."
-  ],
-  "pwd": [
-   "Passwords in memory",
-   "Passwords never touch disk or the Keychain. They live only for the current window or batch."
-  ],
-  "bomb": [
-   "Zip bomb cap",
-   "Streaming previews cap at 512 MB, and HTML previews run in an offline sandbox."
-  ],
-  "motw": [
-   "Download provenance",
-   "Extracted files inherit the archive’s download mark (Mark-of-the-Web on Windows)."
-  ],
-  "hmac": [
-   "Signed commands",
-   "Commands from the shell extension are HMAC-SHA256 signed; forged ones are ignored."
-  ],
-  "inspect": [
-   "Instant preview",
-   "Reads only the selected entry on demand, never the whole archive."
-  ],
-  "ql": [
-   "Quick Look",
-   "Space opens system Quick Look on macOS, or the full-window lightbox if you prefer."
-  ],
-  "raw": [
-   "Animated and RAW",
-   "Animated GIF, WebP and APNG, plus camera RAW such as CR3, NEF, ARW and DNG."
-  ],
-  "lyrics": [
-   "Subtitles and hex",
-   "LRC, SRT, ASS, VTT and more; unknown files open in a hex inspector."
-  ],
-  "film": [
-   "Filmstrip and lightbox",
-   "Bottom filmstrip of every file (photos, PDF pages, the first lines of text and code, each with a format badge) and a full-window lightbox with arrow-key paging and file details."
-  ],
-  "hl": [
-   "Syntax highlighting",
-   "Code and text previews in GitHub's light and dark colours, 36 languages, identical on macOS and Windows."
-  ],
-  "office": [
-   "Office and fonts",
-   "DOCX, XLSX, PPTX, ODF, CSV and font specimens, with sheet tabs and slide cards."
-  ],
-  "cache": [
-   "Preview cache",
-   "Previews and ZIP directory indexes are cached in memory, so revisits are fast."
-  ],
-  "panes": [
-   "Three panes",
-   "Folder tree, file list and preview, each collapsible, with adjustable widths."
-  ],
-  "crumb": [
-   "Breadcrumbs",
-   "Breadcrumbs show the current layer and folder; click to jump back out."
-  ],
-  "hud": [
-   "Windows and HUD",
-   "Multiple windows; since 1.3.4 a compact HUD shows progress for direct extraction."
-  ],
-  "dbl": [
-   "Double-click action",
-   "Double-click opens the app, smart-extracts, or extracts to a named folder, with no window flash."
-  ],
-  "i18n": [
-   "8 languages",
-   "English, Simplified and Traditional Chinese, Japanese, Korean, German, French, Spanish, switched live, menus included."
-  ],
-  "theme": [
-   "Light and dark",
-   "Follow the system, or pin light or dark."
-  ],
-  "pkgs": [
-   "DMG and Windows builds",
-   "A macOS DMG; Windows installer, portable and an ~8 MB lightweight build."
-  ],
-  "ci": [
-   "CI and test corpus",
-   "GitHub Actions builds both platforms, and both test against one synthetic corpus."
-  ],
-  "bench": [
-   "Benchmarks",
-   "Reproducible 10k and 100k entry benchmarks to run on your own hardware."
-  ],
-  "notary": [
-   "Notarization",
-   "With a Developer ID the DMG can be signed and notarized; default builds are ad-hoc signed."
-  ],
-  "pm": [
-   "Package managers",
-   "Install with Homebrew or Scoop in one line; winget is under review."
-  ],
-  "assoc": [
-   "File associations",
-   "See which app opens each archive format and switch defaults with one confirmation; on Windows, formats owned by other apps open the right Settings page."
-  ],
-  "gallery": [
-   "Icons and gallery",
-   "Image folders switch to a thumbnail grid automatically with a continuous size slider, gallery browsing, and opt-in solid archive thumbnails."
-  ],
-  "advsearch": [
-   "Nested and advanced search",
-   "Filter by extension, size and date across up to 4 nested archive levels, and jump straight to the original folder."
-  ],
-  "tasks": [
-   "Tasks and partial extract",
-   "Extract only selected entries, inspect destination and temp disk headroom, and cancel queued jobs."
+  "am": {
+    "m-fs": "Sandboxed Finder extension",
+    "m-prefs": "Menu style, language, IPC key",
+    "m-app": "Window routing, URL commands, double-click",
+    "m-ui": "Panes, list, preview, lightbox, filmstrip",
+    "m-hud": "Progress for headless extract",
+    "m-vm": "State hub for each window",
+    "m-core": "Smart extract, repair, nested workspace, preview cache",
+    "m-shared": "Disguise detector, L10n, signed command bridge",
+    "m-fast": "Multi-threaded ZIP with a C hot path",
+    "m-7z": "Official 7-Zip CLI as a subprocess",
+    "m-sys": "System preview, images, media",
+    "w-shell": "C++20 IExplorerCommand inside explorer.exe",
+    "w-prefs": "Reads the shared settings JSON",
+    "w-prog": "Launch arguments, headless extract",
+    "w-ipc": "Named-pipe single instance",
+    "w-web": "Frameless Win32 window with an HTML/JS UI",
+    "w-hud": "Progress for headless extract",
+    "w-bridge": "67 message types, state hub",
+    "w-core": "Same services in C#, plus path sanitizer and Office preview",
+    "w-fast": "Multi-threaded ZIP",
+    "w-7z": "Official 7-Zip binaries",
+    "w-sys": "Image decoding, shell, rendering",
+    "s-tools": "Icons, catalogs, test corpus, benchmarks",
+    "s-tests": "End-to-end and unit tests",
+    "s-ci": "macos-15 and windows-latest",
+    "s-build": "DMG, Inno Setup installer, portable ZIPs"
+  },
+  "it": [
+    {
+      "t": "A native macOS debut",
+      "s": "A native Apple silicon app built around opening disguised archives, with recursive unpack, 8 languages and an open-source license on day one.",
+      "b": [
+        "Empty repository"
+      ],
+      "c": [
+        "Three panes + Finder menu",
+        "Disguised archive detection",
+        "Nested browsing + recursive unpack",
+        "Smart extract with conflict policy",
+        "7-Zip 26.00 → 26.02",
+        "Split view rewritten twice",
+        "8 languages + GPL-3.0"
+      ],
+      "a": [
+        "macOS only",
+        "7-Zip 26.02",
+        "8 languages"
+      ]
+    },
+    {
+      "t": "Configurable layout, richer preview",
+      "s": "The file list opens wide and layout becomes configurable; preview gains animated images, camera RAW and Markdown; first DMG.",
+      "b": [
+        "Narrow file list",
+        "Basic preview"
+      ],
+      "c": [
+        "Center list opens wide",
+        "Sidebar and preview widths configurable",
+        "Animated, RAW, Markdown preview",
+        "Embedded Quick Look fallback",
+        "DMG packaging"
+      ],
+      "a": [
+        "Configurable layout",
+        "First DMG"
+      ]
+    },
+    {
+      "t": "Windows arrives",
+      "s": "One commit brings a full Windows 10/11 app: .NET 10 + WebView2 UI, a C++20 shell extension, and preview parity.",
+      "b": [
+        "macOS only",
+        "Preview varies"
+      ],
+      "c": [
+        "Windows 10/11 desktop app",
+        "Windows 11 context menu",
+        "Filmstrip + lightbox",
+        "Subtitles, hex, details footer",
+        "Zip Slip and reparse guards",
+        "Installer, portable, lightweight"
+      ],
+      "a": [
+        "macOS + Windows",
+        "Preview parity"
+      ]
+    },
+    {
+      "t": "One repo, two platforms aligned",
+      "s": "1.3.0 to 1.3.2: code reorganized into macos / windows / shared, Office previews added, double-click becomes configurable, Space returns to Quick Look.",
+      "b": [
+        "Two separate trees",
+        "Space opens lightbox"
+      ],
+      "c": [
+        "Monorepo macos / windows / shared",
+        "Office, ODF, font, CSV preview",
+        "Three double-click actions",
+        "Light / dark themes",
+        "Space defaults to Quick Look",
+        "Filmstrip slide-in glitch"
+      ],
+      "a": [
+        "Monorepo",
+        "Feature parity"
+      ]
+    },
+    {
+      "t": "Security hardening",
+      "s": "A full security pass: signed shell commands, download marks on extracted files, and Office files no longer mistaken for disguised archives.",
+      "b": [
+        "Unsigned shell commands",
+        "Jumpy preview footer"
+      ],
+      "c": [
+        "HMAC-signed shell commands",
+        "Mark-of-the-Web propagation",
+        "Office no longer flagged",
+        "Preview footer jitter",
+        "Unified bilingual README"
+      ],
+      "a": [
+        "Trusted commands",
+        "Provenance kept"
+      ]
+    },
+    {
+      "t": "Native FastZip",
+      "s": "A multi-threaded ZIP extractor runs ahead of 7-Zip with password pre-check; direct extraction gets a compact HUD and previews stop flickering.",
+      "b": [
+        "All ZIPs via 7-Zip",
+        "Preview flicker"
+      ],
+      "c": [
+        "Multi-threaded native ZIP",
+        "Password pre-check",
+        "Compact extract HUD",
+        "Flicker-free preview"
+      ],
+      "a": [
+        "Native ZIP fast path",
+        "7-Zip as fallback"
+      ]
+    },
+    {
+      "t": "Quality and CI",
+      "s": "GitHub Actions, a shared test corpus and a benchmark harness for both platforms; builds fixed for older Xcode.",
+      "b": [
+        "Local testing only"
+      ],
+      "c": [
+        "Two-platform CI",
+        "Shared synthetic corpus",
+        "10k / 100k benchmarks",
+        "Optional notarization",
+        "Swift 6.1 / SDK 15.5 build"
+      ],
+      "a": [
+        "Every push verified"
+      ]
+    },
+    {
+      "t": "Format fixes",
+      "s": "Split volumes and .tar.bz2 / .tar.xz fixed; macOS now auto-detects GBK, Shift-JIS and other legacy filenames; salvage cleans up damaged staging files.",
+      "b": [
+        "Manual code pages",
+        "Some tar names wrong"
+      ],
+      "c": [
+        "Split volume detection",
+        ".tar.bz2 / .tar.xz naming",
+        "Auto legacy code pages on macOS",
+        "Salvage staging cleanup"
+      ],
+      "a": [
+        "Garbled names fixed automatically"
+      ]
+    },
+    {
+      "t": "Hot paths in C",
+      "s": "FastZip’s hottest loops move to C, with matching speedups on Windows.",
+      "b": [
+        "Swift / C# hot paths"
+      ],
+      "c": [
+        "FastZipAccel.c hot path",
+        "Windows hot path speedup",
+        "Benchmarks cover the C path"
+      ],
+      "a": [
+        "Faster ZIP extraction"
+      ]
+    },
+    {
+      "t": "Self-extracting archives and comments",
+      "s": "Create self-extracting Windows .exe archives on either platform, view and edit archive comments, keep passwords out of process arguments, and carry download markers to extracted files.",
+      "b": [
+        "Passwords in arguments",
+        "No comment support"
+      ],
+      "c": [
+        "Windows SFX .exe from 7z",
+        "View and edit ZIP / RAR comments",
+        "Passwords sent through stdin",
+        "macOS quarantine carried over",
+        "Comments with a -- line open",
+        "Complete 8-language translations"
+      ],
+      "a": [
+        "SFX and comments on both platforms"
+      ]
+    },
+    {
+      "t": "Unified motion and interface polish",
+      "s": "One set of easing curves and durations on both platforms, image previews that crossfade instead of flashing blank, a native macOS toolbar and a sidebar that stays smooth on huge archives.",
+      "b": [
+        "Motion defined per screen",
+        "Blank frame when switching images",
+        "Windows behind macOS"
+      ],
+      "c": [
+        "Shared easing and durations, honors Reduce Motion",
+        "Image previews crossfade",
+        "Native grouped macOS toolbar",
+        "Fully lazy sidebar tree",
+        "Windows welcome cards and drop overlay",
+        "Column headers and tooltips fixed",
+        "Professional wording in 8 languages"
+      ],
+      "a": [
+        "One motion system on both platforms",
+        "Previews crossfade smoothly",
+        "Windows on par with macOS"
+      ]
+    },
+    {
+      "t": "First-run setup and file associations",
+      "s": "A five-step first-run setup and a File Associations page on both platforms. Each format shows the default app the system really uses, and nothing changes until you confirm.",
+      "b": [
+        "Defaults claimed in one click",
+        "Current default app not visible",
+        "Finder menu enabled without asking"
+      ],
+      "c": [
+        "Five-step first-run setup, skippable and resumable",
+        "File Associations page with live system state",
+        "Choose all, common or single formats",
+        "Windows Settings deep link for formats other apps own",
+        "Finder menu enabled only after you confirm",
+        "Repair registration, clean uninstall"
+      ],
+      "a": [
+        "Defaults change only when you confirm",
+        "Both platforms show the real system state"
+      ]
+    },
+    {
+      "t": "Onboarding fixes from real-device testing",
+      "s": "Fixes found by running first-run setup end to end on a real Mac and a real Windows 11 PC: macOS confirmation prompts no longer stall setup, and both platforms report results accurately.",
+      "b": [
+        "Setup could wait forever on a prompt",
+        "Keeping the current app showed as a failure",
+        "Windows message always blamed other apps"
+      ],
+      "c": [
+        "Stops waiting after 45 s; a later confirmation still shows up",
+        "\"Keep current app\" shows as not changed",
+        "Summary no longer lists a format twice",
+        "Accurate Windows Settings message",
+        "Tighter macOS header, matching Windows icon"
+      ],
+      "a": [
+        "Setup never gets stuck",
+        "Results match what the system did"
+      ]
+    },
+    {
+      "t": "Code highlighting and content thumbnails",
+      "s": "Code and text previews are coloured the same way on macOS and Windows, and the filmstrip now shows every file: the first lines of text and code, PDF pages and a format badge on every thumbnail.",
+      "b": [
+        "Code looked like plain text",
+        "Filmstrip showed images only",
+        "Other files were blank tiles"
+      ],
+      "c": [
+        "Syntax highlighting for 36 languages, GitHub light and dark",
+        "Line numbers on macOS too",
+        "All files in the filmstrip by default",
+        "First lines of text and code, first PDF page",
+        "Format badge on every thumbnail",
+        "Steadier layouts and dark-mode fixes on Windows"
+      ],
+      "a": [
+        "Know a file before you open it",
+        "Same look on both platforms"
+      ]
+    },
+    {
+      "t": "New logo and app icon",
+      "s": "ParcelZip has a new brand: a parcel cube with an orange zip. Both apps use the new icon in the title bar, welcome screen and first-run setup, and the website now has a features section.",
+      "b": [
+        "Icon didn't match the brand",
+        "Welcome card used a generic emblem",
+        "Website didn't explain the features"
+      ],
+      "c": [
+        "New app icon on macOS and Windows",
+        "New icon in the title bar, welcome screen and setup",
+        "Arrow badge on the welcome icon while you drop a file",
+        "Website: animated logo and a features section"
+      ],
+      "a": [
+        "One look everywhere",
+        "Easier to spot in the Dock and taskbar"
+      ]
+    },
+    {
+      "t": "Clearer previews, multi-window fixes",
+      "s": "Lyrics, subtitles and Markdown task lists look the same on macOS and Windows, sizes are right for .bz2 and solid 7z archives, and every macOS window keeps its own title and toolbar.",
+      "b": [
+        "Lyrics and subtitles looked alike",
+        "Sizes were off for .bz2 and solid 7z",
+        "Later macOS windows kept the welcome toolbar"
+      ],
+      "c": [
+        "Lyric lines with blue timestamps, numbered subtitle cards",
+        "Green task boxes in Markdown",
+        "Hover on the macOS welcome buttons",
+        "Correct sizes and ratios for .bz2 and solid 7z",
+        "Each macOS window shows its own title and toolbar",
+        "Windows: extracted files keep their modified time"
+      ],
+      "a": [
+        "Same previews on both platforms",
+        "Separate controls for each macOS window"
+      ]
+    },
+    {
+      "t": "Archive sizes and system integration fixes",
+      "s": "GZIP sizes display correctly on both platforms, macOS checks ambiguous inner files, and portable Windows launches preserve the installed Explorer target.",
+      "b": [
+        "GZIP archives could show 0 B",
+        "Ordinary .bin files could trigger a nested-archive notice",
+        "A portable launch could redirect Explorer"
+      ],
+      "c": [
+        "Correct total size for .gz and .tar.gz",
+        "macOS checks ambiguous entries before showing the nested-archive notice",
+        "Windows Explorer keeps the registered application target"
+      ],
+      "a": [
+        "Correct GZIP sizes",
+        "Reliable Explorer launch target"
+      ]
+    },
+    {
+      "t": "Password retries in encrypted previews",
+      "s": "On macOS and Windows, the password dialog stays open while ParcelZip verifies the password.",
+      "b": [
+        "The dialog closed before the password was verified"
+      ],
+      "c": [
+        "Wrong passwords are flagged in the same dialog"
+      ],
+      "a": [
+        "The input is ready for another attempt",
+        "A correct password opens the preview"
+      ]
+    },
+    {
+      "t": "Large disguised archives and password dialogs",
+      "s": "ParcelZip opens ZIP archives placed deep inside videos. Password errors appear in the same dialog, and Finder brings the opened archive to the front.",
+      "b": [
+        "Large video prefixes could prevent an embedded ZIP from opening"
+      ],
+      "c": [
+        "Open ZIP archives after large video prefixes",
+        "Repeat a password attempt in the same dialog",
+        "Finder brings the requested archive forward"
+      ],
+      "a": [
+        "Open ZIP archives after large video prefixes",
+        "Repeat a password attempt in the same dialog"
+      ]
+    },
+    {
+      "t": "Passwords in nested archives",
+      "s": "After extraction, the selected image appears automatically. Reopen the same inner archive without entering its password again.",
+      "b": [
+        "Previews could stay locked after extraction"
+      ],
+      "c": [
+        "Reuse verified passwords in the open document",
+        "Read Japanese filenames in ZIP archives",
+        "Bring the requested window to the front in Explorer"
+      ],
+      "a": [
+        "The selected image refreshes as soon as it unlocks"
+      ]
+    },
+    {
+      "t": "Icons, gallery, nested search and tasks",
+      "s": "Image folders automatically open in an adjustable thumbnail grid and gallery, advanced search scans nested archives up to 4 levels deep, and the Tasks center adds partial extraction and disk headroom checks.",
+      "b": [
+        "List view only",
+        "Current-folder filter only",
+        "All-or-nothing extraction"
+      ],
+      "c": [
+        "Auto Icons & Gallery views with continuous size slider",
+        "Advanced & nested search across up to 4 archive layers",
+        "Tasks center, selected extraction & destination/temp space checks",
+        "Opt-in recent archives & manual update check",
+        "Smooth pane animations & aligned layouts on both platforms",
+        "Hardened provenance, long stdin passwords & drag-export fixes"
+      ],
+      "a": [
+        "Visual photo browsing inside archives",
+        "Cross-layer search & granular extraction"
+      ]
+    },
+    {
+      "t": "Large-archive speed, memory & smoothness",
+      "s": "Native ZIP/ZIP64 directory reading cuts 100k-entry opens to ~0.1 s, Windows streams large lists on demand, and macOS moves search and sorting off the main thread.",
+      "b": [
+        "7-Zip text parsing on every ZIP open",
+        "Full-list serialization on Windows & main-thread search on macOS"
+      ],
+      "c": [
+        "Native ZIP/ZIP64 directory reader shared across listing, preview & extract",
+        "On-demand sparse paging on Windows (~75% smaller IPC index payload)",
+        "Background debounced search, sort & initial indexing on macOS",
+        "Prioritized visible thumbnails & small-file batch extraction",
+        "Fixed WebView2 sort/search refresh, gallery scroll reset, i18n cache & 7-Zip metadata edge cases"
+      ],
+      "a": [
+        "Instant 100k–500k entry ZIP opens & ~94% faster first preview",
+        "Lower memory footprint & stutter-free browsing on both platforms"
+      ]
+    },
+    {
+      "t": "Native drag-out across both platforms",
+      "s": "Zero-latency deferred Win32 OLE drag-out with a live floating preview card on Windows, plus sidebar directory drag-out and single-pass batched drag extraction on macOS.",
+      "b": [
+        "1.6.2",
+        "Windows",
+        "macOS"
+      ],
+      "c": [
+        "Zero-latency deferred Win32 OLE drag-out (CF_HDROP + IAsyncOperation) with live click-through drag icon overlay",
+        "Sidebar folder & archive-root drag-out across both Windows and macOS",
+        "Single-pass batched multi-item drag extraction & cancellable progress HUD on macOS",
+        "Fixed nested subfolder drag-out path promotion, OLE init, and WebView2 capture conflicts on Windows"
+      ],
+      "a": [
+        "Drag files or folders straight to Desktop, Finder, or Explorer with instant visual feedback",
+        "Preserves download provenance (quarantine / Mark-of-the-Web) and avoids rescanning solid archives"
+      ]
+    },
+    {
+      "t": "Unified desktop UI redesign & cross-platform hardening",
+      "s": "A refreshed unified workspace on macOS and Windows with calibrated Inter & Noto Sans SC variable fonts, zero-flash dark startup, Per-Monitor V2 high-DPI dialogs, recursive folder merging on overwrite/skip, and broad interaction polish.",
+      "b": [
+        "1.7.0",
+        "macOS",
+        "Windows"
+      ],
+      "c": [
+        "Unified desktop UI redesign with bundled Inter & Noto Sans SC variable fonts, 40 pt custom macOS top bar with centered traffic lights, and pure-CSS gallery switching",
+        "Cursor-anchored lightbox zoom, unified 0.1×–8× zoom & preview bounds, keyboard-navigable context menus, native popover toggles, and full reduced-motion coverage",
+        "Recursive directory merge on overwrite/skip so unrelated files inside existing folders are never deleted, plus crash-abandoned staging sweep and session-scoped encrypted preview cleanup",
+        "SIGPIPE-safe stdin password transport on macOS, ACK-verified Windows single-instance IPC, STA thumbnail recovery, and stricter Windows reserved-name & 255-char path sanitization",
+        "Zero-flash dark startup, Per-Monitor V2 high-DPI HUD/dialogs & host window scaling, Inno Setup WebView2 runtime detection, and arm64-thinned 7zz on macOS"
+      ],
+      "a": [
+        "Consistent, crisp visual hierarchy and fluid motion across macOS and Windows at 100%–200% DPI",
+        "Safer folder overwrites, zero-loss IPC handoffs, and cleaner background media & temporary file lifecycles"
+      ]
+    },
+    {
+      "t": "Next",
+      "s": "In the works: this website and package managers. Homebrew and Scoop are live; winget is under review.",
+      "b": [
+        "1.7.0"
+      ],
+      "c": [
+        "Website",
+        "Homebrew tap",
+        "Scoop bucket",
+        "winget (under review)"
+      ],
+      "a": [
+        "Coming soon"
+      ]
+    }
   ]
- },
- "n": {
-  "ctx": [
-   "Context menu",
-   "Finder · submenu or flat",
-   "Explorer · Win11 top level"
-  ],
-  "dbl": [
-   "Double-click",
-   "File association"
-  ],
-  "open": [
-   "Open a file",
-   "⌘O · ⇧⌘O new window · drop",
-   "Ctrl+O · Ctrl+Shift+O · drop"
-  ],
-  "new": [
-   "New archive",
-   "⌘N · or right-click Compress",
-   "Ctrl+N · or right-click Compress"
-  ],
-  "set": [
-   "Settings",
-   "⌘, · language · theme · menus",
-   "Ctrl+, · language · theme · menus"
-  ],
-  "cmd": [
-   "11 shell commands",
-   "Open · extract ×5 · test · repair · compress"
-  ],
-  "route": [
-   "Double-click action",
-   "Open · smart extract · named folder"
-  ],
-  "detect": [
-   "Detect format",
-   "Tail EOCD · 7z / RAR signatures"
-  ],
-  "head": [
-   "Headless extract",
-   "No main window"
-  ],
-  "win": [
-   "Main window",
-   "Breadcrumbs · toolbar · encoding"
-  ],
-  "pwd": [
-   "Password",
-   "Memory only · pre-checked"
-  ],
-  "pv": [
-   "Select → preview",
-   "Single-entry stream · filmstrip"
-  ],
-  "space": [
-   "Space",
-   "Quick Look (default) / lightbox",
-   "Full-window lightbox · arrow keys"
-  ],
-  "nest": [
-   "Step in / unwrap all",
-   "⌘↑ goes back",
-   "Backspace / Alt+↑ back"
-  ],
-  "ext": [
-   "Extract / drag out",
-   "Smart · here · folder · custom"
-  ],
-  "rep": [
-   "Repair",
-   "Mode 1 strip · Mode 2 salvage"
-  ],
-  "edit": [
-   "Edit in place",
-   "Add, rename, delete"
-  ],
-  "crt": [
-   "Create sheet",
-   "Format · level · AES-256 · split"
-  ],
-  "done": [
-   "Done",
-   "Reveal in Finder · summary",
-   "Reveal in Explorer · summary"
-  ],
-  "hud": [
-   "Progress",
-   "Overlay / compact HUD"
-  ],
-  "conf": [
-   "Conflicts",
-   "Keep both · skip · overwrite"
-  ],
-  "rpt": [
-   "Report + CRC",
-   "Copyable per-entry report"
-  ],
-  "gen": [
-   "New archive",
-   "Split / encrypted"
-  ]
- },
- "sc": {
-  "video": [
-   "Open a disguised video",
-   "The .mp4 is recognised as an archive, the password is checked in memory, files go out with the conflict policy you chose."
-  ],
-  "ctx": [
-   "Right-click extract",
-   "A signed command reaches the app, which extracts without opening a window and shows a compact HUD."
-  ],
-  "dbl": [
-   "Double-click extract",
-   "With the double-click action set to extract, the archive unpacks in place without opening the app."
-  ],
-  "nest": [
-   "Unwrap nested",
-   "Each inner archive opens as a new layer; one click unwraps everything and removes temp files."
-  ],
-  "pv": [
-   "Preview only",
-   "Only the selected entry is read. Space opens Quick Look or the lightbox."
-  ],
-  "rep": [
-   "Repair a broken one",
-   "Strip the disguise into a clean archive, or salvage what is intact with a report."
-  ],
-  "new": [
-   "Create encrypted",
-   "Pick format, level, AES-256 and split size; 7-Zip writes the archive."
-  ]
- },
- "al": [
-  "Shell entry",
-  "App host",
-  "Interface",
-  "State",
-  "Core services",
-  "Engines",
-  "OS frameworks"
- ],
- "am": {
-  "m-fs": "Sandboxed Finder extension",
-  "m-prefs": "Menu style, language, IPC key",
-  "m-app": "Window routing, URL commands, double-click",
-  "m-ui": "Panes, list, preview, lightbox, filmstrip",
-  "m-hud": "Progress for headless extract",
-  "m-vm": "State hub for each window",
-  "m-core": "Smart extract, repair, nested workspace, preview cache",
-  "m-shared": "Disguise detector, L10n, signed command bridge",
-  "m-fast": "Multi-threaded ZIP with a C hot path",
-  "m-7z": "Official 7-Zip CLI as a subprocess",
-  "m-sys": "System preview, images, media",
-  "w-shell": "C++20 IExplorerCommand inside explorer.exe",
-  "w-prefs": "Reads the shared settings JSON",
-  "w-prog": "Launch arguments, headless extract",
-  "w-ipc": "Named-pipe single instance",
-  "w-web": "Frameless Win32 window with an HTML/JS UI",
-  "w-hud": "Progress for headless extract",
-  "w-bridge": "67 message types, state hub",
-  "w-core": "Same services in C#, plus path sanitizer and Office preview",
-  "w-fast": "Multi-threaded ZIP",
-  "w-7z": "Official 7-Zip binaries",
-  "w-sys": "Image decoding, shell, rendering",
-  "s-tools": "Icons, catalogs, test corpus, benchmarks",
-  "s-tests": "End-to-end and unit tests",
-  "s-ci": "macos-15 and windows-latest",
-  "s-build": "DMG, Inno Setup installer, portable ZIPs"
- },
- "it": [
-  {
-   "t": "A native macOS debut",
-   "s": "A native Apple silicon app built around opening disguised archives, with recursive unpack, 8 languages and an open-source license on day one.",
-   "b": [
-    "Empty repository"
-   ],
-   "c": [
-    "Three panes + Finder menu",
-    "Disguised archive detection",
-    "Nested browsing + recursive unpack",
-    "Smart extract with conflict policy",
-    "7-Zip 26.00 → 26.02",
-    "Split view rewritten twice",
-    "8 languages + GPL-3.0"
-   ],
-   "a": [
-    "macOS only",
-    "7-Zip 26.02",
-    "8 languages"
-   ]
-  },
-  {
-   "t": "Configurable layout, richer preview",
-   "s": "The file list opens wide and layout becomes configurable; preview gains animated images, camera RAW and Markdown; first DMG.",
-   "b": [
-    "Narrow file list",
-    "Basic preview"
-   ],
-   "c": [
-    "Center list opens wide",
-    "Sidebar and preview widths configurable",
-    "Animated, RAW, Markdown preview",
-    "Embedded Quick Look fallback",
-    "DMG packaging"
-   ],
-   "a": [
-    "Configurable layout",
-    "First DMG"
-   ]
-  },
-  {
-   "t": "Windows arrives",
-   "s": "One commit brings a full Windows 10/11 app: .NET 10 + WebView2 UI, a C++20 shell extension, and preview parity.",
-   "b": [
-    "macOS only",
-    "Preview varies"
-   ],
-   "c": [
-    "Windows 10/11 desktop app",
-    "Windows 11 context menu",
-    "Filmstrip + lightbox",
-    "Subtitles, hex, details footer",
-    "Zip Slip and reparse guards",
-    "Installer, portable, lightweight"
-   ],
-   "a": [
-    "macOS + Windows",
-    "Preview parity"
-   ]
-  },
-  {
-   "t": "One repo, two platforms aligned",
-   "s": "1.3.0 to 1.3.2: code reorganized into macos / windows / shared, Office previews added, double-click becomes configurable, Space returns to Quick Look.",
-   "b": [
-    "Two separate trees",
-    "Space opens lightbox"
-   ],
-   "c": [
-    "Monorepo macos / windows / shared",
-    "Office, ODF, font, CSV preview",
-    "Three double-click actions",
-    "Light / dark themes",
-    "Space defaults to Quick Look",
-    "Filmstrip slide-in glitch"
-   ],
-   "a": [
-    "Monorepo",
-    "Feature parity"
-   ]
-  },
-  {
-   "t": "Security hardening",
-   "s": "A full security pass: signed shell commands, download marks on extracted files, and Office files no longer mistaken for disguised archives.",
-   "b": [
-    "Unsigned shell commands",
-    "Jumpy preview footer"
-   ],
-   "c": [
-    "HMAC-signed shell commands",
-    "Mark-of-the-Web propagation",
-    "Office no longer flagged",
-    "Preview footer jitter",
-    "Unified bilingual README"
-   ],
-   "a": [
-    "Trusted commands",
-    "Provenance kept"
-   ]
-  },
-  {
-   "t": "Native FastZip",
-   "s": "A multi-threaded ZIP extractor runs ahead of 7-Zip with password pre-check; direct extraction gets a compact HUD and previews stop flickering.",
-   "b": [
-    "All ZIPs via 7-Zip",
-    "Preview flicker"
-   ],
-   "c": [
-    "Multi-threaded native ZIP",
-    "Password pre-check",
-    "Compact extract HUD",
-    "Flicker-free preview"
-   ],
-   "a": [
-    "Native ZIP fast path",
-    "7-Zip as fallback"
-   ]
-  },
-  {
-   "t": "Quality and CI",
-   "s": "GitHub Actions, a shared test corpus and a benchmark harness for both platforms; builds fixed for older Xcode.",
-   "b": [
-    "Local testing only"
-   ],
-   "c": [
-    "Two-platform CI",
-    "Shared synthetic corpus",
-    "10k / 100k benchmarks",
-    "Optional notarization",
-    "Swift 6.1 / SDK 15.5 build"
-   ],
-   "a": [
-    "Every push verified"
-   ]
-  },
-  {
-   "t": "Format fixes",
-   "s": "Split volumes and .tar.bz2 / .tar.xz fixed; macOS now auto-detects GBK, Shift-JIS and other legacy filenames; salvage cleans up damaged staging files.",
-   "b": [
-    "Manual code pages",
-    "Some tar names wrong"
-   ],
-   "c": [
-    "Split volume detection",
-    ".tar.bz2 / .tar.xz naming",
-    "Auto legacy code pages on macOS",
-    "Salvage staging cleanup"
-   ],
-   "a": [
-    "Garbled names fixed automatically"
-   ]
-  },
-  {
-   "t": "Hot paths in C",
-   "s": "FastZip’s hottest loops move to C, with matching speedups on Windows.",
-   "b": [
-    "Swift / C# hot paths"
-   ],
-   "c": [
-    "FastZipAccel.c hot path",
-    "Windows hot path speedup",
-    "Benchmarks cover the C path"
-   ],
-   "a": [
-    "Faster ZIP extraction"
-   ]
-  },
-  {
-   "t": "Self-extracting archives and comments",
-   "s": "Create self-extracting Windows .exe archives on either platform, view and edit archive comments, keep passwords out of process arguments, and carry download markers to extracted files.",
-   "b": [
-    "Passwords in arguments",
-    "No comment support"
-   ],
-   "c": [
-    "Windows SFX .exe from 7z",
-    "View and edit ZIP / RAR comments",
-    "Passwords sent through stdin",
-    "macOS quarantine carried over",
-    "Comments with a -- line open",
-    "Complete 8-language translations"
-   ],
-   "a": [
-    "SFX and comments on both platforms"
-   ]
-  },
-  {
-   "t": "Unified motion and interface polish",
-   "s": "One set of easing curves and durations on both platforms, image previews that crossfade instead of flashing blank, a native macOS toolbar and a sidebar that stays smooth on huge archives.",
-   "b": [
-    "Motion defined per screen",
-    "Blank frame when switching images",
-    "Windows behind macOS"
-   ],
-   "c": [
-    "Shared easing and durations, honors Reduce Motion",
-    "Image previews crossfade",
-    "Native grouped macOS toolbar",
-    "Fully lazy sidebar tree",
-    "Windows welcome cards and drop overlay",
-    "Column headers and tooltips fixed",
-    "Professional wording in 8 languages"
-   ],
-   "a": [
-    "One motion system on both platforms",
-    "Previews crossfade smoothly",
-    "Windows on par with macOS"
-   ]
-  },
-  {
-   "t": "First-run setup and file associations",
-   "s": "A five-step first-run setup and a File Associations page on both platforms. Each format shows the default app the system really uses, and nothing changes until you confirm.",
-   "b": [
-    "Defaults claimed in one click",
-    "Current default app not visible",
-    "Finder menu enabled without asking"
-   ],
-   "c": [
-    "Five-step first-run setup, skippable and resumable",
-    "File Associations page with live system state",
-    "Choose all, common or single formats",
-    "Windows Settings deep link for formats other apps own",
-    "Finder menu enabled only after you confirm",
-    "Repair registration, clean uninstall"
-   ],
-   "a": [
-    "Defaults change only when you confirm",
-    "Both platforms show the real system state"
-   ]
-  },
-  {
-   "t": "Onboarding fixes from real-device testing",
-   "s": "Fixes found by running first-run setup end to end on a real Mac and a real Windows 11 PC: macOS confirmation prompts no longer stall setup, and both platforms report results accurately.",
-   "b": [
-    "Setup could wait forever on a prompt",
-    "Keeping the current app showed as a failure",
-    "Windows message always blamed other apps"
-   ],
-   "c": [
-    "Stops waiting after 45 s; a later confirmation still shows up",
-    "\"Keep current app\" shows as not changed",
-    "Summary no longer lists a format twice",
-    "Accurate Windows Settings message",
-    "Tighter macOS header, matching Windows icon"
-   ],
-   "a": [
-    "Setup never gets stuck",
-    "Results match what the system did"
-   ]
-  },
-  {
-   "t": "Code highlighting and content thumbnails",
-   "s": "Code and text previews are coloured the same way on macOS and Windows, and the filmstrip now shows every file: the first lines of text and code, PDF pages and a format badge on every thumbnail.",
-   "b": [
-    "Code looked like plain text",
-    "Filmstrip showed images only",
-    "Other files were blank tiles"
-   ],
-   "c": [
-    "Syntax highlighting for 36 languages, GitHub light and dark",
-    "Line numbers on macOS too",
-    "All files in the filmstrip by default",
-    "First lines of text and code, first PDF page",
-    "Format badge on every thumbnail",
-    "Steadier layouts and dark-mode fixes on Windows"
-   ],
-   "a": [
-    "Know a file before you open it",
-    "Same look on both platforms"
-   ]
-  },
-  {
-   "t": "New logo and app icon",
-   "s": "ParcelZip has a new brand: a parcel cube with an orange zip. Both apps use the new icon in the title bar, welcome screen and first-run setup, and the website now has a features section.",
-   "b": [
-    "Icon didn't match the brand",
-    "Welcome card used a generic emblem",
-    "Website didn't explain the features"
-   ],
-   "c": [
-    "New app icon on macOS and Windows",
-    "New icon in the title bar, welcome screen and setup",
-    "Arrow badge on the welcome icon while you drop a file",
-    "Website: animated logo and a features section"
-   ],
-   "a": [
-    "One look everywhere",
-    "Easier to spot in the Dock and taskbar"
-   ]
-  },
-  {
-   "t": "Clearer previews, multi-window fixes",
-   "s": "Lyrics, subtitles and Markdown task lists look the same on macOS and Windows, sizes are right for .bz2 and solid 7z archives, and every macOS window keeps its own title and toolbar.",
-   "b": [
-    "Lyrics and subtitles looked alike",
-    "Sizes were off for .bz2 and solid 7z",
-    "Later macOS windows kept the welcome toolbar"
-   ],
-   "c": [
-    "Lyric lines with blue timestamps, numbered subtitle cards",
-    "Green task boxes in Markdown",
-    "Hover on the macOS welcome buttons",
-    "Correct sizes and ratios for .bz2 and solid 7z",
-    "Each macOS window shows its own title and toolbar",
-    "Windows: extracted files keep their modified time"
-   ],
-   "a": [
-    "Same previews on both platforms",
-    "Separate controls for each macOS window"
-   ]
-  },
-  {
-   "t": "Archive sizes and system integration fixes",
-   "s": "GZIP sizes display correctly on both platforms, macOS checks ambiguous inner files, and portable Windows launches preserve the installed Explorer target.",
-   "b": [
-    "GZIP archives could show 0 B",
-    "Ordinary .bin files could trigger a nested-archive notice",
-    "A portable launch could redirect Explorer"
-   ],
-   "c": [
-    "Correct total size for .gz and .tar.gz",
-    "macOS checks ambiguous entries before showing the nested-archive notice",
-    "Windows Explorer keeps the registered application target"
-   ],
-   "a": [
-    "Correct GZIP sizes",
-    "Reliable Explorer launch target"
-   ]
-  },
-  {
-   "t": "Password retries in encrypted previews",
-   "s": "On macOS and Windows, the password dialog stays open while ParcelZip verifies the password.",
-   "b": [
-    "The dialog closed before the password was verified"
-   ],
-   "c": [
-    "Wrong passwords are flagged in the same dialog"
-   ],
-   "a": [
-    "The input is ready for another attempt",
-    "A correct password opens the preview"
-   ]
-  },
-  {
-   "t": "Large disguised archives and password dialogs",
-   "s": "ParcelZip opens ZIP archives placed deep inside videos. Password errors appear in the same dialog, and Finder brings the opened archive to the front.",
-   "b": [
-    "Large video prefixes could prevent an embedded ZIP from opening"
-   ],
-   "c": [
-    "Open ZIP archives after large video prefixes",
-    "Repeat a password attempt in the same dialog",
-    "Finder brings the requested archive forward"
-   ],
-   "a": [
-    "Open ZIP archives after large video prefixes",
-    "Repeat a password attempt in the same dialog"
-   ]
-  },
-  {
-   "t": "Passwords in nested archives",
-   "s": "After extraction, the selected image appears automatically. Reopen the same inner archive without entering its password again.",
-   "b": [
-    "Previews could stay locked after extraction"
-   ],
-   "c": [
-    "Reuse verified passwords in the open document",
-    "Read Japanese filenames in ZIP archives",
-    "Bring the requested window to the front in Explorer"
-   ],
-   "a": [
-    "The selected image refreshes as soon as it unlocks"
-   ]
-  },
-  {
-   "t": "Icons, gallery, nested search and tasks",
-   "s": "Image folders automatically open in an adjustable thumbnail grid and gallery, advanced search scans nested archives up to 4 levels deep, and the Tasks center adds partial extraction and disk headroom checks.",
-   "b": [
-    "List view only",
-    "Current-folder filter only",
-    "All-or-nothing extraction"
-   ],
-   "c": [
-    "Auto Icons & Gallery views with continuous size slider",
-    "Advanced & nested search across up to 4 archive layers",
-    "Tasks center, selected extraction & destination/temp space checks",
-    "Opt-in recent archives & manual update check",
-    "Smooth pane animations & aligned layouts on both platforms",
-    "Hardened provenance, long stdin passwords & drag-export fixes"
-   ],
-   "a": [
-    "Visual photo browsing inside archives",
-    "Cross-layer search & granular extraction"
-   ]
-  },
-  {
-   "t": "Large-archive speed, memory & smoothness",
-   "s": "Native ZIP/ZIP64 directory reading cuts 100k-entry opens to ~0.1 s, Windows streams large lists on demand, and macOS moves search and sorting off the main thread.",
-   "b": [
-    "7-Zip text parsing on every ZIP open",
-    "Full-list serialization on Windows & main-thread search on macOS"
-   ],
-   "c": [
-    "Native ZIP/ZIP64 directory reader shared across listing, preview & extract",
-    "On-demand sparse paging on Windows (~75% smaller IPC index payload)",
-    "Background debounced search, sort & initial indexing on macOS",
-    "Prioritized visible thumbnails & small-file batch extraction",
-    "Fixed WebView2 sort/search refresh, gallery scroll reset, i18n cache & 7-Zip metadata edge cases"
-   ],
-   "a": [
-    "Instant 100k–500k entry ZIP opens & ~94% faster first preview",
-    "Lower memory footprint & stutter-free browsing on both platforms"
-   ]
-  },
-  {
-   "t": "Native drag-out across both platforms",
-   "s": "Zero-latency deferred Win32 OLE drag-out with a live floating preview card on Windows, plus sidebar directory drag-out and single-pass batched drag extraction on macOS.",
-   "b": [
-    "1.6.2",
-    "Windows",
-    "macOS"
-   ],
-   "c": [
-    "Zero-latency deferred Win32 OLE drag-out (CF_HDROP + IAsyncOperation) with live click-through drag icon overlay",
-    "Sidebar folder & archive-root drag-out across both Windows and macOS",
-    "Single-pass batched multi-item drag extraction & cancellable progress HUD on macOS",
-    "Fixed nested subfolder drag-out path promotion, OLE init, and WebView2 capture conflicts on Windows"
-   ],
-   "a": [
-    "Drag files or folders straight to Desktop, Finder, or Explorer with instant visual feedback",
-    "Preserves download provenance (quarantine / Mark-of-the-Web) and avoids rescanning solid archives"
-   ]
-  },
-  {
-   "t": "Next",
-   "s": "In the works: this website and package managers. Homebrew and Scoop are live; winget is under review.",
-   "b": [
-    "1.6.2"
-   ],
-   "c": [
-    "Website",
-    "Homebrew tap",
-    "Scoop bucket",
-    "winget (under review)"
-   ],
-   "a": [
-    "Coming soon"
-   ]
-  }
- ]
 }

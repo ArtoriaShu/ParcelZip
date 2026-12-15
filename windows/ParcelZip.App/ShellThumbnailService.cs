@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Drawing;
 using System.Drawing.Imaging;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using ParcelZip.Core.Services;
 
@@ -53,9 +54,9 @@ internal static class ShellThumbnailService
             var page = await PdfFirstPagePngAsync(filePath, size, output).ConfigureAwait(false);
             if (page is not null) return page;
         }
-        return RunSta(() => Render(filePath, size, SiigbfThumbnailOnly | SiigbfBiggerSizeOk, output)
-                            ?? Render(filePath, size, SiigbfIconOnly | SiigbfBiggerSizeOk, output))
-               ?? TypeIconPng(extension, size);
+        return await RunStaAsync(extension, () => Render(filePath, size, SiigbfThumbnailOnly | SiigbfBiggerSizeOk, output)
+                                                ?? Render(filePath, size, SiigbfIconOnly | SiigbfBiggerSizeOk, output)).ConfigureAwait(false)
+               ?? await TypeIconPngAsync(extension, size).ConfigureAwait(false);
     }
 
     private static async Task<string?> PdfFirstPagePngAsync(string filePath, int size, string output)
@@ -100,8 +101,9 @@ internal static class ShellThumbnailService
     /// Explorer's icon for a file type, without extracting anything: rendered from an empty
     /// placeholder file with that extension. Cached per extension and size.
     /// </summary>
-    public static string? TypeIconPng(string extension, int size)
+    public static async Task<string?> TypeIconPngAsync(string extension, int size, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var ext = new string((extension ?? string.Empty).TrimStart('.').ToLowerInvariant()
             .Where(c => char.IsLetterOrDigit(c) || c is '_' or '-').Take(16).ToArray());
         if (ext.Length == 0) ext = "bin";
@@ -120,7 +122,12 @@ internal static class ShellThumbnailService
                 }
                 catch { }
             }
-            return RunSta(() => Render(placeholder, size, SiigbfIconOnly | SiigbfBiggerSizeOk, output));
+            return await RunStaAsync(ext, () => Render(placeholder, size, SiigbfIconOnly | SiigbfBiggerSizeOk, output), cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch
         {
@@ -194,44 +201,166 @@ internal static class ShellThumbnailService
         }
     }
 
-    private static readonly Lazy<BlockingCollection<Action>> StaQueue = new(() =>
+    // ---- STA worker with hang recovery -------------------------------------------------------------------------
+    // Third-party thumbnail handlers can hang forever inside GetImage. Callers never block a thread on them: they
+    // await with a timeout. A worker that times out is abandoned (its queued jobs move to a fresh STA thread) and the
+    // extension that hung is put on a short circuit breaker so the next filmstrip scroll does not hang it again.
+
+    private static readonly TimeSpan StaJobTimeout = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan BreakerOpenDuration = TimeSpan.FromMinutes(5);
+    private const int BreakerTimeoutThreshold = 2;
+    // Each abandoned worker is a thread stuck in foreign code; stop spawning replacements past this many.
+    private const int MaxAbandonedWorkers = 4;
+
+    private sealed class StaJob(Action run, Action abort)
     {
-        var queue = new BlockingCollection<Action>();
-        var worker = new Thread(() =>
+        public Action Run { get; } = run;
+        /// <summary>Completes the waiting caller with "no thumbnail" without touching COM.</summary>
+        public Action Abort { get; } = abort;
+    }
+
+    private sealed class StaWorker
+    {
+        public readonly BlockingCollection<StaJob> Queue = new();
+
+        public StaWorker()
         {
-            foreach (var job in queue.GetConsumingEnumerable())
+            var thread = new Thread(() =>
             {
-                try { job(); } catch { }
-            }
-        })
+                foreach (var job in Queue.GetConsumingEnumerable())
+                {
+                    try { job.Run(); } catch { }
+                }
+            })
+            {
+                IsBackground = true,
+                Name = "ParcelZip.ShellThumbnailSTA"
+            };
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+        }
+    }
+
+    private sealed class BreakerState
+    {
+        public int ConsecutiveTimeouts;
+        public long OpenUntilTicks;
+    }
+
+    private static readonly object WorkerLock = new();
+    private static StaWorker? _worker;
+    private static int _abandonedWorkers;
+    private static readonly ConcurrentDictionary<string, BreakerState> Breakers = new(StringComparer.OrdinalIgnoreCase);
+
+    private static string BreakerKey(string extension)
+    {
+        var ext = (extension ?? string.Empty).TrimStart('.');
+        return ext.Length == 0 ? "(none)" : ext;
+    }
+
+    private static bool IsBreakerOpen(string key) =>
+        Breakers.TryGetValue(key, out var state) && Interlocked.Read(ref state.OpenUntilTicks) > DateTime.UtcNow.Ticks;
+
+    private static bool TryEnqueue(StaJob job, out StaWorker? worker)
+    {
+        for (int attempt = 0; attempt < 2; attempt++)
         {
-            IsBackground = true,
-            Name = "ParcelZip.ShellThumbnailSTA"
-        };
-        worker.SetApartmentState(ApartmentState.STA);
-        worker.Start();
-        return queue;
-    });
+            lock (WorkerLock)
+            {
+                if (_worker is null && _abandonedWorkers < MaxAbandonedWorkers) _worker = new StaWorker();
+                worker = _worker;
+            }
+            if (worker is null) return false; // Too many hung handlers this session.
+            try
+            {
+                worker.Queue.Add(job);
+                return true;
+            }
+            catch (InvalidOperationException)
+            {
+                // Abandoned between the lock and Add; retry on the replacement.
+            }
+        }
+        worker = null;
+        return false;
+    }
 
     /// <summary>Shell thumbnail handlers are COM objects that expect a single-threaded apartment.</summary>
-    private static T? RunSta<T>(Func<T?> work) where T : class
+    private static async Task<T?> RunStaAsync<T>(string extension, Func<T?> work, CancellationToken cancellationToken = default) where T : class
     {
-        var done = new ManualResetEventSlim(false);
-        T? result = null;
+        var key = BreakerKey(extension);
+        if (IsBreakerOpen(key)) return null;
+
+        var tcs = new TaskCompletionSource<T?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new StrongBox<int>(0);
+        var job = new StaJob(
+            run: () =>
+            {
+                if (tcs.Task.IsCompleted) return; // Caller already gave up (timeout / cancellation).
+                Volatile.Write(ref started.Value, 1);
+                try { tcs.TrySetResult(work()); }
+                catch { tcs.TrySetResult(null); }
+            },
+            abort: () => tcs.TrySetResult(null));
+        if (!TryEnqueue(job, out var worker) || worker is null) return null;
+
         try
         {
-            StaQueue.Value.Add(() =>
-            {
-                try { result = work(); }
-                catch { result = null; }
-                finally { done.Set(); }
-            });
-            done.Wait(TimeSpan.FromSeconds(15));
+            var result = await tcs.Task.WaitAsync(StaJobTimeout, cancellationToken).ConfigureAwait(false);
+            if (Breakers.TryGetValue(key, out var state)) Interlocked.Exchange(ref state.ConsecutiveTimeouts, 0);
             return result;
         }
-        finally
+        catch (TimeoutException)
         {
-            done.Dispose();
+            tcs.TrySetResult(null);
+            // Either our handler hung or the job ahead of us did: the worker is stuck in both cases.
+            AbandonWorker(worker);
+            // Only a job that actually ran counts against its extension; one merely queued behind a hung
+            // handler is no evidence that this file type is broken.
+            if (Volatile.Read(ref started.Value) == 0) return null;
+            var state = Breakers.GetOrAdd(key, _ => new BreakerState());
+            if (Interlocked.Increment(ref state.ConsecutiveTimeouts) >= BreakerTimeoutThreshold)
+            {
+                Interlocked.Exchange(ref state.OpenUntilTicks, (DateTime.UtcNow + BreakerOpenDuration).Ticks);
+                Interlocked.Exchange(ref state.ConsecutiveTimeouts, 0);
+            }
+            return null;
+        }
+        catch (OperationCanceledException)
+        {
+            tcs.TrySetResult(null);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Retires a worker whose current job hung: no new jobs go to it, and jobs still waiting in its queue move to a
+    /// fresh STA thread (or are completed empty when no replacement may be created). The stuck thread exits on its
+    /// own if the handler ever returns.
+    /// </summary>
+    private static void AbandonWorker(StaWorker stuck)
+    {
+        StaWorker? replacement;
+        lock (WorkerLock)
+        {
+            if (!ReferenceEquals(_worker, stuck)) return; // Already replaced by another timed-out caller.
+            _abandonedWorkers++;
+            _worker = _abandonedWorkers < MaxAbandonedWorkers ? new StaWorker() : null;
+            replacement = _worker;
+            try { stuck.Queue.CompleteAdding(); } catch { }
+        }
+        while (stuck.Queue.TryTake(out var pending))
+        {
+            if (replacement is not null)
+            {
+                try
+                {
+                    replacement.Queue.Add(pending);
+                    continue;
+                }
+                catch (InvalidOperationException) { }
+            }
+            try { pending.Abort(); } catch { }
         }
     }
 }

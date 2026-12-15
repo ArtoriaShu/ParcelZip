@@ -25,8 +25,40 @@ public final class PreviewCacheManager: @unchecked Sendable {
 
     private var pending: [String: PendingEntry] = [:]
 
+    /// Plaintext previews of password-protected entries live in a per-process folder that is removed when the app
+    /// quits (and swept on the next launch after a crash), so decrypted content never outlives the session.
+    static let encryptedSessionPrefix = "encrypted-session-"
+    private let encryptedDirectory: URL
+
     init(directory: URL = FileManager.default.temporaryDirectory.appendingPathComponent("ParcelZipPreviewCache", isDirectory: true)) {
         self.directory = directory
+        self.encryptedDirectory = directory.appendingPathComponent(
+            "\(Self.encryptedSessionPrefix)\(getpid())-\(UUID().uuidString)", isDirectory: true)
+    }
+
+    /// The folder holding this session's decrypted previews (exposed for tests).
+    var encryptedSessionDirectory: URL { encryptedDirectory }
+
+    /// Synchronously deletes this session's decrypted previews. Called from `applicationWillTerminate`.
+    public func removeEncryptedSessionPreviews() {
+        lock.withLock {
+            for (_, entry) in pending { entry.task.cancel() }
+            try? FileManager.default.removeItem(at: encryptedDirectory)
+        }
+    }
+
+    /// Removes decrypted-preview folders left behind by earlier sessions whose process is gone (crash, force quit).
+    public func sweepStaleEncryptedSessions() {
+        let ownName = encryptedDirectory.lastPathComponent
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return }
+        for name in names where name.hasPrefix(Self.encryptedSessionPrefix) && name != ownName {
+            let rest = name.dropFirst(Self.encryptedSessionPrefix.count)
+            if let pidText = rest.split(separator: "-").first, let pid = pid_t(pidText), pid != getpid(),
+               kill(pid, 0) == 0 || errno == EPERM {
+                continue // Another running instance still owns this session.
+            }
+            try? FileManager.default.removeItem(at: directory.appendingPathComponent(name, isDirectory: true))
+        }
     }
 
     private func cacheDescriptor(
@@ -47,7 +79,7 @@ public final class PreviewCacheManager: @unchecked Sendable {
         let key = Self.hex(SHA256.hash(data: try JSONEncoder().encode(components)))
         let ext = (entry.name as NSString).pathExtension
         let filename = ext.isEmpty || ext.utf8.count > 190 ? key : "\(key).\(ext)"
-        let destination = directory.appendingPathComponent(filename)
+        let destination = (credential == nil ? directory : encryptedDirectory).appendingPathComponent(filename)
         return (key, filename, destination)
     }
 
@@ -125,7 +157,9 @@ public final class PreviewCacheManager: @unchecked Sendable {
                     guard pending[key]?.id == id else { throw ArchiveEngineError.cancelled }
                     let previousBytes = try makeRoom(for: size)
                     let published = try publish(temporaryFile, to: destination)
-                    if published, let stamp = try? directoryStamp() {
+                    if destination.deletingLastPathComponent() == encryptedDirectory {
+                        // Session previews are not part of the shared cache budget's bookkeeping.
+                    } else if published, let stamp = try? directoryStamp() {
                         cacheUsage = (stamp, previousBytes + size)
                     } else {
                         cacheUsage = nil
@@ -176,6 +210,8 @@ public final class PreviewCacheManager: @unchecked Sendable {
     private func publish(_ temporaryFile: URL, to destination: URL) throws -> Bool {
         let fileManager = FileManager.default
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true,
+                                        attributes: [.posixPermissions: 0o700])
+        try fileManager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true,
                                         attributes: [.posixPermissions: 0o700])
         do {
             try fileManager.moveItem(at: temporaryFile, to: destination)

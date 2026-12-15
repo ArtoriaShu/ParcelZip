@@ -169,8 +169,11 @@ struct ParcelZipVerifier {
         let workDir = fm.temporaryDirectory.appendingPathComponent("ParcelZipE2E-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: workDir, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: workDir) }
+        // Never touch the real user's staging registry from tests.
+        StagingDirectoryRegistry.overrideFileURL = workDir.appendingPathComponent("staging-registry.json")
 
         try verifyFileAssociationCatalogAndOnboardingPolicy()
+        try verifyStagingRegistryAndPreviewSessionCleanup(workDir: workDir)
 
         print("===[1/7] Verify bundled 7zz engine ===")
         guard let bin = SevenZipEngine.shared.binaryURL else {
@@ -282,6 +285,7 @@ struct ParcelZipVerifier {
         try assert(try Data(contentsOf: sentinel) == Data("sentinel".utf8), "Unrelated file changed")
         try assert(try fm.contentsOfDirectory(atPath: conflicts.path).count == 3, "Leftover staging or backup files")
         print("  Multi-file overwrite preserved unrelated files and cleaned up staging ✓")
+        try await runFolderMergeConflictTests(workDir: workDir)
 
         // MARK: - Test 3.5: NestedWorkspaceManager disk check & Recursive Unpack (.7z -> disguised .jpg ZIP -> files)
         print("\n===[3.5/7] NestedWorkspaceManager & Recursive Unpack ===")
@@ -936,6 +940,100 @@ struct ParcelZipVerifier {
         (FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)?.allObjects ?? []).compactMap { $0 as? URL }
     }
 
+    /// Regression: extracting a folder onto an existing folder of the same name must merge, never
+    /// replace the whole folder (which would delete files unrelated to the archive).
+    static func runFolderMergeConflictTests(workDir: URL) async throws {
+        let fm = FileManager.default
+        let source = workDir.appendingPathComponent("merge-src", isDirectory: true)
+        let project = source.appendingPathComponent("Project", isDirectory: true)
+        try fm.createDirectory(at: project.appendingPathComponent("sub"), withIntermediateDirectories: true)
+        try Data("archive-a".utf8).write(to: project.appendingPathComponent("a.txt"))
+        try Data("archive-new".utf8).write(to: project.appendingPathComponent("new.txt"))
+        try Data("archive-deep".utf8).write(to: project.appendingPathComponent("sub/deep.txt"))
+        let archive = workDir.appendingPathComponent("merge-project.zip")
+        _ = try await SevenZipEngine.shared.createArchive(
+            sources: [project], options: CompressionOptions(outputURL: archive, format: .zip, level: .fast)
+        )
+
+        for policy in [ExtractConflictPolicy.overwrite, .skip] {
+            let parent = workDir.appendingPathComponent("merge-\(policy.rawValue)", isDirectory: true)
+            let existing = parent.appendingPathComponent("Project", isDirectory: true)
+            try fm.createDirectory(at: existing.appendingPathComponent("sub"), withIntermediateDirectories: true)
+            try Data("user-a".utf8).write(to: existing.appendingPathComponent("a.txt"))
+            try Data("keep-me".utf8).write(to: existing.appendingPathComponent("unrelated-notes.txt"))
+            try Data("keep-deep".utf8).write(to: existing.appendingPathComponent("sub/unrelated.txt"))
+
+            _ = try await SmartExtractService.shared.extract(
+                archiveURL: archive, mode: .toCustom(parent), conflictPolicy: policy
+            )
+            let read = { (path: String) in try String(contentsOf: existing.appendingPathComponent(path), encoding: .utf8) }
+            try assert(try read("unrelated-notes.txt") == "keep-me", "\(policy): unrelated file must survive merge")
+            try assert(try read("sub/unrelated.txt") == "keep-deep", "\(policy): nested unrelated file must survive merge")
+            try assert(try read("new.txt") == "archive-new", "\(policy): new archive file must be written")
+            try assert(try read("sub/deep.txt") == "archive-deep", "\(policy): nested new archive file must be written")
+            let expectedA = policy == .overwrite ? "archive-a" : "user-a"
+            try assert(try read("a.txt") == expectedA, "\(policy): a.txt should be \(expectedA)")
+            let leftovers = try fm.contentsOfDirectory(atPath: parent.path)
+            try assert(leftovers == ["Project"], "\(policy): staging leftovers \(leftovers)")
+        }
+
+        // Type conflict: an existing *file* named like an archived folder.
+        let typeParent = workDir.appendingPathComponent("merge-typeconflict", isDirectory: true)
+        try fm.createDirectory(at: typeParent, withIntermediateDirectories: true)
+        let blocker = typeParent.appendingPathComponent("Project")
+        try Data("plain-file".utf8).write(to: blocker)
+        _ = try await SmartExtractService.shared.extract(archiveURL: archive, mode: .toCustom(typeParent), conflictPolicy: .skip)
+        try assert(try String(contentsOf: blocker, encoding: .utf8) == "plain-file", "Skip must keep a conflicting file")
+        _ = try await SmartExtractService.shared.extract(archiveURL: archive, mode: .toCustom(typeParent), conflictPolicy: .keepBoth)
+        try assert(fm.fileExists(atPath: typeParent.appendingPathComponent("Project (2)/a.txt").path),
+                   "KeepBoth must rename a folder that conflicts with a file")
+        _ = try await SmartExtractService.shared.extract(archiveURL: archive, mode: .toCustom(typeParent), conflictPolicy: .overwrite)
+        var isDirectory: ObjCBool = false
+        try assert(fm.fileExists(atPath: blocker.path, isDirectory: &isDirectory) && isDirectory.boolValue,
+                   "Overwrite must replace a conflicting file with the archived folder")
+        print("  Folder conflicts merge recursively (overwrite / skip keep unrelated files; type conflicts handled) ✓")
+    }
+
+    /// m2 / M2: abandoned hidden staging folders and decrypted preview sessions are cleaned up after a crash.
+    static func verifyStagingRegistryAndPreviewSessionCleanup(workDir: URL) throws {
+        let fm = FileManager.default
+        let root = workDir.appendingPathComponent("registry", isDirectory: true)
+        let abandoned = root.appendingPathComponent(".ParcelZip-stage-dead", isDirectory: true)
+        let foreign = root.appendingPathComponent("Not-Ours", isDirectory: true)
+        let live = root.appendingPathComponent(".ParcelZip-repair-live", isDirectory: true)
+        for directory in [abandoned, foreign, live] {
+            try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+        // PID 0x7FFFFFF0 is never a live process.
+        let seeded = """
+        [{"path":"\(abandoned.path)","pid":2147483632},{"path":"\(foreign.path)","pid":2147483632}]
+        """
+        try Data(seeded.utf8).write(to: StagingDirectoryRegistry.fileURL)
+        StagingDirectoryRegistry.register(live)
+        let removed = StagingDirectoryRegistry.sweepAbandoned()
+        try assert(removed.map(\.lastPathComponent) == [abandoned.lastPathComponent], "Unexpected sweep result \(removed)")
+        try assert(!fm.fileExists(atPath: abandoned.path), "Abandoned staging folder must be swept")
+        try assert(fm.fileExists(atPath: foreign.path), "Folders not named like staging folders must never be swept")
+        try assert(fm.fileExists(atPath: live.path), "A live process's staging folder must be kept")
+        StagingDirectoryRegistry.unregister(live)
+        let left = try JSONDecoder().decode([StagingDirectoryRegistry.Record].self,
+                                            from: Data(contentsOf: StagingDirectoryRegistry.fileURL))
+        try assert(left.isEmpty, "Registry should be empty after unregistering, got \(left)")
+
+        let cacheRoot = workDir.appendingPathComponent("preview-cache", isDirectory: true)
+        let cache = PreviewCacheManager(directory: cacheRoot)
+        let stale = cacheRoot.appendingPathComponent("\(PreviewCacheManager.encryptedSessionPrefix)2147483632-old")
+        try fm.createDirectory(at: stale, withIntermediateDirectories: true)
+        try fm.createDirectory(at: cache.encryptedSessionDirectory, withIntermediateDirectories: true)
+        try Data("secret".utf8).write(to: cache.encryptedSessionDirectory.appendingPathComponent("plain.txt"))
+        cache.sweepStaleEncryptedSessions()
+        try assert(!fm.fileExists(atPath: stale.path), "Stale encrypted preview session must be swept")
+        try assert(fm.fileExists(atPath: cache.encryptedSessionDirectory.path), "Current session must survive the sweep")
+        cache.removeEncryptedSessionPreviews()
+        try assert(!fm.fileExists(atPath: cache.encryptedSessionDirectory.path), "Session previews must be removed on quit")
+        print("  Staging registry sweep + encrypted preview session cleanup ✓")
+    }
+
     static func runCommentAndSelfExtractTests(workDir: URL, sources: [URL]) async throws {
         let fm = FileManager.default
         let engine = SevenZipEngine.shared
@@ -1050,6 +1148,13 @@ struct ParcelZipVerifier {
         try assert(PasswordTransport.forRead(nil).flags == ["-p"], "No password must keep the fail-fast empty -p")
         try assert(PasswordTransport.forWrite(nil).flags.isEmpty, "No password must not encrypt on write")
         try assert(PasswordTransport.forRead("a\nb").stdin == nil, "Multi-line passwords fall back to argv")
+        // Oversized single-line passwords are bounded and must never crash the app with SIGPIPE when 7-Zip
+        // stops reading stdin early.
+        let hugePassword = String(repeating: "密", count: 65_536)
+        let boundedTransport = PasswordTransport.forRead(hugePassword)
+        try assert((boundedTransport.stdin?.utf8.count ?? 0) <= (PasswordTransport.maxPasswordBytes + 1) * 4,
+                   "Oversized passwords must be bounded")
+        try assert(!boundedTransport.flags.joined().contains("密"), "Oversized passwords must stay off argv")
         let stdinArchive = workDir.appendingPathComponent("stdin-password.7z")
         _ = try await engine.createArchive(
             sources: sources,
@@ -1059,6 +1164,13 @@ struct ParcelZipVerifier {
             _ = try await engine.listArchive(at: stdinArchive, password: "wrong")
             try assert(false, "Wrong stdin password must fail")
         } catch ArchiveEngineError.wrongPassword, ArchiveEngineError.passwordRequired {}
+        do {
+            _ = try await engine.listArchive(at: stdinArchive, password: hugePassword)
+            try assert(false, "A 64K-character wrong password must fail")
+        } catch ArchiveEngineError.wrongPassword, ArchiveEngineError.passwordRequired {
+        } catch let error as ArchiveEngineError {
+            _ = error   // Any engine error is acceptable; the process must simply survive the broken pipe.
+        }
         let (_, stdinEntries) = try await engine.listArchive(at: stdinArchive, password: secret)
         try assert(stdinEntries.count == sources.count, "CJK/emoji stdin password must unlock the archive")
         try await engine.addFiles(to: stdinArchive, files: [sources[0]], targetSubdirectory: "copy", password: secret)

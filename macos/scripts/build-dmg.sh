@@ -3,9 +3,12 @@ set -euo pipefail
 
 usage() {
     cat <<'EOF'
-Usage: ./macos/scripts/build-dmg.sh [version]
+Usage: ./macos/scripts/build-dmg.sh [--force] [version]
 
 Builds Release ParcelZip.app + ParcelZipFinderSync.appex and packages a verified arm64 DMG.
+
+An existing build/release/ParcelZip-<version>-arm64.dmg (or its .sha256) is never replaced
+unless --force is passed or PZ_ALLOW_OVERWRITE=1 is set.
 
 Default mode (no env vars):
   Ad-hoc codesigning (CODE_SIGN_IDENTITY=-, --timestamp=none, Hardened Runtime off, no notarization).
@@ -23,9 +26,19 @@ Opt-in Developer ID / Hardened Runtime / Notarization env vars:
 EOF
 }
 
-if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
-    usage
-    exit 0
+allow_overwrite=0
+positional=()
+for arg in "$@"; do
+    case "$arg" in
+        -h|--help) usage; exit 0 ;;
+        -f|--force) allow_overwrite=1 ;;
+        -*) echo "ERROR: Unknown option '$arg'" >&2; usage >&2; exit 2 ;;
+        *) positional+=("$arg") ;;
+    esac
+done
+if [[ "${#positional[@]}" -gt 1 ]]; then
+    usage >&2
+    exit 2
 fi
 
 is_truthy() {
@@ -52,7 +65,7 @@ if [[ "$app_ver" != "$ext_ver" ]]; then
     echo "ERROR: Version mismatch between ParcelZip/Info.plist ($app_ver) and ParcelZipFinderSync/Info.plist ($ext_ver)" >&2
     exit 1
 fi
-version="${1:-$app_ver}"
+version="${positional[0]:-$app_ver}"
 if [[ "$version" != "$app_ver" ]]; then
     echo "ERROR: Requested version ($version) does not match Info.plist ($app_ver)" >&2
     exit 1
@@ -60,6 +73,18 @@ fi
 if [[ "$version" =~ ^[0-9]+\.[0-9]+$ ]]; then
     version="${version}.0"
 fi
+
+case "$(printf '%s' "${PZ_ALLOW_OVERWRITE:-}" | tr '[:upper:]' '[:lower:]')" in
+    1|true|yes|on) allow_overwrite=1 ;;
+esac
+release_dir="$repo_root/build/release"
+for existing in "$release_dir/ParcelZip-${version}-arm64.dmg" "$release_dir/ParcelZip-${version}-arm64.dmg.sha256"; do
+    if [[ -e "$existing" && "$allow_overwrite" -ne 1 ]]; then
+        echo "ERROR: $existing already exists. Refusing to overwrite a release artifact;" >&2
+        echo "       pass --force or set PZ_ALLOW_OVERWRITE=1 to rebuild it." >&2
+        exit 1
+    fi
+done
 
 identity="${CODE_SIGN_IDENTITY:--}"
 team_id="${DEVELOPMENT_TEAM:-}"
@@ -126,11 +151,40 @@ xcodebuild "${xcode_args[@]}" build
 
 product="$repo_root/build/DerivedData/Build/Products/Release/ParcelZip.app"
 extension="Contents/PlugIns/ParcelZipFinderSync.appex"
-binary="$product/Contents/Resources/Bin/7zz"
-cp -f "$macos_root/Resources/Bin/7zz" "$binary.tmp" && mv -f "$binary.tmp" "$binary"
+
+out_dir="$release_dir"
+mkdir -p "$out_dir"
+dmg_name="ParcelZip-${version}-arm64.dmg"
+dmg_path="$out_dir/$dmg_name"
+sha_path="$dmg_path.sha256"
+
+# Stage a fresh copy outside DerivedData before mutating 7zz and re-signing so macOS App Management
+# never blocks in-place writes to a LaunchServices-registered bundle in ~/Downloads.
+stage="$(mktemp -d "${TMPDIR:-/tmp}/ParcelZip-dmg.XXXXXX")"
+cleanup() {
+    rm -rf "$stage"
+}
+trap cleanup EXIT
+
+staged_app="$stage/ParcelZip.app"
+ditto "$product" "$staged_app"
+binary="$staged_app/Contents/Resources/Bin/7zz"
+cp -f "$macos_root/Resources/Bin/7zz" "$binary.tmp"
+# The upstream 7zz is a universal (x86_64 + arm64) binary; this DMG is arm64-only, so ship just that slice.
+seven_zip_archs="$(/usr/bin/lipo -archs "$binary.tmp")"
+if [[ " $seven_zip_archs " == *" arm64 "* && "$seven_zip_archs" == *" "* ]]; then
+    /usr/bin/lipo "$binary.tmp" -thin arm64 -output "$binary.thin"
+    mv -f "$binary.thin" "$binary.tmp"
+    echo "Thinned bundled 7zz to arm64 ($(/usr/bin/stat -f %z "$binary.tmp") bytes)"
+fi
+mv -f "$binary.tmp" "$binary"
 chmod u+w,a+rx "$binary"
-if [[ ! -f "$product/Contents/Resources/Bin/7z.sfx" ]]; then
-    echo "ERROR: Missing bundled 7z.sfx in $product/Contents/Resources/Bin/" >&2
+if [[ "$(/usr/bin/lipo -archs "$binary")" != *arm64* ]]; then
+    echo "ERROR: Bundled 7zz has no arm64 slice" >&2
+    exit 1
+fi
+if [[ ! -f "$staged_app/Contents/Resources/Bin/7z.sfx" ]]; then
+    echo "ERROR: Missing bundled 7z.sfx in $staged_app/Contents/Resources/Bin/" >&2
     exit 1
 fi
 
@@ -147,15 +201,15 @@ fi
 # Inside-out signing: embedded 7zz binary -> FinderSync appex -> main app bundle
 /usr/bin/codesign "${codesign_flags[@]}" "$binary"
 /usr/bin/codesign "${codesign_flags[@]}" \
-    --entitlements ParcelZipFinderSync/ParcelZipFinderSync.entitlements "$product/$extension"
+    --entitlements ParcelZipFinderSync/ParcelZipFinderSync.entitlements "$staged_app/$extension"
 /usr/bin/codesign "${codesign_flags[@]}" \
-    --entitlements ParcelZip/ParcelZip.entitlements "$product"
+    --entitlements ParcelZip/ParcelZip.entitlements "$staged_app"
 
-/usr/bin/codesign --verify --strict --deep --verbose=2 "$product"
+/usr/bin/codesign --verify --strict --deep --verbose=2 "$staged_app"
 /usr/bin/codesign --verify --strict --verbose=2 "$binary"
 
 if [[ "$hardened_runtime" -eq 1 ]]; then
-    for signed_target in "$binary" "$product/$extension" "$product"; do
+    for signed_target in "$binary" "$staged_app/$extension" "$staged_app"; do
         if ! /usr/bin/codesign -dvv "$signed_target" 2>&1 | grep -Eq 'flags=.*runtime'; then
             echo "ERROR: Expected Hardened Runtime flag on $signed_target" >&2
             exit 1
@@ -164,21 +218,8 @@ if [[ "$hardened_runtime" -eq 1 ]]; then
     echo "Verified Hardened Runtime flags on 7zz, FinderSync.appex, and ParcelZip.app ✓"
 fi
 
-out_dir="$repo_root/build/release"
-mkdir -p "$out_dir"
-dmg_name="ParcelZip-${version}-arm64.dmg"
-dmg_path="$out_dir/$dmg_name"
-sha_path="$dmg_path.sha256"
-
-stage="$(mktemp -d "${TMPDIR:-/tmp}/ParcelZip-dmg.XXXXXX")"
-cleanup() {
-    rm -rf "$stage"
-}
-trap cleanup EXIT
-
-ditto "$product" "$stage/ParcelZip.app"
 ln -s /Applications "$stage/Applications"
-/usr/bin/codesign --verify --strict --deep "$stage/ParcelZip.app"
+/usr/bin/codesign --verify --strict --deep "$staged_app"
 
 rm -f "$dmg_path" "$sha_path"
 /usr/bin/hdiutil create \

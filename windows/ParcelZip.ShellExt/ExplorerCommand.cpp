@@ -120,18 +120,35 @@ bool VerifyPipeOwnedByCurrentUser(HANDLE hPipe, PSID expectedSid) {
     return match;
 }
 
+// Runs one overlapped pipe operation, waiting at most timeoutMs. On timeout the IRP is cancelled and drained before
+// returning, so the stack OVERLAPPED and buffers outlive the kernel's use of them.
+template <typename Op>
+BOOL OverlappedIoWithTimeout(HANDLE h, HANDLE hEvent, OVERLAPPED& ov, DWORD timeoutMs, Op&& op, DWORD& transferred) {
+    BOOL ok = op(&ov);
+    if (ok) return TRUE;
+    if (GetLastError() != ERROR_IO_PENDING) return FALSE;
+    if (WaitForSingleObject(hEvent, timeoutMs) == WAIT_OBJECT_0) {
+        return GetOverlappedResult(h, &ov, &transferred, FALSE);
+    }
+    CancelIoEx(h, &ov);
+    DWORD cancelledBytes = 0;
+    GetOverlappedResult(h, &ov, &cancelledBytes, TRUE);
+    return FALSE;
+}
+
 bool TrySendViaNamedPipe(const std::string& action, const std::vector<std::wstring>& paths) {
     std::vector<BYTE> userSidBuf;
     std::wstring userSidStr;
     if (!GetCurrentUserSid(userSidBuf, userSidStr)) return false;
     std::wstring pipeName = L"\\\\.\\pipe\\ParcelZip.SingleInstance.CommandPipe.v1." + userSidStr;
 
-    // Use FILE_FLAG_OVERLAPPED + bounded 400ms timeout so a busy ParcelZip.exe can NEVER freeze explorer.exe!
+    // Use FILE_FLAG_OVERLAPPED + bounded timeouts so a busy ParcelZip.exe can NEVER freeze explorer.exe!
+    // GENERIC_READ is needed for the server's "OK\n" acknowledgement (see SingleInstanceIpc.cs).
     HANDLE hPipe = INVALID_HANDLE_VALUE;
     for (int attempt = 0; attempt < 3; ++attempt) {
         hPipe = CreateFileW(
             pipeName.c_str(),
-            GENERIC_WRITE | READ_CONTROL,
+            GENERIC_READ | GENERIC_WRITE | READ_CONTROL,
             0,
             nullptr,
             OPEN_EXISTING,
@@ -155,7 +172,7 @@ bool TrySendViaNamedPipe(const std::string& action, const std::vector<std::wstri
         json += EscapeJsonString(parcelzip::shell::WideToUtf8(paths[i]));
         json.push_back('"');
     }
-    json += "]}";
+    json += "]}\n"; // '\n' terminates the frame so the server can reply without waiting for EOF.
 
     HANDLE hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     if (!hEvent) {
@@ -171,23 +188,26 @@ bool TrySendViaNamedPipe(const std::string& action, const std::vector<std::wstri
         AllowSetForegroundWindow(serverProcessId);
     }
     DWORD written = 0;
-    BOOL ok = WriteFile(hPipe, json.data(), static_cast<DWORD>(json.size()), &written, &ov);
-    if (!ok) {
-        if (GetLastError() == ERROR_IO_PENDING) {
-            if (WaitForSingleObject(hEvent, 400) == WAIT_OBJECT_0) {
-                ok = GetOverlappedResult(hPipe, &ov, &written, FALSE);
-            } else {
-                CancelIoEx(hPipe, &ov);
-                // Block until kernel completes the cancelled IRP before destroying stack OVERLAPPED & json buffer!
-                DWORD cancelledBytes = 0;
-                GetOverlappedResult(hPipe, &ov, &cancelledBytes, TRUE);
-                ok = FALSE;
-            }
-        }
+    BOOL ok = OverlappedIoWithTimeout(hPipe, hEvent, ov, 400, [&](OVERLAPPED* pov) {
+        return WriteFile(hPipe, json.data(), static_cast<DWORD>(json.size()), &written, pov);
+    }, written);
+    bool delivered = false;
+    if (ok != FALSE && written == json.size()) {
+        // Only an explicit "OK" means the running instance queued the command. A primary that is shutting down
+        // closes the pipe without one, and the caller then launches ParcelZip.exe so the request is not lost.
+        char ack[16]{};
+        DWORD ackRead = 0;
+        ov = OVERLAPPED{};
+        ov.hEvent = hEvent;
+        ResetEvent(hEvent);
+        BOOL readOk = OverlappedIoWithTimeout(hPipe, hEvent, ov, 1500, [&](OVERLAPPED* pov) {
+            return ReadFile(hPipe, ack, static_cast<DWORD>(sizeof(ack) - 1), &ackRead, pov);
+        }, ackRead);
+        delivered = readOk != FALSE && ackRead >= 2 && ack[0] == 'O' && ack[1] == 'K';
     }
     CloseHandle(hEvent);
     CloseHandle(hPipe);
-    return ok != FALSE && written == json.size();
+    return delivered;
 }
 
 void DispatchActionToApp(const std::string& action, const std::vector<std::wstring>& paths, const std::wstring& exePath) {
@@ -481,14 +501,21 @@ public:
     HRESULT STDMETHODCALLTYPE GetState(IShellItemArray* psiItemArray, BOOL fOkToBeSlow, EXPCMDSTATE* pCmdState) override {
         if (!pCmdState) return E_POINTER;
         try {
-            m_lastPaths = ExtractPathsFromItemArray(psiItemArray);
-            if (m_lastPaths.empty()) {
-                *pCmdState = ECS_HIDDEN;
-                return S_OK;
+            // Resolving SIGDN_FILESYSPATH for a huge selection (or items on slow network shares) can stall the
+            // Explorer UI thread. Ask Explorer to retry on a background thread with fOkToBeSlow = TRUE instead.
+            DWORD count = 0;
+            if (psiItemArray && SUCCEEDED(psiItemArray->GetCount(&count)) && !fOkToBeSlow && count > kFastStateMaxItems) {
+                *pCmdState = ECS_ENABLED;
+                return E_PENDING;
             }
-            // Cache selection for EnumSubCommands
-            (void)fOkToBeSlow;
-            *pCmdState = ECS_ENABLED;
+            auto paths = ExtractPathsFromItemArray(psiItemArray);
+            const bool empty = paths.empty();
+            // Cache selection for EnumSubCommands (which may run on another thread than a slow GetState).
+            {
+                parcelzip::shell::SrwExclusiveGuard guard(m_pathsLock);
+                m_lastPaths = std::move(paths);
+            }
+            *pCmdState = empty ? ECS_HIDDEN : ECS_ENABLED;
             return S_OK;
         } catch (const std::bad_alloc&) {
             *pCmdState = ECS_HIDDEN;
@@ -508,15 +535,22 @@ public:
         if (!ppEnum) return E_POINTER;
         *ppEnum = nullptr;
         try {
+            // Modern (IExplorerCommand) menu is always the submenu layout; prefs "menuStyle" is classic-only.
             auto prefs = parcelzip::shell::LoadShellPreferences(g_hModule);
             auto langCode = parcelzip::shell::ResolveLanguageCode(prefs.language);
             const auto& str = parcelzip::l10n::ForLanguage(langCode);
+
+            std::vector<std::wstring> lastPaths;
+            {
+                parcelzip::shell::SrwSharedGuard guard(m_pathsLock);
+                lastPaths = m_lastPaths;
+            }
 
             std::vector<std::wstring> archiveCandidates;
             bool disguised = false;
             int probes = 0;
 
-            for (const auto& p : m_lastPaths) {
+            for (const auto& p : lastPaths) {
                 DWORD attrs = GetFileAttributesW(p.c_str());
                 if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0) continue;
 
@@ -551,12 +585,12 @@ public:
                 }
             }
 
-            if (disguised || archiveCandidates.size() < m_lastPaths.size()) {
+            if (disguised || archiveCandidates.size() < lastPaths.size()) {
                 if (!specs.empty()) specs.push_back({ {}, {}, {}, {} }); // separator
-                specs.push_back({ str.compress_zip, "compress_zip", m_lastPaths, {} });
-                specs.push_back({ str.compress_7z, "compress_7z", m_lastPaths, {} });
-                specs.push_back({ str.compress_store_zip, "compress_store_zip", m_lastPaths, {} });
-                specs.push_back({ str.add_to_archive, "add_to_archive", m_lastPaths, {} });
+                specs.push_back({ str.compress_zip, "compress_zip", lastPaths, {} });
+                specs.push_back({ str.compress_7z, "compress_7z", lastPaths, {} });
+                specs.push_back({ str.compress_store_zip, "compress_store_zip", lastPaths, {} });
+                specs.push_back({ str.add_to_archive, "add_to_archive", lastPaths, {} });
             }
 
             *ppEnum = new CommandEnumerator(std::move(specs), prefs.appExecutablePath);
@@ -567,7 +601,11 @@ public:
     }
 
 private:
+    // Above this many selected items GetState defers to Explorer's background pass (E_PENDING).
+    static constexpr DWORD kFastStateMaxItems = 256;
+
     std::atomic<ULONG> m_ref{ 1 };
+    SRWLOCK m_pathsLock = SRWLOCK_INIT;
     std::vector<std::wstring> m_lastPaths;
 };
 

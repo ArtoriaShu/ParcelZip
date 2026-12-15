@@ -64,8 +64,13 @@ public final class SmartExtractService: @unchecked Sendable {
 
         let staging = targetParent.appendingPathComponent(".ParcelZip-stage-\(UUID().uuidString)", isDirectory: true)
         try fileManager.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        StagingDirectoryRegistry.register(staging)
         var removeStaging = true
-        defer { if removeStaging { try? fileManager.removeItem(at: staging) } }
+        defer {
+            if removeStaging { try? fileManager.removeItem(at: staging) }
+            // A staging folder kept for recovery after a failed publish is the user's to inspect, not swept.
+            StagingDirectoryRegistry.unregister(staging)
+        }
 
         let payload = staging.appendingPathComponent("payload", isDirectory: true)
         try fileManager.createDirectory(at: payload, withIntermediateDirectories: false)
@@ -116,7 +121,9 @@ public final class SmartExtractService: @unchecked Sendable {
         try Self.checkCancellation(taskHandle)
         let published = try Self.publish(items, in: targetParent, policy: conflictPolicy, sourceArchiveURL: effectiveArchiveURL, removeStaging: &removeStaging)
         let outputURL = plan.revealSingleItem && published.count == 1 ? published[0].destination : targetParent
-        let extractedFileCount = published.reduce(0) { $0 + ($1.skipped ? 0 : counts[$1.source, default: 0]) }
+        let extractedFileCount = published.reduce(0) { total, item in
+            total + (item.skipped ? 0 : item.merged ? item.mergedFileCount : counts[item.source, default: 0])
+        }
         return (outputURL, extractedFileCount)
     }
 
@@ -153,8 +160,13 @@ public final class SmartExtractService: @unchecked Sendable {
 
         let staging = targetParent.appendingPathComponent(".ParcelZip-stage-\(UUID().uuidString)", isDirectory: true)
         try fileManager.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        StagingDirectoryRegistry.register(staging)
         var removeStaging = true
-        defer { if removeStaging { try? fileManager.removeItem(at: staging) } }
+        defer {
+            if removeStaging { try? fileManager.removeItem(at: staging) }
+            // A staging folder kept for recovery after a failed publish is the user's to inspect, not swept.
+            StagingDirectoryRegistry.unregister(staging)
+        }
 
         let payload = staging.appendingPathComponent("payload", isDirectory: true)
         try fileManager.createDirectory(at: payload, withIntermediateDirectories: false)
@@ -605,6 +617,9 @@ public final class SmartExtractService: @unchecked Sendable {
         var exchanged = false
         var skipped = false
         var backup: URL?
+        /// The staged folder was merged into an existing folder; its children were journaled individually.
+        var merged = false
+        var mergedFileCount = 0
     }
 
     private static func validateStagedItems(
@@ -679,14 +694,16 @@ public final class SmartExtractService: @unchecked Sendable {
     ) throws -> [Publication] {
         // Extracted items inherit the downloaded archive's quarantine flag so Gatekeeper still inspects them.
         try DownloadProvenance.propagate(from: sourceArchiveURL, to: items.map(\.source))
+        var context = PublishContext(policy: policy, sourceArchiveURL: sourceArchiveURL)
         var published: [Publication] = []
         do {
             for item in items {
-                published.append(try publish(item, in: parent, policy: policy, sourceArchiveURL: sourceArchiveURL,
-                                             removeStaging: &removeStaging))
+                published.append(try publish(item, in: parent, context: &context, removeStaging: &removeStaging))
             }
         } catch {
-            for item in published.reversed() where !item.skipped {
+            // Every individual move is journaled (including those made while merging into existing folders),
+            // so undoing the journal in reverse restores both the staging tree and the destination tree.
+            for item in context.journal.reversed() {
                 let flags = item.exchanged ? UInt32(RENAME_SWAP) : UInt32(RENAME_EXCL)
                 let rollbackRC = renameatx_np(AT_FDCWD, item.destination.path, AT_FDCWD, item.source.path, flags)
                 let movedBack = rollbackRC == 0 ||
@@ -703,12 +720,40 @@ public final class SmartExtractService: @unchecked Sendable {
             }
             throw error
         }
+        // A user folder displaced by a file/link of the same name goes to the Trash instead of being
+        // deleted together with the staging directory.
+        for displaced in context.displacedDirectories {
+            try? FileManager.default.trashItem(at: displaced, resultingItemURL: nil)
+        }
         return published
     }
 
+    private struct PublishContext {
+        let policy: ExtractConflictPolicy
+        let sourceArchiveURL: URL?
+        var journal: [Publication] = []
+        var displacedDirectories: [URL] = []
+
+        mutating func record(_ publication: Publication) -> Publication {
+            journal.append(publication)
+            return publication
+        }
+    }
+
+    private enum NodeKind { case directory, file, symlink, missing }
+
+    private static func nodeKind(_ path: String) -> NodeKind {
+        var info = stat()
+        guard lstat(path, &info) == 0 else { return .missing }
+        switch info.st_mode & S_IFMT {
+        case S_IFDIR: return .directory
+        case S_IFLNK: return .symlink
+        default: return .file
+        }
+    }
+
     private static func publish(
-        _ item: PublicationItem, in parent: URL, policy: ExtractConflictPolicy, sourceArchiveURL: URL?,
-        removeStaging: inout Bool
+        _ item: PublicationItem, in parent: URL, context: inout PublishContext, removeStaging: inout Bool
     ) throws -> Publication {
         let extensionPart = item.isDirectory ? "" : (item.name as NSString).pathExtension
         let stem = extensionPart.isEmpty ? item.name : (item.name as NSString).deletingPathExtension
@@ -720,51 +765,97 @@ public final class SmartExtractService: @unchecked Sendable {
             let destinationPath = destination.path
 
             // Never overwrite the source archive itself even when policy == .overwrite.
-            let isSourceArchive = sourceArchiveURL.map { isSameFile($0, destination) } ?? false
-            let effectivePolicy: ExtractConflictPolicy = (isSourceArchive && policy == .overwrite) ? .keepBoth : policy
+            let isSourceArchive = context.sourceArchiveURL.map { isSameFile($0, destination) } ?? false
+            let effectivePolicy: ExtractConflictPolicy =
+                (isSourceArchive && context.policy == .overwrite) ? .keepBoth : context.policy
 
             if renameatx_np(AT_FDCWD, sourcePath, AT_FDCWD, destinationPath, UInt32(RENAME_EXCL)) == 0 {
-                return Publication(source: item.source, destination: destination)
+                return context.record(Publication(source: item.source, destination: destination))
             }
-            let conflict = errno
-            if conflict == ENOTSUP || conflict == EINVAL {
+            var conflict = errno
+            let flagsUnsupported = conflict == ENOTSUP || conflict == EINVAL
+            if flagsUnsupported {
                 // Portable fallback for ExFAT / FAT32 / SMB / NFS volumes that do not support renameatx_np flags.
-                var existing = stat()
-                let exists = lstat(destinationPath, &existing) == 0
-                if !exists {
+                guard nodeKind(destinationPath) != .missing else {
                     if rename(sourcePath, destinationPath) == 0 {
-                        return Publication(source: item.source, destination: destination)
+                        return context.record(Publication(source: item.source, destination: destination))
                     }
                     throw posixError(errno)
                 }
-                switch effectivePolicy {
-                case .keepBoth:
-                    name = "\(stem) (\(index))" + (extensionPart.isEmpty ? "" : ".\(extensionPart)")
-                    index += 1
-                    continue
-                case .skip:
-                    return Publication(source: item.source, destination: destination, skipped: true)
-                case .overwrite:
-                    return try publishWithBackup(item, at: destination, removeStaging: &removeStaging)
-                }
+                conflict = EEXIST
             }
             guard conflict == EEXIST || conflict == ENOTEMPTY else { throw posixError(conflict) }
+
+            let sourceKind = nodeKind(sourcePath)
+            let destinationKind = nodeKind(destinationPath)
+            if effectivePolicy != .keepBoth, sourceKind == .directory, destinationKind == .directory {
+                // Two real folders: merge recursively. Files unrelated to the archive are never touched.
+                return try mergeDirectory(item, into: destination, context: &context, removeStaging: &removeStaging)
+            }
             switch effectivePolicy {
             case .keepBoth:
                 name = "\(stem) (\(index))" + (extensionPart.isEmpty ? "" : ".\(extensionPart)")
                 index += 1
+                continue
             case .skip:
                 return Publication(source: item.source, destination: destination, skipped: true)
             case .overwrite:
-                if renameatx_np(AT_FDCWD, sourcePath, AT_FDCWD, destinationPath, UInt32(RENAME_SWAP)) == 0 {
-                    return Publication(source: item.source, destination: destination, exchanged: true)
+                if destinationKind == .missing { continue } // Vanished in between; retry the exclusive move.
+                let displacesFolder = destinationKind == .directory
+                if !flagsUnsupported,
+                   renameatx_np(AT_FDCWD, sourcePath, AT_FDCWD, destinationPath, UInt32(RENAME_SWAP)) == 0 {
+                    // The replaced item now lives at the staging path and is kept there for rollback.
+                    if displacesFolder { context.displacedDirectories.append(item.source) }
+                    return context.record(Publication(source: item.source, destination: destination, exchanged: true))
                 }
-                let swapError = errno
+                let swapError = flagsUnsupported ? ENOTSUP : errno
                 if swapError == ENOTSUP || swapError == EINVAL {
-                    return try publishWithBackup(item, at: destination, removeStaging: &removeStaging)
+                    let publication = try publishWithBackup(item, at: destination, removeStaging: &removeStaging)
+                    if displacesFolder, let backup = publication.backup { context.displacedDirectories.append(backup) }
+                    return context.record(publication)
                 }
                 guard swapError == ENOENT else { throw posixError(swapError) }
             }
+        }
+    }
+
+    /// Publishes each child of a staged folder into an existing destination folder of the same name.
+    private static func mergeDirectory(
+        _ item: PublicationItem, into destination: URL, context: inout PublishContext, removeStaging: inout Bool
+    ) throws -> Publication {
+        var mergedFiles = 0
+        let children = try FileManager.default.contentsOfDirectory(at: item.source, includingPropertiesForKeys: nil)
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        for child in children {
+            let childItem = PublicationItem(source: child, name: child.lastPathComponent,
+                                            isDirectory: nodeKind(child.path) == .directory)
+            let result = try publish(childItem, in: destination, context: &context, removeStaging: &removeStaging)
+            if result.skipped { continue }
+            mergedFiles += result.merged ? result.mergedFileCount : regularFileCount(at: result.destination)
+        }
+        var publication = Publication(source: item.source, destination: destination)
+        publication.merged = true
+        publication.mergedFileCount = mergedFiles
+        return publication
+    }
+
+    private static func regularFileCount(at url: URL) -> Int {
+        switch nodeKind(url.path) {
+        case .file: return 1
+        case .symlink, .missing: return 0
+        case .directory:
+            var count = 0
+            var directories = [url]
+            while let directory = directories.popLast() {
+                for child in (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? [] {
+                    switch nodeKind(child.path) {
+                    case .directory: directories.append(child)
+                    case .file: count += 1
+                    default: break
+                    }
+                }
+            }
+            return count
         }
     }
 
@@ -793,5 +884,88 @@ public final class SmartExtractService: @unchecked Sendable {
 
     private static func posixError(_ code: Int32) -> POSIXError {
         POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+    }
+}
+
+/// Crash-safe bookkeeping for the hidden `.ParcelZip-stage-*` / `.ParcelZip-repair-*` / `.ParcelZip-salvage-*`
+/// folders created next to the user's files. Each folder is recorded with the owning PID while it exists; a folder
+/// whose owner died before its `defer` ran is removed on the next launch.
+public enum StagingDirectoryRegistry {
+    struct Record: Codable, Equatable {
+        let path: String
+        let pid: Int32
+    }
+
+    /// Tests point this at a private file so they never touch the user's registry.
+    nonisolated(unsafe) static var overrideFileURL: URL?
+
+    static var fileURL: URL {
+        overrideFileURL ?? SharedConstants.sharedConfigDirectoryURL.appendingPathComponent("staging-directories.json")
+    }
+
+    static func isStagingName(_ name: String) -> Bool {
+        ["stage", "repair", "salvage"].contains { kind in
+            name.hasPrefix(".ParcelZip-\(kind)-") && name.count > ".ParcelZip-\(kind)-".count
+        }
+    }
+
+    public static func register(_ url: URL) {
+        let record = Record(path: url.standardizedFileURL.path, pid: getpid())
+        update { records in
+            if !records.contains(record) { records.append(record) }
+        }
+    }
+
+    public static func unregister(_ url: URL) {
+        let path = url.standardizedFileURL.path
+        let pid = getpid()
+        update { records in records.removeAll { $0.path == path && $0.pid == pid } }
+    }
+
+    /// Removes folders left by processes that no longer exist. Returns the folders that were deleted.
+    @discardableResult
+    public static func sweepAbandoned() -> [URL] {
+        var abandoned: [URL] = []
+        update { records in
+            records.removeAll { record in
+                guard !isAlive(record.pid) else { return false }
+                let url = URL(fileURLWithPath: record.path, isDirectory: true)
+                if isStagingName(url.lastPathComponent) { abandoned.append(url) }
+                return true
+            }
+        }
+        var removed: [URL] = []
+        for url in abandoned {
+            var info = stat()
+            // Only real directories (never a link planted under that name) are deleted.
+            guard lstat(url.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR else { continue }
+            if (try? FileManager.default.removeItem(at: url)) != nil { removed.append(url) }
+        }
+        return removed
+    }
+
+    private static func isAlive(_ pid: Int32) -> Bool {
+        guard pid > 0 else { return false }
+        return kill(pid, 0) == 0 || errno == EPERM
+    }
+
+    private static func update(_ body: (inout [Record]) -> Void) {
+        let url = fileURL
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
+                                                 attributes: [.posixPermissions: 0o700])
+        let fd = open(url.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { return }
+        defer { close(fd) }
+        guard flock(fd, LOCK_EX) == 0 else { return }
+        defer { flock(fd, LOCK_UN) }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
+        let data = (try? handle.readToEnd()) ?? Data()
+        var records = (try? JSONDecoder().decode([Record].self, from: data)) ?? []
+        let original = records
+        body(&records)
+        guard records != original || data.isEmpty else { return }
+        guard let encoded = try? JSONEncoder().encode(records) else { return }
+        guard ftruncate(fd, 0) == 0, lseek(fd, 0, SEEK_SET) == 0 else { return }
+        try? handle.write(contentsOf: encoded)
     }
 }

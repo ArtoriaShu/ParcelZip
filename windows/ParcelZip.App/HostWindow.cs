@@ -1,8 +1,10 @@
 using System.Runtime.InteropServices;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
+using Microsoft.Win32;
 using ParcelZip.App.Interop;
 using ParcelZip.App.ViewModels;
+using ParcelZip.Core.Localization;
 using ParcelZip.Core.Services;
 
 namespace ParcelZip.App;
@@ -16,7 +18,17 @@ public sealed class HostWindow : Form
 {
     private const int WM_NCCALCSIZE = 0x0083;
     private const int WM_NCHITTEST = 0x0084;
+    // Logical (96-DPI) sizes; every use goes through ScaleLogical so 125/150/200% monitors get matching pixels.
     private const int ResizeBorder = 7;
+    // Thin client padding kept free of the WebView2 child HWND so WM_NCHITTEST on the edges reaches this form
+    // (the WebView2 child would otherwise swallow every edge hit). Painted with BackColor, removed when maximized.
+    private const int ResizeGripPadding = 4;
+    private static readonly Size LogicalInitialSize = new(1240, 780);
+    private static readonly Size LogicalMinimumSize = new(860, 560);
+    // Match design.css --pz-chrome (#111215 dark / #F9F9FA light) so the 4px resize grip padding and cold-start frame are seamless.
+    private static readonly Color DarkChromeBackground = Color.FromArgb(17, 18, 21);
+    private static readonly Color LightChromeBackground = Color.FromArgb(249, 249, 250);
+    private const string WebView2DownloadUrl = "https://developer.microsoft.com/microsoft-edge/webview2/";
     private const uint MONITOR_DEFAULTTONEAREST = 2;
     private const uint ABM_GETSTATE = 0x00000004;
     private const uint ABS_AUTOHIDE = 0x00000001;
@@ -26,8 +38,14 @@ public sealed class HostWindow : Form
     private Icon? _ownedIcon;
     private IntPtr _nativeBigIcon;
     private IntPtr _nativeSmallIcon;
+    private bool? _lastPushedMaximized;
+    private bool _isDarkChrome;
+    private string? _themeScriptId;
+    private bool _systemEventsHooked;
 
     public ArchiveDocumentViewModel ViewModel { get; } = new();
+    /// <summary>The currently resolved chrome theme (after "system" resolution).</summary>
+    public bool IsDarkChrome => _isDarkChrome;
     public WebBridge Bridge { get; }
     public Task ReadyTask => _readyTcs.Task;
 
@@ -35,11 +53,14 @@ public sealed class HostWindow : Form
     {
         Text = "ParcelZip";
         StartPosition = FormStartPosition.CenterScreen;
-        Size = new Size(1240, 780);
-        MinimumSize = new Size(860, 560);
         FormBorderStyle = FormBorderStyle.Sizable;
-        bool isDark = ResolveIsDarkTheme(AppSettingsStore.Shared.AppTheme);
-        BackColor = isDark ? Color.FromArgb(28, 28, 30) : Color.White;
+        ApplyDpiMetrics(DeviceDpi, resizeWindow: true);
+        _isDarkChrome = ResolveIsDarkTheme(AppSettingsStore.Shared.AppTheme);
+        BackColor = _isDarkChrome ? DarkChromeBackground : LightChromeBackground;
+        // Paint the not-yet-initialized WebView2 host with the theme colour instead of white (the WinForms control
+        // stores DefaultBackgroundColor until its controller exists and applies it on creation).
+        _webView.BackColor = BackColor;
+        try { _webView.DefaultBackgroundColor = BackColor; } catch { }
 
         var icoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico");
         if (File.Exists(icoPath))
@@ -51,11 +72,22 @@ public sealed class HostWindow : Form
         Bridge = new WebBridge(this, _webView, ViewModel);
 
         Load += async (_, _) => await InitializeWebViewAsync();
-        SizeChanged += (_, _) => Bridge.PushWindowMaximized(WindowState == FormWindowState.Maximized);
+        SizeChanged += (_, _) =>
+        {
+            bool maximized = WindowState == FormWindowState.Maximized;
+            UpdateResizeGripPadding();
+            // Interactive resizing raises SizeChanged every frame; only state flips are worth a bridge message.
+            if (_lastPushedMaximized == maximized) return;
+            _lastPushedMaximized = maximized;
+            Bridge.PushWindowMaximized(maximized);
+        };
         // Lets the association pages re-read system state when the user comes back from Windows Settings.
         Activated += (_, _) => Bridge.PushEvent("windowActivated", null);
+        SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
+        _systemEventsHooked = true;
         FormClosed += (_, _) =>
         {
+            UnhookSystemEvents();
             _readyTcs.TrySetCanceled();
             Bridge.Dispose();
             ViewModel.Dispose();
@@ -66,6 +98,7 @@ public sealed class HostWindow : Form
     {
         if (disposing)
         {
+            UnhookSystemEvents();
             _ownedIcon?.Dispose();
             _ownedIcon = null;
         }
@@ -76,7 +109,54 @@ public sealed class HostWindow : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        Win32InteropHelper.ApplyWin11WindowChrome(Handle, ResolveIsDarkTheme(AppSettingsStore.Shared.AppTheme));
+        // The constructor only knew the primary monitor's DPI; the real HWND may live on another monitor.
+        if (DeviceDpi != _appliedDpi) ApplyDpiMetrics(DeviceDpi, resizeWindow: true);
+        Win32InteropHelper.ApplyWin11WindowChrome(Handle, _isDarkChrome);
+        ReapplyWindowIcons();
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        // Lower the minimum first: moving to a lower-DPI monitor must not be clamped by the old (larger) minimum
+        // before WinForms applies the suggested window rectangle in base.OnDpiChanged.
+        ApplyDpiMetrics(e.DeviceDpiNew, resizeWindow: false);
+        base.OnDpiChanged(e);
+        ReapplyWindowIcons();
+    }
+
+    private int _appliedDpi;
+
+    private static int ScaleLogical(int logical, int dpi) => (int)Math.Round(logical * (dpi <= 0 ? 96 : dpi) / 96f);
+
+    private void ApplyDpiMetrics(int dpi, bool resizeWindow)
+    {
+        _appliedDpi = dpi;
+        MinimumSize = new Size(ScaleLogical(LogicalMinimumSize.Width, dpi), ScaleLogical(LogicalMinimumSize.Height, dpi));
+        if (resizeWindow && WindowState == FormWindowState.Normal)
+        {
+            var target = new Size(ScaleLogical(LogicalInitialSize.Width, dpi), ScaleLogical(LogicalInitialSize.Height, dpi));
+            // Never open larger than the monitor's work area (e.g. 1240×780 logical at 200% on a 1080p panel).
+            var work = (IsHandleCreated ? Screen.FromHandle(Handle) : Screen.PrimaryScreen)?.WorkingArea;
+            if (work is { } wa && wa.Width > 0 && wa.Height > 0)
+            {
+                target = new Size(Math.Min(target.Width, wa.Width), Math.Min(target.Height, wa.Height));
+                MinimumSize = new Size(Math.Min(MinimumSize.Width, wa.Width), Math.Min(MinimumSize.Height, wa.Height));
+            }
+            Size = target;
+        }
+        UpdateResizeGripPadding();
+    }
+
+    private void UpdateResizeGripPadding()
+    {
+        int grip = WindowState == FormWindowState.Maximized ? 0 : ScaleLogical(ResizeGripPadding, _appliedDpi);
+        var padding = new Padding(grip);
+        if (Padding != padding) Padding = padding;
+    }
+
+    private void ReapplyWindowIcons()
+    {
+        if (!IsHandleCreated) return;
         var icoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico");
         Win32InteropHelper.DestroyWindowIcons(ref _nativeBigIcon, ref _nativeSmallIcon);
         (_nativeBigIcon, _nativeSmallIcon) = Win32InteropHelper.ApplyWindowIcon(Handle, icoPath);
@@ -85,11 +165,70 @@ public sealed class HostWindow : Form
     public void UpdateBackdropTheme(string theme)
     {
         bool isDark = ResolveIsDarkTheme(theme);
-        BackColor = isDark ? Color.FromArgb(28, 28, 30) : Color.White;
+        _isDarkChrome = isDark;
+        BackColor = isDark ? DarkChromeBackground : LightChromeBackground;
+        _webView.BackColor = BackColor;
         if (IsHandleCreated)
         {
             Win32InteropHelper.ApplyWin11WindowChrome(Handle, isDark);
         }
+        try { _webView.DefaultBackgroundColor = BackColor; } catch { }
+        if (_webView.CoreWebView2 is not null)
+        {
+            _ = RefreshThemeBootstrapScriptAsync();
+        }
+    }
+
+    private void OnUserPreferenceChanged(object? sender, UserPreferenceChangedEventArgs e)
+    {
+        // Light/dark switches in Windows Settings arrive as General ("ImmersiveColorSet"); Color covers accent/HC.
+        if (e.Category is not (UserPreferenceCategory.General or UserPreferenceCategory.Color)) return;
+        if (IsDisposed || Disposing || !IsHandleCreated) return;
+        try
+        {
+            BeginInvoke(new Action(() =>
+            {
+                if (IsDisposed || Disposing) return;
+                var theme = AppSettingsStore.Shared.AppTheme;
+                if (!string.Equals(theme, "system", StringComparison.OrdinalIgnoreCase)) return;
+                bool wasDark = _isDarkChrome;
+                UpdateBackdropTheme(theme);
+                if (wasDark != _isDarkChrome)
+                {
+                    Bridge.PushEvent("systemThemeChanged", new { theme = _isDarkChrome ? "dark" : "light" });
+                }
+            }));
+        }
+        catch (InvalidOperationException) { }
+    }
+
+    private void UnhookSystemEvents()
+    {
+        if (!_systemEventsHooked) return;
+        _systemEventsHooked = false;
+        try { SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged; } catch { }
+    }
+
+    private string ThemeBootstrapScript =>
+        "(function(){var t='" + (_isDarkChrome ? "dark" : "light") +
+        "';function a(){if(document.documentElement)document.documentElement.dataset.theme=t;}a();" +
+        "if(!document.documentElement){new MutationObserver(function(_,o){if(document.documentElement){a();o.disconnect();}}).observe(document,{childList:true});}})();";
+
+    /// <summary>
+    /// Keeps the document-created script in sync with the resolved theme so reloads (and the very first frame of the
+    /// first navigation) start in the right theme instead of flashing white.
+    /// </summary>
+    private async Task RefreshThemeBootstrapScriptAsync()
+    {
+        var core = _webView.CoreWebView2;
+        if (core is null) return;
+        try
+        {
+            var previous = _themeScriptId;
+            _themeScriptId = await core.AddScriptToExecuteOnDocumentCreatedAsync(ThemeBootstrapScript);
+            if (previous is not null) core.RemoveScriptToExecuteOnDocumentCreated(previous);
+        }
+        catch { }
     }
 
     private static bool ResolveIsDarkTheme(string theme)
@@ -127,6 +266,9 @@ public sealed class HostWindow : Form
                 _readyTcs.TrySetCanceled();
                 return;
             }
+
+            // Match the resolved dark/light backdrop before anything paints, so dark/system starts never flash white.
+            _webView.DefaultBackgroundColor = BackColor;
 
             var core = _webView.CoreWebView2;
             core.Settings.AreDefaultContextMenusEnabled = false;
@@ -179,6 +321,14 @@ public sealed class HostWindow : Form
             core.SetVirtualHostNameToFolderMapping(
                 "parcelzip.preview", PreviewCacheManager.Shared.CacheDirectory, CoreWebView2HostResourceAccessKind.Allow);
 
+            // Pre-inject the resolved theme ("dark"/"light") so the WebUI's first frame already uses it.
+            _themeScriptId = await core.AddScriptToExecuteOnDocumentCreatedAsync(ThemeBootstrapScript);
+            if (IsDisposed || Disposing)
+            {
+                _readyTcs.TrySetCanceled();
+                return;
+            }
+
             Bridge.Attach(core);
             Bridge.FrontendReady += () => _readyTcs.TrySetResult();
             core.NavigationCompleted += (_, args) =>
@@ -197,11 +347,15 @@ public sealed class HostWindow : Form
                 _readyTcs.TrySetCanceled();
                 return;
             }
-            MessageBox.Show(
-                $"Failed to initialize WebView2 runtime:\n{ex.Message}",
+            var answer = MessageBox.Show(
+                L10n.F("无法初始化 Microsoft Edge WebView2 运行时，ParcelZip 界面无法显示。\n\n%@\n\n是否打开微软官方 WebView2 下载页面？", ex.Message),
                 "ParcelZip",
-                MessageBoxButtons.OK,
+                MessageBoxButtons.YesNo,
                 MessageBoxIcon.Error);
+            if (answer == DialogResult.Yes)
+            {
+                ShellIntegrationService.OpenWithDefaultApp(WebView2DownloadUrl);
+            }
             _readyTcs.TrySetException(ex);
         }
     }
@@ -238,10 +392,11 @@ public sealed class HostWindow : Form
             if ((int)m.Result == 1) // HTCLIENT
             {
                 var pt = PointToClient(new Point((short)(m.LParam.ToInt64() & 0xFFFF), (short)((m.LParam.ToInt64() >> 16) & 0xFFFF)));
-                bool left = pt.X <= ResizeBorder;
-                bool right = pt.X >= ClientSize.Width - ResizeBorder;
-                bool top = pt.Y <= ResizeBorder;
-                bool bottom = pt.Y >= ClientSize.Height - ResizeBorder;
+                int border = ScaleLogical(ResizeBorder, _appliedDpi);
+                bool left = pt.X <= border;
+                bool right = pt.X >= ClientSize.Width - border;
+                bool top = pt.Y <= border;
+                bool bottom = pt.Y >= ClientSize.Height - border;
 
                 if (top && left) { m.Result = (IntPtr)13; return; }     // HTTOPLEFT
                 if (top && right) { m.Result = (IntPtr)14; return; }    // HTTOPRIGHT

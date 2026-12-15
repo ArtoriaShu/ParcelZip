@@ -2720,6 +2720,16 @@ body.is-file-dragover::after {
   border-color: var(--accent);
   background: var(--accent-tint);
 }
+.radio-card.disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.radio-card.disabled:hover {
+  border-color: var(--border-hairline);
+}
+.radio-card.disabled.selected:hover {
+  border-color: var(--accent);
+}
 .radio-card input[type="radio"] {
   margin-top: 2px;
   accent-color: var(--accent);
@@ -3131,15 +3141,16 @@ body.is-file-dragover::after {
 
 /* Theme switch: cross-fade colors instead of snapping (disabled while the
    page boots so the first paint is not animated). */
-html.theme-transition,
-html.theme-transition *,
-html.theme-transition *::before,
-html.theme-transition *::after {
-  transition: background-color var(--dur-slow) var(--ease-standard),
-              border-color var(--dur-slow) var(--ease-standard),
-              color var(--dur-slow) var(--ease-standard),
-              fill var(--dur-slow) var(--ease-standard),
-              stroke var(--dur-slow) var(--ease-standard) !important;
+/* Zero specificity and no !important: elements that declare their own transition
+   (toasts, popovers, panes) keep their transform/opacity motion; everything else
+   only cross-fades its colors. */
+:where(html.theme-transition,
+       html.theme-transition *,
+       html.theme-transition *::before,
+       html.theme-transition *::after) {
+  transition-property: background-color, color, border-color, fill, stroke;
+  transition-duration: var(--dur-slow);
+  transition-timing-function: var(--ease-standard);
 }
 
 ::selection {
@@ -4067,6 +4078,7 @@ body.is-file-dragover .welcome-drop-hint { max-height: 40px; margin-top: 18px; }
 /* ==========================================================================
    Finish pass: palette, sizes, icons and states after the macOS window
    ========================================================================== */
+:root:where(:not([data-theme="dark"])),
 [data-theme="light"] {
   --accent: #2563EB; --accent-hover: #1D4ED8; --accent-active: #1E40AF;
   --accent-tint: rgba(37, 99, 235, 0.10); --accent-tint-strong: #DCE7FB;
@@ -4284,7 +4296,7 @@ body.is-file-dragover .welcome-split-card {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  background: color-mix(in srgb, var(--bg-app) 45%, var(--bg-surface));
+  background: color-mix(in srgb, var(--pz-chrome) 45%, var(--bg-surface));
 }
 .welcome-split-head {
   display: flex;
@@ -5233,10 +5245,10 @@ body.is-file-dragover .welcome-emblem .welcome-drop-badge svg { animation: none;
 .tile-name .file-badge-lock { vertical-align:middle; }
 .grid-marquee { position:fixed; pointer-events:none; z-index: var(--z-marquee); background:color-mix(in srgb,var(--accent) 15%, transparent); border:1px solid var(--accent); }
 
-.workspace.gallery :is(#filelist-body, #filelist-header, #filelist-empty, #splitter-right),
+.workspace.gallery :is(#filelist-pane, #splitter-right),
 .workspace:not(.gallery) :is(#gallery-rotate,#gallery-details),
 .workspace.gallery.hide-gallery-details #preview-metadata-footer { display:none !important; }
-.workspace.gallery #preview-pane { flex: 1 1 0; width: 100% !important; min-height:0; max-width:none; }
+.workspace.gallery #preview-pane { flex: 1 1 0; width: 100% !important; min-height:0; min-width:0; max-width:none; }
 #gallery-details.active { background: var(--accent-tint); color: var(--accent); }
 .markdown-viewer .md-table-wrap { width: 100%; overflow-x: auto; margin: 10px 0; }
 
@@ -5252,7 +5264,6 @@ td.code-line-text:empty::before { content: "\200B"; }
 .path-result:hover { color:var(--accent); border-color:var(--accent); background:var(--bg-control-hover); }
 #search-hits { max-height:42vh; overflow:auto; }
 
-#job-toggle { margin-left:auto; flex-shrink:0; }
 #job-panel { position:fixed; inset:auto 14px 38px auto; margin:0; padding:16px; width:min(440px, calc(100vw - 24px)); max-height:calc(100vh - 64px); overflow:auto;
   background:var(--bg-surface); color:var(--text-primary); border:1px solid var(--border-hairline); border-radius:14px; box-shadow:var(--shadow-md); }
 #job-space { white-space:pre-wrap; overflow-wrap:anywhere; margin:10px 0 12px; padding:10px 12px; border-radius:9px; background:var(--bg-sidebar); border:1px solid var(--border-subtle); font-size:12px; line-height:1.6; color:var(--text-secondary); }

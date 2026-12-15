@@ -162,7 +162,7 @@ public struct SettingsView: View {
                             .font(.system(size: 12, weight: .medium).monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
-                    Slider(value: $settings.defaultPreviewWidthFraction, in: 0.20...0.72, step: 0.02)
+                    Slider(value: $settings.defaultPreviewWidthFraction, in: AppSettings.previewFractionRange, step: 0.02)
                         .labelsHidden()
                         .accessibilityLabel(L10n.s("默认右侧预览宽度"))
                     HStack {

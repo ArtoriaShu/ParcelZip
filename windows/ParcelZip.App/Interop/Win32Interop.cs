@@ -1,5 +1,6 @@
 using Microsoft.Win32.SafeHandles;
 using System.Runtime.InteropServices;
+using ParcelZip.Core.Localization;
 
 namespace ParcelZip.App.Interop;
 
@@ -24,6 +25,12 @@ public static class Win32InteropHelper
 
     [DllImport("user32.dll")]
     private static extern int GetSystemMetrics(int nIndex);
+
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetricsForDpi(int nIndex, uint dpi);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(IntPtr hwnd);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool DestroyIcon(IntPtr hIcon);
@@ -67,10 +74,14 @@ public static class Win32InteropHelper
         IntPtr small = IntPtr.Zero;
         try
         {
-            int cxBig = Math.Max(32, GetSystemMetrics(SM_CXICON));
-            int cyBig = Math.Max(32, GetSystemMetrics(SM_CYICON));
-            int cxSmall = Math.Max(16, GetSystemMetrics(SM_CXSMICON));
-            int cySmall = Math.Max(16, GetSystemMetrics(SM_CYSMICON));
+            // Size icons for the monitor the window is on (a 150% secondary screen needs 24/48 px, not the
+            // primary screen's 16/32 px). GetSystemMetricsForDpi is Win10 1607+; fall back to system metrics.
+            uint dpi = 0;
+            try { dpi = GetDpiForWindow(hwnd); } catch (EntryPointNotFoundException) { }
+            int cxBig = Math.Max(32, MetricForDpi(SM_CXICON, dpi));
+            int cyBig = Math.Max(32, MetricForDpi(SM_CYICON, dpi));
+            int cxSmall = Math.Max(16, MetricForDpi(SM_CXSMICON, dpi));
+            int cySmall = Math.Max(16, MetricForDpi(SM_CYSMICON, dpi));
 
             big = LoadImage(IntPtr.Zero, icoPath, IMAGE_ICON, cxBig, cyBig, LR_LOADFROMFILE);
             if (big == IntPtr.Zero)
@@ -86,6 +97,20 @@ public static class Win32InteropHelper
         }
         catch { }
         return (big, small);
+    }
+
+    private static int MetricForDpi(int index, uint dpi)
+    {
+        if (dpi > 0)
+        {
+            try
+            {
+                int value = GetSystemMetricsForDpi(index, dpi);
+                if (value > 0) return value;
+            }
+            catch (EntryPointNotFoundException) { }
+        }
+        return GetSystemMetrics(index);
     }
 
     public static void DestroyWindowIcons(ref IntPtr bigIcon, ref IntPtr smallIcon)
@@ -106,6 +131,16 @@ public static class Win32InteropHelper
             DwmExtendFrameIntoClientArea(hwnd, ref margins);
         }
         catch { }
+    }
+
+    [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
+    private static extern int SetWindowTheme(IntPtr hwnd, string? pszSubAppName, string? pszSubIdList);
+
+    /// <summary>Dark scrollbars / header theme for common controls (ListView, TreeView) on a dark surface.</summary>
+    public static void ApplyDarkControlTheme(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero) return;
+        try { _ = SetWindowTheme(hwnd, "DarkMode_Explorer", null); } catch { }
     }
 
     public static void BeginWindowDrag(IntPtr hwnd)
@@ -140,7 +175,7 @@ public static class Win32InteropHelper
     {
         using var dlg = new OpenFileDialog
         {
-            Filter = "Archives & Polyglots (*.*)|*.*|Common Archives|*.zip;*.zipx;*.7z;*.rar;*.tar;*.gz;*.tgz;*.bz2;*.tbz2;*.xz;*.txz;*.zst;*.tzst;*.lz4;*.iso;*.img;*.udf;*.dmg;*.cab;*.arj;*.lzh;*.lha;*.wim;*.esd;*.chm;*.msi;*.vhd;*.vhdx;*.vmdk;*.cbz;*.cbr;*.cb7;*.cbt;*.mp4;*.jpg;*.png",
+            Filter = L10n.S("压缩包与伪装文件") + " (*.*)|*.*|" + L10n.S("常见压缩格式") + "|*.zip;*.zipx;*.7z;*.rar;*.tar;*.gz;*.tgz;*.bz2;*.tbz2;*.xz;*.txz;*.zst;*.tzst;*.lz4;*.iso;*.img;*.udf;*.dmg;*.cab;*.arj;*.lzh;*.lha;*.wim;*.esd;*.chm;*.msi;*.vhd;*.vhdx;*.vmdk;*.cbz;*.cbr;*.cb7;*.cbt;*.mp4;*.jpg;*.png",
             CheckFileExists = true,
             Multiselect = false
         };
@@ -151,17 +186,21 @@ public static class Win32InteropHelper
     {
         using var dlg = new OpenFileDialog
         {
-            Filter = "All Files (*.*)|*.*",
+            Filter = L10n.S("所有文件") + " (*.*)|*.*",
+            Title = L10n.S("选择要压缩的项目"),
             CheckFileExists = true,
             Multiselect = true
         };
         return dlg.ShowDialog(owner) == DialogResult.OK ? dlg.FileNames : Array.Empty<string>();
     }
 
-    public static string? PickFolder(IWin32Window owner, string? initialDir = null)
+    /// <param name="title">Dialog title; with <c>UseDescriptionForTitle</c> the description IS the title bar text,
+    /// so an empty description would show a blank caption. Defaults to a localized "Choose Folder".</param>
+    public static string? PickFolder(IWin32Window owner, string? initialDir = null, string? title = null)
     {
         using var dlg = new FolderBrowserDialog
         {
+            Description = string.IsNullOrWhiteSpace(title) ? L10n.S("选择文件夹") : title,
             UseDescriptionForTitle = true,
             ShowNewFolderButton = true
         };
@@ -179,7 +218,7 @@ public static class Win32InteropHelper
         {
             FileName = suggestedName,
             DefaultExt = cleanExt,
-            Filter = $"{cleanExt.ToUpperInvariant()} Archive (*.{cleanExt})|*.{cleanExt}|All Files (*.*)|*.*"
+            Filter = $"{L10n.F("%@ 压缩包", cleanExt.ToUpperInvariant())} (*.{cleanExt})|*.{cleanExt}|{L10n.S("所有文件")} (*.*)|*.*"
         };
         return dlg.ShowDialog(owner) == DialogResult.OK ? dlg.FileName : null;
     }

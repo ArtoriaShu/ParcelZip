@@ -19,7 +19,11 @@ public final class ArchiveRepairService: @unchecked Sendable {
             let workspace = destinationParent.appendingPathComponent(".ParcelZip-repair-\(UUID().uuidString)", isDirectory: true)
             try fileManager.createDirectory(at: workspace, withIntermediateDirectories: false,
                                             attributes: [.posixPermissions: 0o700])
-            defer { try? fileManager.removeItem(at: workspace) }
+            StagingDirectoryRegistry.register(workspace)
+            defer {
+                try? fileManager.removeItem(at: workspace)
+                StagingDirectoryRegistry.unregister(workspace)
+            }
 
             let detection = PolyglotDetector.detect(url: sourceURL, maxForwardScanBytes: 64 * 1024 * 1024)
             let isZIP = Self.isZIP(sourceURL, detection: detection)
@@ -92,7 +96,11 @@ public final class ArchiveRepairService: @unchecked Sendable {
             try fileManager.createDirectory(at: targetDir, withIntermediateDirectories: true)
             let staging = targetDir.appendingPathComponent(".ParcelZip-salvage-\(UUID().uuidString)", isDirectory: true)
             try fileManager.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-            defer { try? fileManager.removeItem(at: staging) }
+            StagingDirectoryRegistry.register(staging)
+            defer {
+                try? fileManager.removeItem(at: staging)
+                StagingDirectoryRegistry.unregister(staging)
+            }
 
             let progress = ArchiveProgressReporter(title: L10n.s("正在抢救文件"), callback: onProgress)
             let engine = SevenZipEngine.shared

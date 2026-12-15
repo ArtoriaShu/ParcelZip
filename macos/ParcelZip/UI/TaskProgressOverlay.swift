@@ -188,6 +188,8 @@ private struct ProgressSheen: View {
             .offset(x: travel ? width : -60)
             .frame(maxWidth: .infinity, alignment: .leading)
             .onAppear {
+                // Reduce motion: no endlessly repeating sweep; the sheen simply stays off-bar.
+                guard !PZMotion.reduceMotion else { return }
                 withAnimation(.easeInOut(duration: 1.1).delay(0.4).repeatForever(autoreverses: false)) {
                     travel = true
                 }

@@ -846,6 +846,8 @@
     const modeText = s.mode === 'modern' ? t('Windows 11 现代右键菜单')
       : s.mode === 'classic' ? t('经典右键菜单') : '';
     const statusText = enabled ? t('已启用') : (s.mode === 'unknown' ? t('未知') : t('未启用'));
+    // The top-level (flat) layout only applies to the classic menu; Windows 11's modern menu ignores it.
+    const flatUnavailable = s.mode === 'modern';
     host.innerHTML = `
       <div class="pz-onb-integration-grid">
         <div class="card-box pz-onb-integration-card">
@@ -861,12 +863,16 @@
           <div class="form-group pz-onb-style">
             <span class="form-label">${esc(t('右键菜单风格'))}</span>
             <div class="radio-cards">
-              ${['submenu', 'flat'].map((v) => `
-                <label class="radio-card ${ob.draft.explorerMenuStyle === v ? 'selected' : ''}">
-                  <input type="radio" name="pz-onb-style" value="${v}" ${ob.draft.explorerMenuStyle === v ? 'checked' : ''} />
+              ${['submenu', 'flat'].map((v) => {
+                const off = v === 'flat' && flatUnavailable;
+                return `
+                <label class="radio-card ${ob.draft.explorerMenuStyle === v ? 'selected' : ''} ${off ? 'disabled' : ''}" ${off ? 'aria-disabled="true"' : ''}>
+                  <input type="radio" name="pz-onb-style" value="${v}" ${ob.draft.explorerMenuStyle === v ? 'checked' : ''} ${off ? 'disabled' : ''} />
                   <div><div class="radio-card-title">${esc(v === 'submenu' ? t('收进一个子菜单（推荐）') : t('在顶层显示常用操作'))}</div></div>
-                </label>`).join('')}
+                </label>`;
+              }).join('')}
             </div>
+            ${flatUnavailable ? `<p class="form-hint">${esc(t('该布局仅在经典右键菜单中生效。'))}</p>` : ''}
           </div>
           ${s.isWindows11 ? `<p class="form-hint">${esc(s.modernAvailable
             ? t('Windows 11 会尽量注册到一级右键菜单；系统不允许时使用经典菜单，位于「显示更多选项」中。')

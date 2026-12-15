@@ -19,6 +19,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var holdingWindowForOnboarding = false
 
     func applicationWillFinishLaunching(_ notification: Notification) {
+        // A child process (7-Zip) closing its stdin early must surface as EPIPE, never terminate the app.
+        signal(SIGPIPE, SIG_IGN)
         DistributedNotificationCenter.default().addObserver(
             self, selector: #selector(receiveFinderCommand(_:)),
             name: SharedConstants.distributedNotificationName, object: nil)
@@ -40,6 +42,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         _ = FinderCommandAuthenticator.ensureSecretExists()
         Task.detached(priority: .utility) {
             NestedWorkspaceManager.shared.sweepAbandonedWorkspacesOnLaunch()
+            // Decrypted previews and hidden staging folders left behind by a crash or force quit.
+            PreviewCacheManager.shared.sweepStaleEncryptedSessions()
+            StagingDirectoryRegistry.sweepAbandoned()
         }
         // Allow the default scene and any cold-launch Finder open-file event to settle before showing the empty welcome window.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
@@ -105,6 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppCoordinator.shared.cancelActiveBackgroundTask()
         DistributedNotificationCenter.default().removeObserver(self)
         NestedWorkspaceManager.shared.releaseAllScratchDirectories()
+        PreviewCacheManager.shared.removeEncryptedSessionPreviews()
     }
 
     func installSceneOpener(_ opener: @escaping (WindowLaunchPayload) -> Void) {
@@ -203,21 +209,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func receiveFinderCommand(_ notification: Notification) {
-        if !onboardingDecided { launchCarriedRequest = true }
         guard let json = notification.object as? String,
               let payload = FinderCommandPayload.fromJSONString(json) else { return }
+        // Only an authentic command may hold back the onboarding; any process can post this notification.
+        if !onboardingDecided, FinderCommandAuthenticator.verify(payload) { launchCarriedRequest = true }
         AppCoordinator.shared.handleFinderCommand(payload)
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        if !onboardingDecided { launchCarriedRequest = true }
         var files: [URL] = []
         for url in urls {
             if url.isFileURL { files.append(url) }
             else if let payload = FinderCommandPayload.fromURL(url) {
+                if !onboardingDecided, FinderCommandAuthenticator.verify(payload) { launchCarriedRequest = true }
                 AppCoordinator.shared.handleFinderCommand(payload)
             }
         }
+        if !onboardingDecided && !files.isEmpty { launchCarriedRequest = true }
         if !files.isEmpty {
             if AppSettings.shared.doubleClickArchiveAction != .openUI,
                files.allSatisfy({ SharedConstants.isKnownArchiveURL($0) }) {

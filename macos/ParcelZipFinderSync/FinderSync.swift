@@ -14,6 +14,13 @@ final class FinderSync: FIFinderSync {
         // Monitor parent directories rather than individual mounted volume roots (/Volumes/<Vol>)
         // or the exact Home folder URL. macOS Finder treats any exact URL in `directoryURLs` as a
         // cloud-sync root and replaces its sidebar icon with ParcelZip's app icon.
+        //
+        // Coverage: /Users covers every home folder (Desktop, Documents, Downloads, iCloud Drive and
+        // File Provider folders under ~/Library/CloudStorage) and /Users/Shared; /Volumes covers external
+        // drives, disk images and network shares. `/Applications` is deliberately NOT listed: it is a
+        // default Finder sidebar item, so registering it would swap its sidebar icon for ParcelZip's, and
+        // monitoring "/" would do the same to the startup disk. Archives there can still be opened from
+        // the app or via "Open With".
         FIFinderSyncController.default().directoryURLs = [
             URL(fileURLWithPath: "/Users", isDirectory: true),
             URL(fileURLWithPath: "/Volumes", isDirectory: true),

@@ -17,7 +17,7 @@ public sealed class CompactExtractHudForm : Form
     private readonly Label _titleLabel;
     private readonly Label _itemLabel;
     private readonly Label _percentLabel;
-    private readonly ProgressBar _progressBar;
+    private readonly HudProgressBar _progressBar;
     private readonly Button _cancelButton;
     private readonly Action _onCancel;
     private readonly List<IDisposable> _ownedGdi = new();
@@ -47,6 +47,9 @@ public sealed class CompactExtractHudForm : Form
         _onCancel = onCancel;
         bool isDark = ResolveIsDarkTheme(AppSettingsStore.Shared.AppTheme);
 
+        // Layout below is in 96-DPI logical units; suspend layout while adding controls, then declare AutoScaleMode.Dpi
+        // right before ResumeLayout so WinForms scales ClientSize and every child control on 125/150/200% displays.
+        SuspendLayout();
         Text = "ParcelZip";
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
@@ -95,14 +98,11 @@ public sealed class CompactExtractHudForm : Form
             Text = ""
         };
 
-        _progressBar = new ProgressBar
+        _progressBar = new HudProgressBar(isDark)
         {
-            Location = new Point(64, 48),
-            Size = new Size(360, 14),
-            Style = ProgressBarStyle.Marquee,
-            MarqueeAnimationSpeed = 28,
-            Minimum = 0,
-            Maximum = 1000
+            Location = new Point(64, 50),
+            Size = new Size(360, 8),
+            IsIndeterminate = true
         };
 
         _itemLabel = new Label
@@ -119,9 +119,9 @@ public sealed class CompactExtractHudForm : Form
         {
             Location = new Point(346, 86),
             Size = new Size(78, 28),
-            Text = L10n.S("取消"),
-            FlatStyle = FlatStyle.System
+            Text = L10n.S("取消")
         };
+        CompactUiTheme.StyleButton(_cancelButton, isDark, primary: false);
         _cancelButton.Click += (_, _) =>
         {
             _cancelButton.Enabled = false;
@@ -129,6 +129,9 @@ public sealed class CompactExtractHudForm : Form
         };
 
         Controls.AddRange([iconBox, _titleLabel, _percentLabel, _progressBar, _itemLabel, _cancelButton]);
+        CompactUiTheme.EnableDpiAutoScale(this);
+        ResumeLayout(false);
+        PerformLayout();
     }
 
     protected override void OnHandleCreated(EventArgs e)
@@ -166,16 +169,13 @@ public sealed class CompactExtractHudForm : Form
 
         if (progress.FractionCompleted >= 0)
         {
-            if (_progressBar.Style != ProgressBarStyle.Continuous)
-                _progressBar.Style = ProgressBarStyle.Continuous;
-            int val = (int)Math.Clamp(Math.Round(progress.FractionCompleted * 1000), 0, 1000);
-            _progressBar.Value = val;
+            _progressBar.IsIndeterminate = false;
+            _progressBar.Fraction = Math.Clamp(progress.FractionCompleted, 0, 1);
             _percentLabel.Text = $"{(int)Math.Round(Math.Clamp(progress.FractionCompleted, 0, 1) * 100)}%";
         }
         else
         {
-            if (_progressBar.Style != ProgressBarStyle.Marquee)
-                _progressBar.Style = ProgressBarStyle.Marquee;
+            _progressBar.IsIndeterminate = true;
             _percentLabel.Text = "";
         }
     }
@@ -243,6 +243,7 @@ public sealed class CompactPasswordDialog : Form
     {
         bool isDark = CompactExtractHudForm.ResolveIsDarkTheme(AppSettingsStore.Shared.AppTheme);
 
+        SuspendLayout();
         Text = title;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
@@ -287,6 +288,7 @@ public sealed class CompactPasswordDialog : Form
             UseSystemPasswordChar = true,
             PlaceholderText = L10n.S("请输入密码")
         };
+        CompactUiTheme.StyleTextBox(_passwordBox, isDark);
 
         string retryMessage = L10n.S("密码验证未通过，请检查大小写后重试。");
         var statusLabel = new Label
@@ -304,8 +306,15 @@ public sealed class CompactPasswordDialog : Form
                 Location = new Point(18, nextY),
                 Size = new Size(394, 22),
                 Text = L10n.S("本次批量任务会话内复用此密码（不持久化保存）"),
-                Font = Own(new Font("Segoe UI", 8.75f))
+                Font = Own(new Font("Segoe UI", 8.75f)),
+                AutoEllipsis = true
             };
+            if (isDark)
+            {
+                _rememberCheck.FlatStyle = FlatStyle.Flat;
+                _rememberCheck.FlatAppearance.BorderColor = CompactUiTheme.DarkBorder;
+                _rememberCheck.FlatAppearance.CheckedBackColor = CompactUiTheme.DarkAccent;
+            }
             Controls.Add(_rememberCheck);
             nextY += 30;
         }
@@ -318,9 +327,9 @@ public sealed class CompactPasswordDialog : Form
             {
                 Location = new Point(18, btnY),
                 Size = new Size(92, 28),
-                Text = L10n.S("跳过此包"),
-                FlatStyle = FlatStyle.System
+                Text = L10n.S("跳过此包")
             };
+            CompactUiTheme.StyleButton(skipBtn, isDark, primary: false);
             skipBtn.Click += (_, _) =>
             {
                 _skipped = true;
@@ -335,18 +344,18 @@ public sealed class CompactPasswordDialog : Form
             Location = new Point(242, btnY),
             Size = new Size(80, 28),
             Text = L10n.S("取消"),
-            DialogResult = DialogResult.Cancel,
-            FlatStyle = FlatStyle.System
+            DialogResult = DialogResult.Cancel
         };
+        CompactUiTheme.StyleButton(cancelBtn, isDark, primary: false);
 
         var okBtn = new Button
         {
             Location = new Point(332, btnY),
             Size = new Size(80, 28),
             Text = L10n.S("确定"),
-            Enabled = false,
-            FlatStyle = FlatStyle.System
+            Enabled = false
         };
+        CompactUiTheme.StyleButton(okBtn, isDark, primary: true);
 
         AcceptButton = okBtn;
         CancelButton = cancelBtn;
@@ -410,6 +419,9 @@ public sealed class CompactPasswordDialog : Form
         };
 
         Controls.AddRange([titleLbl, subLbl, _passwordBox, statusLabel, cancelBtn, okBtn]);
+        CompactUiTheme.EnableDpiAutoScale(this);
+        ResumeLayout(false);
+        PerformLayout();
         Shown += (_, _) => _passwordBox.Focus();
     }
 
@@ -436,6 +448,8 @@ public sealed class CompactPasswordDialog : Form
 public sealed class CompactBatchResultsDialog : Form
 {
     private readonly List<IDisposable> _ownedGdi = new();
+    private readonly ListView _list;
+    private readonly bool _isDark;
 
     private T Own<T>(T resource) where T : IDisposable
     {
@@ -459,7 +473,9 @@ public sealed class CompactBatchResultsDialog : Form
     public CompactBatchResultsDialog(string title, IReadOnlyList<BatchItemResult> items)
     {
         bool isDark = CompactExtractHudForm.ResolveIsDarkTheme(AppSettingsStore.Shared.AppTheme);
+        _isDark = isDark;
 
+        SuspendLayout();
         Text = title;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
@@ -484,14 +500,39 @@ public sealed class CompactBatchResultsDialog : Form
             Size = new Size(468, 248),
             View = View.Details,
             FullRowSelect = true,
-            HeaderStyle = ColumnHeaderStyle.Nonclickable
+            HeaderStyle = ColumnHeaderStyle.Nonclickable,
+            ShowItemToolTips = true
         };
+        _list = list;
         list.Columns.Add(L10n.S("名称"), 200);
         list.Columns.Add(L10n.S("状态"), 246);
+        if (isDark)
+        {
+            list.BackColor = CompactUiTheme.DarkSurface;
+            list.ForeColor = ForeColor;
+            list.BorderStyle = BorderStyle.FixedSingle;
+            // The native header ignores BackColor: draw it ourselves, rows keep default rendering.
+            list.OwnerDraw = true;
+            list.DrawColumnHeader += (_, e) =>
+            {
+                using var bg = new SolidBrush(CompactUiTheme.DarkRaised);
+                using var border = new Pen(CompactUiTheme.DarkBorder);
+                e.Graphics.FillRectangle(bg, e.Bounds);
+                e.Graphics.DrawLine(border, e.Bounds.Right - 1, e.Bounds.Top + 4, e.Bounds.Right - 1, e.Bounds.Bottom - 4);
+                e.Graphics.DrawLine(border, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
+                var textBounds = Rectangle.Inflate(e.Bounds, -list.LogicalToDeviceUnits(6), 0);
+                TextRenderer.DrawText(e.Graphics, e.Header?.Text ?? string.Empty, list.Font, textBounds, ForeColor,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+            };
+            list.DrawItem += (_, e) => e.DrawDefault = true;
+            list.DrawSubItem += (_, e) => e.DrawDefault = true;
+        }
         foreach (var item in items)
         {
             var row = new ListViewItem(Path.GetFileName(item.ArchivePath));
-            row.SubItems.Add(item.Succeeded ? item.Summary : (item.ErrorMessage ?? item.Summary));
+            var status = item.Succeeded ? item.Summary : (item.ErrorMessage ?? item.Summary);
+            row.SubItems.Add(status);
+            row.ToolTipText = status;
             list.Items.Add(row);
         }
 
@@ -500,18 +541,242 @@ public sealed class CompactBatchResultsDialog : Form
             Location = new Point(398, 278),
             Size = new Size(86, 28),
             Text = L10n.S("完成"),
-            DialogResult = DialogResult.OK,
-            FlatStyle = FlatStyle.System
+            DialogResult = DialogResult.OK
         };
+        CompactUiTheme.StyleButton(closeBtn, isDark, primary: true);
         AcceptButton = closeBtn;
         CancelButton = closeBtn;
 
         Controls.AddRange([list, closeBtn]);
+        CompactUiTheme.EnableDpiAutoScale(this);
+        ResumeLayout(false);
+        PerformLayout();
     }
 
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
         Win32InteropHelper.ApplyWin11WindowChrome(Handle, CompactExtractHudForm.ResolveIsDarkTheme(AppSettingsStore.Shared.AppTheme));
+        if (_isDark) Win32InteropHelper.ApplyDarkControlTheme(_list.Handle);
+    }
+
+    protected override void OnLoad(EventArgs e)
+    {
+        base.OnLoad(e); // AutoScale runs here; column widths are not part of it.
+        ScaleColumns();
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        ScaleColumns();
+    }
+
+    private void ScaleColumns()
+    {
+        if (_list.Columns.Count < 2) return;
+        int nameWidth = _list.LogicalToDeviceUnits(200);
+        _list.Columns[0].Width = nameWidth;
+        // The status column takes the rest of the client width so nothing hides behind a horizontal scrollbar.
+        int rest = _list.ClientSize.Width - nameWidth - SystemInformation.VerticalScrollBarWidth;
+        _list.Columns[1].Width = Math.Max(_list.LogicalToDeviceUnits(120), rest);
+    }
+}
+
+/// <summary>Shared DPI + dark-theme styling for the compact native dialogs (HUD, password, results).</summary>
+internal static class CompactUiTheme
+{
+    public static readonly Color DarkSurface = Color.FromArgb(30, 30, 34);
+    public static readonly Color DarkRaised = Color.FromArgb(44, 44, 50);
+    public static readonly Color DarkRaisedHover = Color.FromArgb(56, 56, 63);
+    public static readonly Color DarkRaisedPressed = Color.FromArgb(36, 36, 41);
+    public static readonly Color DarkBorder = Color.FromArgb(70, 70, 78);
+    public static readonly Color DarkAccent = Color.FromArgb(10, 132, 255);
+    public static readonly Color DarkAccentHover = Color.FromArgb(52, 154, 255);
+    public static readonly Color DarkAccentPressed = Color.FromArgb(8, 110, 214);
+    public static readonly Color DarkText = Color.FromArgb(242, 242, 245);
+    public static readonly Color DarkDisabledText = Color.FromArgb(120, 122, 130);
+
+    /// <summary>Declares the layout as 96-DPI so WinForms scales bounds and fonts to the current monitor.</summary>
+    public static void EnableDpiAutoScale(Form form)
+    {
+        form.AutoScaleDimensions = new SizeF(96F, 96F);
+        form.AutoScaleMode = AutoScaleMode.Dpi;
+    }
+
+    /// <summary>
+    /// Light theme keeps native system buttons; dark theme uses flat buttons with a dark fill and a visible border
+    /// so no bright native control sits on the dark surface.
+    /// </summary>
+    public static void StyleButton(Button button, bool isDark, bool primary)
+    {
+        if (!isDark)
+        {
+            button.FlatStyle = FlatStyle.System;
+            return;
+        }
+        button.FlatStyle = FlatStyle.Flat;
+        button.UseVisualStyleBackColor = false;
+        button.BackColor = primary ? DarkAccent : DarkRaised;
+        button.ForeColor = primary ? Color.White : DarkText;
+        button.FlatAppearance.BorderSize = 1;
+        button.FlatAppearance.BorderColor = primary ? DarkAccent : DarkBorder;
+        button.FlatAppearance.MouseOverBackColor = primary ? DarkAccentHover : DarkRaisedHover;
+        button.FlatAppearance.MouseDownBackColor = primary ? DarkAccentPressed : DarkRaisedPressed;
+        // Flat buttons grey their text with a light-theme colour when disabled; keep it legible on dark.
+        button.EnabledChanged += (_, _) =>
+        {
+            button.ForeColor = button.Enabled ? (primary ? Color.White : DarkText) : DarkDisabledText;
+            button.BackColor = button.Enabled ? (primary ? DarkAccent : DarkRaised) : DarkRaisedPressed;
+            button.FlatAppearance.BorderColor = button.Enabled && primary ? DarkAccent : DarkBorder;
+        };
+        if (!button.Enabled)
+        {
+            button.ForeColor = DarkDisabledText;
+            button.BackColor = DarkRaisedPressed;
+            button.FlatAppearance.BorderColor = DarkBorder;
+        }
+    }
+
+    public static void StyleTextBox(TextBox box, bool isDark)
+    {
+        if (!isDark) return;
+        box.BackColor = DarkRaised;
+        box.ForeColor = DarkText;
+        box.BorderStyle = BorderStyle.FixedSingle;
+    }
+}
+
+/// <summary>
+/// Owner-drawn slim progress bar: a native ProgressBar is always light-themed (bright track, green fill) and its
+/// marquee cannot be recoloured, which looked out of place on the dark HUD. Supports determinate and marquee modes.
+/// </summary>
+internal sealed class HudProgressBar : Control
+{
+    private readonly Color _track;
+    private readonly Color _fill;
+    private readonly System.Windows.Forms.Timer _marqueeTimer = new() { Interval = 16 };
+    private double _fraction;
+    private bool _indeterminate;
+    private float _marqueePhase;
+
+    public HudProgressBar(bool isDark)
+    {
+        _track = isDark ? Color.FromArgb(58, 58, 66) : Color.FromArgb(225, 227, 232);
+        _fill = isDark ? CompactUiTheme.DarkAccent : Color.FromArgb(0, 103, 192);
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw |
+                 ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor, true);
+        SetStyle(ControlStyles.Selectable, false);
+        TabStop = false;
+        _marqueeTimer.Tick += (_, _) =>
+        {
+            _marqueePhase = (_marqueePhase + 0.012f) % 1.35f;
+            Invalidate();
+        };
+    }
+
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public double Fraction
+    {
+        get => _fraction;
+        set
+        {
+            var clamped = Math.Clamp(value, 0, 1);
+            if (Math.Abs(clamped - _fraction) < 0.0005) return;
+            _fraction = clamped;
+            Invalidate();
+        }
+    }
+
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public bool IsIndeterminate
+    {
+        get => _indeterminate;
+        set
+        {
+            if (_indeterminate == value) return;
+            _indeterminate = value;
+            UpdateTimer();
+            Invalidate();
+        }
+    }
+
+    private void UpdateTimer()
+    {
+        bool run = _indeterminate && Visible && IsHandleCreated;
+        if (run && !_marqueeTimer.Enabled) _marqueeTimer.Start();
+        else if (!run && _marqueeTimer.Enabled) _marqueeTimer.Stop();
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        UpdateTimer();
+    }
+
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        base.OnVisibleChanged(e);
+        UpdateTimer();
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        // Parent colour behind the rounded ends.
+        using var bg = new SolidBrush(Parent?.BackColor ?? BackColor);
+        e.Graphics.FillRectangle(bg, ClientRectangle);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        var rect = new RectangleF(0, 0, Width - 1, Height - 1);
+        if (rect.Width <= 0 || rect.Height <= 0) return;
+        using (var track = new SolidBrush(_track)) FillPill(g, track, rect);
+
+        RectangleF fill;
+        if (_indeterminate)
+        {
+            float segment = rect.Width * 0.35f;
+            float x = rect.X + (_marqueePhase - 0.35f) * rect.Width;
+            float left = Math.Max(rect.X, x);
+            float right = Math.Min(rect.Right, x + segment);
+            if (right <= left) return;
+            fill = new RectangleF(left, rect.Y, right - left, rect.Height);
+        }
+        else
+        {
+            float w = (float)(rect.Width * _fraction);
+            if (w <= 0.5f) return;
+            fill = new RectangleF(rect.X, rect.Y, Math.Max(w, Math.Min(rect.Height, rect.Width)), rect.Height);
+        }
+        using var brush = new SolidBrush(_fill);
+        FillPill(g, brush, fill);
+    }
+
+    private static void FillPill(Graphics g, Brush brush, RectangleF r)
+    {
+        float d = Math.Min(r.Height, r.Width);
+        if (d <= 1)
+        {
+            g.FillRectangle(brush, r);
+            return;
+        }
+        using var path = new System.Drawing.Drawing2D.GraphicsPath();
+        path.AddArc(r.X, r.Y, d, d, 90, 180);
+        path.AddArc(r.Right - d, r.Y, d, d, 270, 180);
+        path.CloseFigure();
+        g.FillPath(brush, path);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _marqueeTimer.Stop();
+            _marqueeTimer.Dispose();
+        }
+        base.Dispose(disposing);
     }
 }

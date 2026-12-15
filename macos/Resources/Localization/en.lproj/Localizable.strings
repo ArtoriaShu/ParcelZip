@@ -30,6 +30,7 @@
 "PNG 图片" = "PNG Image";
 "ParcelZip 不保存密码本，密码仅在当前打开会话的内存中临时使用。" = "ParcelZip never stores passwords on disk. Passwords stay in memory for the current session only.";
 "ParcelZip 修复报告" = "ParcelZip Repair Report";
+"ParcelZip 可以直接浏览和解压，不需要任何处理。" = "ParcelZip can browse and extract it as is; nothing needs fixing.";
 "ParcelZip 已是 %d 种所选格式的默认应用。" = "ParcelZip is now the default app for %d selected formats.";
 "TAR 归档" = "TAR archive";
 "The quick brown fox jumps over the lazy dog. 0123456789\n敏捷的棕色狐狸跳过懒狗 · 素纸墨线包裹" = "The quick brown fox jumps over the lazy dog. 0123456789\nPack my box with five dozen liquor jugs.";
@@ -68,6 +69,7 @@
 "下一项" = "Next Item";
 "下一项 / 下一张图 (↓)" = "Next Item / Image (↓)";
 "不会修改或破坏原始文件。" = "The original file will not be modified.";
+"不分组" = "None";
 "不支持" = "Not supported";
 "专辑" = "Album";
 "两次输入的密码不一致" = "Passwords do not match";
@@ -86,6 +88,7 @@
 "以 UTF-8 编码保存，留空则删除注释。" = "Saved as UTF-8. Leave empty to remove the comment.";
 "以下是系统中实际生效的结果。未完成的项目可以随时在设置中继续。" = "This is what actually took effect on your system. Anything unfinished can be completed later in Settings.";
 "任务中心" = "Tasks";
+"伪装" = "Disguised";
 "伪装外壳：%@" = "Disguise Container: %@";
 "作词" = "Lyricist";
 "你可以将它们直接添加到当前压缩包，或打包成新的压缩包。" = "You can add them directly to the current archive or pack them into a new archive.";
@@ -116,6 +119,7 @@
 "全窗口预览" = "Full-Window Preview";
 "全窗口预览 (空格)" = "Full-Window Preview (Space)";
 "全选" = "Select All";
+"全部" = "All";
 "全部文件" = "All files";
 "全部格式" = "All Formats";
 "全部解压" = "Extract all";
@@ -123,14 +127,17 @@
 "共 %d 个文件 · %@" = "%d files · %@";
 "关联常见压缩格式" = "Associate Common Archive Formats";
 "关闭" = "Close";
+"其他" = "Other";
 "其他压缩格式" = "Other archive formats";
 "其他应用" = "Other app";
 "内层压缩包「%@」受密码保护。" = "Inner archive “%@” is password-protected.";
 "内层压缩包需要密码" = "Password Required for Nested Archive";
+"内嵌格式" = "Embedded format";
 "准备就绪" = "You’re All Set";
 "分卷 ZIP 不支持修改注释。" = "Comments cannot be changed on split (multi-volume) ZIP archives.";
 "分卷压缩" = "Split into Volumes";
 "分卷压缩包暂不支持写入注释。" = "Comments are not supported for split (multi-volume) archives.";
+"分组" = "Grouping";
 "分辨率" = "Dimensions";
 "切换为渲染视图" = "Switch to rendered view";
 "切换为源码视图" = "Switch to raw source view";
@@ -153,6 +160,7 @@
 "勾选只表示本次要设置的格式。其他应用已占用的格式需要在 Windows 设置中确认。" = "Checking a format only marks it for this change. Formats another app already owns must be confirmed in Windows Settings.";
 "勾选只表示本次要设置的格式。同一类型的多个扩展名会一起更改。" = "Checking a format only marks it for this change. Extensions that share a type change together.";
 "勾选只表示本次要设置的格式，点击按钮后才会生效。" = "Checking a format only marks it for this change; nothing happens until you click the button.";
+"包体积 %@" = "Archive %@";
 "包体积：%@" = "Archive Size: %@";
 "包内图片预览" = "In-Archive Image Preview";
 "包含内层包" = "Include nested archives";
@@ -160,6 +168,7 @@
 "半屏预览（55% 宽）" = "Half-Screen Preview (55% Width)";
 "压缩为 .7z" = "Compress to .7z";
 "压缩为 .zip" = "Compress to .zip";
+"压缩包" = "Archives";
 "压缩包中找不到文件「%@」。" = "File “%@” was not found in the archive.";
 "压缩包修复与伪装剥离" = "Repair Archive & Strip Disguise";
 "压缩包包含不安全的路径或链接「%@」。" = "Archive contains an unsafe path or link: “%@”.";
@@ -184,6 +193,7 @@
 "取消" = "Cancel";
 "取消全部" = "Cancel All";
 "另存为标准压缩包" = "Save As Standard Archive";
+"另存为标准压缩包…" = "Save as Standard Archive…";
 "可以打开内层压缩包浏览，或将所有层级逐层解压到原目录。" = "Open the inner archive to browse it, or extract every nested layer into the original folder.";
 "可编辑" = "Editable";
 "右键菜单已经启用，无需再次注册。" = "The context menu is already enabled; nothing to register.";
@@ -200,6 +210,7 @@
 "启用资源管理器右键菜单" = "Enable the File Explorer context menu";
 "固实压缩包缩略图（可能较慢）" = "Solid archive thumbnails (may be slow)";
 "图标大小" = "Icon size";
+"图片" = "Images";
 "在 Windows 11 中，经典右键菜单位于「显示更多选项」中（或按住 Shift 右键）。" = "On Windows 11 the classic context menu is under “Show more options” (or Shift + right-click).";
 "在原目录中显示" = "Show in original folder";
 "在右键菜单中识别伪装成视频或图片的压缩包" = "Detect archives disguised as video or image files in the context menu";
@@ -226,6 +237,7 @@
 "失败" = "Failed";
 "好" = "OK";
 "如何处理拖入的 %d 个项目？" = "How would you like to handle the %d dropped items?";
+"媒体" = "Media";
 "字符集" = "Character Set";
 "完成" = "Done";
 "完整性校验发现 %d 处错误：%@" = "Integrity check found %d errors: %@";
@@ -249,6 +261,7 @@
 "尚未注册" = "Not registered";
 "尚未注册 Finder 扩展。" = "Finder extension is not registered yet.";
 "尾部冗余：%@" = "Trailing Junk: %@";
+"属性" = "Properties";
 "嵌套临时层为只读，请导出后再编辑。" = "Nested temporary layers are read-only. Export this layer first to edit it.";
 "嵌套压缩包逐层解压" = "Nested Archive Extraction";
 "嵌套只读" = "Nested Read-Only";
@@ -368,10 +381,12 @@
 "抢救恢复" = "salvaged";
 "抢救提取目标文件夹" = "Destination Folder for Salvaged Files";
 "拖入 .mp4、.jpg 等文件即可识别" = "Drop in .mp4, .jpg and similar files";
+"拖入压缩包或伪装文件" = "Drop an archive or disguised file here";
 "拖出任意文件到访达直接提取 · 空格快速查看 · ⌘↑ 返回上级" = "Drag any item to Finder to extract · Space for Quick Look · ⌘↑ Up";
 "拖出提取失败：%@" = "Drag extraction failed: %@";
 "按 ↑↓ 切换文件，按空格键快速查看" = "Press ↑↓ to switch files, Space to preview";
 "按空格键时使用全窗口预览（关闭则使用系统快速查看）" = "Use full-window preview for Space (off uses Quick Look)";
+"按类型" = "By Type";
 "损坏/跳过条目" = "Damaged / Skipped";
 "损坏条目报告" = "Damaged Entries Report";
 "损坏条目（%d）：" = "Damaged Entries (%d):";
@@ -405,9 +420,11 @@
 "文件关联失败：%@" = "File association failed: %@";
 "文件关联（当前已默认关联 %d / %d）" = "File associations (currently default for %d of %d)";
 "文件列表不能包含空路径或换行符。" = "File list cannot contain empty paths or newlines.";
+"文件名编码" = "Filename encoding";
 "文件夹" = "Folder";
 "文件已改变，请重新打开" = "File changed. Reopen the archive.";
 "文件较大，仅展示前 512 KB 预览" = "Large file — showing first 512 KB preview only";
+"文档" = "Documents";
 "新建" = "New";
 "新建压缩包" = "New Archive";
 "新建压缩包…" = "New Archive…";
@@ -432,9 +449,12 @@
 "无默认应用" = "No default app";
 "日文 (Shift-JIS)" = "Japanese (Shift-JIS)";
 "时长" = "Length";
+"显示" = "Display";
+"显示列" = "Columns";
 "显示密码" = "Show Password";
 "显示或隐藏左侧目录树 (⌥⌘S)" = "Show or Hide Folder Sidebar (⌥⌘S)";
 "显示模式" = "Menu Layout";
+"显示范围" = "Show";
 "显示详情" = "Show details";
 "智能解压" = "Smart Extract";
 "智能解压到此处" = "Smart Extract Here";

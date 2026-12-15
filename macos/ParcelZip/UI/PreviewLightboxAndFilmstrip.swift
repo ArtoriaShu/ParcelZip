@@ -35,15 +35,37 @@ struct DecodedThumbnailBox: @unchecked Sendable {
 final class FilmstripThumbnailCache: @unchecked Sendable {
     static let shared = FilmstripThumbnailCache()
 
+    // The list (64 px), filmstrip (140 px) and grid (128–512 px) keep separate sizes of the same
+    // pictures; a folder of a few hundred images must fit at all of them so switching views or type
+    // tabs never re-extracts thumbnails.
     private let cache: NSCache<NSString, NSImage> = {
         let c = NSCache<NSString, NSImage>()
-        c.countLimit = 300
-        c.totalCostLimit = 64 * 1024 * 1024
+        c.countLimit = 2400
+        c.totalCostLimit = 256 * 1024 * 1024
+        return c
+    }()
+
+    /// Latest thumbnail of each entry at whatever size was decoded, shown at once while the exact size loads.
+    private let anySizeCache: NSCache<NSString, NSImage> = {
+        let c = NSCache<NSString, NSImage>()
+        c.countLimit = 1200
+        c.totalCostLimit = 96 * 1024 * 1024
         return c
     }()
 
     func cachedImage(for key: String) -> NSImage? {
         cache.object(forKey: key as NSString)
+    }
+
+    func anySize(listing: UUID, entryID: String) -> NSImage? {
+        anySizeCache.object(forKey: "\(listing.uuidString)|\(entryID)" as NSString)
+    }
+
+    func storeAnySize(_ image: NSImage, listing: UUID, entryID: String) {
+        let pixels = image.representations.reduce(0.0) { $0 + Double(max(0, $1.pixelsWide)) * Double(max(0, $1.pixelsHigh)) }
+        let bytes = max(pixels, Double(image.size.width * image.size.height)) * 4
+        guard bytes.isFinite, bytes <= Double(anySizeCache.totalCostLimit) else { return }
+        anySizeCache.setObject(image, forKey: "\(listing.uuidString)|\(entryID)" as NSString, cost: Int(bytes))
     }
 
     func store(_ image: NSImage, for key: String) {
@@ -56,9 +78,25 @@ final class FilmstripThumbnailCache: @unchecked Sendable {
         cache.setObject(image, forKey: key as NSString, cost: Int(bytes))
     }
 
+    private let videoDurations: NSCache<NSString, NSString> = {
+        let c = NSCache<NSString, NSString>()
+        c.countLimit = 1200
+        return c
+    }()
+
+    func cachedVideoDuration(listing: UUID, entryID: String) -> String? {
+        videoDurations.object(forKey: "\(listing.uuidString)|\(entryID)" as NSString) as String?
+    }
+
+    func storeVideoDuration(_ duration: String, listing: UUID, entryID: String) {
+        videoDurations.setObject(duration as NSString, forKey: "\(listing.uuidString)|\(entryID)" as NSString)
+    }
+
     func clear() {
         cache.removeAllObjects()
+        anySizeCache.removeAllObjects()
         snapshots.removeAllObjects()
+        videoDurations.removeAllObjects()
     }
 
     private final class SnapshotBox {
@@ -130,6 +168,7 @@ public struct ImageFilmstripBar: View {
             images: viewModel.filmstripEntriesInCurrentView,
             selectedID: viewModel.primarySelectedEntry?.id,
             archiveURL: viewModel.canLoadThumbnails ? viewModel.archiveURL : nil,
+            listingID: viewModel.archiveListingID,
             password: viewModel.sessionPassword,
             codePage: viewModel.codePage,
             explicitType: viewModel.explicitArchiveType,
@@ -140,7 +179,7 @@ public struct ImageFilmstripBar: View {
             }
         )
         .frame(height: 68)
-        .background(darkAppearance ? Color.black.opacity(0.45) : Color(nsColor: .controlBackgroundColor).opacity(0.65))
+        .background(darkAppearance ? Color.black.opacity(0.45) : PZPalette.panel)
     }
 }
 
@@ -445,8 +484,8 @@ private final class FilmstripTileNSView: NSView {
             : NSColor.secondaryLabelColor
 
         if isSelectedState {
-            borderLayer.borderColor = NSColor.controlAccentColor.cgColor
-            borderLayer.borderWidth = 2.2
+            borderLayer.borderColor = (darkAppearance ? NSColor.white : PZPalette.nsT1).cgColor
+            borderLayer.borderWidth = 2.0
             alphaValue = 1.0
         } else {
             let stroke = darkAppearance
@@ -487,6 +526,7 @@ private struct NativeFilmstripScrollView: NSViewRepresentable {
     let images: [ArchiveEntry]
     let selectedID: String?
     let archiveURL: URL?
+    let listingID: UUID
     let password: String?
     let codePage: CodePageOption
     let explicitType: DetectedArchiveType?
@@ -518,6 +558,7 @@ private struct NativeFilmstripScrollView: NSViewRepresentable {
             images: images,
             selectedID: selectedID,
             archiveURL: archiveURL,
+            listingID: listingID,
             password: password,
             codePage: codePage,
             explicitType: explicitType,
@@ -533,6 +574,7 @@ private struct NativeFilmstripScrollView: NSViewRepresentable {
             images: images,
             selectedID: selectedID,
             archiveURL: archiveURL,
+            listingID: listingID,
             password: password,
             codePage: codePage,
             explicitType: explicitType,
@@ -563,6 +605,7 @@ private struct NativeFilmstripScrollView: NSViewRepresentable {
         private var indexByID: [String: Int] = [:]
         private var selectedID: String?
         private var archiveURL: URL?
+        private var listingID: UUID = UUID()
         private var archiveIdentity: FastZipExtractor.IndexIdentity?
         private var password: String?
         private var codePage: CodePageOption = .auto
@@ -645,6 +688,7 @@ private struct NativeFilmstripScrollView: NSViewRepresentable {
             images newImages: [ArchiveEntry],
             selectedID newSelectedID: String?,
             archiveURL newArchiveURL: URL?,
+            listingID newListingID: UUID,
             password newPassword: String?,
             codePage newCodePage: CodePageOption,
             explicitType newExplicitType: DetectedArchiveType?,
@@ -659,7 +703,7 @@ private struct NativeFilmstripScrollView: NSViewRepresentable {
             }
 
             let listChanged = newImages.count != images.count || zip(newImages, images).contains { $0.id != $1.id }
-            let urlChanged = newArchiveURL != archiveURL
+            let urlChanged = newArchiveURL != archiveURL || newListingID != listingID
             let newIdentity = (urlChanged || listChanged)
                 ? newArchiveURL.flatMap(FastZipExtractor.IndexIdentity.readArchive(at:))
                 : archiveIdentity
@@ -668,6 +712,7 @@ private struct NativeFilmstripScrollView: NSViewRepresentable {
                 || newPassword != password
                 || newCodePage != codePage
                 || newExplicitType != explicitType
+            listingID = newListingID
 
             if listChanged || contextChanged || badgesChanged {
                 images = newImages
@@ -813,7 +858,8 @@ private struct NativeFilmstripScrollView: NSViewRepresentable {
                 documentView.addSubview(tile)
                 mountedTiles[idx] = tile
 
-                if showsFormatBadges {
+                // Pictures speak for themselves; only documents and media carry a format badge.
+                if showsFormatBadges && !entry.isImageFile {
                     tile.setFormatBadge(CodeHighlighter.thumbnails?.badge(forFileName: entry.name, isText: entry.isTextLikeFile))
                 }
                 let cacheKey = thumbnailCacheKey(for: entry)
@@ -839,8 +885,12 @@ private struct NativeFilmstripScrollView: NSViewRepresentable {
         }
 
         private func thumbnailCacheKey(for entry: ArchiveEntry) -> String? {
-            // Encrypted entries go through the password-keyed on-disk preview cache.
-            guard !entry.isEncrypted, let archiveURL, let identity = archiveIdentity else { return nil }
+            guard let archiveURL else { return nil }
+            if entry.isEncrypted {
+                guard !(password?.isEmpty ?? true) else { return nil }
+                return "enc\0\(listingID.uuidString)\0\(entry.id)\0\(entry.size)\0\(codePage.rawValue)"
+            }
+            guard let identity = archiveIdentity else { return nil }
             return [archiveURL.path, entry.id, String(entry.size), codePage.rawValue, explicitType?.rawValue ?? "",
                     String(identity.device), String(identity.inode), String(identity.size), String(identity.modifiedSeconds),
                     String(identity.modifiedNanos), String(identity.changedSeconds), String(identity.changedNanos)]
@@ -992,6 +1042,29 @@ public struct PreviewLightboxOverlay: View {
     // Zoom & pan state (scale == 1.0 means Fit-to-Window; > 1.0 zooms relative to fit)
     @Environment(\.displayScale) private var displayScale
     @State private var zoomScale: CGFloat = 1.0
+    /// Zoom bounds and keyboard/button step, identical to the Windows lightbox.
+    private static let zoomRange: ClosedRange<CGFloat> = 0.1...8.0
+    private static let zoomStep: CGFloat = 1.25
+
+    private static func clampedZoom(_ value: CGFloat) -> CGFloat {
+        let clamped = min(max(value, zoomRange.lowerBound), zoomRange.upperBound)
+        // Stepping by ×1.25 / ÷1.25 returns to "Fit" exactly instead of 99.99%.
+        return abs(clamped - 1.0) < 0.001 ? 1.0 : clamped
+    }
+
+    private func zoomIn() {
+        isActualSizeMode = false
+        zoomScale = Self.clampedZoom(zoomScale * Self.zoomStep)
+        if !fullResLoaded, let url = viewModel.previewFileURL {
+            loadFullRes(from: url)
+        }
+    }
+
+    private func zoomOut() {
+        isActualSizeMode = false
+        zoomScale = Self.clampedZoom(zoomScale / Self.zoomStep)
+        if zoomScale <= 1.0 { panOffset = .zero; dragStartOffset = .zero }
+    }
     @State private var pinchStartScale: CGFloat?
     @State private var isActualSizeMode: Bool = false
     @State private var panOffset: CGSize = .zero
@@ -1164,11 +1237,7 @@ public struct PreviewLightboxOverlay: View {
 
             if let entry = currentEntry, entry.isImageFile, loadedImage != nil, animatedImageURL == nil {
                 HStack(spacing: 2) {
-                    lightboxBarButton(label: "−", help: L10n.s("缩小")) {
-                        isActualSizeMode = false
-                        zoomScale = max(0.5, zoomScale - 0.25)
-                        if zoomScale <= 1.0 { panOffset = .zero; dragStartOffset = .zero }
-                    }
+                    lightboxBarButton(label: "−", help: L10n.s("缩小")) { zoomOut() }
                     Button {
                         toggleFitOrActual()
                     } label: {
@@ -1183,13 +1252,7 @@ public struct PreviewLightboxOverlay: View {
                     .buttonStyle(.plain)
                     .pzHelp(L10n.s("适应窗口（双击图片也可切换）"))
 
-                    lightboxBarButton(label: "+", help: L10n.s("放大")) {
-                        isActualSizeMode = false
-                        zoomScale = min(5.0, zoomScale + 0.25)
-                        if !fullResLoaded, let url = viewModel.previewFileURL {
-                            loadFullRes(from: url)
-                        }
-                    }
+                    lightboxBarButton(label: "+", help: L10n.s("放大")) { zoomIn() }
                 }
                 .padding(2)
                 .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -1442,7 +1505,7 @@ public struct PreviewLightboxOverlay: View {
                                     .onChanged { value in
                                         let base = pinchStartScale ?? zoomScale
                                         if pinchStartScale == nil { pinchStartScale = base }
-                                        let next = min(max(base * value.magnification, 0.5), 6.0)
+                                        let next = Self.clampedZoom(base * value.magnification)
                                         zoomScale = next
                                         if next <= 1.0 {
                                             panOffset = .zero
@@ -1917,17 +1980,11 @@ public struct PreviewLightboxOverlay: View {
                 return nil
             case 24, 69: // '+' / '=' / Keypad '+'
                 guard currentEntry?.isImageFile == true, loadedImage != nil, animatedImageURL == nil else { return event }
-                isActualSizeMode = false
-                zoomScale = min(5.0, zoomScale + 0.25)
-                if !fullResLoaded, let url = viewModel.previewFileURL {
-                    loadFullRes(from: url)
-                }
+                zoomIn()
                 return nil
             case 27, 78: // '-' / Keypad '-'
                 guard currentEntry?.isImageFile == true, loadedImage != nil, animatedImageURL == nil else { return event }
-                isActualSizeMode = false
-                zoomScale = max(0.5, zoomScale - 0.25)
-                if zoomScale <= 1.0 { panOffset = .zero; dragStartOffset = .zero }
+                zoomOut()
                 return nil
             case 29, 82: // '0' / Keypad '0'
                 guard currentEntry?.isImageFile == true, loadedImage != nil, animatedImageURL == nil else { return event }
