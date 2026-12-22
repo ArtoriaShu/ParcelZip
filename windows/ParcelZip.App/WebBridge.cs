@@ -995,6 +995,8 @@ public sealed partial class WebBridge : IDisposable
         if (entry.IsImageFile || entry.IsSvgFile || entry.IsTextLikeFile || entry.IsPdfFile ||
             entry.IsRtfFile || entry.IsFontFile || entry.IsOfficeDocumentFile)
             return 100UL * 1024 * 1024;
+        // Ten minutes of CD-quality WAV is about 100 MB, so audio needs more room than other media.
+        if (entry.IsAudioFile) return 200UL * 1024 * 1024;
         return 50UL * 1024 * 1024;
     }
 
@@ -1114,6 +1116,11 @@ public sealed partial class WebBridge : IDisposable
             var cached = await LoadWithPasswordAsync((pwd, token) =>
                 PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, explicitType, PreviewPriority.Foreground, token));
             fgToken.ThrowIfCancellationRequested();
+            if (entry.FileExtension is "pages" or "numbers" or "key" &&
+                await Task.Run(() => OfficeDocumentPreviewer.TryExtractIWorkPreview(cached), fgToken) is { } pagePicture)
+            {
+                return new { kind = "image", entryId = entry.Id, name = entry.Name, url = PreviewUrl(pagePicture), sizeText = entry.FormattedSize, kindLabel = entry.KindLabel };
+            }
             var doc = await Task.Run(() => OfficeDocumentPreviewer.RenderDocument(cached, entry.FileExtension), fgToken);
             if (doc.Supported)
             {
@@ -1166,6 +1173,12 @@ public sealed partial class WebBridge : IDisposable
         {
             var cached = await LoadWithPasswordAsync((pwd, token) =>
                 PreviewCacheManager.Shared.GetCachedFilePathAsync(archivePath, entry, pwd, cp, explicitType, PreviewPriority.Foreground, token));
+            if (AudioPreviewConverter.NeedsConversion(cached, entry.FileExtension))
+            {
+                // Without a codec the original goes to the player, whose error handler offers the default app.
+                cached = await MediaFoundationAudio.ConvertAsync(cached, fgToken) ?? cached;
+                fgToken.ThrowIfCancellationRequested();
+            }
             var url = $"https://parcelzip.preview/{Uri.EscapeDataString(Path.GetFileName(cached))}";
             return new { kind = "audio", entryId = entry.Id, name = entry.Name, url, sizeText = entry.FormattedSize, kindLabel = entry.KindLabel };
         }
@@ -1218,6 +1231,16 @@ public sealed partial class WebBridge : IDisposable
         {
             var headBytes = await LoadWithPasswordAsync((pwd, token) =>
                 PreviewCacheManager.Shared.ReadCachedBytesAsync(archivePath, entry, pwd, cp, explicitType, 8192, token));
+            if (PreviewTextSniffer.IsLikelyText(headBytes, truncated: entry.Size > (ulong)headBytes.Length))
+            {
+                const int maxTextBytes = 512 * 1024;
+                var textBytes = await PreviewCacheManager.Shared.ReadCachedBytesAsync(
+                    archivePath, entry, _vm.CurrentFrame?.Password, cp, explicitType, maxTextBytes, fgToken);
+                bool cut = entry.Size > maxTextBytes;
+                var (sniffedText, sniffedEncoding) = DecodeTextSmart(textBytes, cut, cp);
+                if (cut) sniffedText += $"\n\n--- [{L10n.S("已截断，仅预览前 512 KB")}] ---";
+                return new { kind = "text", entryId = entry.Id, name = entry.Name, text = sniffedText, encoding = sniffedEncoding, sizeText = entry.FormattedSize, kindLabel = entry.KindLabel };
+            }
             var (hexText, sig) = PreviewImageTranscoder.BuildHexPreview(headBytes, entry.Size);
             return new
             {
@@ -1247,7 +1270,7 @@ public sealed partial class WebBridge : IDisposable
         if (sheetIndex < 0) return null;
         var entry = FindVisibleEntry(entryId);
         if (entry is null || _vm.CurrentFrame is null) return null;
-        if (!string.Equals(entry.FileExtension, "xlsx", StringComparison.OrdinalIgnoreCase)) return null;
+        if (entry.FileExtension is not ("xlsx" or "xlsm" or "xltx" or "xltm")) return null;
 
         var sheetCts = ReplaceManagedCts(ref _officeSheetCts);
         var ct = sheetCts.Token;

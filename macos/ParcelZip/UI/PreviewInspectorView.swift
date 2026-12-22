@@ -123,6 +123,11 @@ public struct PreviewInspectorView: View {
     @State private var parsedSubtitleDocument: ParsedSubtitleDocument?
     @State private var parsedTabularData: ParsedTabularData?
     @State private var hexPreview: HexPreviewModel?
+    /// The file's name says nothing, but its content is readable text.
+    @State private var sniffedAsText: Bool = false
+    @State private var isProbingContent: Bool = false
+    @State private var webMediaURL: URL?
+    @State private var midiURL: URL?
     @State private var showHexInspector: Bool = false
     @State private var loadedTextTruncated: Bool = false
     @State private var markdownShowSource: Bool = false
@@ -168,7 +173,7 @@ public struct PreviewInspectorView: View {
         if entry.isImageFile && state == "ok" {
             return imageDecodeFailed ? "image-fallback:\(entry.id)" : "image"
         }
-        let ready = loadedText != nil || avPlayer != nil || hexPreview != nil || mediaUnsupported || textIsBinaryFallback
+        let ready = loadedText != nil || avPlayer != nil || webMediaURL != nil || midiURL != nil || hexPreview != nil || mediaUnsupported || textIsBinaryFallback
         return "\(entry.id)|\(state)|\(ready)"
     }
 
@@ -356,7 +361,7 @@ public struct PreviewInspectorView: View {
             }
 
             if let entry = viewModel.primarySelectedEntry,
-               (entry.isTextLikeFile || entry.isRTFFile || (showHexInspector && hexPreview != nil)) {
+               (entry.isTextLikeFile || sniffedAsText || entry.isRTFFile || (showHexInspector && hexPreview != nil)) {
                 let textToCopy = isPreviewMatchingSelection ? (loadedText ?? (showHexInspector ? hexPreview?.dumpText : nil)) : nil
                 Button {
                     if isPreviewMatchingSelection, let textToCopy, !textToCopy.isEmpty {
@@ -683,7 +688,7 @@ public struct PreviewInspectorView: View {
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if entry.isTextLikeFile && !textIsBinaryFallback {
+        } else if (entry.isTextLikeFile || sniffedAsText) && !textIsBinaryFallback {
             if let text = loadedText {
                 VStack(spacing: 0) {
                     if loadedTextTruncated {
@@ -731,6 +736,12 @@ public struct PreviewInspectorView: View {
                 AVPlayerKitView(player: player)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(8)
+            } else if let webMediaURL, !viewModel.isLightboxPresented {
+                WebMediaPreviewView(url: webMediaURL)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(8)
+            } else if let midiURL, !viewModel.isLightboxPresented {
+                MIDIPreviewView(url: midiURL, fileName: entry.name)
             } else if mediaUnsupported {
                 unsupportedMediaCard(for: entry, cachedURL: cachedURL)
             } else {
@@ -747,6 +758,10 @@ public struct PreviewInspectorView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if entry.isKnownArchiveFile {
             nestedArchiveCard(for: entry, cachedURL: cachedURL)
+        } else if isProbingContent {
+            ProgressView()
+                .controlSize(.regular)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             inlineQuickLookContainer(for: entry, cachedURL: cachedURL)
         }
@@ -1136,6 +1151,10 @@ public struct PreviewInspectorView: View {
         parsedSubtitleDocument = nil
         parsedTabularData = nil
         hexPreview = nil
+        sniffedAsText = false
+        isProbingContent = false
+        webMediaURL = nil
+        midiURL = nil
         showHexInspector = false
         loadedTextTruncated = false
         markdownShowSource = false
@@ -1153,6 +1172,10 @@ public struct PreviewInspectorView: View {
         parsedSubtitleDocument = nil
         parsedTabularData = nil
         hexPreview = nil
+        sniffedAsText = false
+        isProbingContent = false
+        webMediaURL = nil
+        midiURL = nil
         showHexInspector = false
         loadedTextTruncated = false
         markdownShowSource = false
@@ -1258,21 +1281,14 @@ public struct PreviewInspectorView: View {
                 let result = Self.readTextPreview(at: url, maxBytes: 512 * 1024, preferredCodePage: preferredCP)
                 if result.isBinary {
                     if entry.isVideoFile || entry.isAudioFile {
-                        let asset = AVURLAsset(url: url)
-                        let playable = (try? await asset.load(.isPlayable)) ?? false
-                        let hex = playable ? nil : HexPreviewModel.inspect(at: url, totalBytes: entrySize)
+                        let media = await PreviewMediaSource.resolve(url)
+                        let hex = media == nil ? HexPreviewModel.inspect(at: url, totalBytes: entrySize) : nil
                         guard !Task.isCancelled else { return }
                         await MainActor.run {
                             guard !Task.isCancelled, self.loadGeneration == gen else { return }
                             self.textIsBinaryFallback = true
                             self.hexPreview = hex
-                            if playable {
-                                self.avPlayer = AVPlayer(playerItem: AVPlayerItem(asset: asset))
-                                self.mediaUnsupported = false
-                            } else {
-                                self.avPlayer = nil
-                                self.mediaUnsupported = true
-                            }
+                            self.applyMedia(media)
                         }
                         return
                     }
@@ -1307,32 +1323,50 @@ public struct PreviewInspectorView: View {
         } else if entry.isVideoFile || entry.isAudioFile {
             isCheckingMedia = true
             decodeTask = Task {
-                let asset = AVURLAsset(url: url)
-                let playable = (try? await asset.load(.isPlayable)) ?? false
-                guard !Task.isCancelled else { return }
-                await MainActor.run {
-                    guard !Task.isCancelled, self.loadGeneration == gen else { return }
-                    self.isCheckingMedia = false
-                    if playable {
-                        self.avPlayer = AVPlayer(playerItem: AVPlayerItem(asset: asset))
-                        self.mediaUnsupported = false
-                    } else {
-                        self.avPlayer = nil
-                        self.mediaUnsupported = true
-                    }
-                }
+                let media = await PreviewMediaSource.resolve(url)
+                guard !Task.isCancelled, self.loadGeneration == gen else { return }
+                self.isCheckingMedia = false
+                self.applyMedia(media)
             }
         } else if !entry.isPDFFile && !entry.isFontFile && !entry.isKnownArchiveFile {
             let entrySize = entry.uncompressedSize
-            decodeTask = Task.detached(priority: .utility) {
+            let sniffsText = entry.allowsTextSniffing
+            let preferredCP = viewModel.codePage
+            isProbingContent = sniffsText
+            decodeTask = Task.detached(priority: .userInitiated) {
+                if sniffsText, PreviewTextSniffer.isLikelyText(at: url) {
+                    let result = Self.readTextPreview(at: url, maxBytes: 512 * 1024, preferredCodePage: preferredCP)
+                    if let text = result.text, !result.isBinary {
+                        guard !Task.isCancelled else { return }
+                        await MainActor.run {
+                            guard !Task.isCancelled, self.loadGeneration == gen else { return }
+                            self.loadedText = text
+                            self.loadedTextTruncated = result.truncated
+                            self.sniffedAsText = true
+                            self.isProbingContent = false
+                        }
+                        return
+                    }
+                }
                 let hex = HexPreviewModel.inspect(at: url, totalBytes: entrySize)
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
                     guard !Task.isCancelled, self.loadGeneration == gen else { return }
                     self.hexPreview = hex
+                    self.isProbingContent = false
                 }
             }
         }
+    }
+
+    private func applyMedia(_ media: PreviewMediaSource?) {
+        switch media {
+        case .native(let url): avPlayer = AVPlayer(playerItem: AVPlayerItem(asset: AVURLAsset(url: url)))
+        case .web(let url): webMediaURL = url
+        case .midi(let url): midiURL = url
+        case nil: break
+        }
+        mediaUnsupported = media == nil
     }
 
     nonisolated static func decodeAndCacheDisplayImage(
@@ -1419,6 +1453,11 @@ public struct PreviewInspectorView: View {
         isRAW: Bool,
         checkAnimated: Bool
     ) -> DecodedImageResult {
+        if let special = PreviewImageDecoder.decode(at: url, maxPixelSize: maxPixelSize) {
+            let maxOrig = max(special.pixelSize.width, special.pixelSize.height)
+            let isFull = maxOrig.isFinite && maxOrig <= CGFloat(max(special.cgImage.width, special.cgImage.height))
+            return .staticImage(cgImage: special.cgImage, originalPixelSize: special.pixelSize, isFullRes: isFull, cameraModel: nil)
+        }
         guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return .failed }
 
         let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]
@@ -1467,11 +1506,15 @@ public struct PreviewInspectorView: View {
         let finalSize = (origW > 0 && origH > 0)
             ? CGSize(width: origW, height: origH)
             : CGSize(width: cg.width, height: cg.height)
-        let isFull = Int(max(finalSize.width, finalSize.height)) <= max(cg.width, cg.height)
+        let maxFinal = max(finalSize.width, finalSize.height)
+        let isFull = maxFinal.isFinite && maxFinal <= CGFloat(max(cg.width, cg.height))
         return .staticImage(cgImage: cg, originalPixelSize: finalSize, isFullRes: isFull, cameraModel: camera)
     }
 
     nonisolated static func decodeFullResolutionImage(at url: URL) -> NSImage? {
+        if let special = PreviewImageDecoder.decode(at: url, maxPixelSize: 8192) {
+            return NSImage(cgImage: special.cgImage, size: NSSize(width: special.cgImage.width, height: special.cgImage.height))
+        }
         if let src = CGImageSourceCreateWithURL(url as CFURL, nil) {
             let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]
             let (origW, origH) = extractOrientedPixelSize(from: props)
@@ -1982,7 +2025,9 @@ struct InlineQuickLookView: NSViewRepresentable {
     func makeNSView(context: Context) -> QLPreviewView {
         let view = QLPreviewView(frame: .zero, style: .normal) ?? QLPreviewView()
         view.autostarts = true
-        view.shouldCloseWithWindow = true
+        // dismantleNSView closes the view. With `true`, Quick Look also closes itself when SwiftUI takes it out of
+        // the window first, and the second close() aborts the app.
+        view.shouldCloseWithWindow = false
         return view
     }
 

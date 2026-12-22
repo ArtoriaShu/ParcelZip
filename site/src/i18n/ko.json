@@ -1088,10 +1088,29 @@
       ]
     },
     {
+      "t": "주요 포맷 미리보기 확장 및 Quick Look 안정성 개선",
+      "s": "커스텀 .ico/.cur/QOI/PCX/XBM/SVGZ 디코더를 추가하고 오디오 미리보기 한도를 200 MB로 상향했습니다. Windows Media Foundation/AIFF 변환과 macOS WebM/MIDI/MP3-in-WAV 재생, Office·iWork·텍스트 감지를 보강하고 macOS Quick Look 종료 충돌을 수정했습니다.",
+      "b": [
+        "1.7.3",
+        "macOS",
+        "Windows"
+      ],
+      "c": [
+        "16/24/32-bit DIB 마스크, 0-알파 아이콘, 최고 해상도 프레임 선택, 손상 프레임 폴백 및 위장 SVG 아이콘을 지원하는 .ico/.cur 디코더와 QOI·PCX·XBM 및 픽셀 한도가 적용된 SVG/SVGZ 렌더링 추가",
+        "오디오 미리보기 용량 한도를 50 MB에서 200 MB로 확대하고, macOS에 MP3-in-WAV 언래핑·WebM·MIDI 재생을, Windows에 ADPCM WAV·WMA·AMR·AC-3·AIFF용 네이티브 Media Foundation 및 AIFF-to-WAV 변환을 추가",
+        "매크로/서식 Office 문서(.docm/.xlsm/.pptm), Windows iWork 내장 미리보기 이미지 추출(.pages/.numbers/.key), .env/.gitignore/.ipynb/.lock 및 알 수 없는 확장자의 UTF-8/UTF-16/UTF-32 텍스트 스니핑 지원",
+        "macOS에서 Quick Look 문서 미리보기를 닫을 때 발생하던 이중 종료 충돌을 수정하고, 손상된 WAV·초대형 SVG·대용량 XBM에 대한 경계/메모리 보호와 양 플랫폼 회귀 테스트 추가"
+      ],
+      "a": [
+        "아이콘, 벡터 이미지, 다양한 WAV 및 주류 오디오, Office 문서, 텍스트 설정 파일을 macOS와 Windows 모두에서 안정적으로 미리보기 가능",
+        "아카이브 내 손상되거나 비정상적으로 큰 파일을 미리 볼 때도 충돌이나 과도한 메모리 사용 방지"
+      ]
+    },
+    {
       "t": "다음 릴리스",
       "s": "진행 중: 이 웹사이트와 패키지 관리자. Homebrew와 Scoop은 공개, winget은 심사 중.",
       "b": [
-        "1.7.2"
+        "1.7.3"
       ],
       "c": [
         "웹사이트",

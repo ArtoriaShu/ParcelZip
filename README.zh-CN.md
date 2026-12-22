@@ -12,7 +12,7 @@
 直接打开伪装与多层套娃压缩包，不解压就能预览内容，只拖出你需要的文件。
 
 <p>
-  <a href="https://github.com/ArtoriaShu/ParcelZip/releases/tag/v1.7.2"><img src="https://img.shields.io/badge/%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC-v1.7.2-E85D3F?style=flat-square" alt="最新版本 v1.7.2" /></a>
+  <a href="https://github.com/ArtoriaShu/ParcelZip/releases/tag/v1.7.3"><img src="https://img.shields.io/badge/%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC-v1.7.3-E85D3F?style=flat-square" alt="最新版本 v1.7.3" /></a>
   <img src="https://img.shields.io/badge/%E6%94%AF%E6%8C%81%E5%B9%B3%E5%8F%B0-macOS%2014%2B%20%C2%B7%20Windows%2010%2F11-18181B?style=flat-square" alt="支持平台" />
   <img src="https://img.shields.io/badge/%E5%86%85%E6%A0%B8-7--Zip%2026.02-3F3F46?style=flat-square" alt="7-Zip 26.02" />
   <img src="https://img.shields.io/badge/%E7%95%8C%E9%9D%A2%E8%AF%AD%E8%A8%80-8%20%E7%A7%8D-3F3F46?style=flat-square" alt="8 种语言" />
@@ -20,15 +20,15 @@
 </p>
 
 <p>
-  <a href="https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.7.2/ParcelZip-1.7.2-arm64.dmg"><img src="docs/images/download-mac.svg" width="256" alt="下载 macOS 14+ · Apple 芯片 · DMG" /></a>
+  <a href="https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.7.3/ParcelZip-1.7.3-arm64.dmg"><img src="docs/images/download-mac.svg" width="256" alt="下载 macOS 14+ · Apple 芯片 · DMG" /></a>
   &nbsp;&nbsp;
-  <a href="https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.7.2/ParcelZip-1.7.2-windows-x64-setup.exe"><img src="docs/images/download-win.svg" width="256" alt="下载 Windows 10/11 · x64 · EXE" /></a>
+  <a href="https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.7.3/ParcelZip-1.7.3-windows-x64-setup.exe"><img src="docs/images/download-win.svg" width="256" alt="下载 Windows 10/11 · x64 · EXE" /></a>
 </p>
 
 <p>
   <a href="https://artoriashu.github.io/ParcelZip/zh-hans/"><strong>官方网站</strong></a> ·
   <a href="https://artoriashu.github.io/ParcelZip/zh-hans/#film">观看演示</a> ·
-  <a href="https://github.com/ArtoriaShu/ParcelZip/releases/tag/v1.7.2">更新日志</a> ·
+  <a href="https://github.com/ArtoriaShu/ParcelZip/releases/tag/v1.7.3">更新日志</a> ·
   <a href="README.md">English</a>
 </p>
 
@@ -50,7 +50,7 @@
 </table>
 
 > [!TIP]
-> **[v1.7.2 更新](https://github.com/ArtoriaShu/ParcelZip/releases/tag/v1.7.2)** — 双端安装包大幅瘦身与核心引擎一致性对齐：macOS Release 剥离主程序与访达扩展调试符号（独立保留 `.dSYM`），DMG 体积直降约 22%；Windows 通过原生 COM/WinRT ABI 直接调用系统 PDF 渲染与 Shell 视频时长接口，彻底移除 ~6 MB WinRT 投影依赖（轻量版体积近似腰斩且零功能退化）；同步补齐 Windows 旧编码 CJK 快速解压、macOS 尾标探测假 EOCD 防护及 Windows 右键扩展 TAR/ISO/DMG 伪装识别。
+> **[v1.7.3 更新](https://github.com/ArtoriaShu/ParcelZip/releases/tag/v1.7.3)** — 全品类主流格式预览增强与稳定性修复：新增自定义 `.ico`/`.cur` 解码（完整支持 16/24/32-bit DIB 掩码、零 Alpha 图标、自动优选最高清帧、损坏帧自动回退及伪装为 `.ico` 的 SVG），新增 QOI/PCX/XBM/SVGZ 解码与安全像素上限控制；音频预览上限从 50 MB 提升至 200 MB，macOS 支持 MP3-in-WAV、WebM 与 MIDI 播放，Windows 新增原生 Media Foundation 与 AIFF 转 WAV（支持 ADPCM WAV、WMA、AMR、AC-3、AIFF 等）；同步补齐带宏/模板 Office 文档、Windows 端 iWork 嵌入预览图、`.env`/`.gitignore`/`.ipynb`/`.lock` 及未知扩展名纯文本嗅探，并修复 macOS 退出 Quick Look 预览时的二次关闭闪退问题。
 
 ---
 
@@ -60,8 +60,8 @@
 
 | 平台 | 推荐版本 | 免安装便携版 |
 | :--- | :--- | :--- |
-| **macOS 14+（Apple 芯片）** | [ParcelZip-1.7.2-arm64.dmg](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.7.2/ParcelZip-1.7.2-arm64.dmg) — 主程序 + 访达右键扩展 | — |
-| **Windows 10/11（x64）** | [ParcelZip-1.7.2-windows-x64-setup.exe](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.7.2/ParcelZip-1.7.2-windows-x64-setup.exe) — 自带运行库的 8 语言安装包 | [完整便携版](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.7.2/ParcelZip-1.7.2-windows-x64-portable.zip) · [轻量便携版](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.7.2/ParcelZip-1.7.2-windows-x64-lightweight.zip) *（需已安装 .NET 10 桌面运行库）* |
+| **macOS 14+（Apple 芯片）** | [ParcelZip-1.7.3-arm64.dmg](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.7.3/ParcelZip-1.7.3-arm64.dmg) — 主程序 + 访达右键扩展 | — |
+| **Windows 10/11（x64）** | [ParcelZip-1.7.3-windows-x64-setup.exe](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.7.3/ParcelZip-1.7.3-windows-x64-setup.exe) — 自带运行库的 8 语言安装包 | [完整便携版](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.7.3/ParcelZip-1.7.3-windows-x64-portable.zip) · [轻量便携版](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.7.3/ParcelZip-1.7.3-windows-x64-lightweight.zip) *（需已安装 .NET 10 桌面运行库）* |
 
 全部版本安装包与 SHA-256 校验值均发布在 [Releases 页面](https://github.com/ArtoriaShu/ParcelZip/releases)。
 
@@ -217,7 +217,7 @@ NOTARY_KEYCHAIN_PROFILE="parcelzip-notary" \
 ```powershell
 git clone https://github.com/ArtoriaShu/ParcelZip.git
 cd ParcelZip
-powershell -ExecutionPolicy Bypass -File windows\scripts\build-release.ps1 -Version 1.7.2 -IncludeFrameworkDependent
+powershell -ExecutionPolicy Bypass -File windows\scripts\build-release.ps1 -Version 1.7.3 -IncludeFrameworkDependent
 ```
 
 ### 自动化测试、验收与性能基准

@@ -1088,10 +1088,29 @@
       ]
     },
     {
+      "t": "Breitere Vorschau-Unterstützung & Quick-Look-Stabilität",
+      "s": "Eigene Decoder für .ico/.cur/QOI/PCX/XBM/SVGZ hinzugefügt, Audio-Vorschaulimit auf 200 MB erhöht (inkl. Windows Media Foundation/AIFF-Konvertierung sowie macOS WebM/MIDI/MP3-in-WAV), Office-/iWork-/Text-Erkennung erweitert und einen macOS Quick-Look-Absturz behoben.",
+      "b": [
+        "1.7.3",
+        "macOS",
+        "Windows"
+      ],
+      "c": [
+        "Eigene .ico/.cur-Decoder mit Unterstützung für 16/24/32-Bit-DIB-Masken, Null-Alpha-Icons, Auswahl des größten Frames, Fallback bei beschädigten Frames und SVG-in-ICO sowie QOI-, PCX-, XBM- und begrenztes SVG/SVGZ-Rendering ergänzt",
+        "Audio-Vorschaulimit von 50 MB auf 200 MB erhöht; MP3-in-WAV-Entpacken, WebM- und MIDI-Wiedergabe unter macOS sowie native Windows Media-Foundation- und AIFF-zu-WAV-Konvertierung für ADPCM-WAV, WMA, AMR, AC-3 und AIFF hinzugefügt",
+        "Erkennung für Makro-/Vorlagen-Office-Dateien (.docm/.xlsm/.pptm), Windows-iWork-Vorschaubild-Extraktion (.pages/.numbers/.key), Dotfile-/Notebook-/Lockfile-Routing und UTF-8/UTF-16/UTF-32-Texterkennung für unbekannte Erweiterungen ergänzt",
+        "Doppeltes Schließen mit Absturz beim Verlassen von macOS Quick-Look-Vorschauen behoben, WAV-/SVG-/XBM-Decoder gegen abgeschnittene oder übergroße Eingaben gehärtet und Regressionstests für beide Plattformen ergänzt"
+      ],
+      "a": [
+        "Icons, Vektorgrafiken, komprimierte und unkomprimierte WAV-Dateien, Office-Dokumente und Text-Konfigurationsdateien lassen sich auf macOS und Windows zuverlässig vorschauen",
+        "Kein Absturz beim Verlassen von Quick Look und keine unbegrenzte Speicherbelegung durch beschädigte oder extrem große Archivdateien"
+      ]
+    },
+    {
       "t": "Nächste Version",
       "s": "In Arbeit: diese Website und Paketmanager. Homebrew und Scoop sind live, winget ist in Prüfung.",
       "b": [
-        "1.7.2"
+        "1.7.3"
       ],
       "c": [
         "Website",

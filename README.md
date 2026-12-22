@@ -12,7 +12,7 @@
 Open disguised and nested archives directly, preview files without extracting, and drag out only what you need.
 
 <p>
-  <a href="https://github.com/ArtoriaShu/ParcelZip/releases/tag/v1.7.2"><img src="https://img.shields.io/badge/release-v1.7.2-E85D3F?style=flat-square" alt="Release v1.7.2" /></a>
+  <a href="https://github.com/ArtoriaShu/ParcelZip/releases/tag/v1.7.3"><img src="https://img.shields.io/badge/release-v1.7.3-E85D3F?style=flat-square" alt="Release v1.7.3" /></a>
   <img src="https://img.shields.io/badge/platform-macOS%2014%2B%20%C2%B7%20Windows%2010%2F11-18181B?style=flat-square" alt="Platforms" />
   <img src="https://img.shields.io/badge/engine-7--Zip%2026.02-3F3F46?style=flat-square" alt="7-Zip 26.02" />
   <img src="https://img.shields.io/badge/languages-8-3F3F46?style=flat-square" alt="8 Languages" />
@@ -20,15 +20,15 @@ Open disguised and nested archives directly, preview files without extracting, a
 </p>
 
 <p>
-  <a href="https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.7.2/ParcelZip-1.7.2-arm64.dmg"><img src="docs/images/download-mac.svg" width="256" alt="Download for macOS 14+ · Apple silicon · DMG" /></a>
+  <a href="https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.7.3/ParcelZip-1.7.3-arm64.dmg"><img src="docs/images/download-mac.svg" width="256" alt="Download for macOS 14+ · Apple silicon · DMG" /></a>
   &nbsp;&nbsp;
-  <a href="https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.7.2/ParcelZip-1.7.2-windows-x64-setup.exe"><img src="docs/images/download-win.svg" width="256" alt="Download for Windows 10/11 · x64 · EXE" /></a>
+  <a href="https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.7.3/ParcelZip-1.7.3-windows-x64-setup.exe"><img src="docs/images/download-win.svg" width="256" alt="Download for Windows 10/11 · x64 · EXE" /></a>
 </p>
 
 <p>
   <a href="https://artoriashu.github.io/ParcelZip/"><strong>Website</strong></a> ·
   <a href="https://artoriashu.github.io/ParcelZip/#film">Watch Demo</a> ·
-  <a href="https://github.com/ArtoriaShu/ParcelZip/releases/tag/v1.7.2">Release Notes</a> ·
+  <a href="https://github.com/ArtoriaShu/ParcelZip/releases/tag/v1.7.3">Release Notes</a> ·
   <a href="README.zh-CN.md">简体中文</a>
 </p>
 
@@ -50,7 +50,7 @@ Open disguised and nested archives directly, preview files without extracting, a
 </table>
 
 > [!TIP]
-> **New in [v1.7.2](https://github.com/ArtoriaShu/ParcelZip/releases/tag/v1.7.2)** — Smaller release packages & macOS/Windows core parity: stripped macOS app & FinderSync debug symbols (preserving `.dSYM` out of bundle, shrinking the DMG by ~22%), removed the ~6 MB Windows WinRT SDK projection DLL via direct native COM/WinRT ABI calls while keeping built-in PDF first-page thumbnails and Shell video duration intact (cutting the Windows lightweight package roughly in half), enabled legacy GBK/Shift-JIS/Big5/EUC-KR fast-path ZIP extraction on Windows, hardened macOS ZIP64 EOCD verification against forged trailing markers, and added TAR/ISO/DMG quick detection to the Windows Explorer shell extension.
+> **New in [v1.7.3](https://github.com/ArtoriaShu/ParcelZip/releases/tag/v1.7.3)** — Broad mainstream preview coverage & stability fixes: added custom `.ico`/`.cur` decoding (16/24/32-bit DIB masks, zero-alpha icons, largest-frame selection, damaged-frame fallback, and SVG-in-ICO), added QOI/PCX/XBM/SVGZ decoding and bounded SVG rasterization, raised the audio preview cap from 50 MB to 200 MB with MP3-in-WAV/WebM/MIDI playback on macOS and native Windows Media Foundation + AIFF-to-WAV transcoding (ADPCM, WMA, AMR, AC-3, AIFF), added macro/template Office support, iWork embedded previews on Windows, dotfile/notebook/lock and unknown-file text sniffing, and fixed a macOS Quick Look double-close crash.
 
 ---
 
@@ -60,8 +60,8 @@ Open disguised and nested archives directly, preview files without extracting, a
 
 | Platform | Recommended | Portable |
 | :--- | :--- | :--- |
-| **macOS 14+ (Apple Silicon)** | [ParcelZip-1.7.2-arm64.dmg](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.7.2/ParcelZip-1.7.2-arm64.dmg) — App + Finder extension | — |
-| **Windows 10/11 (x64)** | [ParcelZip-1.7.2-windows-x64-setup.exe](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.7.2/ParcelZip-1.7.2-windows-x64-setup.exe) — Self-contained 8-language installer | [Self-contained ZIP](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.7.2/ParcelZip-1.7.2-windows-x64-portable.zip) · [Lightweight ZIP](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.7.2/ParcelZip-1.7.2-windows-x64-lightweight.zip) *(requires .NET 10 Desktop Runtime)* |
+| **macOS 14+ (Apple Silicon)** | [ParcelZip-1.7.3-arm64.dmg](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.7.3/ParcelZip-1.7.3-arm64.dmg) — App + Finder extension | — |
+| **Windows 10/11 (x64)** | [ParcelZip-1.7.3-windows-x64-setup.exe](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.7.3/ParcelZip-1.7.3-windows-x64-setup.exe) — Self-contained 8-language installer | [Self-contained ZIP](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.7.3/ParcelZip-1.7.3-windows-x64-portable.zip) · [Lightweight ZIP](https://github.com/ArtoriaShu/ParcelZip/releases/download/v1.7.3/ParcelZip-1.7.3-windows-x64-lightweight.zip) *(requires .NET 10 Desktop Runtime)* |
 
 All release packages and SHA-256 checksums are published on the [Releases page](https://github.com/ArtoriaShu/ParcelZip/releases).
 
@@ -217,7 +217,7 @@ NOTARY_KEYCHAIN_PROFILE="parcelzip-notary" \
 ```powershell
 git clone https://github.com/ArtoriaShu/ParcelZip.git
 cd ParcelZip
-powershell -ExecutionPolicy Bypass -File windows\scripts\build-release.ps1 -Version 1.7.2 -IncludeFrameworkDependent
+powershell -ExecutionPolicy Bypass -File windows\scripts\build-release.ps1 -Version 1.7.3 -IncludeFrameworkDependent
 ```
 
 ### Tests, Acceptance & Benchmarks

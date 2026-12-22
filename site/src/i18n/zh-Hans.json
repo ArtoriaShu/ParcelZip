@@ -1088,10 +1088,29 @@
       ]
     },
     {
+      "t": "全品类主流格式预览增强与稳定性修复",
+      "s": "新增自定义 .ico/.cur/QOI/PCX/XBM/SVGZ 解码，音频预览上限提升至 200 MB 并补齐 Windows Media Foundation/AIFF 转码与 macOS WebM/MIDI/MP3-in-WAV 播放，扩展 Office/iWork/纯文本嗅探，并修复 macOS Quick Look 退出闪退。",
+      "b": [
+        "1.7.3",
+        "macOS",
+        "Windows"
+      ],
+      "c": [
+        "新增自定义 .ico/.cur 解码器，支持 16/24/32-bit DIB 掩码、零 Alpha 图标、自动优选最高清帧、损坏帧自动回退与伪装 SVG 图标，同时支持 QOI、PCX、XBM 与安全像素上限的 SVG/SVGZ 渲染",
+        "音频预览体积上限从 50 MB 提升至 200 MB；macOS 支持 MP3-in-WAV 解包、WebM 与 MIDI 播放，Windows 新增原生 Media Foundation 与 AIFF 转 WAV（支持 ADPCM WAV、WMA、AMR、AC-3、AIFF 等）",
+        "补齐带宏/模板 Office 文档识别（.docm/.xlsm/.pptm）、Windows 端 iWork 嵌入预览图提取（.pages/.numbers/.key）、.env/.gitignore/.ipynb/.lock 路由及未知扩展名 UTF-8/UTF-16/UTF-32 纯文本嗅探",
+        "修复 macOS 退出 Quick Look 文档预览时的二次关闭闪退，加固截断 WAV、超大 SVG 与超大 XBM 的边界与内存防护，并补充双端回归测试"
+      ],
+      "a": [
+        "图标、矢量图、各类 WAV/主流音频、Office 表格文档与常见配置文件在 macOS 和 Windows 上都能稳定预览",
+        "预览压缩包内的损坏或极端尺寸文件时不再闪退或引发内存暴涨"
+      ]
+    },
+    {
       "t": "下一版",
       "s": "正在做：这个官网和包管理器。Homebrew 和 Scoop 已上线，winget 正在审核。",
       "b": [
-        "1.7.2"
+        "1.7.3"
       ],
       "c": [
         "官网",

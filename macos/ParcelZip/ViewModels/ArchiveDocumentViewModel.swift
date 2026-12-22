@@ -260,6 +260,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
 
     private static let autoPreviewRAWLimitBytes: UInt64 = 200 * 1024 * 1024       // 200 MB (high-MP camera RAW)
     private static let autoPreviewImageTextLimitBytes: UInt64 = 100 * 1024 * 1024 // 100 MB
+    private static let autoPreviewAudioLimitBytes: UInt64 = 200 * 1024 * 1024     // 200 MB (uncompressed WAV / AIFF)
     private static let autoPreviewMediaOtherLimitBytes: UInt64 = 50 * 1024 * 1024 // 50 MB
     private static let prefetchImageMaxBytes: UInt64 = 120 * 1024 * 1024          // 120 MB
 
@@ -267,9 +268,11 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         if entry.isCameraRAWFile {
             return autoPreviewRAWLimitBytes
         }
-        if entry.isImageFile || entry.isSVGFile || entry.isTextLikeFile || entry.isPDFFile || entry.isRTFFile || entry.isFontFile || entry.isOfficeDocumentFile {
+        if entry.isImageFile || entry.isTextLikeFile || entry.isPDFFile || entry.isRTFFile || entry.isFontFile || entry.isOfficeDocumentFile {
             return autoPreviewImageTextLimitBytes
         }
+        // Ten minutes of CD-quality WAV is about 100 MB, so audio needs more room than other media.
+        if entry.isAudioFile { return autoPreviewAudioLimitBytes }
         return autoPreviewMediaOtherLimitBytes
     }
 

@@ -81,9 +81,9 @@ public static class OfficeDocumentPreviewer
         {
             return ext switch
             {
-                "docx" => RenderDocx(filePath),
-                "xlsx" => RenderXlsx(filePath),
-                "pptx" => RenderPptx(filePath),
+                "docx" or "docm" or "dotx" or "dotm" => RenderDocx(filePath),
+                "xlsx" or "xlsm" or "xltx" or "xltm" => RenderXlsx(filePath),
+                "pptx" or "pptm" or "ppsx" or "ppsm" or "potx" or "potm" => RenderPptx(filePath),
                 "odt" => RenderOdt(filePath),
                 "ods" => RenderOds(filePath),
                 "odp" => RenderOdp(filePath),
@@ -94,6 +94,39 @@ public static class OfficeDocumentPreviewer
         catch
         {
             return new OfficePreviewResult(string.Empty, string.Empty, string.Empty, false);
+        }
+    }
+
+    /// <summary>
+    /// Pages, Numbers and Keynote documents carry a rendered picture of their first page. Writes it next to the
+    /// document and returns its path, or null when the document has none.
+    /// </summary>
+    public static string? TryExtractIWorkPreview(string filePath)
+    {
+        var output = filePath + ".preview.jpg";
+        if (File.Exists(output)) return output;
+        string? temp = null;
+        try
+        {
+            using var zip = OpenZipShared(filePath);
+            var picture = zip.GetEntry("preview.jpg") ?? zip.GetEntry("QuickLook/Thumbnail.jpg") ?? zip.GetEntry("preview-web.jpg");
+            if (picture is null || picture.Length is < 4 or > 64 * 1024 * 1024) return null;
+            var bytes = new byte[picture.Length];
+            using (var stream = picture.Open()) stream.ReadExactly(bytes);
+            if (bytes[0] != 0xFF || bytes[1] != 0xD8 || bytes[2] != 0xFF) return null;
+            temp = $"{output}.tmp.{Guid.NewGuid():N}";
+            File.WriteAllBytes(temp, bytes);
+            File.Move(temp, output, overwrite: true);
+            PreviewCacheManager.Shared.NoteDerivedFileWritten(output);
+            return output;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+        finally
+        {
+            if (temp is not null) WindowsPathSanitizer.SafeDeleteFile(temp, maxRetries: 1);
         }
     }
 

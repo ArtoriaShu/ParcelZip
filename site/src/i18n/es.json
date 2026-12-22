@@ -1088,10 +1088,29 @@
       ]
     },
     {
+      "t": "Mayor compatibilidad de vista previa y estabilidad de Quick Look",
+      "s": "Decodificadores propios para .ico/.cur/QOI/PCX/XBM/SVGZ, límite de vista previa de audio ampliado a 200 MB con conversión nativa Windows Media Foundation/AIFF y reproducción macOS WebM/MIDI/MP3-en-WAV, soporte ampliado Office/iWork/texto y corrección de un cierre inesperado en Quick Look.",
+      "b": [
+        "1.7.3",
+        "macOS",
+        "Windows"
+      ],
+      "c": [
+        "Nuevos decodificadores .ico/.cur con máscaras DIB de 16/24/32 bits, iconos con alfa cero, selección del fotograma de mayor resolución, respaldo ante fotogramas dañados y SVG renombrado como .ico, además de QOI, PCX, XBM y renderizado acotado de SVG/SVGZ",
+        "Límite de vista previa de audio ampliado de 50 MB a 200 MB; soporte para MP3-en-WAV, WebM y MIDI en macOS, y transcodificación nativa Windows Media Foundation y AIFF a WAV para ADPCM WAV, WMA, AMR, AC-3 y AIFF",
+        "Reconocimiento de archivos Office con macros/plantillas (.docm/.xlsm/.pptm), extracción de vistas previas iWork en Windows (.pages/.numbers/.key), soporte para .env/.gitignore/.ipynb/.lock y detección de texto UTF-8/UTF-16/UTF-32 en extensiones desconocidas",
+        "Corrección de un fallo por doble cierre en Quick Look en macOS, refuerzo de límites y memoria en decodificadores WAV/SVG/XBM ante entradas truncadas o desmesuradas, y nuevas pruebas de regresión en ambas plataformas"
+      ],
+      "a": [
+        "Iconos, gráficos vectoriales, audios WAV y formatos comunes, documentos Office y archivos de configuración se previsualizan con fiabilidad en macOS y Windows",
+        "Sin cierres inesperados al salir de Quick Look ni consumo descontrolado de memoria con archivos dañados o de tamaño extremo"
+      ]
+    },
+    {
       "t": "Próxima versión",
       "s": "En curso: este sitio y los gestores de paquetes. Homebrew y Scoop ya están disponibles; winget está en revisión.",
       "b": [
-        "1.7.2"
+        "1.7.3"
       ],
       "c": [
         "Sitio web",

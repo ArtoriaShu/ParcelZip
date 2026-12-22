@@ -1,5 +1,7 @@
+import AppKit
 import Foundation
 import ImageIO
+import SwiftUI
 
 /// Drive the document actions used by the macOS UI, including the real preview cache and 7-Zip.
 @main
@@ -67,6 +69,9 @@ struct DocumentFlowVerifier {
             writer.release(first)
             guard writer.pending.isEmpty, writer.active == nil else { throw Failure("Writer cancellation") }
             print("PASS Queued writer cancellation and release")
+            try verifier.checkPreviewDecoders()
+            try await verifier.checkMainstreamPreviews()
+            try await verifier.checkQuickLookTeardown()
             try await verifier.checkBrowser()
             try await verifier.checkLargeSearch()
             try await verifier.runPasswordFlows()
@@ -78,6 +83,209 @@ struct DocumentFlowVerifier {
             FileHandle.standardError.write(Data("Document flow failed: \(error)\n".utf8))
             exit(1)
         }
+    }
+
+    // MARK: Mainstream preview formats
+
+    private static func littleEndian(_ value: Int, bytes: Int) -> [UInt8] {
+        (0..<bytes).map { UInt8(truncatingIfNeeded: value >> ($0 * 8)) }
+    }
+
+    /// Icon bitmap filled with RGB (200, 30, 60) whose AND mask hides the upper half.
+    private static func dib(_ size: Int, bits: Int, alpha: UInt8 = 255) -> [UInt8] {
+        let rowBytes = (size * bits + 31) / 32 * 4, maskRow = (size + 31) / 32 * 4
+        var data = littleEndian(40, bytes: 4) + littleEndian(size, bytes: 4) + littleEndian(size * 2, bytes: 4)
+            + littleEndian(1, bytes: 2) + littleEndian(bits, bytes: 2) + [UInt8](repeating: 0, count: 24)
+        if bits <= 8 { data += [0, 0, 0, 0] + (1..<(1 << bits)).flatMap { _ in [60, 30, 200, 0] as [UInt8] } }
+        let pixel: [UInt8]
+        switch bits {
+        case 32: pixel = [60, 30, 200, alpha]
+        case 24: pixel = [60, 30, 200]
+        case 16: pixel = littleEndian(25 << 10 | 4 << 5 | 7, bytes: 2)
+        default: pixel = [bits == 8 ? 1 : bits == 4 ? 0x11 : 0xFF]
+        }
+        let row = Array((0..<rowBytes).map { pixel[$0 % pixel.count] })
+        for _ in 0..<size { data += row }
+        for y in 0..<size { data += [UInt8](repeating: y < size / 2 ? 0 : 0xFF, count: maskRow) }
+        return data
+    }
+
+    private static func icon(type: Int = 1, _ entries: [(size: Int, bits: Int, data: [UInt8])]) -> [UInt8] {
+        var file = littleEndian(0, bytes: 2) + littleEndian(type, bytes: 2) + littleEndian(entries.count, bytes: 2)
+        var offset = 6 + 16 * entries.count
+        for entry in entries {
+            file += [UInt8(truncatingIfNeeded: entry.size), UInt8(truncatingIfNeeded: entry.size), 0, 0, 1, 0]
+                + littleEndian(entry.bits, bytes: 2) + littleEndian(entry.data.count, bytes: 4) + littleEndian(offset, bytes: 4)
+            offset += entry.data.count
+        }
+        return file + entries.flatMap(\.data)
+    }
+
+    private static func bitmap(_ size: Int) -> NSBitmapImageRep {
+        NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: size, pixelsHigh: size, bitsPerSample: 8, samplesPerPixel: 4,
+                         hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    }
+
+    private static func wav(format: Int = 1, payload: [UInt8]) -> [UInt8] {
+        Array("RIFF".utf8) + littleEndian(36 + payload.count, bytes: 4) + Array("WAVEfmt ".utf8) + littleEndian(16, bytes: 4)
+            + littleEndian(format, bytes: 2) + littleEndian(1, bytes: 2) + littleEndian(8000, bytes: 4) + littleEndian(16000, bytes: 4)
+            + littleEndian(2, bytes: 2) + littleEndian(16, bytes: 2) + Array("data".utf8) + littleEndian(payload.count, bytes: 4) + payload
+    }
+
+    private func checkPreviewDecoders() throws {
+        func rgba(_ image: CGImage) -> [UInt8] { image.dataProvider?.data.map { [UInt8]($0 as Data) } ?? [] }
+        for bits in [1, 4, 8, 16, 24, 32] {
+            // Alpha 0 everywhere is how old tools wrote 32-bit icons: the mask decides, not an invisible picture.
+            guard let image = PreviewImageDecoder.decodeIcon(Self.icon([(32, bits, Self.dib(32, bits: bits, alpha: 0))])) else {
+                throw Failure("\(bits)-bit icon did not decode")
+            }
+            let pixels = rgba(image), last = pixels.count - 4
+            guard image.width == 32, image.height == 32, pixels[3] == 0, pixels[last + 3] == 255,
+                  abs(Int(pixels[last]) - 200) < 10, abs(Int(pixels[last + 1]) - 30) < 10, abs(Int(pixels[last + 2]) - 60) < 10 else {
+                throw Failure("\(bits)-bit icon colours or mask")
+            }
+        }
+        let mixed = Self.icon([(48, 32, [UInt8](repeating: 0, count: 60)), (32, 4, Self.dib(32, bits: 4)), (32, 32, Self.dib(32, bits: 32))])
+        guard let best = PreviewImageDecoder.decodeIcon(mixed), best.width == 32, rgba(best)[3] == 255,
+              PreviewImageDecoder.decodeIcon([0, 0, 1, 0]) == nil,
+              PreviewImageDecoder.decodeIcon(Self.icon([(32, 32, [UInt8](repeating: 0, count: 60))])) == nil else {
+            throw Failure("Icon entry choice and damaged entries")
+        }
+
+        let qoi = Array("qoif".utf8) + [0, 0, 0, 2, 0, 0, 0, 1, 4, 0, 0xFF, 10, 20, 30, 40, 0xC0, 0, 0, 0, 0, 0, 0, 0, 1]
+        var pcx = [UInt8](repeating: 0, count: 128)
+        (pcx[0], pcx[1], pcx[2], pcx[3], pcx[8], pcx[65], pcx[66]) = (0x0A, 5, 1, 8, 1, 3, 2)
+        guard PreviewImageDecoder.decodeQOI(qoi).map(rgba) == [10, 20, 30, 40, 10, 20, 30, 40],
+              PreviewImageDecoder.decodePCX(pcx + [0xC2, 9, 0xC2, 8, 0xC2, 7]).map(rgba) == [9, 8, 7, 255, 9, 8, 7, 255],
+              let xbm = PreviewImageDecoder.decodeXBM("#define a_width 8\n#define a_height 1\nstatic char a_bits[] = { 0x01 };").map(rgba),
+              xbm[0] == 0, xbm[4] == 255 else { throw Failure("QOI, PCX and XBM decoding") }
+
+        let cut = Array(Array("纯文本".utf8).prefix(8))
+        let utf32be: [UInt8] = [0x00, 0x00, 0xFE, 0xFF, 0x00, 0x00, 0x00, 0x41]
+        // 46-byte truncated WAV: 12-byte RIFF/WAVE + 24-byte JUNK + 8-byte fmt header + 2-byte fmt tag (must not trap!)
+        let truncatedWav = Data(
+            Array("RIFF".utf8) + Self.littleEndian(38, bytes: 4) + Array("WAVEJUNK".utf8)
+            + Self.littleEndian(16, bytes: 4) + [UInt8](repeating: 0, count: 16)
+            + Array("fmt ".utf8) + Self.littleEndian(2, bytes: 4) + [0x55, 0x00]
+        )
+        let hugeSvgURL = directory.appendingPathComponent("extreme.svg")
+        try Data(#"<svg xmlns="http://www.w3.org/2000/svg" width="1e20" height="1e20"><rect width="1e20" height="1e20" fill="red"/></svg>"#.utf8).write(to: hugeSvgURL)
+        defer { try? FileManager.default.removeItem(at: hugeSvgURL) }
+        let hugeSvgDecoded = PreviewInspectorView.decodeDisplayImage(at: hugeSvgURL, maxPixelSize: 1024, isRAW: false, checkAnimated: false)
+        if case .staticImage(let cg, let origSize, _, _) = hugeSvgDecoded {
+            guard origSize.width.isFinite, origSize.height.isFinite, origSize.width <= 1_000_000, origSize.height <= 1_000_000,
+                  cg.width * cg.height <= 16_777_216 else {
+                throw Failure("Extreme SVG dimensions were not bounded safely")
+            }
+        }
+        guard PreviewTextSniffer.isLikelyText(Array("纯文本 plain\n".utf8), truncated: false),
+              PreviewTextSniffer.isLikelyText(utf32be, truncated: false),
+              PreviewTextSniffer.isLikelyText(cut, truncated: true), !PreviewTextSniffer.isLikelyText(cut, truncated: false),
+              !PreviewTextSniffer.isLikelyText([0x41, 0, 0x42], truncated: false), !PreviewTextSniffer.isLikelyText([], truncated: false),
+              PreviewMediaSupport.mp3Payload(inWAV: Data(Self.wav(format: 0x55, payload: [1, 2, 3, 4]))) == 44..<48,
+              PreviewMediaSupport.mp3Payload(inWAV: truncatedWav) == nil,
+              PreviewMediaSupport.mp3Payload(inWAV: Data(Self.wav(payload: [1, 2, 3, 4]))) == nil else {
+            throw Failure("Text sniffing and MP3-in-WAV detection")
+        }
+
+        func entry(_ name: String) -> ArchiveEntry {
+            ArchiveEntry(path: name, isDirectory: false, size: 1, packedSize: 1, modifiedDate: nil, isEncrypted: false)
+        }
+        let routes: [(String, (ArchiveEntry) -> Bool)] = [
+            ("ico cur icns png jpg jpeg jfif gif webp apng svg svgz bmp dib tif tiff heic heif avif psd tga jxl jp2 qoi pcx cr2 nef dng", \.isImageFile),
+            ("wav mp3 m4a aac flac ogg opus aiff aif wma caf mid midi amr", \.isAudioFile),
+            ("mp4 mov m4v mkv avi webm flv wmv ts mpg 3gp", \.isVideoFile),
+            ("docx docm doc xlsx xlsm xls pptx ppsx ppt odt ods odp pages numbers key", \.isOfficeDocumentFile),
+            ("txt log md json xml yaml toml csv tsv srt vtt ass html py ipynb lock geojson", \.isTextLikeFile),
+            ("ttf otf ttc woff woff2", \.isFontFile),
+        ]
+        for (extensions, matches) in routes {
+            for ext in extensions.split(separator: " ") where !matches(entry("a.\(ext)")) { throw Failure(".\(ext) has no preview route") }
+        }
+        for name in [".env", ".gitignore", "README", "Dockerfile"] where !entry(name).isTextLikeFile { throw Failure("\(name) must preview as text") }
+        print("PASS Icon, QOI, PCX, XBM decoding, content sniffing and preview routing")
+    }
+
+    /// Real files through the archive, the preview cache and the decoders the inspector, lightbox and thumbnails share.
+    private func checkMainstreamPreviews() async throws {
+        let source = directory.appendingPathComponent("formats", isDirectory: true)
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: false)
+        let png = Self.bitmap(256).representation(using: .png, properties: [:])!
+        let svg = #"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="32"><rect width="64" height="32" fill="red"/></svg>"#
+        var odd = Self.icon(type: 0, [(32, 32, Self.dib(32, bits: 32))])
+        odd[0] = 1
+        let images: [(name: String, data: Data, size: CGSize)] = [
+            ("multi.ico", Data(Self.icon([(16, 32, Self.dib(16, bits: 32)), (48, 32, Self.dib(48, bits: 32)), (0, 32, [UInt8](png))])), CGSize(width: 256, height: 256)),
+            ("bitmap.ico", Data(Self.icon([(16, 32, Self.dib(16, bits: 32)), (48, 24, Self.dib(48, bits: 24))])), CGSize(width: 48, height: 48)),
+            ("sixteen.ico", Data(Self.icon([(32, 16, Self.dib(32, bits: 16))])), CGSize(width: 32, height: 32)),
+            ("header.ico", Data(odd), CGSize(width: 32, height: 32)),
+            ("renamed-png.ico", png, CGSize(width: 256, height: 256)),
+            ("renamed-svg.ico", Data(svg.utf8), CGSize(width: 64, height: 32)),
+            ("arrow.cur", Data(Self.icon(type: 2, [(32, 32, Self.dib(32, bits: 32))])), CGSize(width: 32, height: 32)),
+            ("art.svg", Data(svg.utf8), CGSize(width: 64, height: 32)),
+            ("a.png", png, CGSize(width: 256, height: 256)),
+            ("a.tiff", Self.bitmap(20).representation(using: .tiff, properties: [:])!, CGSize(width: 20, height: 20)),
+            ("a.bmp", Self.bitmap(20).representation(using: .bmp, properties: [:])!, CGSize(width: 20, height: 20)),
+            ("a.gif", Self.bitmap(20).representation(using: .gif, properties: [:])!, CGSize(width: 20, height: 20)),
+            ("a.jpg", Self.bitmap(20).representation(using: .jpeg, properties: [:])!, CGSize(width: 20, height: 20)),
+        ]
+        for image in images { try image.data.write(to: source.appendingPathComponent(image.name)) }
+        let tone = (0..<8000).flatMap { Self.littleEndian(Int(sin(Double($0) / 3) * 8000), bytes: 2) }
+        try Data(Self.wav(payload: tone)).write(to: source.appendingPathComponent("tone.wav"))
+        try Data(Self.wav(format: 0x7777, payload: tone)).write(to: source.appendingPathComponent("unknown-codec.wav"))
+        try Process.run(URL(fileURLWithPath: "/usr/bin/gzip"), arguments: ["-k", source.appendingPathComponent("art.svg").path]).waitUntilExit()
+        try FileManager.default.moveItem(at: source.appendingPathComponent("art.svg.gz"), to: source.appendingPathComponent("packed.svgz"))
+
+        let archive = directory.appendingPathComponent("formats.zip")
+        try Process.run(URL(fileURLWithPath: "/usr/bin/zip"), arguments: ["-qrj", archive.path, source.path]).waitUntilExit()
+        let browser = ArchiveDocumentViewModel()
+        defer { browser.cleanupAllOwnedScratchDirectories() }
+        await browser.openArchive(url: archive)
+        browser.isPreviewVisible = true
+
+        func preview(_ name: String) async throws -> (ArchiveEntry, URL) {
+            guard let entry = browser.allEntries.first(where: { $0.name == name }) else { throw Failure("\(name) is not listed") }
+            browser.updateSelection([entry.id])
+            try await wait("preview \(name)") {
+                browser.previewErrorMessage != nil || (browser.previewEntryID == entry.id && browser.previewFileURL != nil)
+            }
+            if let error = browser.previewErrorMessage { throw Failure("\(name): \(error)") }
+            return (entry, browser.previewFileURL!)
+        }
+        for image in images + [("packed.svgz", Data(), CGSize(width: 64, height: 32))] {
+            let (entry, url) = try await preview(image.name)
+            guard entry.isImageFile, let decoded = PreviewInspectorView.decodeAndCacheDisplayImage(
+                at: url, maxPixelSize: 2200, isRAW: false, checkAnimated: entry.isAnimatedImageCandidate),
+                  decoded.image != nil, decoded.originalPixelSize == image.size else { throw Failure("\(image.name) has no preview") }
+            guard let thumbnail = FilmstripThumbnailCache.decodeThumbnail(at: url, maxPixelSize: 64),
+                  max(thumbnail.size.width, thumbnail.size.height) <= 64 else { throw Failure("\(image.name) has no thumbnail") }
+        }
+        guard case .native = await PreviewMediaSource.resolve(try await preview("tone.wav").1) else { throw Failure("WAV must be playable") }
+        guard await PreviewMediaSource.resolve(try await preview("unknown-codec.wav").1) == nil else {
+            throw Failure("A WAV without a codec must reach the fallback card")
+        }
+        print("PASS Icons, vector art, bitmaps and WAV preview from an archive")
+    }
+
+    /// Leaving a Quick Look preview used to abort the app when SwiftUI removed the view from its window first.
+    private func checkQuickLookTeardown() async throws {
+        _ = NSApplication.shared
+        let file = directory.appendingPathComponent("teardown.bin")
+        try Data((0...255).map { UInt8($0) }).write(to: file)
+        let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 200, height: 200), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: AnyView(InlineQuickLookView(url: file)))
+        window.contentView = host
+        window.orderBack(nil)
+        for _ in 0..<3 {
+            host.rootView = AnyView(InlineQuickLookView(url: file).id(UUID()))
+            try await Task.sleep(for: .milliseconds(60))
+            host.rootView = AnyView(Text("next"))
+            try await Task.sleep(for: .milliseconds(60))
+        }
+        window.close()
+        print("PASS Quick Look teardown")
     }
 
     private func checkLargeSearch() async throws {

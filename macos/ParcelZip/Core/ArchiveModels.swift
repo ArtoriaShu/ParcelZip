@@ -96,7 +96,8 @@ public struct ArchiveEntry: Identifiable, Hashable, Sendable {
     private static let tabularExtensions: Set<String> = ["csv", "tsv"]
     private static let fontExtensions: Set<String> = ["ttf", "otf", "woff", "woff2", "ttc"]
     private static let officeExtensions: Set<String> = [
-        "docx", "xlsx", "pptx", "odt", "ods", "odp", "doc", "xls", "ppt", "pages", "numbers", "key"
+        "docx", "docm", "dotx", "dotm", "xlsx", "xlsm", "xltx", "xltm", "pptx", "pptm", "ppsx", "ppsm", "potx", "potm",
+        "odt", "ods", "odp", "doc", "xls", "ppt", "pages", "numbers", "key"
     ]
     private static let knownTextExtensions: Set<String> = [
         "txt", "text", "json", "jsonc", "json5", "jsonl", "ndjson",
@@ -115,7 +116,8 @@ public struct ArchiveEntry: Identifiable, Hashable, Sendable {
         "vcf", "ics", "vcard", "sfv", "md5", "sha1", "sha256", "sha512",
         "tex", "latex", "bib", "rst", "adoc", "asciidoc", "org", "diff", "patch",
         "iss", "nsi", "nsh", "spec", "desktop", "service", "manifest",
-        "gitignore", "gitattributes", "gitmodules", "editorconfig", "dockerignore", "npmrc"
+        "gitignore", "gitattributes", "gitmodules", "editorconfig", "dockerignore", "npmrc",
+        "geojson", "topojson", "webmanifest", "ipynb", "lock", "tcl", "eml"
     ]
     private static let extensionlessTextNames: Set<String> = [
         "readme", "license", "licence", "copying", "notice", "makefile", "gnumakefile",
@@ -134,7 +136,7 @@ public struct ArchiveEntry: Identifiable, Hashable, Sendable {
     public var isAnimatedImageCandidate: Bool { Self.animatedImageExtensions.contains(fileExtension) }
 
     public var isImageFile: Bool {
-        Self.rasterImageExtensions.contains(fileExtension) || isCameraRAWFile
+        Self.rasterImageExtensions.contains(fileExtension) || isCameraRAWFile || isSVGFile
     }
 
     public var isVideoFile: Bool { Self.videoExtensions.contains(fileExtension) }
@@ -159,9 +161,20 @@ public struct ArchiveEntry: Identifiable, Hashable, Sendable {
         if isMarkdownFile || isSubtitleFile || isHTMLFile || isTabularFile { return true }
         if Self.knownTextExtensions.contains(fileExtension) { return true }
         if fileExtension.isEmpty {
-            return Self.extensionlessTextNames.contains(name.lowercased())
+            let lowered = name.lowercased()
+            // Dotfiles (.env, .gitignore) carry their type in the name itself.
+            if lowered.hasPrefix(".") { return Self.knownTextExtensions.contains(String(lowered.dropFirst())) }
+            return Self.extensionlessTextNames.contains(lowered)
         }
         return false
+    }
+
+    /// Unknown names that may still hold readable text, decided by content. 3D models are often plain text
+    /// but Quick Look renders them.
+    public var allowsTextSniffing: Bool {
+        !isDirectory && !isImageFile && !isVideoFile && !isAudioFile && !isPDFFile && !isFontFile && !isRTFFile &&
+            !isOfficeDocumentFile && !isKnownArchiveFile &&
+            !["obj", "stl", "ply", "dae", "usda", "usd", "webarchive", "webloc"].contains(fileExtension)
     }
 
     public var isPDFFile: Bool {

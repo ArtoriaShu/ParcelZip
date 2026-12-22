@@ -1088,10 +1088,29 @@
       ]
     },
     {
+      "t": "主要フォーマットのプレビュー拡充と Quick Look 安定化",
+      "s": ".ico/.cur/QOI/PCX/XBM/SVGZ の独自デコードを追加し、音声プレビュー上限を 200 MB に引き上げ。Windows の Media Foundation / AIFF 変換と macOS の WebM/MIDI/MP3-in-WAV 再生、Office・iWork・テキスト判定を強化し、macOS Quick Look の終了時クラッシュを修正。",
+      "b": [
+        "1.7.3",
+        "macOS",
+        "Windows"
+      ],
+      "c": [
+        "16/24/32-bit DIB マスク、ゼロアルファ、最大解像度フレーム選択、破損フレーム時のフォールバック、偽装 SVG に対応する独自 .ico/.cur デコーダーと、QOI・PCX・XBM・上限付き SVG/SVGZ 描画を追加",
+        "音声プレビューの上限を 50 MB から 200 MB に拡大。macOS で MP3-in-WAV 展開・WebM・MIDI 再生に対応し、Windows で ADPCM WAV・WMA・AMR・AC-3・AIFF を WAV 変換するネイティブ Media Foundation / AIFF 変換を追加",
+        "マクロ/テンプレート Office 文書（.docm/.xlsm/.pptm）、Windows の iWork 埋め込みプレビュー抽出（.pages/.numbers/.key）、.env/.gitignore/.ipynb/.lock、および未知拡張子の UTF-8/UTF-16/UTF-32 テキスト判定を追加",
+        "macOS で Quick Look プレビューを閉じる際の二重クローズによるクラッシュを修正し、破損 WAV・巨大 SVG・大型 XBM の境界/メモリ保護と両プラットフォームの回帰テストを追加"
+      ],
+      "a": [
+        "アイコン、ベクター画像、各種 WAV・音声、Office 文書、設定ファイルを macOS と Windows の両方で安定してプレビュー可能",
+        "書庫内の破損ファイルや極端なサイズのファイルを開いてもクラッシュや過剰なメモリ確保を防止"
+      ]
+    },
+    {
       "t": "次のリリース",
       "s": "開発中：このサイトとパッケージマネージャ。Homebrew と Scoop は公開済み、winget は審査中。",
       "b": [
-        "1.7.2"
+        "1.7.3"
       ],
       "c": [
         "公式サイト",

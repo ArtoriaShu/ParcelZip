@@ -132,6 +132,9 @@ final class FilmstripThumbnailCache: @unchecked Sendable {
     }
 
     nonisolated static func decodeThumbnail(at url: URL, maxPixelSize: Int = 140) -> NSImage? {
+        if let special = PreviewImageDecoder.decode(at: url, maxPixelSize: maxPixelSize) {
+            return NSImage(cgImage: special.cgImage, size: NSSize(width: special.cgImage.width, height: special.cgImage.height))
+        }
         guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         if let properties = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
            let width = properties[kCGImagePropertyPixelWidth] as? Int,
@@ -1027,6 +1030,10 @@ public struct PreviewLightboxOverlay: View {
     @State private var parsedSubtitleDocument: ParsedSubtitleDocument?
     @State private var parsedTabularData: ParsedTabularData?
     @State private var hexPreview: HexPreviewModel?
+    @State private var sniffedAsText: Bool = false
+    @State private var isProbingContent: Bool = false
+    @State private var webMediaURL: URL?
+    @State private var midiURL: URL?
     @State private var showHexInspector: Bool = false
     @State private var loadedTextTruncated: Bool = false
     @State private var showRawSource: Bool = false
@@ -1533,7 +1540,7 @@ public struct PreviewLightboxOverlay: View {
             .transition(.opacity)
         } else if entry.isImageFile && !imageDecodeFailed {
             ProgressView().controlSize(.regular).colorScheme(.dark)
-        } else if entry.isTextLikeFile && !textIsBinaryFallback {
+        } else if (entry.isTextLikeFile || sniffedAsText) && !textIsBinaryFallback {
             if let text = loadedText {
                 VStack(spacing: 0) {
                     if loadedTextTruncated {
@@ -1600,6 +1607,17 @@ public struct PreviewLightboxOverlay: View {
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .padding(.horizontal, 68)
                 .padding(.vertical, 16)
+        } else if let webMediaURL {
+            WebMediaPreviewView(url: webMediaURL)
+                .frame(maxWidth: 1040, maxHeight: .infinity)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .padding(.horizontal, 68)
+                .padding(.vertical, 16)
+        } else if let midiURL {
+            MIDIPreviewView(url: midiURL, fileName: entry.name)
+                .colorScheme(.dark)
+        } else if isProbingContent {
+            ProgressView().controlSize(.regular).colorScheme(.dark)
         } else if entry.isPDFFile {
             PDFKitPreviewView(url: cachedURL)
                 .frame(maxWidth: 960, maxHeight: .infinity)
@@ -1717,6 +1735,10 @@ public struct PreviewLightboxOverlay: View {
         parsedSubtitleDocument = nil
         parsedTabularData = nil
         hexPreview = nil
+        sniffedAsText = false
+        isProbingContent = false
+        webMediaURL = nil
+        midiURL = nil
         showHexInspector = false
         loadedTextTruncated = false
         showRawSource = false
@@ -1736,6 +1758,10 @@ public struct PreviewLightboxOverlay: View {
         parsedSubtitleDocument = nil
         parsedTabularData = nil
         hexPreview = nil
+        sniffedAsText = false
+        isProbingContent = false
+        webMediaURL = nil
+        midiURL = nil
         showHexInspector = false
         loadedTextTruncated = false
         showRawSource = false
@@ -1846,21 +1872,14 @@ public struct PreviewLightboxOverlay: View {
                 let result = PreviewInspectorView.readTextPreview(at: url, maxBytes: 512 * 1024, preferredCodePage: preferredCP)
                 if result.isBinary {
                     if isMediaExt {
-                        let asset = AVURLAsset(url: url)
-                        let playable = (try? await asset.load(.isPlayable)) ?? false
-                        let hex = playable ? nil : HexPreviewModel.inspect(at: url, totalBytes: entrySize)
+                        let media = await PreviewMediaSource.resolve(url)
+                        let hex = media == nil ? HexPreviewModel.inspect(at: url, totalBytes: entrySize) : nil
                         guard !Task.isCancelled else { return }
                         await MainActor.run {
                             guard !Task.isCancelled, self.loadGeneration == gen else { return }
                             self.textIsBinaryFallback = true
                             self.hexPreview = hex
-                            if playable {
-                                self.avPlayer = AVPlayer(playerItem: AVPlayerItem(asset: asset))
-                                self.mediaUnsupported = false
-                            } else {
-                                self.avPlayer = nil
-                                self.mediaUnsupported = true
-                            }
+                            self.applyMedia(media)
                         }
                         return
                     }
@@ -1888,31 +1907,49 @@ public struct PreviewLightboxOverlay: View {
             }
         } else if entry.isVideoFile || entry.isAudioFile {
             decodeTask = Task {
-                let asset = AVURLAsset(url: url)
-                let playable = (try? await asset.load(.isPlayable)) ?? false
-                guard !Task.isCancelled else { return }
-                await MainActor.run {
-                    guard !Task.isCancelled, self.loadGeneration == gen else { return }
-                    if playable {
-                        self.avPlayer = AVPlayer(playerItem: AVPlayerItem(asset: asset))
-                        self.mediaUnsupported = false
-                    } else {
-                        self.avPlayer = nil
-                        self.mediaUnsupported = true
-                    }
-                }
+                let media = await PreviewMediaSource.resolve(url)
+                guard !Task.isCancelled, self.loadGeneration == gen else { return }
+                self.applyMedia(media)
             }
         } else if !entry.isPDFFile && !entry.isFontFile && !entry.isKnownArchiveFile {
             let entrySize = entry.uncompressedSize
-            decodeTask = Task.detached(priority: .utility) {
+            let sniffsText = entry.allowsTextSniffing
+            let preferredCP = viewModel.codePage
+            isProbingContent = sniffsText
+            decodeTask = Task.detached(priority: .userInitiated) {
+                if sniffsText, PreviewTextSniffer.isLikelyText(at: url) {
+                    let result = PreviewInspectorView.readTextPreview(at: url, maxBytes: 512 * 1024, preferredCodePage: preferredCP)
+                    if let text = result.text, !result.isBinary {
+                        guard !Task.isCancelled else { return }
+                        await MainActor.run {
+                            guard !Task.isCancelled, self.loadGeneration == gen else { return }
+                            self.loadedText = text
+                            self.loadedTextTruncated = result.truncated
+                            self.sniffedAsText = true
+                            self.isProbingContent = false
+                        }
+                        return
+                    }
+                }
                 let hex = HexPreviewModel.inspect(at: url, totalBytes: entrySize)
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
                     guard !Task.isCancelled, self.loadGeneration == gen else { return }
                     self.hexPreview = hex
+                    self.isProbingContent = false
                 }
             }
         }
+    }
+
+    private func applyMedia(_ media: PreviewMediaSource?) {
+        switch media {
+        case .native(let url): avPlayer = AVPlayer(playerItem: AVPlayerItem(asset: AVURLAsset(url: url)))
+        case .web(let url): webMediaURL = url
+        case .midi(let url): midiURL = url
+        case nil: break
+        }
+        mediaUnsupported = media == nil
     }
 
     private func loadFullRes(from url: URL) {

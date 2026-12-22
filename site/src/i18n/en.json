@@ -1088,10 +1088,29 @@
       ]
     },
     {
+      "t": "Broader mainstream preview support & Quick Look stability",
+      "s": "Added custom .ico/.cur/QOI/PCX/XBM/SVGZ decoding, raised the audio preview cap to 200 MB with native Windows Media Foundation & AIFF conversion plus macOS WebM/MIDI/MP3-in-WAV playback, expanded Office/iWork/text sniffing, and fixed a macOS Quick Look teardown crash.",
+      "b": [
+        "1.7.3",
+        "macOS",
+        "Windows"
+      ],
+      "c": [
+        "Added custom .ico/.cur decoders supporting 16/24/32-bit DIB masks, zero-alpha icons, largest-frame selection, damaged-frame fallback, and SVG-in-ICO, alongside QOI, PCX, XBM, and bounded SVG/SVGZ rendering",
+        "Raised the audio preview size limit from 50 MB to 200 MB; added MP3-in-WAV unwrapping, WebM, and MIDI playback on macOS, plus native Windows Media Foundation & AIFF-to-WAV transcoding for ADPCM WAV, WMA, AMR, AC-3, and AIFF",
+        "Added macro/template Office recognition (.docm/.xlsm/.pptm), Windows iWork embedded preview extraction (.pages/.numbers/.key), dotfile/notebook/lock routing, and UTF-8/UTF-16/UTF-32 unknown-file text sniffing",
+        "Fixed a macOS Quick Look double-close crash when leaving document previews, hardened WAV/SVG/XBM decoders against truncated or oversized inputs, and added regression tests on both platforms"
+      ],
+      "a": [
+        "Icons, vector art, uncompressed/compressed WAV audio, Office documents, and plain-text dotfiles preview reliably across macOS and Windows",
+        "No Quick Look teardown crashes or runaway memory allocations when previewing malformed or oversized files inside archives"
+      ]
+    },
+    {
       "t": "Next",
       "s": "In the works: this website and package managers. Homebrew and Scoop are live; winget is under review.",
       "b": [
-        "1.7.2"
+        "1.7.3"
       ],
       "c": [
         "Website",

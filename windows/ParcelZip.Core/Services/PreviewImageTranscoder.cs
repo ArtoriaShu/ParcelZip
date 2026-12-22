@@ -40,6 +40,13 @@ public static class PreviewImageTranscoder
         var ext = originalExtension.TrimStart('.').ToLowerInvariant();
         var (exifCamera, exifW, exifH) = TryReadQuickMetadata(cachedFilePath, ext);
 
+        // ICO / CUR / QOI / PCX / XBM: our own decoder picks the best icon entry and honours masks. An icon it cannot
+        // read still goes to the browser below, in case the file is really a PNG or GIF.
+        if (PreviewFormatDecoders.Handles(ext) && TryDecodeKnownFormat(cachedFilePath, ext, cachedFilePath + ".preview.png", null) is { } decoded)
+        {
+            return decoded;
+        }
+
         // 1. Browser-native formats: pass directly through without transcoding
         if (BrowserNativeImageExts.Contains(ext))
         {
@@ -158,6 +165,11 @@ public static class PreviewImageTranscoder
             Touch(thumbJpg);
             var (jw, jh) = TryReadJpegDimensions(thumbJpg);
             return new ImagePreviewResult(thumbJpg, jw, jh, null, IsTranscoded: true, Supported: true);
+        }
+
+        if (PreviewFormatDecoders.Handles(ext) && TryDecodeKnownFormat(cachedFilePath, ext, thumbPng, maxDimension) is { } decoded)
+        {
+            return decoded;
         }
 
         var (_, quickW, quickH) = TryReadQuickMetadata(cachedFilePath, ext);
@@ -287,6 +299,52 @@ public static class PreviewImageTranscoder
         }
 
         return new ImagePreviewResult(cachedFilePath, quickW, quickH, null, IsTranscoded: false, Supported: false);
+    }
+
+    private static ImagePreviewResult? TryDecodeKnownFormat(string path, string ext, string outPng, int? maxDimension)
+    {
+        try
+        {
+            if (File.Exists(outPng))
+            {
+                Touch(outPng);
+                var (w, h) = TryReadPngDimensions(outPng);
+                return new ImagePreviewResult(outPng, w, h, null, IsTranscoded: true, Supported: true);
+            }
+            var data = ReadAllBytesShared(path, maxBytes: 64L * 1024 * 1024);
+            if (data is null) return null;
+            if (PreviewFormatDecoders.Decode(data, ext, maxDimension) is not { } image)
+            {
+                // Web projects often ship an SVG named favicon.ico; the browser needs the right name to draw it.
+                if (!PreviewFormatDecoders.LooksLikeSvg(data)) return null;
+                var outSvg = path + ".preview.svg";
+                if (!File.Exists(outSvg)) WriteAtomic(outSvg, data);
+                return new ImagePreviewResult(outSvg, null, null, null, IsTranscoded: true, Supported: true);
+            }
+
+            var (width, height) = (image.Width, image.Height);
+            bool shrink = maxDimension is { } limit && (width > limit || height > limit);
+            if (image.Png is not null)
+            {
+                WriteAtomic(outPng, image.Png);
+                if (shrink && OperatingSystem.IsWindows() &&
+                    TryDecodeViaWic(outPng, outPng, maxDimension!.Value, out _, out _, out int scaledW, out int scaledH))
+                {
+                    (width, height) = (scaledW, scaledH);
+                }
+            }
+            else
+            {
+                var rgba = image.Rgba!;
+                if (shrink) (rgba, width, height) = DownscaleRgba(rgba, width, height, maxDimension!.Value);
+                WriteAtomic(outPng, EncodeRgbaToPng(rgba, width, height));
+            }
+            return new ImagePreviewResult(outPng, width, height, null, IsTranscoded: true, Supported: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     /// <summary>

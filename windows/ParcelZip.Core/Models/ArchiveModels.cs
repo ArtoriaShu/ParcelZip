@@ -167,7 +167,8 @@ public sealed class ArchiveEntry : IEquatable<ArchiveEntry>
 
     private static readonly HashSet<string> OfficeDocumentExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        "docx", "xlsx", "pptx", "odt", "ods", "odp"
+        "docx", "docm", "dotx", "dotm", "xlsx", "xlsm", "xltx", "xltm", "pptx", "pptm", "ppsx", "ppsm", "potx", "potm",
+        "odt", "ods", "odp", "pages", "numbers", "key"
     };
 
     private static readonly HashSet<string> TextExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -188,7 +189,8 @@ public sealed class ArchiveEntry : IEquatable<ArchiveEntry>
         "vcf", "ics", "vcard", "sfv", "md5", "sha1", "sha256", "sha512",
         "tex", "latex", "bib", "rst", "adoc", "asciidoc", "org", "diff", "patch",
         "iss", "nsi", "nsh", "spec", "desktop", "service", "manifest",
-        "gitignore", "gitattributes", "gitmodules", "editorconfig", "dockerignore", "npmrc"
+        "gitignore", "gitattributes", "gitmodules", "editorconfig", "dockerignore", "npmrc",
+        "geojson", "topojson", "webmanifest", "ipynb", "lock", "tcl", "eml"
     };
 
     private static readonly HashSet<string> KnownExtensionlessTextNames = new(StringComparer.OrdinalIgnoreCase)
@@ -259,7 +261,7 @@ public sealed class ArchiveEntry : IEquatable<ArchiveEntry>
     public bool IsCameraRawFile => CameraRawExtensions.Contains(FileExtension);
     public bool IsSvgFile => FileExtension is "svg" or "svgz";
     public bool IsAnimatedImageCandidate => AnimatedExtensions.Contains(FileExtension);
-    public bool IsImageFile => ImageExtensions.Contains(FileExtension) || IsCameraRawFile;
+    public bool IsImageFile => ImageExtensions.Contains(FileExtension) || IsCameraRawFile || IsSvgFile;
     public bool IsVideoFile => VideoExtensions.Contains(FileExtension);
     public bool IsAudioFile => AudioExtensions.Contains(FileExtension);
     public bool IsMarkdownFile => MarkdownExtensions.Contains(FileExtension);

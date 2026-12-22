@@ -1088,10 +1088,29 @@
       ]
     },
     {
+      "t": "Aperçu étendu des formats courants & stabilité Quick Look",
+      "s": "Ajout de décodeurs personnalisés .ico/.cur/QOI/PCX/XBM/SVGZ, relèvement de la limite audio à 200 Mo avec transcodage Windows Media Foundation/AIFF et lecture macOS WebM/MIDI/MP3-dans-WAV, extension Office/iWork/texte et correction d'un crash Quick Look sur macOS.",
+      "b": [
+        "1.7.3",
+        "macOS",
+        "Windows"
+      ],
+      "c": [
+        "Ajout de décodeurs .ico/.cur gérant les masques DIB 16/24/32 bits, les icônes à alpha nul, la sélection de la plus grande image, le repli en cas d'image endommagée et les SVG renommés .ico, ainsi que le rendu QOI, PCX, XBM et SVG/SVGZ borné",
+        "Limite de taille d'aperçu audio portée de 50 Mo à 200 Mo ; prise en charge MP3-dans-WAV, WebM et MIDI sur macOS, et transcodage natif Windows Media Foundation et AIFF vers WAV pour ADPCM WAV, WMA, AMR, AC-3 et AIFF",
+        "Reconnaissance des documents Office à macros/modèles (.docm/.xlsm/.pptm), extraction des aperçus iWork intégrés sous Windows (.pages/.numbers/.key), prise en charge .env/.gitignore/.ipynb/.lock et détection texte UTF-8/UTF-16/UTF-32 pour extensions inconnues",
+        "Correction d'un crash de double fermeture Quick Look sur macOS, durcissement des décodeurs WAV/SVG/XBM contre les entrées tronquées ou surdimensionnées, et ajout de tests de régression sur les deux plateformes"
+      ],
+      "a": [
+        "Icônes, graphiques vectoriels, fichiers WAV/audio courants, documents Office et fichiers de configuration s'affichent de façon fiable sur macOS et Windows",
+        "Plus de crash en quittant Quick Look ni d'allocation mémoire excessive face aux fichiers malformés ou démesurés"
+      ]
+    },
+    {
       "t": "Prochaine version",
       "s": "En cours : ce site et les gestionnaires de paquets. Homebrew et Scoop sont en ligne, winget est en examen.",
       "b": [
-        "1.7.2"
+        "1.7.3"
       ],
       "c": [
         "Site web",
