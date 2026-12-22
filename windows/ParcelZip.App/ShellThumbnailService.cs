@@ -3,6 +3,7 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using ParcelZip.App.Interop;
 using ParcelZip.Core.Services;
 
 namespace ParcelZip.App;
@@ -61,39 +62,24 @@ internal static class ShellThumbnailService
 
     private static async Task<string?> PdfFirstPagePngAsync(string filePath, int size, string output)
     {
+        var temp = $"{output}.tmp.{Guid.NewGuid():N}";
         try
         {
-            var file = await Windows.Storage.StorageFile.GetFileFromPathAsync(filePath);
-            var document = await Windows.Data.Pdf.PdfDocument.LoadFromFileAsync(file);
-            if (document.PageCount == 0) return null;
-            using var page = document.GetPage(0);
-            using var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
-            var options = new Windows.Data.Pdf.PdfPageRenderOptions
-            {
-                DestinationWidth = (uint)Math.Max(64, size),
-                BackgroundColor = Windows.UI.Color.FromArgb(255, 255, 255, 255),
-            };
-            await page.RenderToStreamAsync(stream, options);
-            var temp = $"{output}.tmp.{Guid.NewGuid():N}";
-            try
-            {
-                using (var target = File.Create(temp))
-                {
-                    stream.Seek(0);
-                    await stream.AsStreamForRead().CopyToAsync(target).ConfigureAwait(false);
-                }
-                File.Move(temp, output, overwrite: true);
-                PreviewCacheManager.Shared.NoteDerivedFileWritten(output);
-                return output;
-            }
-            finally
-            {
-                WindowsPathSanitizer.SafeDeleteFile(temp, maxRetries: 1);
-            }
+            bool rendered = await NativeMediaInterop
+                .TryRenderPdfFirstPageToPngAsync(filePath, Math.Max(64, size), temp)
+                .ConfigureAwait(false);
+            if (!rendered) return null;
+            File.Move(temp, output, overwrite: true);
+            PreviewCacheManager.Shared.NoteDerivedFileWritten(output);
+            return output;
         }
         catch
         {
             return null; // encrypted or damaged PDF: Explorer's handler / the type icon takes over
+        }
+        finally
+        {
+            WindowsPathSanitizer.SafeDeleteFile(temp, maxRetries: 1);
         }
     }
 

@@ -1069,10 +1069,29 @@
       ]
     },
     {
+      "t": "配布パッケージの大幅軽量化とクロスプラットフォーム挙動統一",
+      "s": "macOS バイナリのデバッグシンボル除去で DMG を約 22% 削減し、Windows ではネイティブ COM/WinRT ABI 直接呼び出しにより約 6 MB の WinRT 投影 DLL を撤去（PDF サムネイルと動画長はそのまま維持）、さらにレガシー CJK 高速展開と偽装書庫検出を両 OS で統一しました。",
+      "b": [
+        "1.7.2",
+        "macOS",
+        "Windows"
+      ],
+      "c": [
+        "macOS の DMG 作成時に本体および Finder 拡張からローカル／デバッグシンボルを除去（UUID 一致の .dSYM はバンドル外に保持）、arm64 DMG を約 22% 軽量化",
+        "Windows.Data.Pdf と Shell PKEY_Media_Duration をネイティブ COM/WinRT ABI で直接呼び出し、Microsoft.Windows.SDK.NET.dll と WinRT.Runtime.dll を完全撤去。PDF 1 ページ目サムネイルと動画長を維持しつつ軽量版を約半分に縮小",
+        "Windows の FastZipExtractor にレガシー GBK / Shift-JIS / Big5 / EUC-KR 自動判定と明示的コードページ指定（キャッシュ分離付き）を追加し、macOS の高速展開パスと統一",
+        "macOS の PolyglotDetector で中央ディレクトリ署名を検証して偽 PK\\x05\\x06 末尾データを回避し、Windows Explorer 拡張にも TAR / ISO / DMG の偽装判定を追加"
+      ],
+      "a": [
+        "macOS（約 4.4 MiB DMG）および Windows（軽量版は約半減、インストーラーも約 6 MiB 削減）でより軽快にダウンロード可能",
+        "日本語／CJK 旧エンコード ZIP の高速展開と偽装書庫検出が macOS・Windows 本体・右クリックメニューで一貫動作"
+      ]
+    },
+    {
       "t": "次のリリース",
       "s": "開発中：このサイトとパッケージマネージャ。Homebrew と Scoop は公開済み、winget は審査中。",
       "b": [
-        "1.7.1"
+        "1.7.2"
       ],
       "c": [
         "公式サイト",

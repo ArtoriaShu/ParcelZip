@@ -1069,10 +1069,29 @@
       ]
     },
     {
+      "t": "Schlankere Pakete & plattformübergreifende Kern-Parität",
+      "s": "Entfernte macOS-Debug-Symbole verkleinern das DMG um ~22 %, direkte native COM/WinRT-ABI-Aufrufe ersetzen das ~6 MB große Windows-WinRT-SDK-Paket ohne Verlust von PDF-Vorschauen oder Videodauern, und Legacy-CJK- sowie Polyglot-Erkennung wurden angeglichen.",
+      "b": [
+        "1.7.2",
+        "macOS",
+        "Windows"
+      ],
+      "c": [
+        "Lokale und Debug-Symbole beim DMG-Paketieren aus macOS-App und FinderSync entfernt (passende .dSYM-Bundles bleiben außerhalb der App erhalten) — arm64-DMG ~22 % kleiner",
+        "Microsoft.Windows.SDK.NET.dll und WinRT.Runtime.dll unter Windows durch direkte native COM/WinRT-ABI-Aufrufe für Windows.Data.Pdf und Shell PKEY_Media_Duration ersetzt — PDF-Titelseiten-Thumbnails und Videodauern bleiben erhalten, das Lightweight-ZIP schrumpft auf fast die Hälfte",
+        "Automatische Erkennung für GBK / Shift-JIS / Big5 / EUC-KR sowie explizite CodePageOption mit eigenem Index-Cache in Windows FastZipExtractor ergänzt (Parität zu macOS)",
+        "macOS PolyglotDetector prüft nun die Central-Directory-Signatur gegen gefälschte PK\\x05\\x06-Endbytes; Windows-Explorer-Erweiterung erkennt nun auch getarnte TAR-, ISO- und DMG-Dateien"
+      ],
+      "a": [
+        "Spürbar kleinere Downloads auf macOS (~4,4 MiB DMG) und Windows (~6 MiB weniger bei Installern, deutlich kleineres Lightweight-Paket)",
+        "Einheitliche schnelle Legacy-CJK-Entpackung und zuverlässige Polyglot-Erkennung in App und Kontextmenü auf beiden Systemen"
+      ]
+    },
+    {
       "t": "Nächste Version",
       "s": "In Arbeit: diese Website und Paketmanager. Homebrew und Scoop sind live, winget ist in Prüfung.",
       "b": [
-        "1.7.1"
+        "1.7.2"
       ],
       "c": [
         "Website",

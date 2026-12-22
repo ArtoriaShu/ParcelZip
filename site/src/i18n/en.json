@@ -1069,10 +1069,29 @@
       ]
     },
     {
+      "t": "Slimmer installers & cross-platform core parity",
+      "s": "Stripped macOS release symbols to cut the DMG by ~22%, eliminated the ~6 MB Windows WinRT SDK projection via direct native COM/WinRT ABI calls while keeping PDF thumbnails & video duration intact, and aligned legacy CJK & polyglot detection across platforms.",
+      "b": [
+        "1.7.2",
+        "macOS",
+        "Windows"
+      ],
+      "c": [
+        "Stripped local and debug symbols from macOS ParcelZip and FinderSync executables during DMG packaging (preserving matching UUID .dSYM bundles out of the app), shrinking the arm64 DMG by ~22%",
+        "Removed Microsoft.Windows.SDK.NET.dll and WinRT.Runtime.dll from Windows builds by calling Windows.Data.Pdf and Shell PKEY_Media_Duration directly over native COM/WinRT ABI, keeping built-in PDF first-page thumbnails and video durations intact while roughly halving the lightweight package",
+        "Added legacy GBK / Shift-JIS / Big5 / EUC-KR auto-detection and explicit CodePageOption support to Windows FastZipExtractor with codePage-aware index caching (matching macOS)",
+        "Hardened macOS PolyglotDetector ZIP64 EOCD checks against forged trailing PK\\x05\\x06 markers and added TAR / ISO / DMG quick detection to the Windows Explorer shell extension"
+      ],
+      "a": [
+        "Noticeably smaller downloads on both macOS (~4.4 MiB DMG) and Windows (~5–6 MiB lightweight ZIP, ~6 MiB lighter installers)",
+        "Consistent legacy CJK fast-path extraction and disguised archive detection across macOS, Windows, and Explorer context menus"
+      ]
+    },
+    {
       "t": "Next",
       "s": "In the works: this website and package managers. Homebrew and Scoop are live; winget is under review.",
       "b": [
-        "1.7.1"
+        "1.7.2"
       ],
       "c": [
         "Website",

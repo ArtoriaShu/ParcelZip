@@ -10,6 +10,9 @@ Builds Release ParcelZip.app + ParcelZipFinderSync.appex and packages a verified
 An existing build/release/ParcelZip-<version>-arm64.dmg (or its .sha256) is never replaced
 unless --force is passed or PZ_ALLOW_OVERWRITE=1 is set.
 
+The packaged app and extension executables are stripped of local and debug symbols. The matching
+.dSYM bundles stay in build/DerivedData/Build/Products/Release/ for crash symbolication.
+
 Default mode (no env vars):
   Ad-hoc codesigning (CODE_SIGN_IDENTITY=-, --timestamp=none, Hardened Runtime off, no notarization).
 
@@ -149,7 +152,8 @@ fi
 echo "Building ParcelZip ${version} (identity=${identity}, hardened_runtime=${hardened_runtime}, notarize=$([[ -n "$notary_profile" ]] && echo yes || echo no))..."
 xcodebuild "${xcode_args[@]}" build
 
-product="$repo_root/build/DerivedData/Build/Products/Release/ParcelZip.app"
+products_dir="$repo_root/build/DerivedData/Build/Products/Release"
+product="$products_dir/ParcelZip.app"
 extension="Contents/PlugIns/ParcelZipFinderSync.appex"
 
 out_dir="$release_dir"
@@ -185,6 +189,42 @@ if [[ "$(/usr/bin/lipo -archs "$binary")" != *arm64* ]]; then
 fi
 if [[ ! -f "$staged_app/Contents/Resources/Bin/7z.sfx" ]]; then
     echo "ERROR: Missing bundled 7z.sfx in $staged_app/Contents/Resources/Bin/" >&2
+    exit 1
+fi
+
+macho_uuid() {
+    xcrun dwarfdump --uuid "$1" | awk '{ print $2 }'
+}
+
+# `xcodebuild build` skips Xcode's install-time strip step, so strip the staged executables here, before
+# re-signing. -x -S drops only local and debug symbols: exported globals, undefined (dyld-bound) symbols,
+# and Swift/ObjC runtime metadata sections stay intact.
+strip_executable() {
+    local executable="$1" dsym="$2" uuid dsym_uuid before after
+    if [[ ! -d "$dsym" ]]; then
+        echo "ERROR: Missing $dsym; refusing to strip $(basename "$executable") without its debug symbols" >&2
+        exit 1
+    fi
+    uuid="$(macho_uuid "$executable")"
+    dsym_uuid="$(macho_uuid "$dsym")"
+    if [[ -z "$uuid" || "$uuid" != "$dsym_uuid" ]]; then
+        echo "ERROR: $dsym (UUID ${dsym_uuid:-none}) does not match $(basename "$executable") (UUID ${uuid:-none})" >&2
+        exit 1
+    fi
+    before="$(/usr/bin/stat -f %z "$executable")"
+    xcrun strip -x -S "$executable"
+    after="$(/usr/bin/stat -f %z "$executable")"
+    if [[ "$(macho_uuid "$executable")" != "$uuid" ]]; then
+        echo "ERROR: Stripping changed the UUID of $(basename "$executable"); its dSYM would no longer match" >&2
+        exit 1
+    fi
+    echo "Stripped $(basename "$executable"): $before -> $after bytes (dSYM: $dsym)"
+}
+
+strip_executable "$staged_app/Contents/MacOS/ParcelZip" "$products_dir/ParcelZip.app.dSYM"
+strip_executable "$staged_app/$extension/Contents/MacOS/ParcelZipFinderSync" "$products_dir/ParcelZipFinderSync.appex.dSYM"
+if [[ -n "$(find "$staged_app" -name '*.dSYM' -print)" ]]; then
+    echo "ERROR: Found a .dSYM inside $staged_app; debug symbols must not ship in the DMG" >&2
     exit 1
 fi
 

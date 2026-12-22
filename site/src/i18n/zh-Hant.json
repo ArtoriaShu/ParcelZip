@@ -1069,10 +1069,29 @@
       ]
     },
     {
+      "t": "雙端安裝包瘦身與核心引擎一致性對齊",
+      "s": "macOS 發布包剝離除錯符號使 DMG 體積直降約 22%，Windows 透過原生 COM/WinRT ABI 徹底移除約 6 MB WinRT 投影包並零退化保留 PDF 首頁縮圖與影片時長，同時對齊雙端舊編碼 CJK 快速解壓與偽裝包識別。",
+      "b": [
+        "1.7.2",
+        "macOS",
+        "Windows"
+      ],
+      "c": [
+        "macOS 打包 DMG 時對主程式與 Finder 延伸功能執行局部/除錯符號剝離（相符 UUID 的 .dSYM 獨立保留於應用程式外），arm64 DMG 體積減少約 22%",
+        "Windows 透過原生 COM/WinRT ABI 直接呼叫系統 Windows.Data.Pdf 與 Shell PKEY_Media_Duration，徹底移除 Microsoft.Windows.SDK.NET.dll 與 WinRT.Runtime.dll，保留 PDF 首頁縮圖與影片時長且輕量版體積近似腰斬",
+        "Windows FastZipExtractor 補齊舊編碼 GBK / Shift-JIS / Big5 / EUC-KR 自動偵測與明確編碼切換支援（並依編碼隔離索引快取），與 macOS 快速解壓路徑對齊",
+        "macOS PolyglotDetector 驗證中央目錄標頭簽章以略過尾部假 PK\\x05\\x06 尾標；Windows 檔案總管右鍵延伸功能補齊 TAR / ISO / DMG 偽裝魔數偵測"
+      ],
+      "a": [
+        "macOS（約 4.4 MiB DMG）與 Windows（輕量版大幅減重、安裝包/可攜版同步減少約 6 MiB）下載更輕快",
+        "舊式中文/日文 ZIP 快速解壓與偽裝包偵測在 macOS、Windows 主程式與右鍵選單之間行為完全一致"
+      ]
+    },
+    {
       "t": "下一版",
       "s": "進行中：這個官網與套件管理器。Homebrew 與 Scoop 已上線，winget 審核中。",
       "b": [
-        "1.7.1"
+        "1.7.2"
       ],
       "c": [
         "官網",

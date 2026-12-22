@@ -1317,17 +1317,8 @@ public sealed partial class WebBridge : IDisposable
         });
     }
 
-    private static async Task<string?> VideoDurationAsync(string path, CancellationToken token)
-    {
-        try
-        {
-            var file = await Windows.Storage.StorageFile.GetFileFromPathAsync(path).AsTask(token).ConfigureAwait(false);
-            var props = await file.Properties.GetVideoPropertiesAsync().AsTask(token).ConfigureAwait(false);
-            var seconds = (long)Math.Round(props.Duration.TotalSeconds, MidpointRounding.AwayFromZero);
-            return seconds > 0 ? $"{seconds / 60}:{seconds % 60:00}" : null;
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException) { return null; }
-    }
+    private static Task<string?> VideoDurationAsync(string path, CancellationToken token) =>
+        NativeMediaInterop.TryGetVideoDurationAsync(path, token);
 
     private async Task<object> PreloadThumbnailsAsync(List<string> entryIds, int maxSize = 160, bool allFiles = false)
     {

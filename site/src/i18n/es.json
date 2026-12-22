@@ -1069,10 +1069,29 @@
       ]
     },
     {
+      "t": "Instaladores más ligeros y paridad de núcleo entre plataformas",
+      "s": "La eliminación de símbolos de depuración reduce el DMG de macOS ~22 %, las llamadas nativas COM/WinRT ABI eliminan los ~6 MB de proyección WinRT en Windows manteniendo miniaturas PDF y duración de vídeo, y se alinea la detección CJK y políglota en ambas plataformas.",
+      "b": [
+        "1.7.2",
+        "macOS",
+        "Windows"
+      ],
+      "c": [
+        "Eliminación de símbolos locales y de depuración de ParcelZip y FinderSync al empaquetar el DMG (conservando los .dSYM con UUID coincidente fuera del paquete), reduciendo el DMG arm64 ~22 %",
+        "Eliminación de Microsoft.Windows.SDK.NET.dll y WinRT.Runtime.dll en Windows llamando directamente por ABI nativa COM/WinRT a Windows.Data.Pdf y Shell PKEY_Media_Duration, preservando miniaturas PDF y duraciones de vídeo mientras casi se reduce a la mitad el paquete ligero",
+        "Soporte de autodetección GBK / Shift-JIS / Big5 / EUC-KR y CodePageOption explícito con caché de índice por codificación en FastZipExtractor de Windows (paridad con macOS)",
+        "Refuerzo de PolyglotDetector en macOS contra marcadores PK\\x05\\x06 falsos al final del archivo y detección rápida de TAR / ISO / DMG en la extensión del Explorador de Windows"
+      ],
+      "a": [
+        "Descargas notablemente más pequeñas en macOS (~4,4 MiB) y Windows (~6 MiB menos en instaladores y paquete ligero casi a la mitad)",
+        "Extracción rápida de ZIP CJK heredados y detección de archivos disfrazados coherentes en macOS, Windows y menús contextuales"
+      ]
+    },
+    {
       "t": "Próxima versión",
       "s": "En curso: este sitio y los gestores de paquetes. Homebrew y Scoop ya están disponibles; winget está en revisión.",
       "b": [
-        "1.7.1"
+        "1.7.2"
       ],
       "c": [
         "Sitio web",
