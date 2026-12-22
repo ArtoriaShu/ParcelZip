@@ -299,6 +299,16 @@ public final class ArchiveDocumentViewModel: ObservableObject {
     private var queuedOutput: URL?
     private var queuedFailure: String?
     private var wasCancelled = false
+    private var openedArchiveIdentity: FastZipExtractor.IndexIdentity?
+
+    private func preloadedListingIfUnchanged(for url: URL) -> (metadata: ArchiveMetadata, entries: [ArchiveEntry])? {
+        guard let meta = metadata,
+              let saved = openedArchiveIdentity,
+              FastZipExtractor.IndexIdentity.readArchive(at: url) == saved else {
+            return nil
+        }
+        return (meta, allEntries)
+    }
 
     private func enqueueExtraction(_ source: URL, job: @escaping @MainActor (ArchiveDocumentViewModel) async -> Void) {
         let revision = archiveListingID
@@ -1202,6 +1212,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         self.archiveURL = url
         self.metadata = meta
         self.allEntries = entries
+        self.openedArchiveIdentity = FastZipExtractor.IndexIdentity.readArchive(at: url)
         self.sessionPassword = password
         if !nestedStack.isEmpty {
             nestedStack[nestedStack.count - 1].password = password
@@ -1490,6 +1501,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         let title = L10n.f("正在逐层解压 %@", currentDisplayName)
         guard let operation = beginDocumentOperation(for: archiveURL, title: title) else { return }
         defer { finishDocumentOperation(operation) }
+        let preloaded = preloadedListingIfUnchanged(for: archiveURL)
         do {
             let report = try await NestedWorkspaceManager.shared.recursiveExtract(
                 from: archiveURL,
@@ -1498,6 +1510,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                 codePage: codePage,
                 skipMacJunk: AppSettings.shared.skipMacJunkOnExtract,
                 conflictPolicy: AppSettings.shared.extractConflictPolicy,
+                preloadedListing: preloaded,
                 taskHandle: operation.handle,
                 passwordProvider: { [weak self] archiveName, isRetry, verifyPassword in
                     await self?.promptForTaskPassword(
@@ -1622,25 +1635,190 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         }
     }
 
+    /// Runs a potentially long operation outside the password sheet, prompting only with a
+    /// bounded fast probe (FastZip header check or <= 32 MiB 7z probe) so multi-GB work never
+    /// freezes inside "正在验证密码…" without a progress bar.
+    private func runLongOperationWithPassword<Value: Sendable>(
+        archiveURL: URL,
+        targetEntries: [ArchiveEntry],
+        startingPassword: String?,
+        codePage: CodePageOption,
+        explicitType: DetectedArchiveType?,
+        listedMetadata: ArchiveMetadata?,
+        title: String,
+        subtitle: String,
+        operation: DocumentOperation? = nil,
+        resumeTitle: String = "",
+        taskHandle: ArchiveTaskHandle? = nil,
+        perform: @escaping @MainActor @Sendable (String?) async throws -> Value
+    ) async throws -> (Value, String?) {
+        let encryptedFiles = targetEntries.filter { !$0.isDirectory && $0.isEncrypted }
+        let smallest = encryptedFiles.min(by: { ($0.size, $0.packedSize ?? 0) < ($1.size, $1.packedSize ?? 0) })
+        let targetPathSet: Set<String>? = encryptedFiles.isEmpty ? nil : Set(encryptedFiles.flatMap { [$0.path, $0.normalizedPath] })
+        let effectiveHandle = operation?.handle ?? taskHandle
+
+        @MainActor
+        func boundedProbe(_ candidate: String?) async throws {
+            guard let smallest else { return }
+            let fastResult = try await FastZipExtractor.shared.tryVerifyPassword(
+                archiveURL: archiveURL,
+                password: candidate,
+                codePage: codePage,
+                skipMacJunk: false,
+                listedMetadata: listedMetadata,
+                targetEntryPaths: targetPathSet,
+                taskHandle: effectiveHandle
+            )
+            switch fastResult {
+            case .verified, .notEncrypted:
+                return
+            case .passwordRequired:
+                throw ArchiveEngineError.passwordRequired
+            case .wrongPassword:
+                throw ArchiveEngineError.wrongPassword
+            case .fallbackToSevenZip:
+                guard let candidate, !candidate.isEmpty else {
+                    throw ArchiveEngineError.passwordRequired
+                }
+                // Only run 7zz test inside the prompt when the smallest entry is <= 32 MiB;
+                // larger entries close the sheet immediately and validate during real extraction.
+                guard smallest.size <= 32 * 1024 * 1024 else { return }
+                try await SevenZipEngine.shared.verifyEntryPassword(
+                    at: archiveURL, entryPath: smallest.path, password: candidate,
+                    codePage: codePage, explicitType: explicitType, taskHandle: effectiveHandle
+                )
+            }
+        }
+
+        var currentPassword = startingPassword
+        // Upfront fast pre-check avoids spawning 7zz just to discover passwordRequired/wrongPassword.
+        if smallest != nil {
+            do {
+                try await boundedProbe(currentPassword)
+            } catch ArchiveEngineError.passwordRequired {
+                let entered: String?
+                if let operation {
+                    entered = await promptForTaskPassword(
+                        operation, title: title, subtitle: subtitle, isRetry: false,
+                        resumeTitle: resumeTitle, verifyPassword: { try await boundedProbe($0) }
+                    )
+                } else {
+                    entered = await promptForPassword(
+                        title: title, subtitle: subtitle, isRetry: false,
+                        verifyPassword: { try await boundedProbe($0) }
+                    )
+                }
+                guard let entered else { throw ArchiveEngineError.cancelled }
+                currentPassword = entered
+            } catch ArchiveEngineError.wrongPassword {
+                let isRetry = !(currentPassword?.isEmpty ?? true)
+                let entered: String?
+                if let operation {
+                    entered = await promptForTaskPassword(
+                        operation, title: title, subtitle: subtitle, isRetry: isRetry,
+                        resumeTitle: resumeTitle, verifyPassword: { try await boundedProbe($0) }
+                    )
+                } else {
+                    entered = await promptForPassword(
+                        title: title, subtitle: subtitle, isRetry: isRetry,
+                        verifyPassword: { try await boundedProbe($0) }
+                    )
+                }
+                guard let entered else { throw ArchiveEngineError.cancelled }
+                currentPassword = entered
+            }
+        }
+
+        var hadUnverifiedFallback = false
+        while true {
+            try effectiveHandle?.checkCancellation()
+            do {
+                let value = try await perform(currentPassword)
+                return (value, currentPassword)
+            } catch ArchiveEngineError.passwordRequired {
+                let shouldProbe = !hadUnverifiedFallback
+                let verifyClosure: ArchivePasswordVerifier = { candidate in
+                    guard !candidate.isEmpty else { throw ArchiveEngineError.passwordRequired }
+                    if shouldProbe { try await boundedProbe(candidate) }
+                }
+                let entered: String?
+                if let operation {
+                    entered = await promptForTaskPassword(
+                        operation, title: title, subtitle: subtitle, isRetry: false,
+                        resumeTitle: resumeTitle, verifyPassword: verifyClosure
+                    )
+                } else {
+                    entered = await promptForPassword(
+                        title: title, subtitle: subtitle, isRetry: false, verifyPassword: verifyClosure
+                    )
+                }
+                guard let entered else { throw ArchiveEngineError.cancelled }
+                currentPassword = entered
+            } catch ArchiveEngineError.wrongPassword {
+                // If perform rejected a password that boundedProbe previously accepted (e.g. >32 MiB 7z
+                // or 1-in-256 ZipCrypto false positive), don't re-run the same probe on retry; let the
+                // sheet accept any non-empty password and re-run perform outside with live progress.
+                hadUnverifiedFallback = true
+                let isRetry = !(currentPassword?.isEmpty ?? true)
+                let verifyClosure: ArchivePasswordVerifier = { candidate in
+                    guard !candidate.isEmpty else { throw ArchiveEngineError.passwordRequired }
+                }
+                let entered: String?
+                if let operation {
+                    entered = await promptForTaskPassword(
+                        operation, title: title, subtitle: subtitle, isRetry: isRetry,
+                        resumeTitle: resumeTitle, verifyPassword: verifyClosure
+                    )
+                } else {
+                    entered = await promptForPassword(
+                        title: title, subtitle: subtitle, isRetry: isRetry, verifyPassword: verifyClosure
+                    )
+                }
+                guard let entered else { throw ArchiveEngineError.cancelled }
+                currentPassword = entered
+            }
+        }
+    }
+
     private func extractEntryIntoScratch(
         entry: ArchiveEntry, archiveURL: URL, scratchDir: URL, operation: DocumentOperation
     ) async throws -> URL {
         let title = L10n.f("正在提取 %@", entry.name)
         let codePage = codePage
         let explicitType = explicitArchiveType
+        let listedMeta = metadata
         let progress = reportProgress(for: operation)
-        let (_, password) = try await runPasswordProtectedOperation(
+        let (_, password) = try await runLongOperationWithPassword(
+            archiveURL: archiveURL,
+            targetEntries: [entry],
             startingPassword: sessionPassword,
+            codePage: codePage,
+            explicitType: explicitType,
+            listedMetadata: listedMeta,
             title: L10n.s("输入压缩包密码"),
             subtitle: L10n.f("提取「%@」需要密码（仅本次会话有效）。", entry.name),
-            operation: operation, resumeTitle: title
+            operation: operation,
+            resumeTitle: title
         ) { password in
-            try await SevenZipEngine.shared.extractEntries(
-                from: archiveURL, entries: [entry.path], destination: scratchDir,
-                password: password, codePage: codePage, explicitType: explicitType,
-                skipMacJunk: false, keepDirectoryStructure: false, totalExpectedBytes: entry.size,
+            // Clear any partial output from a prior wrong-password attempt so provenance marks new files cleanly.
+            for leftover in (try? FileManager.default.contentsOfDirectory(at: scratchDir, includingPropertiesForKeys: nil)) ?? [] {
+                try? FileManager.default.removeItem(at: leftover)
+            }
+            let destinationFile = scratchDir.appendingPathComponent(entry.name, isDirectory: false)
+            let usedFast = try await FastZipExtractor.shared.tryExtractSingleFile(
+                archiveURL: archiveURL, entryPath: entry.path, normalizedEntryPath: entry.normalizedPath,
+                destinationFile: destinationFile, password: password, codePage: codePage,
+                listedMetadata: listedMeta, propagateProvenance: true,
                 taskHandle: operation.handle, onProgress: progress
             )
+            if !usedFast {
+                try await SevenZipEngine.shared.extractEntries(
+                    from: archiveURL, entries: [entry.path], destination: scratchDir,
+                    password: password, codePage: codePage, explicitType: explicitType,
+                    skipMacJunk: false, keepDirectoryStructure: false, totalExpectedBytes: entry.size,
+                    taskHandle: operation.handle, onProgress: progress
+                )
+            }
         }
         let extracted = try await ArchiveProcess.perform(handle: operation.handle) { handle in
             try SmartExtractService.validateStagedDirectory(scratchDir, taskHandle: handle)
@@ -2098,6 +2276,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
 
         let destinationParent = outermostArchiveParentDirectory ?? archiveURL.deletingLastPathComponent()
         let initialPW = sessionPassword
+        let preloaded = preloadedListingIfUnchanged(for: archiveURL)
         do {
             let report = try await NestedWorkspaceManager.shared.recursiveExtract(
                 from: archiveURL,
@@ -2107,6 +2286,7 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                 codePage: codePage,
                 skipMacJunk: AppSettings.shared.skipMacJunkOnExtract,
                 conflictPolicy: AppSettings.shared.extractConflictPolicy,
+                preloadedListing: preloaded,
                 taskHandle: operation.handle,
                 passwordProvider: { [weak self] archiveName, isRetry, verifyPassword in
                     await self?.promptForTaskPassword(
@@ -2153,12 +2333,19 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         let codePage = codePage
         let explicitType = explicitArchiveType
         let progress = reportProgress(for: operation)
+        let listedMeta = metadata
         do {
-            let (_, password) = try await runPasswordProtectedOperation(
+            let (_, password) = try await runLongOperationWithPassword(
+                archiveURL: archiveURL,
+                targetEntries: entries,
                 startingPassword: sessionPassword,
+                codePage: codePage,
+                explicitType: explicitType,
+                listedMetadata: listedMeta,
                 title: L10n.s("输入解压密码"),
                 subtitle: L10n.s("提取选中文件需要密码。"),
-                operation: operation, resumeTitle: title
+                operation: operation,
+                resumeTitle: title
             ) { password in
                 try await SmartExtractService.shared.extractSelectedEntries(
                     archiveURL: archiveURL, entries: entries, destinationDirectory: destination,
@@ -2324,7 +2511,9 @@ public final class ArchiveDocumentViewModel: ObservableObject {
         activeTask = ArchiveTaskProgress(
             title: L10n.s("正在拖出提取"),
             fractionCompleted: progress.fractionCompleted,
-            currentItem: progress.currentItem
+            currentItem: progress.currentItem,
+            bytesPerSecond: progress.bytesPerSecond,
+            estimatedRemainingSeconds: progress.estimatedRemainingSeconds
         )
     }
 
@@ -2371,10 +2560,18 @@ public final class ArchiveDocumentViewModel: ObservableObject {
             }
         }
 
-        let ((), password) = try await runPasswordProtectedOperation(
+        let dragListedMeta = (archiveURL == snapshot.archiveURL) ? metadata : nil
+        let dragTargets = snapshot.descendantEntries.isEmpty ? [snapshot.entry] : snapshot.descendantEntries
+        let ((), password) = try await runLongOperationWithPassword(
+            archiveURL: snapshot.archiveURL,
+            targetEntries: dragTargets,
             startingPassword: (archiveURL == snapshot.archiveURL ? sessionPassword : nil) ?? snapshot.password,
+            codePage: snapshot.codePage,
+            explicitType: snapshot.explicitType,
+            listedMetadata: dragListedMeta,
             title: L10n.s("输入密码以拖出提取"),
-            subtitle: L10n.f("「%@」位于加密压缩包内。", snapshot.entry.name)
+            subtitle: L10n.f("「%@」位于加密压缩包内。", snapshot.entry.name),
+            taskHandle: handle
         ) { password in
             let stagingDir = try await ArchiveProcess.perform(handle: handle) { _ in
                 guard !SmartExtractService.isSameFile(snapshot.archiveURL, destinationFileURL) else {
@@ -2417,15 +2614,42 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                     onProgress: progressCallback
                 )
             } else {
-                _ = try await SevenZipEngine.shared.extractSingleFileToTemp(
-                    from: snapshot.archiveURL,
+                let stagedFileURL = stagingDir.appendingPathComponent(safeName)
+                let usedFast = try await FastZipExtractor.shared.tryExtractSingleFile(
+                    archiveURL: snapshot.archiveURL,
                     entryPath: snapshot.entry.path,
-                    destinationFile: stagingDir.appendingPathComponent(safeName),
+                    normalizedEntryPath: snapshot.entry.normalizedPath,
+                    destinationFile: stagedFileURL,
                     password: password,
                     codePage: snapshot.codePage,
-                    explicitType: snapshot.explicitType,
-                    taskHandle: handle
+                    listedMetadata: dragListedMeta,
+                    propagateProvenance: true,
+                    taskHandle: handle,
+                    onProgress: progressCallback
                 )
+                if !usedFast {
+                    try await SevenZipEngine.shared.extractEntries(
+                        from: snapshot.archiveURL,
+                        entries: [snapshot.entry.path],
+                        destination: stagingDir,
+                        password: password,
+                        codePage: snapshot.codePage,
+                        explicitType: snapshot.explicitType,
+                        skipMacJunk: false,
+                        keepDirectoryStructure: false,
+                        totalExpectedBytes: expectedBytes,
+                        taskHandle: handle,
+                        onProgress: progressCallback
+                    )
+                    // Rename extracted file to `safeName` when its archive basename differs.
+                    try await ArchiveProcess.perform(handle: handle) { handle in
+                        try SmartExtractService.validateStagedDirectory(stagingDir, taskHandle: handle)
+                        if !FileManager.default.fileExists(atPath: stagedFileURL.path),
+                           let extracted = try FileManager.default.contentsOfDirectory(at: stagingDir, includingPropertiesForKeys: nil).first {
+                            try FileManager.default.moveItem(at: extracted, to: stagedFileURL)
+                        }
+                    }
+                }
             }
             try await ArchiveProcess.perform(handle: handle) { handle in
                 let stagedItem: URL
@@ -2510,11 +2734,18 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                 }
             }
 
+            let batchListedMeta = (archiveURL == snapshot.archiveURL) ? metadata : nil
             do {
-                let (stagingDir, password) = try await runPasswordProtectedOperation(
+                let (stagingDir, password) = try await runLongOperationWithPassword(
+                    archiveURL: snapshot.archiveURL,
+                    targetEntries: batchEntries,
                     startingPassword: (archiveURL == snapshot.archiveURL ? sessionPassword : nil) ?? snapshot.password,
+                    codePage: snapshot.codePage,
+                    explicitType: snapshot.explicitType,
+                    listedMetadata: batchListedMeta,
                     title: L10n.s("输入密码以拖出提取"),
-                    subtitle: L10n.f("「%@」位于加密压缩包内。", snapshot.entry.name)
+                    subtitle: L10n.f("「%@」位于加密压缩包内。", snapshot.entry.name),
+                    taskHandle: handle
                 ) { password in
                     let dir = try await ArchiveProcess.perform(handle: handle) { _ in
                         guard !SmartExtractService.isSameFile(snapshot.archiveURL, destinationFileURL) else {
@@ -2619,13 +2850,21 @@ public final class ArchiveDocumentViewModel: ObservableObject {
 
             let expected = currentArchiveTotals.totalSize
             let explicitType = explicitArchiveType
+            let listedMeta = metadata
+            let entriesSnapshot = allEntries
             let progress = reportProgress(for: operation)
             do {
-                let (report, password) = try await runPasswordProtectedOperation(
+                let (report, password) = try await runLongOperationWithPassword(
+                    archiveURL: archiveURL,
+                    targetEntries: entriesSnapshot,
                     startingPassword: sessionPassword,
+                    codePage: codePage,
+                    explicitType: explicitType,
+                    listedMetadata: listedMeta,
                     title: L10n.s("输入密码以测试完整性"),
                     subtitle: L10n.s("校验加密文件 CRC 需要密码。"),
-                    operation: operation, resumeTitle: title
+                    operation: operation,
+                    resumeTitle: title
                 ) { password in
                     try await SevenZipEngine.shared.testIntegrity(
                         at: archiveURL, password: password, explicitType: explicitType,
@@ -2714,7 +2953,9 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                 try await SevenZipEngine.shared.deleteEntries(
                     from: archiveURL,
                     entryPaths: targets,
-                    password: sessionPassword
+                    password: sessionPassword,
+                    taskHandle: operation.handle,
+                    onProgress: reportProgress(for: operation)
                 )
                 selectedEntryIDs = []
                 showToast(L10n.f("已删除 %d 个项目", count))
@@ -2758,7 +2999,9 @@ public final class ArchiveDocumentViewModel: ObservableObject {
                     in: archiveURL,
                     oldPath: entry.path,
                     newPath: newPath,
-                    password: sessionPassword
+                    password: sessionPassword,
+                    taskHandle: operation.handle,
+                    onProgress: reportProgress(for: operation)
                 )
                 showToast(L10n.f("已重命名为 %@", trimmed))
                 hideProgress(for: operation)

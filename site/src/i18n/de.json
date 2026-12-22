@@ -248,6 +248,7 @@
     "d.dec13": "13. Dez.",
     "d.dec14": "14. Dez.",
     "d.dec15": "15. Dez.",
+    "d.dec22": "22. Dez.",
     "dl.preparing": "Download startet",
     "dl.started": "Download gestartet",
     "dl.fb.win.setup": "Installer nach dem Download ausführen — inkl. 8 Sprachen und Runtime.",
@@ -1049,10 +1050,29 @@
       ]
     },
     {
+      "t": "Höherer Entpack-Durchsatz, Live-Fortschritt & blockierfreie Passwortprüfung",
+      "s": "Schnelleres natives ZIP-Entpacken für japanische/CJK- und verschachtelte Einzeldatei-Archive, flüssiger 7-Zip-Echtzeitfortschritt, entkoppelte Passwortprüfung ohne Blockieren bei Multi-GB-Archiven und parallele Herkunftsmarkierung.",
+      "b": [
+        "1.7.1",
+        "macOS",
+        "Windows"
+      ],
+      "c": [
+        "FastZipExtractor unterstützt auf beiden Plattformen Info-ZIP Unicode Path (0x7075) und schnelles Einzeldatei-Entpacken (inkl. getarnter Polyglot-ZIPs, ZipCrypto & AES) — japanische/CJK-ZIPs erreichen über 1,2 GB/s",
+        "macOS-7zz-Pipe-Pufferung behoben (Darwin.read) und zerstörungsfreies Echtzeit-%-Flushing auf beiden Plattformen ergänzt: Prozentwerte, Tempo & Restzeit erscheinen jetzt durchgehend beim Entpacken, Löschen/Umbenennen, Einzeldatei-Drag-out, im Task-Center und bei der Windows-Explorer-Integritätsprüfung",
+        "Passwortprüfung von lang laufendem Entpacken, verschachteltem Öffnen, Drag-out und Integritätsprüfungen entkoppelt: im Dialog läuft nur eine kurze Probe, Multi-GB-Aufgaben laufen extern mit Live-Fortschritt & Abbruch — ohne Caching ungeprüfter Passwörter und mit erhaltener Herkunftsmarkierung bei Wiederholung",
+        "Download-Herkunftsmarkierung (com.apple.quarantine / Zone.Identifier) mit bis zu 8 Threads parallelisiert, doppelte Windows-ADS-Durchläufe beseitigt sowie geladene Dateilisten und Polyglot-Header zwischengespeichert"
+      ],
+      "a": [
+        "Mehr-Gigabyte-CJK- und verschachtelte Archive werden deutlich schneller mit flüssiger Prozent- und Geschwindigkeitsanzeige entpackt",
+        "Passwortdialoge schließen sofort statt bei großen oder Solid-Archiven dauerhaft auf „Passwort wird geprüft…“ zu hängen"
+      ]
+    },
+    {
       "t": "Nächste Version",
       "s": "In Arbeit: diese Website und Paketmanager. Homebrew und Scoop sind live, winget ist in Prüfung.",
       "b": [
-        "1.7.0"
+        "1.7.1"
       ],
       "c": [
         "Website",

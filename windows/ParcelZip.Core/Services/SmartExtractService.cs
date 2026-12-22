@@ -65,7 +65,9 @@ public sealed partial class SmartExtractService
 
         var targetParent = Path.GetFullPath(plan.Parent);
         Directory.CreateDirectory(WindowsPathSanitizer.ToLongPath(targetParent));
-        if (expectedBytes > 0)
+        bool sameVolumePreparedMove = preparedFile is { } prepFile &&
+            string.Equals(Path.GetPathRoot(Path.GetFullPath(prepFile.FilePath)), Path.GetPathRoot(targetParent), StringComparison.OrdinalIgnoreCase);
+        if (expectedBytes > 0 && !sameVolumePreparedMove)
         {
             var space = NestedWorkspaceManager.Shared.CheckDiskSpace(expectedBytes, targetParent);
             if (!space.IsSufficient)
@@ -108,7 +110,7 @@ public sealed partial class SmartExtractService
                         : null,
                     skipMacJunk: skipMacJunk,
                     totalExpectedBytes: expectedBytes, taskHandle: taskHandle, onProgress: onProgress,
-                    cancellationToken: cancellationToken);
+                    cancellationToken: cancellationToken, propagateProvenance: false);
             }
 
             CheckCancellation(taskHandle, cancellationToken);
@@ -135,7 +137,7 @@ public sealed partial class SmartExtractService
             CheckCancellation(taskHandle, cancellationToken);
 
             var fullArchivePath = Path.GetFullPath(effectiveArchivePath);
-            var published = Publish(items, targetParent, conflictPolicy, fullArchivePath, ref removeStaging);
+            var published = Publish(items, targetParent, conflictPolicy, fullArchivePath, taskHandle, ref removeStaging);
             var outputPath = plan.RevealSingleItem && published.Count == 1
                 ? published[0].Destination
                 : targetParent;
@@ -408,7 +410,8 @@ public sealed partial class SmartExtractService
                 totalExpectedBytes: totalBytes,
                 taskHandle: taskHandle,
                 onProgress: onProgress,
-                cancellationToken: cancellationToken);
+                cancellationToken: cancellationToken,
+                propagateProvenance: false);
 
             CheckCancellation(taskHandle, cancellationToken);
 
@@ -426,7 +429,7 @@ public sealed partial class SmartExtractService
 
             _ = ValidateStagedItems(topEntries, taskHandle, cancellationToken);
             var fullArchivePath = Path.GetFullPath(archivePath);
-            var published = Publish(topEntries, fullDest, conflictPolicy, fullArchivePath, ref removeStaging);
+            var published = Publish(topEntries, fullDest, conflictPolicy, fullArchivePath, taskHandle, ref removeStaging);
             var firstOut = published.FirstOrDefault(p => !p.Skipped)?.Destination ?? fullDest;
             return WindowsPathSanitizer.StripLongPathPrefix(firstOut);
         }
@@ -437,10 +440,12 @@ public sealed partial class SmartExtractService
     }
 
     private static List<Publication> Publish(
-        List<PublicationItem> items, string parent, ExtractConflictPolicy policy, string? protectedSourcePath, ref bool removeStaging)
+        List<PublicationItem> items, string parent, ExtractConflictPolicy policy, string? protectedSourcePath,
+        ArchiveTaskHandle? taskHandle, ref bool removeStaging)
     {
         // Extracted items inherit the downloaded archive's Mark-of-the-Web so SmartScreen / Protected View still apply.
-        DownloadProvenance.Propagate(protectedSourcePath, items.Select(i => i.Source));
+        DownloadProvenance.Propagate(protectedSourcePath, items.Select(i => i.Source), taskHandle);
+        taskHandle?.CheckCancellation();
         var published = new List<Publication>();
         try
         {

@@ -248,6 +248,7 @@
     "d.dec13": "13 déc.",
     "d.dec14": "14 déc.",
     "d.dec15": "15 déc.",
+    "d.dec22": "22 déc.",
     "dl.preparing": "Démarrage…",
     "dl.started": "Téléchargement lancé",
     "dl.fb.win.setup": "Lancez l’installateur une fois terminé — 8 langues et runtime inclus.",
@@ -1049,10 +1050,29 @@
       ]
     },
     {
+      "t": "Débit d'extraction accéléré, progression en direct et vérification de mot de passe non bloquante",
+      "s": "Extraction ZIP native plus rapide pour les archives CJK/japonaises et imbriquées, progression 7-Zip fluide en temps réel, vérification de mot de passe découplée des tâches multi-Go et marquage de provenance parallélisé.",
+      "b": [
+        "1.7.1",
+        "macOS",
+        "Windows"
+      ],
+      "c": [
+        "Prise en charge d'Info-ZIP Unicode Path (0x7075) et extraction rapide de fichier unique (dont ZIP polyglottes déguisés, ZipCrypto et AES) dans FastZipExtractor sur les deux plateformes, portant les ZIP japonais/CJK au-delà de 1,2 Go/s",
+        "Correction de la mise en mémoire tampon du pipe 7zz sur macOS (Darwin.read) et vidage non destructif des % en temps réel sur les deux OS : pourcentage, débit et temps restant s'affichent lors de l'extraction, suppression/renommage, glisser-déposer, centre de tâches et vérification Explorer Windows",
+        "Vérification de mot de passe découplée de l'extraction, de l'ouverture imbriquée, du glisser-déposer et des tests d'intégrité : seule une sonde rapide s'exécute dans la boîte de dialogue tandis que le traitement multi-Go tourne en dehors avec progression et annulation, sans mettre en cache de mot de passe non vérifié ni perdre la provenance au réessai",
+        "Propagation parallèle de la provenance de téléchargement (com.apple.quarantine / Zone.Identifier) jusqu'à 8 threads, suppression des doubles passes Windows et réutilisation des listes préchargées et en-têtes polyglottes en cache"
+      ],
+      "a": [
+        "Les archives CJK/japonaises et imbriquées de plusieurs gigaoctets s'extraient nettement plus vite avec un suivi continu en pourcentage et débit",
+        "La fenêtre de mot de passe se ferme aussitôt au lieu de rester bloquée sur « Vérification du mot de passe… » sur les archives volumineuses ou solides"
+      ]
+    },
+    {
       "t": "Prochaine version",
       "s": "En cours : ce site et les gestionnaires de paquets. Homebrew et Scoop sont en ligne, winget est en examen.",
       "b": [
-        "1.7.0"
+        "1.7.1"
       ],
       "c": [
         "Site web",

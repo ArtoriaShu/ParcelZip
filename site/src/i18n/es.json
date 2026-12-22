@@ -248,6 +248,7 @@
     "d.dec13": "13 dic.",
     "d.dec14": "14 dic.",
     "d.dec15": "15 dic.",
+    "d.dec22": "22 dic.",
     "dl.preparing": "Iniciando descarga",
     "dl.started": "Descarga iniciada",
     "dl.fb.win.setup": "Ejecuta el instalador al terminar — incluye 8 idiomas y runtime.",
@@ -1049,10 +1050,29 @@
       ]
     },
     {
+      "t": "Mayor velocidad de extracción, progreso en vivo y verificación de contraseña sin bloqueos",
+      "s": "Extracción ZIP nativa más rápida para archivos japoneses/CJK y anidados de un solo archivo, progreso fluido de 7-Zip en tiempo real, verificación de contraseña desacoplada en archivos de varios GB y marcado de procedencia en paralelo.",
+      "b": [
+        "1.7.1",
+        "macOS",
+        "Windows"
+      ],
+      "c": [
+        "FastZipExtractor añade soporte para Info-ZIP Unicode Path (0x7075) y extracción rápida de archivo único (incluidos ZIP políglotas disfrazados, ZipCrypto y AES) en ambas plataformas, llevando los ZIP japoneses/CJK a más de 1,2 GB/s",
+        "Corregido el búfer de tubería de 7zz en macOS (Darwin.read) y añadido volcado no destructivo de % en tiempo real en ambos sistemas, mostrando porcentaje, velocidad y tiempo restante al extraer, borrar/renombrar, arrastrar, en el centro de tareas y en la prueba de integridad del Explorador de Windows",
+        "Verificación de contraseña desacoplada de extracciones largas, apertura anidada, arrastre y pruebas de integridad: el diálogo solo ejecuta una sonda rápida y la tarea multi-GB corre fuera con progreso y cancelación, sin cachear contraseñas sin verificar ni perder la procedencia al reintentar",
+        "Propagación paralela de procedencia de descarga (com.apple.quarantine / Zone.Identifier) con hasta 8 hilos, eliminación de pasadas ADS duplicadas en Windows y reutilización de listados precargados y cabeceras políglotas en caché"
+      ],
+      "a": [
+        "Archivos japoneses/CJK y anidados de varios gigabytes se extraen mucho más rápido con porcentaje y velocidad continuos",
+        "El diálogo de contraseña responde al instante en lugar de quedarse bloqueado en «Verificando contraseña…» con archivos grandes o sólidos"
+      ]
+    },
+    {
       "t": "Próxima versión",
       "s": "En curso: este sitio y los gestores de paquetes. Homebrew y Scoop ya están disponibles; winget está en revisión.",
       "b": [
-        "1.7.0"
+        "1.7.1"
       ],
       "c": [
         "Sitio web",

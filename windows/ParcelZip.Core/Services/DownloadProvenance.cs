@@ -36,13 +36,38 @@ public static class DownloadProvenance
     public static void Propagate(string? archivePath, IEnumerable<string> roots, ArchiveTaskHandle? handle = null)
     {
         if (archivePath is null || ReadZoneIdentifier(archivePath) is not { } zone) return;
+        var files = new List<string>();
         foreach (var root in roots)
         {
-            ApplyToTree(zone, root, handle);
+            CollectRegularFiles(root, files, handle);
         }
+        if (files.Count == 0) return;
+        if (files.Count < 64)
+        {
+            foreach (var file in files)
+            {
+                handle?.CheckCancellation();
+                Write(zone, file);
+            }
+            return;
+        }
+        var options = new ParallelOptions
+        {
+            MaxDegreeOfParallelism = Math.Min(Math.Max(1, Environment.ProcessorCount), 8)
+        };
+        Parallel.ForEach(files, options, (file, loopState) =>
+        {
+            if (handle?.IsCancelled == true)
+            {
+                loopState.Stop();
+                return;
+            }
+            Write(zone, file);
+        });
+        handle?.CheckCancellation();
     }
 
-    private static void ApplyToTree(byte[] zone, string root, ArchiveTaskHandle? handle)
+    private static void CollectRegularFiles(string root, List<string> files, ArchiveTaskHandle? handle)
     {
         FileAttributes attributes;
         try
@@ -56,7 +81,7 @@ public static class DownloadProvenance
         if ((attributes & FileAttributes.ReparsePoint) != 0) return;
         if ((attributes & FileAttributes.Directory) == 0)
         {
-            Write(zone, root);
+            files.Add(root);
             return;
         }
         var pending = new Stack<string>();
@@ -81,7 +106,7 @@ public static class DownloadProvenance
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
                 if ((childAttributes & FileAttributes.ReparsePoint) != 0) continue;
                 if ((childAttributes & FileAttributes.Directory) != 0) pending.Push(child);
-                else Write(zone, child);
+                else files.Add(child);
             }
         }
     }

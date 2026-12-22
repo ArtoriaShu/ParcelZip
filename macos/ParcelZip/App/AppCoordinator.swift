@@ -427,41 +427,6 @@ public final class AppCoordinator: ObservableObject {
         }
     }
 
-    private func withPassword<Result: Sendable>(
-        for url: URL, remainingCount: Int, sessionPassword: inout String?,
-        operation: @escaping @MainActor @Sendable (String?) async throws -> Result
-    ) async throws -> Result {
-        let isRetry: Bool
-        do {
-            return try await operation(sessionPassword)
-        } catch ArchiveEngineError.passwordRequired {
-            isRetry = false
-        } catch ArchiveEngineError.wrongPassword {
-            isRetry = true
-        }
-        try Task.checkCancellation()
-        var rememberCandidate = false
-        var skipped = false
-        do {
-            let (result, password) = try await runVerifiedPasswordAttempt(operation) { verify in
-                switch await promptBatchPassword(for: url, isRetry: isRetry, remainingCount: remainingCount, verifyPassword: verify) {
-                case .password(let password, let remember):
-                    rememberCandidate = remember
-                    return password
-                case .skipArchive:
-                    skipped = true
-                    return nil
-                case .cancelAll:
-                    return nil
-                }
-            }
-            if rememberCandidate { sessionPassword = password }
-            return result
-        } catch ArchiveEngineError.cancelled where skipped {
-            throw PasswordError.skipped
-        }
-    }
-
     private func perform(_ command: QueuedCommand, handle: ArchiveTaskHandle) async throws {
         let payload = command.payload
         let urls = payload.urls
@@ -487,6 +452,7 @@ public final class AppCoordinator: ObservableObject {
             }
         case .compressZip, .compress7z, .compressStoreZip:
             let format: OutputArchiveFormat = payload.action == .compress7z ? .sevenZip : .zip
+            _ = beginProgress(title: L10n.s("排队中"), url: first)
             try await ArchiveWriter.shared.acquire(first.lastPathComponent, handle: handle)
             defer { ArchiveWriter.shared.release(handle) }
             let destination = compressionDestination(for: urls, first: first, format: format)
@@ -509,17 +475,51 @@ public final class AppCoordinator: ObservableObject {
         for (index, url) in urls.enumerated() {
             do {
                 if testing {
-                    let result = try await withPassword(for: url, remainingCount: urls.count - index,
-                                                        sessionPassword: &sessionPassword) { password in
+                    var testPassword = sessionPassword
+                    var isRetry = false
+                    var result: BatchItemResult?
+                    while result == nil {
+                        try handle.checkCancellation()
                         let progress = self.beginProgress(title: L10n.s("正在测试完整性"), url: url)
-                        let report = try await SevenZipEngine.shared.testIntegrity(
-                            at: url, password: password, taskHandle: handle, onProgress: progress)
-                        let detail = report.errors.isEmpty ? report.rawSummary : report.errors.joined(separator: "\n")
-                        return BatchItemResult(archiveURL: url, succeeded: report.passed,
-                                               summary: report.passed ? L10n.f("通过（%d 个文件）", report.testedFilesCount) : L10n.s("未通过"),
-                                               errorMessage: report.passed ? nil : detail)
+                        do {
+                            let report = try await SevenZipEngine.shared.testIntegrity(
+                                at: url, password: testPassword, taskHandle: handle, onProgress: progress)
+                            let detail = report.errors.isEmpty ? report.rawSummary : report.errors.joined(separator: "\n")
+                            result = BatchItemResult(
+                                archiveURL: url, succeeded: report.passed,
+                                summary: report.passed ? L10n.f("通过（%d 个文件）", report.testedFilesCount) : L10n.s("未通过"),
+                                errorMessage: report.passed ? nil : detail
+                            )
+                        } catch ArchiveEngineError.passwordRequired {
+                            isRetry = false
+                        } catch ArchiveEngineError.wrongPassword {
+                            isRetry = !(testPassword?.isEmpty ?? true)
+                        }
+                        if result == nil {
+                            let response = await self.promptBatchPassword(
+                                for: url,
+                                isRetry: isRetry,
+                                remainingCount: urls.count - index,
+                                verifyPassword: { candidate in
+                                    guard !candidate.isEmpty else { throw ArchiveEngineError.passwordRequired }
+                                    let fast = try await FastZipExtractor.shared.tryVerifyPassword(
+                                        archiveURL: url, password: candidate, skipMacJunk: false, taskHandle: handle
+                                    )
+                                    if fast == .wrongPassword { throw ArchiveEngineError.wrongPassword }
+                                }
+                            )
+                            switch response {
+                            case .password(let pw, let remember):
+                                testPassword = pw
+                                if remember { sessionPassword = pw }
+                            case .skipArchive:
+                                throw PasswordError.skipped
+                            case .cancelAll:
+                                throw CancellationError()
+                            }
+                        }
                     }
-                    results.append(result)
+                    if let result { results.append(result) }
                 } else {
                     final class BatchPasswordOutcome: @unchecked Sendable {
                         private let lock = NSLock()
@@ -532,6 +532,7 @@ public final class AppCoordinator: ObservableObject {
                         var rememberedPassword: String? { lock.withLock { _rememberedPassword } }
                     }
 
+                    _ = self.beginProgress(title: L10n.s("排队中"), url: url)
                     try await ArchiveWriter.shared.acquire(url.lastPathComponent, handle: handle)
                     defer { ArchiveWriter.shared.release(handle) }
                     let progress = self.beginProgress(title: L10n.s("正在解压"), url: url)

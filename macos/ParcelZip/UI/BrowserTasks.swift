@@ -292,7 +292,14 @@ private struct RunningExtraction: View {
             if model.passwordRequest != nil { Text(L10n.s("等待密码")) }
             else if let progress = model.activeTask, progress.fractionCompleted >= 0 {
                 if progress.fractionCompleted >= 1 { Text(L10n.s("正在完成写入…")) }
-                else { ProgressView(value: progress.fractionCompleted).frame(width: 90) }
+                else {
+                    HStack(spacing: 6) {
+                        ProgressView(value: progress.fractionCompleted).frame(width: 84)
+                        Text("\(Int((min(max(progress.fractionCompleted, 0), 1) * 100).rounded()))%")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
             } else { Text(L10n.s("处理中")) }
             Button(L10n.s("取消")) { BrowserTasks.shared.cancel(job) }
         }

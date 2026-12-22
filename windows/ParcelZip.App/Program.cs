@@ -750,6 +750,8 @@ public sealed class ParcelZipAppContext : ApplicationContext
                 using var job = new WebBridge.ExternalJob(Path.GetFileName(archivePath), batchHandle);
                 try
                 {
+                    if (!host.IsDisposed)
+                        host.Bridge.PushProgress(new ArchiveTaskProgress(L10n.S("排队中"), -1, Path.GetFileName(archivePath)));
                     using var writer = await ArchiveWriter.AcquireAsync(batchHandle);
                     job.State = "running";
                     var report = await NestedWorkspaceManager.Shared.RecursiveExtractAsync(
@@ -843,54 +845,99 @@ public sealed class ParcelZipAppContext : ApplicationContext
     {
         var results = new List<BatchItemResult>();
         string? sessionPassword = null;
+        var batchHandle = new ArchiveTaskHandle();
+        int batchFinished = 0;
+        if (!host.IsDisposed) host.Bridge.RegisterExternalTaskHandle(batchHandle);
 
-        for (int i = 0; i < archives.Count; i++)
+        try
         {
-            var archive = archives[i];
-            int remaining = archives.Count - i;
-            var skipped = false;
-            Task<IntegrityTestReport> TestAsync(string? password, CancellationToken token) =>
-                SevenZipEngine.Shared.TestIntegrityAsync(archive, password, cancellationToken: token);
-            try
+            for (int i = 0; i < archives.Count; i++)
             {
-                IntegrityTestReport report;
+                var archive = archives[i];
+                var fileName = Path.GetFileName(archive);
+                int remaining = archives.Count - i;
+                var skipped = false;
+                using var job = new WebBridge.ExternalJob(fileName, batchHandle);
+                job.State = "running";
                 try
                 {
-                    report = await TestAsync(sessionPassword, default);
-                }
-                catch (ArchiveEngineException ex) when (ArchivePasswordAttempt.IsPasswordError(ex))
-                {
-                    bool isRetry = ex.Kind == ArchiveEngineErrorKind.WrongPassword;
-                    var subtitle = remaining > 1
-                        ? L10n.F("正在处理「%@」（本批还剩 %d 个）", Path.GetFileName(archive), remaining)
-                        : L10n.F("正在处理「%@」", Path.GetFileName(archive));
-                    bool remember = false;
-                    var (testedReport, password) = await ArchivePasswordAttempt.RunAsync(TestAsync, async verify =>
+                    string? currentPassword = sessionPassword;
+                    bool isRetry = false;
+                    IntegrityTestReport? report = null;
+                    while (report is null)
                     {
-                        var response = await host.Bridge.RequestPasswordAsync(
-                            isRetry ? L10n.S("密码错误，请重试") : L10n.S("输入加密压缩包密码"),
-                            subtitle, isRetry, archives.Count > 1, remaining > 1, verify);
-                        skipped = response.Skipped;
-                        remember = response.RememberForSession;
-                        return response.Cancelled || response.Skipped ? null : response.Password;
-                    });
-                    if (remember) sessionPassword = password;
-                    report = testedReport;
+                        batchHandle.CheckCancellation();
+                        if (!host.IsDisposed)
+                            host.Bridge.PushProgress(new ArchiveTaskProgress(L10n.S("正在验证压缩包"), -1, fileName));
+                        try
+                        {
+                            report = await SevenZipEngine.Shared.TestIntegrityAsync(
+                                archive, currentPassword, taskHandle: batchHandle,
+                                onProgress: prog =>
+                                {
+                                    job.Progress = prog;
+                                    if (Volatile.Read(ref batchFinished) == 0 && !host.IsDisposed)
+                                        host.Bridge.PushProgress(prog);
+                                });
+                        }
+                        catch (ArchiveEngineException ex) when (ArchivePasswordAttempt.IsPasswordError(ex))
+                        {
+                            isRetry = ex.Kind == ArchiveEngineErrorKind.WrongPassword && !string.IsNullOrEmpty(currentPassword);
+                        }
+
+                        if (report is null)
+                        {
+                            job.State = "password";
+                            var subtitle = remaining > 1
+                                ? L10n.F("正在处理「%@」（本批还剩 %d 个）", fileName, remaining)
+                                : L10n.F("正在处理「%@」", fileName);
+                            var response = await host.Bridge.RequestPasswordAsync(
+                                isRetry ? L10n.S("密码错误，请重试") : L10n.S("输入加密压缩包密码"),
+                                subtitle, isRetry, archives.Count > 1, remaining > 1,
+                                async (candidate, token) =>
+                                {
+                                    if (string.IsNullOrEmpty(candidate))
+                                        throw ArchiveEngineException.PasswordRequired();
+                                    var fast = await FastZipExtractor.Shared.TryVerifyPasswordAsync(
+                                        archive, candidate, CodePageOption.Auto, skipMacJunk: false, batchHandle, token, null);
+                                    if (fast == FastZipVerifyResult.WrongPassword)
+                                        throw ArchiveEngineException.WrongPassword();
+                                });
+                            skipped = response.Skipped;
+                            if (response.Cancelled || response.Skipped)
+                                throw ArchiveEngineException.Cancelled();
+                            job.State = "running";
+                            currentPassword = response.Password;
+                            if (response.RememberForSession) sessionPassword = response.Password;
+                        }
+                    }
+
+                    job.Complete(archive);
+                    results.Add(new BatchItemResult(
+                        archive, report.Passed,
+                        report.Passed
+                            ? L10n.F("校验通过（%d 个文件，耗时 %.2f 秒）", report.TestedFilesCount, report.DurationSeconds)
+                            : string.Join("; ", report.Errors)));
                 }
-                results.Add(new BatchItemResult(
-                    archive, report.Passed,
-                    report.Passed
-                        ? L10n.F("校验通过（%d 个文件，耗时 %.2f 秒）", report.TestedFilesCount, report.DurationSeconds)
-                        : string.Join("; ", report.Errors)));
+                catch (ArchiveEngineException ex) when (ex.Kind == ArchiveEngineErrorKind.Cancelled)
+                {
+                    job.State = skipped ? "skipped" : "cancelled";
+                    results.Add(new BatchItemResult(archive, false, skipped ? L10n.S("已跳过") : L10n.S("已取消"), Skipped: true));
+                    if (!skipped) break;
+                }
+                catch (Exception ex)
+                {
+                    results.Add(new BatchItemResult(archive, false, L10n.S("校验失败"), ErrorMessage: ex.Message));
+                }
             }
-            catch (ArchiveEngineException ex) when (ex.Kind == ArchiveEngineErrorKind.Cancelled)
+        }
+        finally
+        {
+            Interlocked.Exchange(ref batchFinished, 1);
+            if (!host.IsDisposed)
             {
-                results.Add(new BatchItemResult(archive, false, skipped ? L10n.S("已跳过") : L10n.S("已取消"), Skipped: true));
-                if (!skipped) break;
-            }
-            catch (Exception ex)
-            {
-                results.Add(new BatchItemResult(archive, false, L10n.S("校验失败"), ErrorMessage: ex.Message));
+                host.Bridge.UnregisterExternalTaskHandle(batchHandle);
+                host.Bridge.PushProgress(null);
             }
         }
 

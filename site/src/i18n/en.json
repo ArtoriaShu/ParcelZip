@@ -248,6 +248,7 @@
     "d.dec13": "Dec 13",
     "d.dec14": "Dec 14",
     "d.dec15": "Dec 15",
+    "d.dec22": "Dec 22",
     "dl.preparing": "Starting download",
     "dl.started": "Download started",
     "dl.fb.win.setup": "Run the installer once finished — includes all 8 languages and runtime.",
@@ -1049,10 +1050,29 @@
       ]
     },
     {
+      "t": "Extraction throughput, live progress & non-blocking password UX",
+      "s": "Faster native ZIP extraction for Japanese/CJK and single-file nested archives, smooth real-time progress across every 7-Zip operation, decoupled password verification that never stalls on multi-GB files, and parallel download provenance.",
+      "b": [
+        "1.7.1",
+        "macOS",
+        "Windows"
+      ],
+      "c": [
+        "Added Info-ZIP Unicode Path (0x7075) support and a fast single-file extraction path (including disguised polyglot ZIPs, ZipCrypto & AES) in FastZipExtractor on both platforms, lifting Japanese/CJK ZIP extraction up to 1.2+ GB/s",
+        "Fixed macOS 7zz pipe buffering (Darwin.read) and added non-destructive provisional % flushing on both platforms, restoring live percentages, speed & ETA across extraction, delete/rename, single-file drag-out, Task Center, and Windows Explorer integrity tests",
+        "Decoupled password verification from long-running extraction, nested opening, drag-out, and integrity tests: fast bounded probes run inside the prompt while multi-GB work runs outside with live progress & cancel, never caching unverified passwords or losing provenance on retry",
+        "Parallelized download provenance propagation (com.apple.quarantine / Zone.Identifier) up to 8 workers, removed duplicate Windows ADS passes, and reused preloaded archive listings & cached polyglot headers"
+      ],
+      "a": [
+        "Multi-gigabyte Japanese/CJK and nested archives extract significantly faster with smooth, uninterrupted percentage & speed feedback",
+        "Password prompts return immediately instead of stalling on \"Verifying password…\" during large or solid archives"
+      ]
+    },
+    {
       "t": "Next",
       "s": "In the works: this website and package managers. Homebrew and Scoop are live; winget is under review.",
       "b": [
-        "1.7.0"
+        "1.7.1"
       ],
       "c": [
         "Website",

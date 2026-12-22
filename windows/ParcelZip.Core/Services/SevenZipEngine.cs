@@ -543,7 +543,8 @@ public sealed class SevenZipEngine
         ArchiveTaskHandle? taskHandle = null,
         Action<ArchiveTaskProgress>? onProgress = null,
         CancellationToken cancellationToken = default,
-        bool renameCollisions = false)
+        bool renameCollisions = false,
+        bool propagateProvenance = true)
     {
         return RunAsync(taskHandle, cancellationToken, handle =>
         {
@@ -552,7 +553,8 @@ public sealed class SevenZipEngine
             {
                 // Only mark trees this call created, never pre-existing unrelated files in the destination.
                 var longDestination = WindowsPathSanitizer.ToLongPath(destinationDirectory);
-                bool destinationWasEmpty = !Directory.Exists(longDestination) || !Directory.EnumerateFileSystemEntries(longDestination).Any();
+                bool destinationWasEmpty = propagateProvenance &&
+                    (!Directory.Exists(longDestination) || !Directory.EnumerateFileSystemEntries(longDestination).Any());
                 var progress = new ArchiveProgressReporter(L10n.S("正在解压"), totalExpectedBytes, 0, 1, onProgress);
                 var result = ExtractSync(
                     archivePath, destinationDirectory, password, codePage, explicitType,
@@ -564,7 +566,7 @@ public sealed class SevenZipEngine
                     handle: handle,
                     progress: progress);
                 result.CheckSuccess(password);
-                if (destinationWasEmpty)
+                if (propagateProvenance && destinationWasEmpty)
                 {
                     DownloadProvenance.Propagate(archivePath, Directory.EnumerateFileSystemEntries(longDestination).ToList(), handle);
                 }
@@ -1478,6 +1480,7 @@ public sealed class SevenZipEngine
         var captured = new MemoryStream();
         var pending = new MemoryStream();
         var buffer = new byte[4096];
+        string? lastProvisionalLine = null;
         int read;
         while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
         {
@@ -1488,14 +1491,16 @@ public sealed class SevenZipEngine
                 {
                     if (pending.Length > 0)
                     {
-                        var lineBytes = pending.ToArray();
-                        var line = Encoding.UTF8.GetString(lineBytes);
-                        if (!progress.Consume(line) && !string.IsNullOrWhiteSpace(line))
+                        var span = pending.GetBuffer().AsSpan(0, (int)pending.Length);
+                        var line = Encoding.UTF8.GetString(span);
+                        bool consumed = string.Equals(line, lastProvisionalLine, StringComparison.Ordinal) || progress.Consume(line);
+                        if (!consumed && !string.IsNullOrWhiteSpace(line))
                         {
-                            captured.Write(lineBytes, 0, lineBytes.Length);
+                            captured.Write(span);
                             captured.WriteByte(10);
                         }
                         pending.SetLength(0);
+                        lastProvisionalLine = null;
                     }
                 }
                 else
@@ -1503,11 +1508,30 @@ public sealed class SevenZipEngine
                     pending.WriteByte(b);
                 }
             }
+            // 7-Zip prints progress updates without a trailing delimiter; emit a provisional update
+            // without clearing `pending` so split reads never leak filename fragments into captured output.
+            if (pending.Length > 0)
+            {
+                var span = pending.GetBuffer().AsSpan(0, (int)pending.Length);
+                if (span.IndexOf((byte)'%') >= 0)
+                {
+                    var line = Encoding.UTF8.GetString(span);
+                    if (!string.Equals(line, lastProvisionalLine, StringComparison.Ordinal) && progress.Consume(line))
+                    {
+                        lastProvisionalLine = line;
+                    }
+                }
+            }
         }
         if (pending.Length > 0)
         {
-            var rem = pending.ToArray();
-            captured.Write(rem, 0, rem.Length);
+            var span = pending.GetBuffer().AsSpan(0, (int)pending.Length);
+            var line = Encoding.UTF8.GetString(span);
+            bool consumed = string.Equals(line, lastProvisionalLine, StringComparison.Ordinal) || progress.Consume(line);
+            if (!consumed && !string.IsNullOrWhiteSpace(line))
+            {
+                captured.Write(span);
+            }
         }
         return Encoding.UTF8.GetString(captured.ToArray());
     }

@@ -43,11 +43,12 @@ public sealed class FastZipExtractor
 
     public Task<FastZipVerifyResult> TryVerifyPasswordAsync(
         string archivePath, string? password, CodePageOption codePage, bool skipMacJunk, CancellationToken ct) =>
-        TryVerifyPasswordAsync(archivePath, password, codePage, skipMacJunk, null, ct, null);
+        TryVerifyPasswordAsync(archivePath, password, codePage, skipMacJunk, null, ct, null, null);
 
-    internal Task<FastZipVerifyResult> TryVerifyPasswordAsync(
+    public Task<FastZipVerifyResult> TryVerifyPasswordAsync(
         string archivePath, string? password, CodePageOption codePage, bool skipMacJunk,
-        ArchiveTaskHandle? taskHandle, CancellationToken ct, ArchiveMetadata? listedArchive) =>
+        ArchiveTaskHandle? taskHandle, CancellationToken ct, ArchiveMetadata? listedArchive,
+        IReadOnlyCollection<string>? targetEntryPaths = null) =>
         Task.Run(() =>
         {
             SmartExtractService.CheckCancellation(taskHandle, ct);
@@ -61,9 +62,27 @@ public sealed class FastZipExtractor
                 var index = GetIndex(archive, taskHandle, ct, listedArchive);
                 var directory = index.Directory;
                 var entries = index.Entries;
-                entry = entries.Where(e => !e.IsDirectory && e.IsEncrypted && (!skipMacJunk || !SmartExtractService.IsMacJunk(e.Name)))
+                HashSet<string>? normalizedTargets = targetEntryPaths is { Count: > 0 }
+                    ? new HashSet<string>(
+                        targetEntryPaths.Select(p => p.Replace('\\', '/').Trim('/')),
+                        StringComparer.OrdinalIgnoreCase)
+                    : null;
+                entry = entries.Where(e =>
+                    {
+                        if (e.IsDirectory || !e.IsEncrypted) return false;
+                        if (normalizedTargets is not null)
+                        {
+                            var normalized = e.Name.Replace('\\', '/').Trim('/');
+                            return normalizedTargets.Contains(normalized) || normalizedTargets.Contains(e.Name);
+                        }
+                        return !skipMacJunk || !SmartExtractService.IsMacJunk(e.Name);
+                    })
                     .MinBy(e => (e.Size, e.CompressedSize));
-                if (entry is null) return listedArchive is null ? FastZipVerifyResult.Verified : FastZipVerifyResult.FallbackToSevenZip;
+                if (entry is null)
+                {
+                    if (normalizedTargets is not null) return FastZipVerifyResult.FallbackToSevenZip;
+                    return listedArchive is null ? FastZipVerifyResult.Verified : FastZipVerifyResult.FallbackToSevenZip;
+                }
                 if (string.IsNullOrEmpty(password)) return FastZipVerifyResult.PasswordRequired;
 
                 var scratch = ArrayPool<byte>.Shared.Rent(EntryFieldsCapacity);
@@ -78,8 +97,8 @@ public sealed class FastZipExtractor
             byte[] passwordBytes = Encoding.UTF8.GetBytes(password);
             try
             {
-                const long fullVerifyMaxCompressedBytes = 16L * 1024 * 1024;
-                if (entry.CompressedSize > fullVerifyMaxCompressedBytes)
+                const long fullVerifyMaxBytes = 16L * 1024 * 1024;
+                if (Math.Max(entry.CompressedSize, entry.Size) > fullVerifyMaxBytes)
                 {
                     VerifyEncryptedHeaderFast(archive, entry, local, passwordBytes, taskHandle, ct);
                 }
@@ -256,6 +275,82 @@ public sealed class FastZipExtractor
         }
     }
 
+    public Task<bool> TryExtractSingleFileAsync(
+        string archivePath, string entryPath, string destinationFile,
+        string? password, CodePageOption codePage, ArchiveMetadata? listedArchive,
+        bool propagateProvenance, ArchiveTaskHandle? taskHandle,
+        Action<ArchiveTaskProgress>? onProgress, CancellationToken ct) =>
+        Task.Run(() =>
+        {
+            SmartExtractService.CheckCancellation(taskHandle, ct);
+            if (!CanUseFastPath(codePage, listedArchive)) return false;
+            var longDest = WindowsPathSanitizer.ToLongPath(destinationFile);
+            if (File.Exists(longDest) || Directory.Exists(longDest)) return false;
+
+            using var archive = OpenArchive(archivePath);
+            ArchiveEntryInfo? entry;
+            LocalEntry local;
+            try
+            {
+                var index = GetIndex(archive, taskHandle, ct, listedArchive);
+                var normalized = entryPath.Replace('\\', '/').Trim('/');
+                if (index.EntryPositions.TryGetValue(normalized, out var pos) && pos >= 0)
+                {
+                    entry = index.Entries[pos];
+                }
+                else
+                {
+                    var matches = index.Entries.Where(e =>
+                        !e.IsDirectory && string.Equals(e.Name.Replace('\\', '/').Trim('/'), normalized, StringComparison.OrdinalIgnoreCase)).ToList();
+                    entry = matches.Count == 1 ? matches[0] : null;
+                }
+                if (entry is null || entry.IsDirectory) return false;
+                var scratch = ArrayPool<byte>.Shared.Rent(EntryFieldsCapacity);
+                try { local = ReadLocalEntry(archive, index.Directory, entry, scratch); }
+                finally { ArrayPool<byte>.Shared.Return(scratch); }
+            }
+            catch (InvalidDataException)
+            {
+                return false;
+            }
+
+            if (entry.IsEncrypted && string.IsNullOrEmpty(password))
+                throw ArchiveEngineException.PasswordRequired();
+
+            var progress = new ArchiveProgressReporter(L10n.S("正在解压"), (ulong)Math.Max(0, entry.Size), callback: onProgress);
+            byte[] passwordBytes = Encoding.UTF8.GetBytes(password ?? string.Empty);
+            bool created = false;
+            bool succeeded = false;
+            try
+            {
+                progress.Start();
+                using (var output = CreateOutputFile(longDest, entry.Size))
+                {
+                    created = true;
+                    DecodeEntry(archive, entry, local, passwordBytes, output, progress, taskHandle, ct);
+                }
+                TrySetModifiedTime(longDest, local.ModifiedTime, isDirectory: false);
+                if (propagateProvenance)
+                    DownloadProvenance.Propagate(archivePath, [destinationFile], taskHandle);
+                progress.Finish();
+                succeeded = true;
+                return true;
+            }
+            catch (ArchiveEngineException ex) when (ex.Kind == ArchiveEngineErrorKind.UnsupportedOperation)
+            {
+                return false;
+            }
+            catch (InvalidDataException)
+            {
+                return false;
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(passwordBytes);
+                if (created && !succeeded) WindowsPathSanitizer.SafeDeleteFile(destinationFile);
+            }
+        });
+
     public Task<bool> TryExtractAllAsync(
         string archivePath, string destinationDirectory, string? password, CodePageOption codePage,
         bool skipMacJunk, ulong expectedBytes, ArchiveTaskHandle? taskHandle,
@@ -381,7 +476,8 @@ public sealed class FastZipExtractor
 
     private static bool CanUseFastPath(CodePageOption codePage, ArchiveMetadata? listedArchive) =>
         codePage == CodePageOption.Auto && (listedArchive is null ||
-            DetectedArchiveTypeExtensions.FromSevenZipType(listedArchive.ArchiveType) == DetectedArchiveType.Zip);
+            (!listedArchive.IsSplitVolume &&
+             DetectedArchiveTypeExtensions.FromSevenZipType(listedArchive.ArchiveType) == DetectedArchiveType.Zip));
 
     private static bool IsExternalDrive(string path)
     {
@@ -397,7 +493,8 @@ public sealed class FastZipExtractor
 
     private sealed record ArchiveEntryInfo(
         string Name, bool IsDirectory, ushort Flags, ushort Method, ushort DosTime, ushort DosDate,
-        uint Crc, long Size, long CompressedSize, ulong LocalOffset, AesInfo? Aes, DateTime? ModifiedTime, string? ListingAttributes, DateTime? ListingTime)
+        uint Crc, long Size, long CompressedSize, ulong LocalOffset, AesInfo? Aes, DateTime? ModifiedTime,
+        string? ListingAttributes, DateTime? ListingTime, byte[]? RawNameBytes = null)
     {
         public bool IsEncrypted => (Flags & Encrypted) != 0;
     }
@@ -686,9 +783,32 @@ public sealed class FastZipExtractor
         uint attributes = U32(header[38..]);
         uint unixType = attributes >> 16 & 0xF000;
         Require(unixType is 0 or 0x4000 or 0x8000 && (attributes & (uint)FileAttributes.ReparsePoint) == 0);
+        string name;
+        byte[]? rawNameBytes = null;
         if ((flags & Utf8Name) == 0)
-            Require(nameBytes.IndexOfAnyInRange((byte)0x80, byte.MaxValue) < 0 && FindExtra(extras, 0x7075).IsEmpty);
-        string name = DecodeName(nameBytes);
+        {
+            var unicodePath = FindExtra(extras, 0x7075);
+            if (!unicodePath.IsEmpty)
+            {
+                // Info-ZIP Unicode Path Extra Field: [version(1)][nameCRC32(4)][utf8Name(...)]
+                Require(unicodePath.Length > 5 && unicodePath[0] == 1);
+                uint expectedCrc = U32(unicodePath[1..]);
+                uint actualCrc = ~UpdateCrc(uint.MaxValue, nameBytes);
+                Require(actualCrc == expectedCrc);
+                name = DecodeName(unicodePath[5..]);
+                Require(name.Length > 0);
+                rawNameBytes = nameBytes.ToArray();
+            }
+            else
+            {
+                Require(nameBytes.IndexOfAnyInRange((byte)0x80, byte.MaxValue) < 0);
+                name = DecodeName(nameBytes);
+            }
+        }
+        else
+        {
+            name = DecodeName(nameBytes);
+        }
         bool isDirectory = name.EndsWith('/') || name.EndsWith('\\') || unixType == 0x4000 || (attributes & 0x10) != 0;
         if (!WindowsPathSanitizer.IsSafeArchiveRelativePath(name, isDirectory))
             throw SmartExtractService.UnsafePath(name);
@@ -725,7 +845,7 @@ public sealed class FastZipExtractor
             extras = extras[(4 + field.Length)..];
         }
         return new ArchiveEntryInfo(name, isDirectory, flags, method, dosTime, dosDate, crc, (long)size, (long)compressedSize,
-            localOffset, aes, modifiedTime, listingAttributes, listingTime);
+            localOffset, aes, modifiedTime, listingAttributes, listingTime, rawNameBytes);
     }
 
     private static LocalEntry ReadLocalEntry(
@@ -745,8 +865,25 @@ public sealed class FastZipExtractor
         ReadAt(archive, dataOffset, fields);
         dataOffset += fields.Length;
         Require(entry.CompressedSize <= directory.Start - dataOffset);
-        Require(string.Equals(DecodeName(fields[..nameLength]), entry.Name, StringComparison.Ordinal));
+        if (entry.RawNameBytes is { } expectedRawName)
+        {
+            Require(fields[..nameLength].SequenceEqual(expectedRawName));
+        }
+        else
+        {
+            Require(string.Equals(DecodeName(fields[..nameLength]), entry.Name, StringComparison.Ordinal));
+        }
         var extras = fields[nameLength..];
+        if ((entry.Flags & Utf8Name) == 0)
+        {
+            var localUnicodePath = FindExtra(extras, 0x7075);
+            if (!localUnicodePath.IsEmpty)
+            {
+                Require(localUnicodePath.Length > 5 && localUnicodePath[0] == 1);
+                Require(~UpdateCrc(uint.MaxValue, fields[..nameLength]) == U32(localUnicodePath[1..]));
+                Require(string.Equals(DecodeName(localUnicodePath[5..]), entry.Name, StringComparison.Ordinal));
+            }
+        }
         var zip64 = FindExtra(extras, 0x0001);
         Require(ParseAes(FindExtra(extras, 0x9901), entry.Method, entry.Flags) == entry.Aes);
         long end = dataOffset + entry.CompressedSize;

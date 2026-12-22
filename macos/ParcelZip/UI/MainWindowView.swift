@@ -592,6 +592,7 @@ public struct MainWindowView: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.bottom, 14)
+                .zIndex(20)
                 .animation(PZMotion.snappy, value: viewModel.selectedEntryIDs.count > 1)
             }
             // List, grid and gallery cross-fade instead of swapping in one frame.

@@ -35,32 +35,59 @@ enum DownloadProvenance {
     /// Copies the archive's quarantine attribute onto `root` and, for directories, every item beneath it.
     static func propagate(from archiveURL: URL?, to roots: [URL], taskHandle: ArchiveTaskHandle? = nil) throws {
         guard let archiveURL, let value = quarantineValue(of: archiveURL) else { return }
+        let fileManager = FileManager.default
+        var targets: [String] = []
+        targets.reserveCapacity(roots.count)
         for root in roots {
-            apply(value, to: root)
-            var isDirectory: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: root.path, isDirectory: &isDirectory), isDirectory.boolValue,
-                  !isSymbolicLink(root),
-                  let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil) else {
-                continue
-            }
-            for case let item as URL in enumerator {
+            try taskHandle?.checkCancellation()
+            let rootPath = root.path
+            var info = stat()
+            guard lstat(rootPath, &info) == 0 else { continue }
+            targets.append(rootPath)
+            guard (info.st_mode & S_IFMT) == S_IFDIR else { continue }
+            var stack = [rootPath]
+            while let directory = stack.popLast() {
                 try taskHandle?.checkCancellation()
-                apply(value, to: item)
+                guard let names = try? fileManager.contentsOfDirectory(atPath: directory) else { continue }
+                for name in names {
+                    let childPath = directory.hasSuffix("/") ? directory + name : directory + "/" + name
+                    var childInfo = stat()
+                    guard lstat(childPath, &childInfo) == 0 else { continue }
+                    targets.append(childPath)
+                    if (childInfo.st_mode & S_IFMT) == S_IFDIR {
+                        stack.append(childPath)
+                    }
+                }
             }
         }
+        guard !targets.isEmpty else { return }
+        if targets.count < 64 {
+            for path in targets {
+                try taskHandle?.checkCancellation()
+                apply(value, toPath: path)
+            }
+            return
+        }
+        let workerCount = min(max(1, ProcessInfo.processInfo.activeProcessorCount), 8, targets.count)
+        let chunkSize = (targets.count + workerCount - 1) / workerCount
+        let allTargets = targets
+        DispatchQueue.concurrentPerform(iterations: workerCount) { worker in
+            let start = worker * chunkSize
+            let end = min(start + chunkSize, allTargets.count)
+            guard start < end else { return }
+            for index in start..<end {
+                if index & 63 == 0, taskHandle?.isCancelled == true { return }
+                apply(value, toPath: allTargets[index])
+            }
+        }
+        try taskHandle?.checkCancellation()
     }
 
-    private static func apply(_ value: Data, to url: URL) {
-        url.withUnsafeFileSystemRepresentation { path in
-            guard let path else { return }
+    private static func apply(_ value: Data, toPath path: String) {
+        path.withCString { cPath in
             _ = value.withUnsafeBytes { bytes in
-                setxattr(path, quarantineAttribute, bytes.baseAddress, bytes.count, 0, XATTR_NOFOLLOW)
+                setxattr(cPath, quarantineAttribute, bytes.baseAddress, bytes.count, 0, XATTR_NOFOLLOW)
             }
         }
-    }
-
-    private static func isSymbolicLink(_ url: URL) -> Bool {
-        var info = stat()
-        return lstat(url.path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFLNK
     }
 }

@@ -402,13 +402,149 @@ public sealed partial class ArchiveDocumentViewModel : INotifyPropertyChanged, I
         return result;
     }
 
+    /// <summary>
+    /// Runs a potentially long operation outside the password dialog, using only a bounded fast probe
+    /// (FastZip header check or &lt;= 32 MiB 7-Zip probe) inside the prompt so multi-GB work never
+    /// stalls behind "正在验证密码…" without a visible progress bar.
+    /// </summary>
+    private async Task<T> ExecuteLongOperationWithPasswordAsync<T>(
+        string archivePath,
+        string displayName,
+        IReadOnlyList<ArchiveEntry> targetEntries,
+        CodePageOption codePage,
+        ArchiveMetadata? listedArchive,
+        ArchiveTaskHandle? taskHandle,
+        Func<string?, CancellationToken, Task<T>> operation,
+        PasswordPrompt? passwordPrompt = null,
+        CancellationToken cancellationToken = default)
+    {
+        var frame = CurrentFrame;
+        string? password = frame?.Password;
+        var candidates = string.IsNullOrEmpty(password) ? OuterLayerPasswords(frame) : new List<string>();
+        bool triedOuterPassword = false;
+
+        var encryptedFiles = targetEntries.Where(e => !e.IsDirectory && e.IsEncrypted).ToList();
+        var smallest = encryptedFiles.MinBy(e => (e.Size, e.PackedSize ?? 0));
+        var targetPaths = encryptedFiles.Count > 0 ? encryptedFiles.Select(e => e.Path).ToList() : null;
+
+        async Task BoundedProbeAsync(string? candidate, CancellationToken token)
+        {
+            if (smallest is null) return;
+            var fast = await FastZipExtractor.Shared.TryVerifyPasswordAsync(
+                archivePath, candidate, codePage, skipMacJunk: false, taskHandle, token, listedArchive, targetPaths);
+            switch (fast)
+            {
+                case FastZipVerifyResult.Verified:
+                    return;
+                case FastZipVerifyResult.PasswordRequired:
+                    throw ArchiveEngineException.PasswordRequired();
+                case FastZipVerifyResult.WrongPassword:
+                    throw ArchiveEngineException.WrongPassword();
+                case FastZipVerifyResult.FallbackToSevenZip:
+                    if (string.IsNullOrEmpty(candidate))
+                        throw ArchiveEngineException.PasswordRequired();
+                    if (smallest.Size <= 32UL * 1024 * 1024)
+                    {
+                        await SevenZipEngine.Shared.VerifyEntryPasswordAsync(
+                            archivePath, smallest.Path, candidate, codePage, null, taskHandle, token);
+                    }
+                    return;
+            }
+        }
+
+        async Task<string> PromptAsync(bool isRetry, bool allowProbe)
+        {
+            var prompt = passwordPrompt ?? PasswordPromptHandler;
+            if (prompt is null) throw ArchiveEngineException.PasswordRequired();
+            var entered = await prompt(
+                isRetry ? L10n.S("密码错误，请重试") : L10n.S("输入加密压缩包密码"),
+                L10n.F("正在处理「%@」", displayName),
+                isRetry,
+                async (candidate, token) =>
+                {
+                    if (string.IsNullOrEmpty(candidate)) throw ArchiveEngineException.PasswordRequired();
+                    if (allowProbe) await BoundedProbeAsync(candidate, token);
+                },
+                cancellationToken);
+            if (entered is null) throw ArchiveEngineException.Cancelled();
+            return entered;
+        }
+
+        // Fast upfront probe avoids spawning a full extraction just to discover missing/wrong password.
+        if (smallest is not null)
+        {
+            while (true)
+            {
+                try
+                {
+                    await BoundedProbeAsync(password, cancellationToken);
+                    break;
+                }
+                catch (ArchiveEngineException ex) when (ArchivePasswordAttempt.IsPasswordError(ex))
+                {
+                    if (candidates.Count > 0)
+                    {
+                        password = candidates[0];
+                        candidates.RemoveAt(0);
+                        triedOuterPassword = true;
+                        continue;
+                    }
+                    bool isRetry = ex.Kind == ArchiveEngineErrorKind.WrongPassword && !triedOuterPassword && !string.IsNullOrEmpty(password);
+                    password = await PromptAsync(isRetry, allowProbe: true);
+                    break;
+                }
+            }
+        }
+
+        bool hadUnverifiedFallback = false;
+        while (true)
+        {
+            if (cancellationToken.IsCancellationRequested) throw ArchiveEngineException.Cancelled();
+            taskHandle?.CheckCancellation();
+            try
+            {
+                var result = await operation(password, cancellationToken);
+                if (frame is not null && !string.IsNullOrEmpty(password)) RememberPassword(frame, [], password);
+                return result;
+            }
+            catch (ArchiveEngineException ex) when (ArchivePasswordAttempt.IsPasswordError(ex))
+            {
+                if (candidates.Count > 0)
+                {
+                    password = candidates[0];
+                    candidates.RemoveAt(0);
+                    triedOuterPassword = true;
+                    continue;
+                }
+                if (ex.Kind == ArchiveEngineErrorKind.WrongPassword) hadUnverifiedFallback = true;
+                bool isRetry = ex.Kind == ArchiveEngineErrorKind.WrongPassword && !triedOuterPassword && !string.IsNullOrEmpty(password);
+                password = await PromptAsync(isRetry, allowProbe: !hadUnverifiedFallback);
+            }
+        }
+    }
+
+    private static void ClearDirectoryContents(string directory)
+    {
+        try
+        {
+            var longDir = WindowsPathSanitizer.ToLongPath(directory);
+            if (!Directory.Exists(longDir)) return;
+            foreach (var item in Directory.EnumerateFileSystemEntries(longDir))
+            {
+                if (Directory.Exists(item)) WindowsPathSanitizer.SafeDeleteDirectory(item);
+                else WindowsPathSanitizer.SafeDeleteFile(item);
+            }
+        }
+        catch { }
+    }
+
     public enum DrillOutcome { Entered, NotArchive, Failed }
 
     public async Task<DrillOutcome> DrillIntoNestedEntryAsync(ArchiveEntry entry)
     {
         var originalFrame = CurrentFrame;
         if (originalFrame is null || entry.IsDirectory) return DrillOutcome.Failed;
-        if (!TryBeginTask(L10n.F("正在进入嵌套压缩包：%@", entry.Name), 0, entry.Name, out var handle, out var taskId))
+        if (!TryBeginTask(L10n.F("正在进入嵌套压缩包：%@", entry.Name), -1, entry.Name, out var handle, out var taskId))
         {
             return DrillOutcome.Failed;
         }
@@ -419,21 +555,34 @@ public sealed partial class ArchiveDocumentViewModel : INotifyPropertyChanged, I
         {
             scratch = NestedWorkspaceManager.Shared.AllocateScratchDirectory(entry.Size);
             var currentArchivePath = originalFrame.ArchivePath;
-            await ExecuteWithPasswordRetryAsync(entry.Name, async (pwd, token) =>
-            {
-                await SevenZipEngine.Shared.ExtractEntriesAsync(
-                    currentArchivePath,
-                    entries: [entry.Path],
-                    destinationDirectory: scratch,
-                    password: pwd,
-                    codePage: _codePage,
-                    skipMacJunk: false,
-                    keepDirectoryStructure: false,
-                    totalExpectedBytes: entry.Size,
-                    taskHandle: handle,
-                    onProgress: p => ReportTaskProgress(taskId, p), cancellationToken: token);
-                return true;
-            });
+            var frameMetadata = _metadata;
+            await ExecuteLongOperationWithPasswordAsync(
+                currentArchivePath, entry.Name, [entry], _codePage, frameMetadata, handle,
+                async (pwd, token) =>
+                {
+                    // Clear any leftover file from a failed password attempt so provenance marks new files cleanly.
+                    ClearDirectoryContents(scratch);
+                    var destFile = Path.Combine(scratch, WindowsPathSanitizer.SanitizeSegment(entry.Name));
+                    bool usedFast = await FastZipExtractor.Shared.TryExtractSingleFileAsync(
+                        currentArchivePath, entry.Path, destFile, pwd, _codePage, frameMetadata,
+                        propagateProvenance: true, taskHandle: handle,
+                        onProgress: p => ReportTaskProgress(taskId, p), ct: token);
+                    if (!usedFast)
+                    {
+                        await SevenZipEngine.Shared.ExtractEntriesAsync(
+                            currentArchivePath,
+                            entries: [entry.Path],
+                            destinationDirectory: scratch,
+                            password: pwd,
+                            codePage: _codePage,
+                            skipMacJunk: false,
+                            keepDirectoryStructure: false,
+                            totalExpectedBytes: entry.Size,
+                            taskHandle: handle,
+                            onProgress: p => ReportTaskProgress(taskId, p), cancellationToken: token);
+                    }
+                    return true;
+                });
 
             var extractedFiles = Directory.GetFiles(scratch);
             if (extractedFiles.Length != 1)
@@ -627,9 +776,10 @@ public sealed partial class ArchiveDocumentViewModel : INotifyPropertyChanged, I
     public async Task<string?> ExtractSelectedEntriesAsync(IReadOnlyList<ArchiveEntry> selected, string destinationDirectory)
     {
         if (CurrentFrame is null || selected.Count == 0) return null;
-        if (!TryBeginTask(L10n.S("正在解压"), 0, string.Empty, out var handle, out var taskId)) return null;
+        if (!TryBeginTask(L10n.S("正在解压"), -1, string.Empty, out var handle, out var taskId)) return null;
         var archivePath = CurrentFrame.ArchivePath;
         var displayName = CurrentFrame.DisplayName;
+        var frameMetadata = _metadata;
 
         // Expand directories into their full entry list so SmartExtractService validates every path safely
         var expandedPaths = new HashSet<string>(ExpandSelectedPaths(selected), StringComparer.Ordinal);
@@ -638,8 +788,9 @@ public sealed partial class ArchiveDocumentViewModel : INotifyPropertyChanged, I
 
         try
         {
-            var outPath = await ExecuteWithPasswordRetryAsync(displayName, (pwd, token) =>
-                SmartExtractService.Shared.ExtractSelectedEntriesAsync(
+            var outPath = await ExecuteLongOperationWithPasswordAsync(
+                archivePath, displayName, entriesToExtract, _codePage, frameMetadata, handle,
+                (pwd, token) => SmartExtractService.Shared.ExtractSelectedEntriesAsync(
                     archivePath,
                     entriesToExtract,
                     destinationDirectory,
@@ -782,61 +933,67 @@ public sealed partial class ArchiveDocumentViewModel : INotifyPropertyChanged, I
     public async Task<(string? ScratchDir, IReadOnlyList<string> StagedPaths)> StageDragOutSnapshotAsync(DragOutSnapshot snapshot)
     {
         if (snapshot.SelectedEntries.Count == 0) return (null, Array.Empty<string>());
-        if (!TryBeginTask(L10n.S("正在拖出提取"), 0, snapshot.Label, out var handle, out var taskToken, out var taskId))
+        if (!TryBeginTask(L10n.S("正在拖出提取"), -1, snapshot.Label, out var handle, out var taskToken, out var taskId))
         {
             return (null, Array.Empty<string>());
         }
 
         string? scratch = null;
+        var dragMetadata = string.Equals(CurrentFrame?.ArchivePath, snapshot.ArchivePath, StringComparison.OrdinalIgnoreCase)
+            ? _metadata : null;
         try
         {
             SmartExtractService.ValidateEntryPaths(snapshot.ExpandedEntries);
             bool flatten = !snapshot.SelectedEntries.Any(e => e.IsDirectory);
-            await ExecuteWithPasswordRetryAsync(snapshot.DisplayName, async (pwd, token) =>
-            {
-                // A failed password attempt may have written some files. Never drag those out as duplicates.
-                if (scratch is not null) NestedWorkspaceManager.Shared.ReleaseScratchDirectory(scratch);
-                scratch = NestedWorkspaceManager.Shared.AllocateScratchDirectory(requiredBytes: snapshot.TotalBytes);
+            await ExecuteLongOperationWithPasswordAsync(
+                snapshot.ArchivePath, snapshot.DisplayName, snapshot.ExpandedEntries, snapshot.CodePage, dragMetadata, handle,
+                async (pwd, token) =>
+                {
+                    // A failed password attempt may have written some files. Never drag those out as duplicates.
+                    if (scratch is not null) NestedWorkspaceManager.Shared.ReleaseScratchDirectory(scratch);
+                    scratch = NestedWorkspaceManager.Shared.AllocateScratchDirectory(requiredBytes: snapshot.TotalBytes);
 
-                if (flatten)
-                {
-                    await SevenZipEngine.Shared.ExtractEntriesAsync(
-                        snapshot.ArchivePath,
-                        entries: snapshot.ExpandedPaths,
-                        destinationDirectory: scratch,
-                        password: pwd,
-                        codePage: snapshot.CodePage,
-                        skipMacJunk: snapshot.SkipMacJunk,
-                        keepDirectoryStructure: false,
-                        taskHandle: handle,
-                        onProgress: p => ReportTaskProgress(taskId, p),
-                        cancellationToken: token,
-                        renameCollisions: snapshot.ExpandedPaths.Count > 1);
-                }
-                else
-                {
-                    string stageRoot = Path.Combine(scratch, "_stage");
-                    Directory.CreateDirectory(stageRoot);
-                    if (snapshot.ExpandedPaths.Count > 0)
+                    if (flatten)
                     {
                         await SevenZipEngine.Shared.ExtractEntriesAsync(
                             snapshot.ArchivePath,
                             entries: snapshot.ExpandedPaths,
-                            destinationDirectory: stageRoot,
+                            destinationDirectory: scratch,
                             password: pwd,
                             codePage: snapshot.CodePage,
                             skipMacJunk: snapshot.SkipMacJunk,
-                            keepDirectoryStructure: true,
+                            keepDirectoryStructure: false,
+                            totalExpectedBytes: snapshot.TotalBytes,
                             taskHandle: handle,
                             onProgress: p => ReportTaskProgress(taskId, p),
-                            cancellationToken: token);
+                            cancellationToken: token,
+                            renameCollisions: snapshot.ExpandedPaths.Count > 1);
                     }
-                    SmartExtractService.ValidateStagedDirectory(stageRoot, handle);
-                    PromoteSelectedEntriesToScratchRoot(snapshot, stageRoot, scratch, handle);
-                    WindowsPathSanitizer.SafeDeleteDirectory(stageRoot);
-                }
-                return true;
-            }, cancellationToken: taskToken);
+                    else
+                    {
+                        string stageRoot = Path.Combine(scratch, "_stage");
+                        Directory.CreateDirectory(stageRoot);
+                        if (snapshot.ExpandedPaths.Count > 0)
+                        {
+                            await SevenZipEngine.Shared.ExtractEntriesAsync(
+                                snapshot.ArchivePath,
+                                entries: snapshot.ExpandedPaths,
+                                destinationDirectory: stageRoot,
+                                password: pwd,
+                                codePage: snapshot.CodePage,
+                                skipMacJunk: snapshot.SkipMacJunk,
+                                keepDirectoryStructure: true,
+                                totalExpectedBytes: snapshot.TotalBytes,
+                                taskHandle: handle,
+                                onProgress: p => ReportTaskProgress(taskId, p),
+                                cancellationToken: token);
+                        }
+                        SmartExtractService.ValidateStagedDirectory(stageRoot, handle);
+                        PromoteSelectedEntriesToScratchRoot(snapshot, stageRoot, scratch, handle);
+                        WindowsPathSanitizer.SafeDeleteDirectory(stageRoot);
+                    }
+                    return true;
+                }, cancellationToken: taskToken);
 
             ArgumentNullException.ThrowIfNull(scratch);
             SmartExtractService.ValidateStagedDirectory(scratch, handle);
@@ -1024,18 +1181,21 @@ public sealed partial class ArchiveDocumentViewModel : INotifyPropertyChanged, I
     public async Task<IntegrityTestReport?> TestIntegrityAsync()
     {
         if (CurrentFrame is null) return null;
-        if (!TryBeginTask(L10n.S("正在验证压缩包"), 0, string.Empty, out var handle, out var taskId)) return null;
+        if (!TryBeginTask(L10n.S("正在验证压缩包"), -1, string.Empty, out var handle, out var taskId)) return null;
         var archivePath = CurrentFrame.ArchivePath;
         var displayName = CurrentFrame.DisplayName;
+        var frameMetadata = _metadata;
+        var entriesSnapshot = _allEntries.ToList();
         try
         {
             ulong total = 0;
-            foreach (var e in _allEntries)
+            foreach (var e in entriesSnapshot)
             {
                 if (!e.IsDirectory) total = total > ulong.MaxValue - e.Size ? ulong.MaxValue : total + e.Size;
             }
-            var report = await ExecuteWithPasswordRetryAsync(displayName, (pwd, token) =>
-                SevenZipEngine.Shared.TestIntegrityAsync(
+            var report = await ExecuteLongOperationWithPasswordAsync(
+                archivePath, displayName, entriesSnapshot, _codePage, frameMetadata, handle,
+                (pwd, token) => SevenZipEngine.Shared.TestIntegrityAsync(
                     archivePath, pwd, totalExpectedBytes: total,
                     taskHandle: handle, onProgress: p => ReportTaskProgress(taskId, p), cancellationToken: token));
 

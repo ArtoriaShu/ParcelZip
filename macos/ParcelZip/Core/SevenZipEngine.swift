@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 public final class ArchiveTaskHandle: @unchecked Sendable {
@@ -43,6 +44,8 @@ public final class SevenZipEngine: @unchecked Sendable {
     private var recentZipListing: (
         url: URL, identity: FastZipExtractor.IndexIdentity, metadata: ArchiveMetadata, entries: [ArchiveEntry]
     )?
+    private static let polyglotCacheLock = NSLock()
+    private static nonisolated(unsafe) var polyglotCache: [String: (identity: FastZipExtractor.IndexIdentity, result: PolyglotDetectionResult?)] = [:]
 
     public var binaryURL: URL? {
         let bundle = Bundle.main
@@ -567,26 +570,36 @@ public final class SevenZipEngine: @unchecked Sendable {
         }
     }
 
-    public func deleteEntries(from archiveURL: URL, entryPaths: [String], password: String? = nil) async throws {
-        try await ArchiveProcess.perform { handle in
+    public func deleteEntries(
+        from archiveURL: URL, entryPaths: [String], password: String? = nil,
+        taskHandle: ArchiveTaskHandle? = nil, onProgress: (@Sendable (ArchiveTaskProgress) -> Void)? = nil
+    ) async throws {
+        try await ArchiveProcess.perform(handle: taskHandle) { handle in
             guard !entryPaths.isEmpty else { return }
             let list = try Self.makeListFile(entryPaths)
             defer { try? FileManager.default.removeItem(at: list) }
             let transport = PasswordTransport.forWrite(password)
-            let switches = ["d", "-y", "-spd", "-ssc", "-scsUTF-8"] + transport.flags
+            let progress = onProgress.map { ArchiveProgressReporter(title: L10n.f("正在删除 %d 个项目", entryPaths.count), callback: $0) }
+            let switches = ["d", "-y", "-bsp1", "-spd", "-ssc", "-scsUTF-8"] + transport.flags
             let result = try self.run(switches + [archiveURL.standardizedFileURL.path, "@\(list.standardizedFileURL.path)"],
-                                      handle: handle, stdinPassword: transport.stdin)
+                                      handle: handle, progress: progress, stdinPassword: transport.stdin)
             try result.checkSuccess(password: password)
+            progress?.finish()
         }
     }
 
-    public func renameEntry(in archiveURL: URL, oldPath: String, newPath: String, password: String? = nil) async throws {
-        try await ArchiveProcess.perform { handle in
+    public func renameEntry(
+        in archiveURL: URL, oldPath: String, newPath: String, password: String? = nil,
+        taskHandle: ArchiveTaskHandle? = nil, onProgress: (@Sendable (ArchiveTaskProgress) -> Void)? = nil
+    ) async throws {
+        try await ArchiveProcess.perform(handle: taskHandle) { handle in
             let transport = PasswordTransport.forWrite(password)
-            let switches = ["rn", "-y", "-spd", "-ssc"] + transport.flags
+            let progress = onProgress.map { ArchiveProgressReporter(title: L10n.f("正在重命名为 %@", (newPath as NSString).lastPathComponent), callback: $0) }
+            let switches = ["rn", "-y", "-bsp1", "-spd", "-ssc"] + transport.flags
             let result = try self.run(switches + ["--", archiveURL.standardizedFileURL.path, oldPath, newPath], handle: handle,
-                                      stdinPassword: transport.stdin)
+                                      progress: progress, stdinPassword: transport.stdin)
             try result.checkSuccess(password: password)
+            progress?.finish()
         }
     }
 
@@ -638,7 +651,21 @@ public final class SevenZipEngine: @unchecked Sendable {
 
     private static func detectForRead(_ url: URL, explicitType: DetectedArchiveType?) -> PolyglotDetectionResult? {
         guard explicitType == nil || explicitType == .zip else { return nil }
-        let detection = PolyglotDetector.detect(url: url)
+        let path = url.standardizedFileURL.path
+        let identity = FastZipExtractor.IndexIdentity.readArchive(at: url)
+        let detection: PolyglotDetectionResult?
+        if let identity, let cached = polyglotCacheLock.withLock({ polyglotCache[path] }), cached.identity == identity {
+            detection = cached.result
+        } else {
+            let computed = PolyglotDetector.detect(url: url)
+            if let identity, FastZipExtractor.IndexIdentity.readArchive(at: url) == identity {
+                polyglotCacheLock.withLock {
+                    if polyglotCache.count >= 64 { polyglotCache.removeAll(keepingCapacity: true) }
+                    polyglotCache[path] = (identity, computed)
+                }
+            }
+            detection = computed
+        }
         return explicitType == nil || detection?.archiveType == explicitType ? detection : nil
     }
 
@@ -1269,31 +1296,70 @@ enum ArchiveProcess {
         }
 
         // Each reader is confined to a single worker until that worker finishes.
+        // Use POSIX `read(2)` instead of `FileHandle.read(upToCount:)` because Foundation loops
+        // until the full requested count or EOF, which starves `-bsp1` progress updates on pipes.
         func read(from file: FileHandle, progress: ArchiveProgressReporter? = nil) throws {
+            let fd = file.fileDescriptor
+            var buffer = [UInt8](repeating: 0, count: isProgressStream ? 4_096 : 65_536)
             var pending = Data()
-            while let data = try file.read(upToCount: 65_536), !data.isEmpty {
+            var lastProvisionalLine: String?
+            while true {
+                let n = buffer.withUnsafeMutableBytes { raw -> ssize_t in
+                    guard let base = raw.baseAddress else { return 0 }
+                    return Darwin.read(fd, base, raw.count)
+                }
+                if n < 0 {
+                    if errno == EINTR { continue }
+                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                }
+                if n == 0 { break }
                 if !isProgressStream {
-                    captured.append(data)
+                    captured.append(buffer, count: n)
                     continue
                 }
-                var start = data.startIndex
-                for index in data.indices {
-                    let byte = data[index]
+                var start = 0
+                for index in 0..<n {
+                    let byte = buffer[index]
                     guard byte == 8 || byte == 10 || byte == 13 else { continue }
-                    pending.append(contentsOf: data[start..<index])
+                    if index > start {
+                        pending.append(contentsOf: buffer[start..<index])
+                    }
                     start = index + 1
                     if !pending.isEmpty {
                         let line = String(decoding: pending, as: UTF8.self)
-                        if progress?.consume(line) != true && !line.trimmingCharacters(in: .whitespaces).isEmpty {
+                        let alreadyEmitted = (lastProvisionalLine == line)
+                        let consumed = alreadyEmitted || (progress?.consume(line) == true)
+                        if !consumed && !line.trimmingCharacters(in: .whitespaces).isEmpty {
                             captured.append(pending)
                             captured.append(10)
                         }
                         pending.removeAll(keepingCapacity: true)
+                        lastProvisionalLine = nil
                     }
                 }
-                pending.append(contentsOf: data[start...])
+                if start < n {
+                    pending.append(contentsOf: buffer[start..<n])
+                    // 7-Zip writes progress updates like `\b...\b 42% - file` without a trailing delimiter.
+                    // Emit a provisional update without clearing `pending`, so split reads never leak fragments.
+                    if let progress, !pending.isEmpty, pending.contains(0x25) {
+                        let line = String(decoding: pending, as: UTF8.self)
+                        if line != lastProvisionalLine, progress.consume(line) {
+                            lastProvisionalLine = line
+                        }
+                    }
+                }
             }
-            captured.append(pending)
+            if !pending.isEmpty {
+                if isProgressStream {
+                    let line = String(decoding: pending, as: UTF8.self)
+                    let consumed = (lastProvisionalLine == line) || (progress?.consume(line) == true)
+                    if !consumed && !line.trimmingCharacters(in: .whitespaces).isEmpty {
+                        captured.append(pending)
+                    }
+                } else {
+                    captured.append(pending)
+                }
+            }
         }
     }
 }

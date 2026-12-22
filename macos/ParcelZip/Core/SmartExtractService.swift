@@ -49,7 +49,15 @@ public final class SmartExtractService: @unchecked Sendable {
         let fileManager = FileManager.default
         let targetParent = plan.parent.standardizedFileURL
         try fileManager.createDirectory(at: targetParent, withIntermediateDirectories: true)
-        if expectedBytes > 0 {
+        var sameVolumePreparedMove = false
+        if let preparedFile {
+            var srcStat = stat()
+            var dstStat = stat()
+            if stat(preparedFile.url.path, &srcStat) == 0 && stat(targetParent.path, &dstStat) == 0 {
+                sameVolumePreparedMove = (srcStat.st_dev == dstStat.st_dev)
+            }
+        }
+        if expectedBytes > 0 && !sameVolumePreparedMove {
             let space = NestedWorkspaceManager.shared.checkDiskSpace(requiredBytes: expectedBytes, at: targetParent)
             guard space.isSufficient else {
                 throw ArchiveEngineError.insufficientDiskSpace(required: space.requiredBytes, available: space.availableBytes)
@@ -119,7 +127,7 @@ public final class SmartExtractService: @unchecked Sendable {
         }
         let counts = try Self.validateStagedItems(items, taskHandle: taskHandle)
         try Self.checkCancellation(taskHandle)
-        let published = try Self.publish(items, in: targetParent, policy: conflictPolicy, sourceArchiveURL: effectiveArchiveURL, removeStaging: &removeStaging)
+        let published = try Self.publish(items, in: targetParent, policy: conflictPolicy, sourceArchiveURL: effectiveArchiveURL, taskHandle: taskHandle, removeStaging: &removeStaging)
         let outputURL = plan.revealSingleItem && published.count == 1 ? published[0].destination : targetParent
         let extractedFileCount = published.reduce(0) { total, item in
             total + (item.skipped ? 0 : item.merged ? item.mergedFileCount : counts[item.source, default: 0])
@@ -190,7 +198,7 @@ public final class SmartExtractService: @unchecked Sendable {
             }
         _ = try Self.validateStagedItems(items, taskHandle: taskHandle)
         try Self.checkCancellation(taskHandle)
-        _ = try Self.publish(items, in: targetParent, policy: conflictPolicy, sourceArchiveURL: archiveURL, removeStaging: &removeStaging)
+        _ = try Self.publish(items, in: targetParent, policy: conflictPolicy, sourceArchiveURL: archiveURL, taskHandle: taskHandle, removeStaging: &removeStaging)
         return targetParent
     }
 
@@ -690,10 +698,11 @@ public final class SmartExtractService: @unchecked Sendable {
 
     private static func publish(
         _ items: [PublicationItem], in parent: URL, policy: ExtractConflictPolicy,
-        sourceArchiveURL: URL? = nil, removeStaging: inout Bool
+        sourceArchiveURL: URL? = nil, taskHandle: ArchiveTaskHandle? = nil, removeStaging: inout Bool
     ) throws -> [Publication] {
         // Extracted items inherit the downloaded archive's quarantine flag so Gatekeeper still inspects them.
-        try DownloadProvenance.propagate(from: sourceArchiveURL, to: items.map(\.source))
+        try DownloadProvenance.propagate(from: sourceArchiveURL, to: items.map(\.source), taskHandle: taskHandle)
+        try checkCancellation(taskHandle)
         var context = PublishContext(policy: policy, sourceArchiveURL: sourceArchiveURL)
         var published: [Publication] = []
         do {
