@@ -415,18 +415,35 @@ public enum PolyglotDetector {
                         }
                     }
 
-                    // Basic sanity check: Central Directory must fit within file
-                    if finalCdSize <= eocdAbs {
-                        return ZipTailInfo(
-                            eocdAbsOffset: eocdAbs,
-                            archiveEndOffset: archiveEnd,
-                            trailingGarbage: trailing,
-                            cdSize: finalCdSize,
-                            cdOffsetField: finalCdOffset,
-                            isZip64: isZip64,
-                            zip64EocdActualPos: z64EocdActualPos,
-                            zip64EocdOffsetField: z64EocdOffsetField
-                        )
+                    let anchorAbs = z64EocdActualPos ?? eocdAbs
+                    // Basic sanity check: Central Directory must fit within file and begin with PK\x01\x02
+                    if finalCdSize <= anchorAbs {
+                        var cdValid = true
+                        if finalCdSize > 0 {
+                            let cdStartAbs = anchorAbs - finalCdSize
+                            var cdSig: [UInt8] = []
+                            if (try? fileHandle.seek(toOffset: cdStartAbs)) != nil,
+                               let sigData = try? fileHandle.read(upToCount: 4),
+                               sigData.count == 4 {
+                                cdSig = [UInt8](sigData)
+                            }
+                            if cdSig.count < 4 ||
+                               cdSig[0] != 0x50 || cdSig[1] != 0x4B || cdSig[2] != 0x01 || cdSig[3] != 0x02 {
+                                cdValid = false
+                            }
+                        }
+                        if cdValid {
+                            return ZipTailInfo(
+                                eocdAbsOffset: eocdAbs,
+                                archiveEndOffset: archiveEnd,
+                                trailingGarbage: trailing,
+                                cdSize: finalCdSize,
+                                cdOffsetField: finalCdOffset,
+                                isZip64: isZip64,
+                                zip64EocdActualPos: z64EocdActualPos,
+                                zip64EocdOffsetField: z64EocdOffsetField
+                            )
+                        }
                     }
                 }
             }

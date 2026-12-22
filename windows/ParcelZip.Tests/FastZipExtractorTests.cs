@@ -215,8 +215,7 @@ public sealed class FastZipExtractorTests : IDisposable
 
     [Theory]
     [InlineData("method")]
-    [InlineData("code-page")]
-    [InlineData("legacy-name")]
+    [InlineData("invalid-encoding")]
     [InlineData("split")]
     [InlineData("strong-encryption")]
     [InlineData("unix-link")]
@@ -240,7 +239,7 @@ public sealed class FastZipExtractorTests : IDisposable
         switch (problem)
         {
             case "method": Write16(bytes, secondCentral + 10, 9); break;
-            case "legacy-name":
+            case "invalid-encoding":
                 Write16(bytes, secondCentral + 8, 0);
                 bytes[secondCentral + 46] = 0xE9;
                 break;
@@ -252,7 +251,7 @@ public sealed class FastZipExtractorTests : IDisposable
         File.WriteAllBytes(path, bytes);
 
         var destination = Path.Combine(_workDir, "out");
-        var codePage = problem == "code-page" ? CodePageOption.ShiftJis : CodePageOption.Auto;
+        var codePage = problem == "invalid-encoding" ? CodePageOption.Utf8 : CodePageOption.Auto;
         Assert.False(await ExtractAsync(path, destination, codePage: codePage));
         Assert.False(Directory.Exists(destination));
     }
@@ -481,7 +480,7 @@ public sealed class FastZipExtractorTests : IDisposable
 
         Assert.Equal(FastZipVerifyResult.Verified, await VerifyAsync(path, Password));
         Assert.Equal(FastZipVerifyResult.WrongPassword, await VerifyAsync(path, "incorrect"));
-        Assert.Equal(FastZipVerifyResult.FallbackToSevenZip, await VerifyAsync(path, Password, CodePageOption.Utf8));
+        Assert.Equal(FastZipVerifyResult.Verified, await VerifyAsync(path, Password, CodePageOption.Utf8));
 
         await SevenZipEngine.Shared.VerifyEntryPasswordAsync(
             path, Path.GetFileName(tiny), Password, CodePageOption.Utf8, null, null, default);
@@ -629,6 +628,99 @@ public sealed class FastZipExtractorTests : IDisposable
         var later = Path.Combine(_workDir, "later-preview.txt");
         await SevenZipEngine.Shared.ExtractSingleFileToTempAsync(path, "later.txt", later, maxOutputBytes: 3);
         Assert.Equal("TWO", File.ReadAllText(later));
+    }
+
+    [Fact]
+    public async Task LegacyGbkAndShiftJisZipUseFastExtractionAndDeferNativeListing()
+    {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        var gbk = Encoding.GetEncoding(936);
+        var sjis = Encoding.GetEncoding(932);
+
+        var gbkPath = Path.Combine(_workDir, "legacy_gbk.zip");
+        WriteRawLegacyZip(gbkPath, [
+            (gbk.GetBytes("报告/2024年度总结.txt"), "gbk-body"u8.ToArray()),
+            (gbk.GetBytes("说明文档.txt"), "readme"u8.ToArray())
+        ]);
+        var gbkMeta = new ArchiveMetadata(gbkPath, "zip", (ulong)new FileInfo(gbkPath).Length, 0);
+        Assert.Null(FastZipExtractor.Shared.TryList(gbkMeta, new ArchiveTaskHandle()));
+
+        var gbkOut = Path.Combine(_workDir, "gbk_out");
+        Assert.True(await ExtractAsync(gbkPath, gbkOut, codePage: CodePageOption.Auto));
+        Assert.Equal("gbk-body", File.ReadAllText(Path.Combine(gbkOut, "报告", "2024年度总结.txt")));
+        Assert.Equal("readme", File.ReadAllText(Path.Combine(gbkOut, "说明文档.txt")));
+
+        var sjisPath = Path.Combine(_workDir, "legacy_sjis.zip");
+        WriteRawLegacyZip(sjisPath, [
+            (sjis.GetBytes("資料/テスト結果.txt"), "sjis-body"u8.ToArray())
+        ]);
+        var sjisAutoOut = Path.Combine(_workDir, "sjis_auto_out");
+        Assert.True(await ExtractAsync(sjisPath, sjisAutoOut, codePage: CodePageOption.Auto));
+        Assert.Equal("sjis-body", File.ReadAllText(Path.Combine(sjisAutoOut, "資料", "テスト結果.txt")));
+
+        var sjisExplicitOut = Path.Combine(_workDir, "sjis_explicit_out");
+        Assert.True(await ExtractAsync(sjisPath, sjisExplicitOut, codePage: CodePageOption.ShiftJis));
+        Assert.Equal("sjis-body", File.ReadAllText(Path.Combine(sjisExplicitOut, "資料", "テスト結果.txt")));
+    }
+
+    private static void WriteRawLegacyZip(string path, IReadOnlyList<(byte[] NameBytes, byte[] Content)> entries)
+    {
+        using var localStream = new MemoryStream();
+        using var localWriter = new BinaryWriter(localStream);
+        using var centralStream = new MemoryStream();
+        using var centralWriter = new BinaryWriter(centralStream);
+
+        foreach (var (nameBytes, content) in entries)
+        {
+            uint localOffset = (uint)localStream.Position;
+            uint crc = ~FastZipExtractor.UpdateCrc(uint.MaxValue, content);
+
+            localWriter.Write(0x04034B50u);
+            localWriter.Write((ushort)20);
+            localWriter.Write((ushort)0); // non-UTF8 legacy flag
+            localWriter.Write((ushort)0); // Store
+            localWriter.Write(0u);
+            localWriter.Write(crc);
+            localWriter.Write((uint)content.Length);
+            localWriter.Write((uint)content.Length);
+            localWriter.Write((ushort)nameBytes.Length);
+            localWriter.Write((ushort)0);
+            localWriter.Write(nameBytes);
+            localWriter.Write(content);
+
+            centralWriter.Write(0x02014B50u);
+            centralWriter.Write((ushort)20);
+            centralWriter.Write((ushort)20);
+            centralWriter.Write((ushort)0);
+            centralWriter.Write((ushort)0);
+            centralWriter.Write(0u);
+            centralWriter.Write(crc);
+            centralWriter.Write((uint)content.Length);
+            centralWriter.Write((uint)content.Length);
+            centralWriter.Write((ushort)nameBytes.Length);
+            centralWriter.Write((ushort)0);
+            centralWriter.Write((ushort)0);
+            centralWriter.Write((ushort)0);
+            centralWriter.Write((ushort)0);
+            centralWriter.Write(0u);
+            centralWriter.Write(localOffset);
+            centralWriter.Write(nameBytes);
+        }
+
+        using var file = File.Create(path);
+        using var output = new BinaryWriter(file);
+        var locals = localStream.ToArray();
+        var centrals = centralStream.ToArray();
+        output.Write(locals);
+        output.Write(centrals);
+        output.Write(0x06054B50u);
+        output.Write((ushort)0);
+        output.Write((ushort)0);
+        output.Write((ushort)entries.Count);
+        output.Write((ushort)entries.Count);
+        output.Write((uint)centrals.Length);
+        output.Write((uint)locals.Length);
+        output.Write((ushort)0);
     }
 
     private static void WritePreviewZip(string path, string entryName, string text)

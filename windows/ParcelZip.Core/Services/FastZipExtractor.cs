@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.IO.Compression;
 using System.Numerics;
 using System.Runtime.CompilerServices;
@@ -41,6 +42,11 @@ public sealed class FastZipExtractor
     private readonly object _indexLock = new();
     private (IndexIdentity Identity, ZipIndex Index)? _recentIndex;
 
+    static FastZipExtractor()
+    {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+    }
+
     public Task<FastZipVerifyResult> TryVerifyPasswordAsync(
         string archivePath, string? password, CodePageOption codePage, bool skipMacJunk, CancellationToken ct) =>
         TryVerifyPasswordAsync(archivePath, password, codePage, skipMacJunk, null, ct, null, null);
@@ -59,7 +65,7 @@ public sealed class FastZipExtractor
             LocalEntry local;
             try
             {
-                var index = GetIndex(archive, taskHandle, ct, listedArchive);
+                var index = GetIndex(archive, codePage, taskHandle, ct, listedArchive);
                 var directory = index.Directory;
                 var entries = index.Entries;
                 HashSet<string>? normalizedTargets = targetEntryPaths is { Count: > 0 }
@@ -183,7 +189,7 @@ public sealed class FastZipExtractor
         {
             using var file = OpenArchive(metadata.FilePath);
             if (!HasSignature(file, 0, LocalSignature)) return null;
-            var index = GetIndex(file, handle, default, metadata);
+            var index = GetIndex(file, CodePageOption.Auto, handle, default, metadata);
             if (!index.StartsAtFirstHeader || !index.Directory.Plain || index.Directory.Zip64 != metadata.IsZip64)
                 return null;
 
@@ -232,7 +238,7 @@ public sealed class FastZipExtractor
     internal bool TryExtractPreview(string archivePath, string entryPath, string destination,
         string? password, CodePageOption codePage, DetectedArchiveType? explicitType, ulong maxBytes, ArchiveTaskHandle handle)
     {
-        if (codePage != CodePageOption.Auto || explicitType is not (null or DetectedArchiveType.Zip) ||
+        if (explicitType is not (null or DetectedArchiveType.Zip) ||
             !HasFastZipPreviewExtension(archivePath) ||
             File.Exists(destination) || Directory.Exists(destination)) return false;
 
@@ -245,7 +251,7 @@ public sealed class FastZipExtractor
             long length = RandomAccess.GetLength(archive);
             if (length < 22 || !HasSignature(archive, 0, LocalSignature)) return false;
             var metadata = new ArchiveMetadata(archivePath, "zip", (ulong)length, 0);
-            var index = GetIndex(archive, handle, default, metadata);
+            var index = GetIndex(archive, codePage, handle, default, metadata);
             var normalizedEntryPath = entryPath.Replace('\\', '/');
             if (!index.StartsAtFirstHeader || !index.EntryPositions.TryGetValue(normalizedEntryPath, out var position) || position < 0)
                 return false;
@@ -292,7 +298,7 @@ public sealed class FastZipExtractor
             LocalEntry local;
             try
             {
-                var index = GetIndex(archive, taskHandle, ct, listedArchive);
+                var index = GetIndex(archive, codePage, taskHandle, ct, listedArchive);
                 var normalized = entryPath.Replace('\\', '/').Trim('/');
                 if (index.EntryPositions.TryGetValue(normalized, out var pos) && pos >= 0)
                 {
@@ -375,7 +381,7 @@ public sealed class FastZipExtractor
             ulong totalBytes;
             try
             {
-                var index = GetIndex(archive, taskHandle, ct, listedArchive);
+                var index = GetIndex(archive, codePage, taskHandle, ct, listedArchive);
                 (items, directories, totalBytes) = PlanExtraction(
                     archive, index.Directory, index.Entries, destination, skipMacJunk, taskHandle, ct);
             }
@@ -475,9 +481,9 @@ public sealed class FastZipExtractor
         });
 
     private static bool CanUseFastPath(CodePageOption codePage, ArchiveMetadata? listedArchive) =>
-        codePage == CodePageOption.Auto && (listedArchive is null ||
-            (!listedArchive.IsSplitVolume &&
-             DetectedArchiveTypeExtensions.FromSevenZipType(listedArchive.ArchiveType) == DetectedArchiveType.Zip));
+        listedArchive is null ||
+        (!listedArchive.IsSplitVolume &&
+         DetectedArchiveTypeExtensions.FromSevenZipType(listedArchive.ArchiveType) == DetectedArchiveType.Zip);
 
     private static bool IsExternalDrive(string path)
     {
@@ -506,7 +512,7 @@ public sealed class FastZipExtractor
     private readonly record struct ExtractionItem(ArchiveEntryInfo Entry, LocalEntry Local, string Path);
     private sealed record ZipIndex(CentralDirectory Directory, List<ArchiveEntryInfo> Entries,
         Dictionary<string, int> EntryPositions, bool StartsAtFirstHeader);
-    private readonly record struct IndexIdentity(ArchiveFileStamp File, ulong PhysicalSize, ulong PayloadOffset);
+    private readonly record struct IndexIdentity(ArchiveFileStamp File, ulong PhysicalSize, ulong PayloadOffset, CodePageOption CodePage);
     internal readonly record struct ArchiveFileStamp(ulong Volume, ulong IdLow, ulong IdHigh, long Size, long Written, long Changed);
 
     [StructLayout(LayoutKind.Sequential)]
@@ -544,12 +550,12 @@ public sealed class FastZipExtractor
         return new ArchiveFileStamp(id.Volume, id.Low, id.High, RandomAccess.GetLength(archive), basic.LastWriteTime, basic.ChangeTime);
     }
 
-    private static IndexIdentity? GetIdentity(SafeFileHandle archive, ArchiveMetadata? metadata) =>
-        GetArchiveStamp(archive) is { } stamp ? new(stamp, metadata?.PhysicalSize ?? 0, metadata?.PayloadOffset ?? 0) : null;
+    private static IndexIdentity? GetIdentity(SafeFileHandle archive, ArchiveMetadata? metadata, CodePageOption codePage) =>
+        GetArchiveStamp(archive) is { } stamp ? new(stamp, metadata?.PhysicalSize ?? 0, metadata?.PayloadOffset ?? 0, codePage) : null;
 
-    private ZipIndex GetIndex(SafeFileHandle archive, ArchiveTaskHandle? handle, CancellationToken ct, ArchiveMetadata? metadata)
+    private ZipIndex GetIndex(SafeFileHandle archive, CodePageOption codePage, ArchiveTaskHandle? handle, CancellationToken ct, ArchiveMetadata? metadata)
     {
-        var identity = GetIdentity(archive, metadata);
+        var identity = GetIdentity(archive, metadata, codePage);
         if (identity is { } observed)
         {
             lock (_indexLock)
@@ -558,10 +564,10 @@ public sealed class FastZipExtractor
             }
         }
 
-        var index = ReadDirectory(archive, handle, ct, metadata);
+        var index = ReadDirectory(archive, codePage, handle, ct, metadata);
         if (identity is { } current)
         {
-            if (GetIdentity(archive, metadata) != current) throw new InvalidDataException("Archive changed while reading its index.");
+            if (GetIdentity(archive, metadata, codePage) != current) throw new InvalidDataException("Archive changed while reading its index.");
             if (index.Entries.Count <= 200_000)
             {
                 lock (_indexLock) _recentIndex = (current, index);
@@ -575,7 +581,7 @@ public sealed class FastZipExtractor
             FileShare.ReadWrite | FileShare.Delete, FileOptions.RandomAccess);
 
     private static ZipIndex ReadDirectory(
-        SafeFileHandle archive, ArchiveTaskHandle? taskHandle, CancellationToken ct, ArchiveMetadata? listedArchive)
+        SafeFileHandle archive, CodePageOption codePage, ArchiveTaskHandle? taskHandle, CancellationToken ct, ArchiveMetadata? listedArchive)
     {
         var directory = FindDirectory(archive, taskHandle, ct, listedArchive);
         using var input = new BufferedStream(new EntryStream(archive, directory.Start, directory.Size), BufferSize);
@@ -583,6 +589,8 @@ public sealed class FastZipExtractor
         var entries = new List<ArchiveEntryInfo>(capacity);
         var entryPositions = new Dictionary<string, int>(capacity, StringComparer.Ordinal);
         bool containsFirstHeader = false;
+        Encoding? explicitLegacyEncoding = TryGetStrictCodePageEncoding(codePage);
+        List<(int Index, byte[] RawBytes, bool IsDirFromAttr)>? pendingAutoLegacy = null;
         var scratch = ArrayPool<byte>.Shared.Rent(EntryFieldsCapacity);
         Span<byte> header = stackalloc byte[46];
         try
@@ -601,15 +609,44 @@ public sealed class FastZipExtractor
 
                 var fields = scratch.AsSpan(0, nameLength + extraLength);
                 input.ReadExactly(fields);
-                var entry = ParseCentralEntry(header, fields[..nameLength], fields[nameLength..], directory.Zip64);
-                var normalizedName = entry.Name.Replace('\\', '/');
-                if (!entryPositions.TryAdd(normalizedName, i)) entryPositions[normalizedName] = -1;
+                var entry = ParseCentralEntry(
+                    header, fields[..nameLength], fields[nameLength..], directory.Zip64,
+                    codePage, explicitLegacyEncoding, out var pendingRawName, out var isDirFromAttr);
+                if (pendingRawName is not null)
+                {
+                    pendingAutoLegacy ??= [];
+                    pendingAutoLegacy.Add((i, pendingRawName, isDirFromAttr));
+                }
+                else
+                {
+                    var normalizedName = entry.Name.Replace('\\', '/');
+                    if (!entryPositions.TryAdd(normalizedName, i)) entryPositions[normalizedName] = -1;
+                }
                 containsFirstHeader |= entry.LocalOffset == 0;
                 entries.Add(entry);
                 if (commentLength > 0) input.ReadExactly(scratch.AsSpan(0, commentLength));
                 remaining -= recordLength;
             }
             Require(remaining == 0);
+            if (pendingAutoLegacy is { Count: > 0 })
+            {
+                var rawNames = new List<byte[]>(pendingAutoLegacy.Count);
+                foreach (var item in pendingAutoLegacy) rawNames.Add(item.RawBytes);
+                var resolvedEncoding = ResolveLegacyEncoding(rawNames, codePage);
+                Require(resolvedEncoding is not null);
+                foreach (var (idx, rawBytes, isDirFromAttr) in pendingAutoLegacy)
+                {
+                    var decodedName = DecodeWithEncoding(rawBytes, resolvedEncoding!);
+                    var existing = entries[idx];
+                    bool isDirectory = decodedName.EndsWith('/') || decodedName.EndsWith('\\') || isDirFromAttr;
+                    if (!WindowsPathSanitizer.IsSafeArchiveRelativePath(decodedName, isDirectory))
+                        throw SmartExtractService.UnsafePath(decodedName);
+                    Require(!isDirectory || existing.Size == 0);
+                    entries[idx] = existing with { Name = decodedName, IsDirectory = isDirectory };
+                    var normalizedName = decodedName.Replace('\\', '/');
+                    if (!entryPositions.TryAdd(normalizedName, idx)) entryPositions[normalizedName] = -1;
+                }
+            }
             return new ZipIndex(directory, entries, entryPositions, directory.BaseOffset == 0 && containsFirstHeader);
         }
         finally
@@ -746,8 +783,11 @@ public sealed class FastZipExtractor
     }
 
     private static ArchiveEntryInfo ParseCentralEntry(
-        ReadOnlySpan<byte> header, ReadOnlySpan<byte> nameBytes, ReadOnlySpan<byte> extras, bool isZip64)
+        ReadOnlySpan<byte> header, ReadOnlySpan<byte> nameBytes, ReadOnlySpan<byte> extras, bool isZip64,
+        CodePageOption codePage, Encoding? explicitLegacyEncoding,
+        out byte[]? pendingAutoLegacyBytes, out bool isDirFromAttr)
     {
+        pendingAutoLegacyBytes = null;
         ushort flags = U16(header[8..]);
         ushort method = U16(header[10..]);
         // Deflate tuning bits, data descriptor, encryption and UTF-8 are understood.
@@ -783,14 +823,17 @@ public sealed class FastZipExtractor
         uint attributes = U32(header[38..]);
         uint unixType = attributes >> 16 & 0xF000;
         Require(unixType is 0 or 0x4000 or 0x8000 && (attributes & (uint)FileAttributes.ReparsePoint) == 0);
+        isDirFromAttr = unixType == 0x4000 || (attributes & 0x10) != 0;
         string name;
         byte[]? rawNameBytes = null;
+        bool hasLegacyName = false;
         if ((flags & Utf8Name) == 0)
         {
             var unicodePath = FindExtra(extras, 0x7075);
             if (!unicodePath.IsEmpty)
             {
                 // Info-ZIP Unicode Path Extra Field: [version(1)][nameCRC32(4)][utf8Name(...)]
+                Require(codePage is CodePageOption.Auto or CodePageOption.Utf8);
                 Require(unicodePath.Length > 5 && unicodePath[0] == 1);
                 uint expectedCrc = U32(unicodePath[1..]);
                 uint actualCrc = ~UpdateCrc(uint.MaxValue, nameBytes);
@@ -799,9 +842,23 @@ public sealed class FastZipExtractor
                 Require(name.Length > 0);
                 rawNameBytes = nameBytes.ToArray();
             }
+            else if (nameBytes.IndexOfAnyInRange((byte)0x80, byte.MaxValue) >= 0)
+            {
+                hasLegacyName = true;
+                rawNameBytes = nameBytes.ToArray();
+                if (explicitLegacyEncoding is not null)
+                {
+                    name = DecodeWithEncoding(nameBytes, explicitLegacyEncoding);
+                    Require(name.Length > 0);
+                }
+                else
+                {
+                    name = string.Empty;
+                    pendingAutoLegacyBytes = rawNameBytes;
+                }
+            }
             else
             {
-                Require(nameBytes.IndexOfAnyInRange((byte)0x80, byte.MaxValue) < 0);
                 name = DecodeName(nameBytes);
             }
         }
@@ -809,12 +866,15 @@ public sealed class FastZipExtractor
         {
             name = DecodeName(nameBytes);
         }
-        bool isDirectory = name.EndsWith('/') || name.EndsWith('\\') || unixType == 0x4000 || (attributes & 0x10) != 0;
-        if (!WindowsPathSanitizer.IsSafeArchiveRelativePath(name, isDirectory))
-            throw SmartExtractService.UnsafePath(name);
-        Require(!isDirectory || size == 0);
+        bool isDirectory = isDirFromAttr || (pendingAutoLegacyBytes is null && (name.EndsWith('/') || name.EndsWith('\\')));
+        if (pendingAutoLegacyBytes is null)
+        {
+            if (!WindowsPathSanitizer.IsSafeArchiveRelativePath(name, isDirectory))
+                throw SmartExtractService.UnsafePath(name);
+            Require(!isDirectory || size == 0);
+        }
         var modifiedTime = ReadModifiedTime(extras);
-        string? listingAttributes = ListingAttributes(header[5], attributes, isDirectory);
+        string? listingAttributes = hasLegacyName ? null : ListingAttributes(header[5], attributes, isDirectory);
         DateTime? listingTime = null;
         bool seenNtfs = false;
         bool seenUt = false;
@@ -1102,6 +1162,130 @@ public sealed class FastZipExtractor
     {
         try { return StrictUtf8.GetString(bytes); }
         catch (DecoderFallbackException ex) { throw new InvalidDataException("Invalid ZIP filename encoding.", ex); }
+    }
+
+    private static string DecodeWithEncoding(ReadOnlySpan<byte> bytes, Encoding encoding)
+    {
+        try { return encoding.GetString(bytes); }
+        catch (DecoderFallbackException ex) { throw new InvalidDataException("Invalid ZIP filename encoding.", ex); }
+    }
+
+    private static Encoding? TryGetStrictCodePageEncoding(CodePageOption option) => option switch
+    {
+        CodePageOption.Utf8 => StrictUtf8,
+        CodePageOption.Gbk => Encoding.GetEncoding(936, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback),
+        CodePageOption.ShiftJis => Encoding.GetEncoding(932, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback),
+        CodePageOption.Big5 => Encoding.GetEncoding(950, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback),
+        CodePageOption.EucKr => Encoding.GetEncoding(949, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback),
+        _ => null
+    };
+
+    private static bool IsValidStrictUtf8(byte[] data)
+    {
+        try
+        {
+            var decoded = StrictUtf8.GetString(data);
+            foreach (var rune in decoded.EnumerateRunes())
+            {
+                int v = rune.Value;
+                if (v == 0xFFFD || (v >= 0xEF80 && v <= 0xEFFF)) return false;
+            }
+            return true;
+        }
+        catch (DecoderFallbackException)
+        {
+            return false;
+        }
+    }
+
+    private static Encoding? ResolveLegacyEncoding(List<byte[]> rawNames, CodePageOption requested)
+    {
+        if (TryGetStrictCodePageEncoding(requested) is { } explicitEncoding)
+            return explicitEncoding;
+
+        bool allUtf8 = true;
+        foreach (var raw in rawNames)
+        {
+            if (!IsValidStrictUtf8(raw))
+            {
+                allUtf8 = false;
+                break;
+            }
+        }
+        if (allUtf8) return StrictUtf8;
+
+        string preferredLang = CultureInfo.CurrentUICulture.Name.ToLowerInvariant();
+        CodePageOption[] candidates = [CodePageOption.Gbk, CodePageOption.ShiftJis, CodePageOption.Big5, CodePageOption.EucKr];
+        Encoding? bestEncoding = null;
+        int bestScore = int.MinValue;
+
+        foreach (var option in candidates)
+        {
+            var encoding = TryGetStrictCodePageEncoding(option);
+            if (encoding is null) continue;
+            int score = 0;
+            bool allDecoded = true;
+            foreach (var raw in rawNames)
+            {
+                string decoded;
+                try { decoded = encoding.GetString(raw); }
+                catch (DecoderFallbackException)
+                {
+                    allDecoded = false;
+                    break;
+                }
+                score += ScoreDecodedFilename(decoded, option, preferredLang);
+            }
+            if (allDecoded)
+            {
+                if (preferredLang.StartsWith("ko", StringComparison.Ordinal) && option == CodePageOption.EucKr)
+                    score += 4;
+                else if (preferredLang.StartsWith("ja", StringComparison.Ordinal) && option == CodePageOption.ShiftJis)
+                    score += 4;
+                else if ((preferredLang.StartsWith("zh-hant", StringComparison.Ordinal) ||
+                          preferredLang.StartsWith("zh-tw", StringComparison.Ordinal) ||
+                          preferredLang.StartsWith("zh-hk", StringComparison.Ordinal)) && option == CodePageOption.Big5)
+                    score += 4;
+                else if (option == CodePageOption.Gbk)
+                    score += 2;
+
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    bestEncoding = encoding;
+                }
+            }
+        }
+        return bestEncoding;
+    }
+
+    private static int ScoreDecodedFilename(string text, CodePageOption option, string preferredLanguage)
+    {
+        bool isKoreanLocale = preferredLanguage.StartsWith("ko", StringComparison.Ordinal);
+        int score = 0;
+        foreach (var rune in text.EnumerateRunes())
+        {
+            int v = rune.Value;
+            if (v == 0xFFFD || v < 0x20 || (v >= 0x7F && v <= 0x9F))
+                score -= 50;
+            else if (v < 0x80)
+                continue;
+            else if (v is >= 0x3040 and <= 0x30FF)
+                score += option == CodePageOption.ShiftJis ? 7 : 1;
+            else if (v is (>= 0xAC00 and <= 0xD7AF) or (>= 0x3130 and <= 0x318F))
+                score += option == CodePageOption.EucKr ? (isKoreanLocale ? 6 : 2) : 0;
+            else if (v is >= 0x4E00 and <= 0x9FFF)
+                score += 4;
+            else if (v is (>= 0x3000 and <= 0x303F) or (>= 0xFF01 and <= 0xFF60))
+                score += 2;
+            else if (v is >= 0xFF61 and <= 0xFF9F)
+                score -= 4;
+            else if (v is (>= 0x2500 and <= 0x257F) or (>= 0x00A0 and <= 0x02FF))
+                score -= 3;
+            else
+                score -= 2;
+        }
+        return score;
     }
 
     private static void DecodeEntry(

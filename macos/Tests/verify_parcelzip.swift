@@ -1712,6 +1712,25 @@ struct ParcelZipVerifier {
         let (_, sjisEntries) = try await engine.listArchive(at: sjisZip, codePage: .auto)
         try assert(sjisEntries.map(\.normalizedPath).contains("資料/テスト結果.txt"), "Shift-JIS ZIP must auto-decode in listing")
 
+        // 1b. PolyglotDetector skips forged PK\x05\x06 EOCD markers inside trailing garbage
+        let forgedTailFile = regDir.appendingPathComponent("forged_tail.mp4")
+        let mp4Prefix = Data([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6F, 0x6D,
+                              0x00, 0x00, 0x02, 0x00, 0x69, 0x73, 0x6F, 0x6D, 0x6D, 0x70, 0x34, 0x31])
+        let realZipData = try Data(contentsOf: gbkZip)
+        var fakeTrailing = Data(repeating: 0x20, count: 64)
+        fakeTrailing.append(contentsOf: [
+            0x50, 0x4B, 0x05, 0x06, // forged EOCD signature
+            0x00, 0x00, 0x00, 0x00, // disk numbers
+            0x01, 0x00, 0x01, 0x00, // entry counts
+            0x30, 0x00, 0x00, 0x00, // bogus CD size (48) pointing into 0x20 padding (not PK\x01\x02)
+            0x00, 0x00, 0x00, 0x00, // CD offset
+            0x00, 0x00              // comment length
+        ])
+        try (mp4Prefix + realZipData + fakeTrailing).write(to: forgedTailFile)
+        let forgedDet = PolyglotDetector.detect(url: forgedTailFile)
+        try assert(forgedDet != nil && forgedDet?.archiveType == .zip && forgedDet?.payloadOffset == UInt64(mp4Prefix.count),
+                   "PolyglotDetector must ignore forged PK\\x05\\x06 in trailing bytes and locate the real ZIP")
+
         // 2. Single-stream tar listing + recursive extraction
         let srcFolder = regDir.appendingPathComponent("proj", isDirectory: true)
         try fm.createDirectory(at: srcFolder, withIntermediateDirectories: true)

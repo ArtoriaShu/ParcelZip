@@ -179,6 +179,34 @@ inline bool QuickDetectDisguisedArchive(const std::wstring& path) {
         }
     }
 
+    // TAR "ustar" at offset 257
+    if (fileSize >= 265) {
+        uint8_t ustar[5]{};
+        DWORD n = 0;
+        if (ReadAtOffset(hFile, 257, ustar, 5, &n) && n == 5 && std::memcmp(ustar, "ustar", 5) == 0) {
+            CloseHandle(hFile);
+            return true;
+        }
+    }
+    // ISO9660 "CD001" at offset 0x8001
+    if (fileSize >= 0x8006) {
+        uint8_t iso[5]{};
+        DWORD n = 0;
+        if (ReadAtOffset(hFile, 0x8001, iso, 5, &n) && n == 5 && std::memcmp(iso, "CD001", 5) == 0) {
+            CloseHandle(hFile);
+            return true;
+        }
+    }
+    // DMG "koly" trailer (last 512 bytes)
+    if (fileSize >= 512) {
+        uint8_t koly[4]{};
+        DWORD n = 0;
+        if (ReadAtOffset(hFile, fileSize - 512, koly, 4, &n) && n == 4 && std::memcmp(koly, "koly", 4) == 0) {
+            CloseHandle(hFile);
+            return true;
+        }
+    }
+
     // 2. O(1) ZIP / ZIP64 EOCD tail inspection (handles multi-GB MP4 prefixes in < 0.2ms)
     const DWORD maxTail = static_cast<DWORD>(std::min<uint64_t>(fileSize, 70000ULL));
     const uint64_t tailStart = fileSize - maxTail;
